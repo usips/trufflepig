@@ -16,7 +16,9 @@ or `--root DIR`).
   current paths read bytes without a cache; plain `refs` stays index-only.
 - While the worktree index warms, the footer reads like
   `lunatic@wt warming → served from lunatic index (3 files differ)`. Without a
-  parent it says `warming (no parent index)`.
+  parent it says `warming (no parent index)`, and an `index_warming` refusal
+  names the reads that work meanwhile: `show path:FILE` and `--no-cache` discovery.
+- `map FILE` outlines a current file that the serving index does not list yet.
 - A `differs` hit can keep parent coordinates. `show` re-extracts changed files;
   failed re-extraction may show unverified parent bytes, so check `verified` and
   `source` before claiming current bytes.
