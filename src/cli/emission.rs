@@ -81,7 +81,10 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
         Ok(_) => match super::retry::run_with_retry(args, options, &context) {
             Ok(text) => (text, Outcome::Success, 0),
             Err(error) => {
-                let message = format!("{error:#}");
+                let message = match warming_read_hint(options, &error) {
+                    Some(hint) => format!("{error:#}; {hint}"),
+                    None => format!("{error:#}"),
+                };
                 let outcome = outcome_classes::error_outcome(&error);
                 let stderr_message = message.replace(['\n', '\r'], " ");
                 let stderr_message = if outcome == Outcome::BudgetTooSmall {
@@ -257,6 +260,20 @@ pub(super) fn retry_hint(current: usize) -> String {
             tp_core::output::MAX_BUDGET
         ),
     }
+}
+
+/// Names the reads that need no published index when a read refusal is `index_warming`.
+pub(super) fn warming_read_hint(
+    options: &Arguments,
+    error: &anyhow::Error,
+) -> Option<&'static str> {
+    let verb = options.words.first().map(String::as_str);
+    (!options.no_cache
+        && matches!(verb, Some("search" | "refs" | "map" | "show"))
+        && tp_core::coded_error::ErrorCode::IndexWarming.is_anywhere_in(error))
+    .then_some(
+        "while the index warms, read current bytes with `show path:FILE[:START-END]`, or add `--no-cache` to `search`, `refs NAME`, `map PATH`, or `show sym:NAME`",
+    )
 }
 
 pub(super) fn retry_hint_for_args(args: &[String], fallback_budget: usize) -> String {
