@@ -153,6 +153,29 @@ fn budget_retry_hint_uses_effective_budget_and_respects_maximum() {
 }
 
 #[test]
+fn emission_warming_read_refusal_names_index_free_reads() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("cache");
+    let warming =
+        anyhow::anyhow!(coded!(IndexWarming, "initial index is not published")).context("daemon");
+    let hint = |extra: &[&str]| {
+        let options = super::parse(&args(&cache, extra)).unwrap();
+        super::emission::warming_read_hint(&options, &warming)
+    };
+    let map = hint(&["map", "src/lib.rs"]).expect("map refusal carries a hint");
+    assert!(
+        map.contains("show path:FILE") && map.contains("--no-cache"),
+        "{map}"
+    );
+    assert!(hint(&["search", "re:needle"]).is_some());
+    assert!(hint(&["--no-cache", "map", "src/lib.rs"]).is_none());
+    assert!(hint(&["status"]).is_none());
+    let other = anyhow::anyhow!(coded!(TimedOut, "query deadline expired"));
+    let options = super::parse(&args(&cache, &["map", "src/lib.rs"])).unwrap();
+    assert!(super::emission::warming_read_hint(&options, &other).is_none());
+}
+
+#[test]
 fn emission_unknown_command_is_usage_failure() {
     let scratch = tempfile::tempdir().unwrap();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
