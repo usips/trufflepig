@@ -331,3 +331,27 @@ fn current_path_fallback_classification_excludes_symbols_and_saved_handles() {
         "00000000-0000-0000-0000-000000000001:arbitrary"
     ));
 }
+
+#[test]
+fn bare_result_set_id_and_page_cursor_explain_the_handle_form() {
+    let directory = test_directory();
+    let root = directory.path().join("repo");
+    fs::create_dir_all(&root).unwrap();
+    let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();
+    let budget = OutputBudget::new(2_000).unwrap();
+    let set = "1d9b7abc8671404b89cf5ca04841be67";
+
+    let error = show(&store, set, &budget).unwrap_err().to_string();
+    assert!(error.starts_with("source_unavailable:"), "{error}");
+    assert!(
+        error.contains(&format!("show one hit with `{set}:N`")),
+        "{error}"
+    );
+
+    let cursor = format!("{set}@9");
+    let error = show(&store, &cursor, &budget).unwrap_err().to_string();
+    assert!(error.contains(&format!("`more {cursor}`")), "{error}");
+
+    let error = show(&store, "missing.rs", &budget).unwrap_err().to_string();
+    assert!(!error.contains("result-set ID"), "{error}");
+}
