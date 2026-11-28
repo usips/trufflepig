@@ -775,4 +775,10 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
     assert!(widened.contains("\tpack/only_pack.rs:1-1"), "{widened}");
     assert!(widened.contains("engine complete"), "{widened}");
     assert!(widened.contains("no home hits"), "{widened}");
+    fs::write(engine.join("no_items.rs"), "// no outline items\n").unwrap();
+    let empty = fixture
+        .run("engine", &["--format", "lines", "map", "no_items.rs"])
+        .unwrap();
+    assert!(empty.contains("engine complete"), "{empty}");
+    assert!(!empty.contains("no home hits"), "{empty}");
 }

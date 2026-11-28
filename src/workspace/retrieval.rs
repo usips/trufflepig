@@ -154,7 +154,12 @@ where
         {
             fusion.annotate_router_recovery_failure(member.name(), reason);
         }
-        if implicit_home && position == 1 && fusion.settle_home_scope(roots.len() - 1, state) {
+        // A map whose path home resolved is answered there, even by an empty outline.
+        let resolved_map = command.verb == "map" && state == "searched" && map_miss.is_none();
+        if implicit_home
+            && position == 1
+            && fusion.settle_home_scope(roots.len() - 1, state, resolved_map)
+        {
             queue.extend((0..roots.len()).filter(|&i| i != index));
         }
     }

@@ -204,9 +204,15 @@ impl MemberFusion {
     }
 
     /// Records the implicit home scope after home answered; returns whether
-    /// the query widens to the other members.
-    pub fn settle_home_scope(&mut self, other_members: usize, home_state: &str) -> bool {
-        let home_hits = self.lists.first().is_some_and(|list| list.len() > 0);
+    /// the query widens to the other members. `resolved` marks a home answer
+    /// that stands without rows, such as a `map` of an existing empty outline.
+    pub fn settle_home_scope(
+        &mut self,
+        other_members: usize,
+        home_state: &str,
+        resolved: bool,
+    ) -> bool {
+        let home_hits = resolved || self.lists.first().is_some_and(|list| list.len() > 0);
         let incomplete_fallback =
             self.set.coverage.last().is_some_and(|row| {
                 row["issues"]["worktree_reextraction"]["status"] == "incomplete"

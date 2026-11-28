@@ -71,8 +71,11 @@ same-basename files or the closest entries under the deepest existing ancestor.
 A path naming a current, extractable file that the published index does not
 list yet (an unfinished reconcile, or a parent index that predates it) is
 outlined from current bytes instead, with coverage
-`worktree_map.status: "unindexed_current_file"`. In a workspace, such a miss counts as no home hits; the error is returned only
-when no searched member has a row.
+`worktree_map.status: "unindexed_current_file"`.
+
+In a workspace, a miss counts as no home hits; the error is returned only when
+no searched member has a row. A path that home resolves is answered there, even
+by an empty outline, and does not widen.
 
 With `--no-cache`, `map PATH` instead outlines the current root-relative file
 at that path, or the per-file rows of up to 256 current files under a directory
