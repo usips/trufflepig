@@ -68,6 +68,12 @@ fn acquire_path_with_storage(
     let bytes = match read_contained(&store.root, &relative, MAX_READ_BYTES) {
         Ok(bytes) => bytes,
         Err(error) if ErrorCode::SourceUnavailable.is_code_of(&error) => {
+            if range.is_none()
+                && let Some(hint) = result_set_hint(path)
+                && let Some(unavailable) = coded_error(&error)
+            {
+                anyhow::bail!(unavailable.appended(&hint));
+            }
             let invocation_relative = origin.member_relative_path()?.join(&relative);
             if invocation_relative != relative
                 && read_contained(&store.root, &invocation_relative, MAX_READ_BYTES).is_ok()
@@ -141,6 +147,23 @@ fn acquire_path_with_storage(
         historical: None,
         definitions: None,
         freshness: None,
+    })
+}
+
+/// Explains a missing path that is a bare result-set ID or a `more` cursor.
+fn result_set_hint(path: &str) -> Option<String> {
+    let (set, offset) = match path.split_once('@') {
+        Some((set, offset)) => (set, offset.parse::<usize>().ok().map(Some)?),
+        None => (path, None),
+    };
+    let set = uuid::Uuid::parse_str(set).ok()?.simple();
+    Some(match offset {
+        Some(_) => format!(
+            "; `{path}` is a result page cursor, not a path; continue the page with `more {path}`, or show one hit with `{set}:N`"
+        ),
+        None => format!(
+            "; `{set}` is a result-set ID, not a path; show one hit with `{set}:N` (for example `{set}:1`)"
+        ),
     })
 }
 
