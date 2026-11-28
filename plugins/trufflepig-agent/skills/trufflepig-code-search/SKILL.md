@@ -37,7 +37,10 @@ Each hit line is followed by an indented `  LINE: TEXT` snippet of its best
 matching line, so a search answers what `grep -n` would. Run each
 `trufflepig-agent` command as its own shell call, without `; echo`,
 `&&` chains, or pipes: its exit status and footer are the result
-(`cd DIR && trufflepig-agent ...` is fine). Symbols,
+(`cd DIR && trufflepig-agent ...` is fine). A read can take up to 30 s and
+always ends with an exit status and footer: if your harness backgrounds a
+long command (Codex yields after 10 s by default), wait on that session until
+it exits instead of starting a fallback. Symbols,
 bodies, references, and outlines cover Rust, TypeScript, JavaScript, C#, PHP,
 Luau, and DreamMaker; other files are searchable as text with `re:` and plain queries.
 
