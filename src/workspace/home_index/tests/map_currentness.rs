@@ -242,3 +242,48 @@ fn missing_current_map_source_suppresses_unverified_outline() -> anyhow::Result<
     );
     Ok(())
 }
+
+#[test]
+fn map_outlines_current_file_missing_from_published_index() -> anyhow::Result<()> {
+    let seeded = SeededWorktree::new();
+    let cache = seeded.worktree_cache();
+    let mut store = Store::open(&seeded.worktree, &cache)?;
+    store.index()?;
+    fs::write(
+        seeded.worktree.join("unindexed.rs"),
+        "pub fn arrived_after_publish() {}\n",
+    )?;
+
+    let mut found = tp_index::search::map(&store, "unindexed.rs")?;
+    assert!(tp_index::search::map_miss(&found).is_some(), "{found:?}");
+    assert!(crate::workspace::ParentFallback::refresh_current_map(
+        &store,
+        "unindexed.rs",
+        &mut found
+    )?);
+    assert!(tp_index::search::map_miss(&found).is_none(), "{found:?}");
+    assert!(
+        found
+            .hits
+            .iter()
+            .any(|hit| hit.name == "arrived_after_publish"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found.coverage["worktree_map"]["status"],
+        "unindexed_current_file"
+    );
+
+    let mut absent = tp_index::search::map(&store, "absent.rs")?;
+    assert!(!crate::workspace::ParentFallback::refresh_current_map(
+        &store,
+        "absent.rs",
+        &mut absent
+    )?);
+    assert!(tp_index::search::map_miss(&absent).is_some());
+    drop(store);
+
+    let page = seeded.search_json(&["map", "unindexed.rs"]);
+    assert!(page.to_string().contains("arrived_after_publish"), "{page}");
+    Ok(())
+}

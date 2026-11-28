@@ -247,11 +247,6 @@ impl MemberSearch<'_> {
         };
         let origin = search::InvocationDirectory::within(&member.root, &command.invocation_root);
         let mut found = self.run_command(&store, fallback.is_none(), &origin, trace)?;
-        if command.verb == "map"
-            && let Some(miss) = search::map_miss(&found)
-        {
-            map_miss.get_or_insert(miss);
-        }
         if let Some(error) = &command.semantic_error {
             found.coverage["semantic_status"] = "unavailable".into();
             found.coverage["semantic_reason"] = error.clone().into();
@@ -276,6 +271,12 @@ impl MemberSearch<'_> {
             }
             None => None,
         };
+        // A parent-index answer can outline current bytes, so a miss counts after it.
+        if command.verb == "map"
+            && let Some(miss) = search::map_miss(&found)
+        {
+            map_miss.get_or_insert(miss);
+        }
         if found.coverage["truncated_files"].as_u64().unwrap_or(0) > 0 {
             let paths = super::member_coverage::fact_limit_paths(&store)?;
             found.coverage["unsearched_paths"] = paths.into();
@@ -304,7 +305,7 @@ impl MemberSearch<'_> {
         if command.verb == "map" {
             let path = command.words.get(1).map(String::as_str).unwrap_or("");
             let mut found = search::map(store, path)?;
-            if own_index && self.member.worktree.is_some() {
+            if own_index && (self.member.worktree.is_some() || search::map_miss(&found).is_some()) {
                 ParentFallback::refresh_current_map(store, path, &mut found)?;
             }
             return Ok(found);

@@ -68,7 +68,10 @@ functions, constants, and macros, then `mod` declarations, comma-separated and
 ending in ` +N` when more did not fit. A path with no indexed file fails with
 `no_indexed_path: no indexed file under PATH; nearest: ...`, naming up to three
 same-basename files or the closest entries under the deepest existing ancestor.
-In a workspace, such a miss counts as no home hits; the error is returned only
+A path naming a current, extractable file that the published index does not
+list yet (an unfinished reconcile, or a parent index that predates it) is
+outlined from current bytes instead, with coverage
+`worktree_map.status: "unindexed_current_file"`. In a workspace, such a miss counts as no home hits; the error is returned only
 when no searched member has a row.
 
 With `--no-cache`, `map PATH` instead outlines the current root-relative file
