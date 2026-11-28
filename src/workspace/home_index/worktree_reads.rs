@@ -109,9 +109,12 @@ impl ParentFallback {
                 return Ok(HashSet::new());
             };
             let git_changed = self.divergence.contains(&path);
-            let bytes_changed = Self::refresh_current_map_with_hashes(store, &path, found, hashes)?;
+            let mut bytes_changed =
+                Self::refresh_current_map_with_hashes(store, &path, found, hashes)?;
             if git_changed && !bytes_changed {
                 Self::replace_map_from_current_source(store, &path, found);
+            } else if !git_changed && !bytes_changed {
+                bytes_changed = Self::outline_unindexed_file(store, &filter, found);
             }
             if git_changed || bytes_changed {
                 check_deadline(deadline)?;
@@ -152,19 +155,46 @@ impl ParentFallback {
 
     /// Replaces an exact-file outline when its current bytes differ from the
     /// indexed revision, including a readable worktree index published before
-    /// a later commit.
+    /// a later commit, and outlines a current file the index does not list yet.
     pub(crate) fn refresh_current_map(
         store: &Store,
         target: &str,
         found: &mut ResultSet,
     ) -> Result<bool> {
-        let Some(path) =
-            tp_index::search::PathFilter::prefix(target).resolve_single_file(&store.conn)?
-        else {
-            return Ok(false);
+        let filter = tp_index::search::PathFilter::prefix(target);
+        let Some(path) = filter.resolve_single_file(&store.conn)? else {
+            return Ok(Self::outline_unindexed_file(store, &filter, found));
         };
         let mut hashes = WorktreeHashes::default();
         Self::refresh_current_map_with_hashes(store, &path, found, &mut hashes)
+    }
+
+    /// Answers a `no_indexed_path` miss from the current file it names, when the
+    /// published index lags that file (an unfinished reconcile, or a parent index
+    /// that predates it). A missing, binary, or unextractable path keeps the miss.
+    fn outline_unindexed_file(
+        store: &Store,
+        filter: &tp_index::search::PathFilter,
+        found: &mut ResultSet,
+    ) -> bool {
+        if found.coverage.get("no_indexed_path").is_none() {
+            return false;
+        }
+        let Some(path) = filter.includes().first() else {
+            return false;
+        };
+        let Some(hits) = reextracted_map(store, path) else {
+            return false;
+        };
+        found.hits = hits;
+        if let Some(coverage) = found.coverage.as_object_mut() {
+            coverage.remove("no_indexed_path");
+        }
+        found.coverage["worktree_map"] = serde_json::json!({
+            "status": "unindexed_current_file",
+            "path": path,
+        });
+        true
     }
 
     /// Retains indexed hits only when current bytes verify their revision.
