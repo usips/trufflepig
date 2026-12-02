@@ -68,11 +68,13 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
 
 /// Scope of an unselected query after the home member ran, and whether to widen:
 /// `home`, `home (ws:all adds N members)`, `all (no home hits)` (widens), or,
-/// when home did not answer, `home (STATE; ws:all searches N members)`.
+/// when home did not answer or is a linked worktree,
+/// `home (STATE; ws:all searches N members)`.
 pub(super) fn implicit_home_scope(
     others: usize,
     home_answered: bool,
     home_hits: bool,
+    home_worktree: bool,
     home_state: &str,
 ) -> (String, bool) {
     let plural = if others == 1 { "" } else { "s" };
@@ -82,6 +84,11 @@ pub(super) fn implicit_home_scope(
         let state = home_state.replace('_', " ");
         (
             format!("home ({state}; ws:all searches {others} member{plural})"),
+            false,
+        )
+    } else if !home_hits && home_worktree {
+        (
+            format!("home (linked worktree; ws:all searches {others} member{plural})"),
             false,
         )
     } else if !home_hits {

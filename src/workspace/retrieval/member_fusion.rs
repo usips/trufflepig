@@ -211,6 +211,7 @@ impl MemberFusion {
         other_members: usize,
         home_state: &str,
         resolved: bool,
+        home_worktree: bool,
     ) -> bool {
         let home_hits = resolved || self.lists.first().is_some_and(|list| list.len() > 0);
         let incomplete_fallback =
@@ -223,8 +224,13 @@ impl MemberFusion {
         } else {
             home_state
         };
-        let (scope, widen) =
-            implicit_home_scope(other_members, home_answered, home_hits, home_state);
+        let (scope, widen) = implicit_home_scope(
+            other_members,
+            home_answered,
+            home_hits,
+            home_worktree,
+            home_state,
+        );
         self.set.scope = Some(scope);
         widen
     }

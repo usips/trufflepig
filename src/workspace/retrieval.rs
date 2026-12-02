@@ -158,7 +158,12 @@ where
         let resolved_map = command.verb == "map" && state == "searched" && map_miss.is_none();
         if implicit_home
             && position == 1
-            && fusion.settle_home_scope(roots.len() - 1, state, resolved_map)
+            && fusion.settle_home_scope(
+                roots.len() - 1,
+                state,
+                resolved_map,
+                member.worktree.is_some(),
+            )
         {
             queue.extend((0..roots.len()).filter(|&i| i != index));
         }

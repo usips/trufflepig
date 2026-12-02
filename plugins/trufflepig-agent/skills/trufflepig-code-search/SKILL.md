@@ -77,9 +77,9 @@ glob syntax. Repeat `file:` to accept multiple paths; quote a negative-filter
 query as a whole, for example `trufflepig-agent search 'name -file:tests/'`.
 Docs and configuration use `text`.
 Workspace search covers the current checkout (home member) first and widens to
-all members only after complete, readable home coverage with no hits. Incomplete,
-unavailable, or otherwise unreadable home coverage never widens; the coverage
-line's `scope` says which members were searched.
+all members only after complete, readable home coverage with no hits from a
+configured root. Incomplete, unavailable, unreadable, or linked-worktree homes
+never widen implicitly; the coverage line's `scope` says which members were searched.
 Use `ws:all` to search every member or `in:MEMBER` for a named dependency.
 Outside a workspace, run from the project root so a subdirectory does not become
 an accidental separate index. Retain that scope for follow-up calls.
