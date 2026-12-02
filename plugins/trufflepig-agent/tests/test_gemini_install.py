@@ -17,8 +17,10 @@ class GeminiInstallTests(AgentInstallCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
         skills = self.gemini_home / ".gemini/skills"
+        antigravity_skills = self.root / ".gemini/config/skills"
         for name in ("trufflepig-code-search", "trufflepig-plan-board"):
             self.assertEqual((skills / name).resolve(), PLUGIN / "skills" / name)
+            self.assertEqual((antigravity_skills / name).resolve(), PLUGIN / "skills" / name)
         config = json.loads((self.root / "config/trufflepig/agent-runtime.json").read_text())
         self.assertEqual(config["runtime_dir"], str(runtime))
         self.assertEqual(config["spool_dir"], str(runtime / "spool"))
@@ -35,14 +37,29 @@ class GeminiInstallTests(AgentInstallCase):
         self.assertIn("unmanaged destination", result.stderr)
         self.assertEqual(marker.read_text(), "keep user skill")
         self.assertFalse((self.root / ".local/bin").exists())
+        self.assertFalse((self.root / ".gemini/config/skills").exists())
+
+    def test_existing_antigravity_skill_destination_prevents_partial_install(self):
+        destination = self.root / ".gemini/config/skills/trufflepig-plan-board"
+        destination.mkdir(parents=True)
+        marker = destination / "SKILL.md"
+        marker.write_text("keep antigravity skill")
+
+        result = self.install("--gemini")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unmanaged destination", result.stderr)
+        self.assertEqual(marker.read_text(), "keep antigravity skill")
+        self.assertFalse((self.root / ".local/bin").exists())
+        self.assertFalse((self.gemini_home / ".gemini/skills").exists())
 
     def test_default_destination_uses_the_gemini_cli_home(self):
         self.env.pop("GEMINI_CLI_HOME")
         result = self.install("--gemini")
         self.assertEqual(result.returncode, 0, result.stderr)
-        skills = self.root / ".gemini/skills"
-        for name in ("trufflepig-code-search", "trufflepig-plan-board"):
-            self.assertEqual((skills / name).resolve(), PLUGIN / "skills" / name)
+        for directory in (self.root / ".gemini/skills", self.root / ".gemini/config/skills"):
+            for name in ("trufflepig-code-search", "trufflepig-plan-board"):
+                self.assertEqual((directory / name).resolve(), PLUGIN / "skills" / name)
 
 
 if __name__ == "__main__":

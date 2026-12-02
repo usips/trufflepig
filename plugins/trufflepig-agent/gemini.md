@@ -1,4 +1,4 @@
-# Gemini CLI integration
+# Gemini CLI and Antigravity integration
 
 Install the shared search and plan board skills and wrapper:
 
@@ -8,8 +8,9 @@ gemini skills list
 ```
 
 The installer links `trufflepig-code-search` and `trufflepig-plan-board` into
-`~/.gemini/skills`. When `GEMINI_CLI_HOME` is set, it uses
-`$GEMINI_CLI_HOME/.gemini/skills`, following Gemini CLI's user-home override.
+both `~/.gemini/skills` (or `$GEMINI_CLI_HOME/.gemini/skills` when
+`GEMINI_CLI_HOME` is set, following Gemini CLI's user-home override) and
+`~/.gemini/config/skills` (Antigravity's global customization directory).
 Gemini also discovers `~/.agents/skills`, which may already expose skills from
 a Codex install. The installer preserves unmanaged destinations and configures
 the shared disk-backed runtime. Router setup and GPU build options are in the

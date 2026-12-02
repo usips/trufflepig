@@ -33,7 +33,9 @@ class AgentLinkPlan:
             links.extend((skill, Path.home() / ".agents/skills" / skill.name) for skill in skills)
         if args.gemini:
             gemini_home = Path(os.environ.get("GEMINI_CLI_HOME") or Path.home()).expanduser().absolute()
+            antigravity_home = Path.home().expanduser().absolute()
             links.extend((skill, gemini_home / ".gemini/skills" / skill.name) for skill in skills)
+            links.extend((skill, antigravity_home / ".gemini/config/skills" / skill.name) for skill in skills)
         if args.opencode:
             config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
             opencode_dir = config_home.expanduser().absolute() / "opencode"

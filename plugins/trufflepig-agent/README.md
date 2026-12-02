@@ -31,7 +31,7 @@ a `Bash(trufflepig-agent *)` permission, and narrow sandbox runtime access while
 preserving existing settings. See [Claude integration](claude-code.md)
 for discovery, session lifecycle, permissions, verification, and removal.
 
-`--grok`, `--gemini`, `--opencode` link both skills: [Grok](grok.md), [Gemini](gemini.md), [OpenCode](opencode.md).
+`--grok`, `--gemini`, `--opencode` link both skills: [Grok](grok.md), [Gemini/Antigravity](gemini.md), [OpenCode](opencode.md).
 `--muse` refreshes managed copies through `muse skills install`; rerun after source updates.
 `--kimi` links both under `$KIMI_CODE_HOME/skills` (default `~/.kimi-code/skills`).
 See [Kimi K3 Board setup](skills/trufflepig-plan-board/references/kimi.md).
