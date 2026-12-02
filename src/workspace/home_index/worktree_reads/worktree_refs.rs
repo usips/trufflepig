@@ -3,12 +3,13 @@
 //! 64-file extraction cap, replaces changed files, and flags cross-file edits.
 use super::{
     MAX_PREFILTER_BYTES, MAX_PREFILTERED_FILES, MAX_RECHECKED_FILES, UnsearchedTracker,
-    WorktreeSymbols, check_deadline, path_missing, query_admits_path, unextractable,
+    WorktreeBytes, WorktreeSymbols, check_deadline, path_missing, query_admits_path,
+    read_worktree_bytes, unextractable,
 };
 use crate::workspace::home_index::{
     ParentFallback, WorktreeDivergence, hit_verification::WorktreeHashes,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use tp_core::{coded_error::ErrorCode, path_codec::decode_path, query_deadline::QueryDeadline};
 use tp_index::{
@@ -195,27 +196,37 @@ impl ParentFallback {
                 unsearched.record(&path, "deadline");
                 continue;
             }
-            match current_refs_hits(store, &path, prefetched, query, &recheck_deadline) {
+            let bytes = match read_worktree_bytes(root, &path, prefetched) {
+                WorktreeBytes::Text(bytes) => bytes,
+                WorktreeBytes::Missing => {
+                    replaced.insert(path);
+                    continue;
+                }
+                WorktreeBytes::Binary => {
+                    if parent_paths.contains(path.as_str()) {
+                        unextractable_paths.insert(path.clone());
+                        unsearched.record(&path, "binary");
+                    } else {
+                        replaced.insert(path);
+                    }
+                    continue;
+                }
+                WorktreeBytes::Oversized => {
+                    unextractable_paths.insert(path.clone());
+                    unsearched.record(&path, "oversized");
+                    continue;
+                }
+                WorktreeBytes::ReadError => {
+                    unextractable_paths.insert(path.clone());
+                    unsearched.record(&path, "read_error");
+                    continue;
+                }
+            };
+            match current_refs_hits(store, &path, &bytes, query, &recheck_deadline) {
                 Ok((hits, file_truncated)) => {
                     truncated |= file_truncated;
                     current_by_path.insert(path.clone(), hits);
                     replaced.insert(path);
-                }
-                Err(error) if path_missing(&error) => {
-                    replaced.insert(path);
-                }
-                Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
-                    if error.to_string().contains("binary") {
-                        if parent_paths.contains(path.as_str()) {
-                            unextractable_paths.insert(path.clone());
-                            unsearched.record(&path, "binary");
-                        } else {
-                            replaced.insert(path);
-                        }
-                    } else {
-                        unextractable_paths.insert(path.clone());
-                        unsearched.record(&path, "oversized");
-                    }
                 }
                 Err(error) if unextractable(&error) => {
                     unextractable_paths.insert(path.clone());
@@ -288,30 +299,15 @@ impl ParentFallback {
 fn current_refs_hits(
     store: &Store,
     path: &str,
-    prefetched: Option<Vec<u8>>,
+    bytes: &[u8],
     query: &Query,
     deadline: &QueryDeadline,
 ) -> Result<(Vec<Hit>, bool)> {
     check_deadline(deadline)?;
-    let bytes = match prefetched {
-        Some(bytes) => bytes,
-        None => {
-            let bytes =
-                source::read_contained(&store.root, &decode_path(path)?, source::MAX_READ_BYTES)?;
-            ensure!(
-                !bytes.contains(&0),
-                coded!(
-                    SourceExcluded,
-                    "{path} is binary; the index does not extract it"
-                )
-            );
-            bytes
-        }
-    };
-    let extraction = source::usable_extraction(path, tp_extract::extract(path, &bytes))?;
+    let extraction = source::usable_extraction(path, tp_extract::extract(path, bytes))?;
     check_deadline(deadline)?;
     let (mut hits, truncated) =
-        search::refs_current_file(store, query, path, &bytes, &extraction, deadline)?;
+        search::refs_current_file(store, query, path, bytes, &extraction, deadline)?;
     for hit in &mut hits {
         let base = hit
             .provenance
