@@ -3,12 +3,13 @@ use super::{Query, search_current_file, semantic_representative};
 use crate::{results::Hit, source, store::Store};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
-use tp_core::coded_error::CodedContext;
+use tp_core::coded_error::{CodedContext, ErrorCode};
 use tp_core::{identity::ContentRevision, path_codec::decode_path, query_deadline::QueryDeadline};
 use tp_extract::Extraction;
 
 const MAX_CHECKED_FILES: usize = 128;
 const MAX_REEXTRACTED_FILES: usize = 64;
+const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 /// Replaces stale candidates in rank order without changing the published index.
 pub(super) fn recheck(
@@ -50,7 +51,13 @@ fn recheck_with_current_search(
 ) -> Result<()> {
     let mut checked = HashSet::with_capacity(hits.len().min(MAX_CHECKED_FILES));
     let mut replacements = HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
-    let mut unverified = HashSet::new();
+    let mut unverified: HashSet<String> = HashSet::new();
+    let mut unverified_sample: Vec<String> = Vec::new();
+    let mut record_unverified = |path: &str, reason: &'static str| {
+        if unverified.insert(path.to_owned()) && unverified_sample.len() < UNSEARCHED_PATH_SAMPLE {
+            unverified_sample.push(format!("{path} ({reason})"));
+        }
+    };
     let mut reextracted = 0;
     let mut semantic_unverified = 0;
     for hit in hits.iter() {
@@ -67,7 +74,7 @@ fn recheck_with_current_search(
             continue;
         }
         if checked.len() > MAX_CHECKED_FILES {
-            unverified.insert(hit.path.as_str());
+            record_unverified(hit.path.as_str(), "check_cap");
             continue;
         }
         let read = decode_path(&hit.path)
@@ -78,16 +85,24 @@ fn recheck_with_current_search(
                 replacements.insert(hit.path.as_str(), Vec::new());
                 continue;
             }
+            Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+                record_unverified(hit.path.as_str(), "oversized");
+                continue;
+            }
             Err(_) => {
-                unverified.insert(hit.path.as_str());
+                record_unverified(hit.path.as_str(), "read_error");
                 continue;
             }
         };
         if ContentRevision::of(&bytes).to_string() == revision {
             continue;
         }
-        if reextracted == MAX_REEXTRACTED_FILES || bytes.contains(&0) {
-            unverified.insert(hit.path.as_str());
+        if reextracted == MAX_REEXTRACTED_FILES {
+            record_unverified(hit.path.as_str(), "recheck_cap");
+            continue;
+        }
+        if bytes.contains(&0) {
+            record_unverified(hit.path.as_str(), "binary");
             continue;
         }
         reextracted += 1;
@@ -121,7 +136,7 @@ fn recheck_with_current_search(
                 }));
             }
             Err(_) => {
-                unverified.insert(hit.path.as_str());
+                record_unverified(hit.path.as_str(), "unextractable");
             }
         }
     }
@@ -131,6 +146,9 @@ fn recheck_with_current_search(
         coverage["current_source_unsearched"] = unsearched.into();
         coverage["current_source_recheck"] =
             serde_json::json!({"status":"incomplete", "unsearched_paths":unsearched});
+        if !unverified_sample.is_empty() {
+            coverage["unsearched_paths"] = unverified_sample.into();
+        }
     }
     let semantic_currentness_unknown = matches!(
         coverage["semantic_status"].as_str(),
@@ -148,7 +166,6 @@ fn recheck_with_current_search(
         .into_iter()
         .map(|(path, current)| (path.to_owned(), current))
         .collect();
-    let unverified: HashSet<String> = unverified.into_iter().map(str::to_owned).collect();
     let mut replaced = HashSet::with_capacity(replacements.len());
     let mut current_hits = Vec::with_capacity(hits.len());
     for mut hit in std::mem::take(hits) {

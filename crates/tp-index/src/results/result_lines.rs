@@ -81,6 +81,17 @@ pub fn unconfigured(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| reason.contains("model_dir") || reason.contains("not configured"))
 }
 
+/// Bounded comma-separated list of unsearched paths from `coverage["unsearched_paths"]`.
+pub fn format_unsearched_paths(coverage: &Value) -> Option<String> {
+    let paths: Vec<&str> = coverage["unsearched_paths"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .take(5)
+        .collect();
+    (!paths.is_empty()).then(|| paths.join(", "))
+}
+
 /// Summarizes a single repository's coverage: indexed ratio, nonzero issue
 /// counters, and any retrieval lane that is not `ready`.
 pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
@@ -101,8 +112,9 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             parts.push(format!("{} {value}", key.trim_end_matches("_files")));
         }
     }
-    let mut partial = Vec::with_capacity(3);
+    let mut partial = Vec::with_capacity(4);
     let unsearched = count("current_source_unsearched");
+    let unsearched_unknown = coverage["current_source"]["unsearched_unknown"] == true;
     if unsearched > 0 {
         // Cache-free scans name the limit that stopped them; index pages name the recheck.
         let reason = match &coverage["current_source"] {
@@ -113,6 +125,25 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             _ => "current_source_recheck",
         };
         partial.push(format!("{unsearched} unsearched: {reason}"));
+        if unsearched_unknown {
+            partial.push("count unknown".to_owned());
+        }
+    } else if unsearched_unknown {
+        let detail = match coverage["current_source"]["limit"].as_str() {
+            Some(reason) => format!("unsearched unknown: {reason}"),
+            None => "unsearched unknown".to_owned(),
+        };
+        partial.push(detail);
+    }
+    if coverage["worktree_reextraction"]["status"] == "incomplete" {
+        let count = coverage["worktree_reextraction"]["unsearched_paths"]
+            .as_u64()
+            .unwrap_or(0);
+        if count > 0 {
+            partial.push(format!("{count} unsearched: worktree_reextraction"));
+        } else {
+            partial.push("worktree_reextraction incomplete".to_owned());
+        }
     }
     for (key, label) in [
         ("live_read_failures", "read_error"),
@@ -124,6 +155,9 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
         }
     }
     if !partial.is_empty() {
+        if let Some(paths) = format_unsearched_paths(coverage) {
+            partial.push(format!("paths: {paths}"));
+        }
         parts.push(format!("partial ({})", partial.join("; ")));
     }
     for (label, key, reason) in [

@@ -10,7 +10,7 @@ pub(super) enum CoverageDetail {
     Minimal,
 }
 
-const COMPACT_KEYS: [&str; 18] = [
+const COMPACT_KEYS: [&str; 19] = [
     "complete",
     "absence",
     "indexed_files",
@@ -19,6 +19,7 @@ const COMPACT_KEYS: [&str; 18] = [
     "parse_failures",
     "walk_failures",
     "current_source_unsearched",
+    "unsearched_paths",
     "live_read_failures",
     "live_walk_failures",
     "semantic_status",
@@ -55,7 +56,7 @@ pub(super) fn digest(coverage: &Value, detail: CoverageDetail) -> Value {
 
 /// One workspace member row with its nested coverage folded into a few fields.
 fn member_row(row: &Value, detail: CoverageDetail) -> Value {
-    let mut object = pick(row, &["member", "state", "hits", "worktree"]);
+    let mut object = pick(row, &["member", "state", "hits", "worktree", "truncated"]);
     let coverage = &row["coverage"];
     let mut copy = |key: &str, value: &Value| {
         if !value.is_null() {
@@ -63,11 +64,16 @@ fn member_row(row: &Value, detail: CoverageDetail) -> Value {
         }
     };
     copy("complete", &coverage["complete"]);
+    copy("absence", &coverage["absence"]);
+    copy("unsearched", &coverage["current_source_unsearched"]);
+    copy("limit", &coverage["current_source"]["limit"]);
+    copy(
+        "unsearched_unknown",
+        &coverage["current_source"]["unsearched_unknown"],
+    );
+    copy("reason", &row["reason"]);
     if detail == CoverageDetail::Compact {
-        copy("absence", &coverage["absence"]);
-        copy("unsearched", &coverage["current_source_unsearched"]);
-        copy("limit", &coverage["current_source"]["limit"]);
-        copy("reason", &row["reason"]);
+        copy("unsearched_paths", &coverage["unsearched_paths"]);
     }
     Value::Object(object)
 }

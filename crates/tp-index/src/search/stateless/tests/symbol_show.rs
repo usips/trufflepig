@@ -67,7 +67,8 @@ fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -
 fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let (root, cache) = create_root(directory.path())?;
-    fs::write(root.join("unreadable.rs"), b"MissingSymbol\0")?;
+    let oversized = format!("pub struct MissingSymbol;\n{}", " ".repeat(2 * 1024 * 1024));
+    fs::write(root.join("oversized.rs"), oversized)?;
 
     let error = crate::search::stateless::show_symbol(
         &root,
@@ -87,7 +88,27 @@ fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
         error.to_string().contains("\"complete\":false"),
         "{error:#}"
     );
+    assert!(
+        error.to_string().contains("oversized.rs (oversized)"),
+        "{error:#}"
+    );
     assert!(!cache.exists());
+
+    fs::remove_file(root.join("oversized.rs"))?;
+    fs::write(root.join("binary.bin"), b"MissingSymbol\0")?;
+    let missing = crate::search::stateless::show_symbol(
+        &root,
+        &cache,
+        "sym:MissingSymbol",
+        &InvocationDirectory::root(),
+        &deadline(),
+    )
+    .err()
+    .expect("binary exclusion leaves snapshot complete");
+    assert!(
+        ErrorCode::NoDefinition.is_code_of(&missing),
+        "binary asset should not block complete symbol absence: {missing:#}"
+    );
     Ok(())
 }
 

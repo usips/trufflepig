@@ -15,6 +15,10 @@ pub(super) const LIMIT_WALK: &str = "walk_cap";
 pub(super) const LIMIT_BODIES_SKIPPED: &str = "path_matches_first";
 pub(super) const LIMIT_HITS: &str = "hit_cap";
 pub(super) const LIMIT_SOURCE_FAILURES: &str = "source_failures";
+pub(super) const LIMIT_OVERSIZED: &str = "oversized";
+pub(super) const LIMIT_PARSE_FAILURE: &str = "parse_failure";
+/// Most unsearched paths sampled into coverage responses.
+pub(super) const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 #[derive(Clone, Debug)]
 pub(super) struct CurrentCoverage {
@@ -23,6 +27,8 @@ pub(super) struct CurrentCoverage {
     /// Files read and ruled out by the literal prefilter without extraction.
     pub prefiltered_files: usize,
     pub excluded_files: usize,
+    /// Oversized text files that could not be prefiltered out or extracted.
+    pub oversized_unsearched: usize,
     pub read_failures: usize,
     pub walk_failures: usize,
     pub parse_failures: usize,
@@ -40,6 +46,10 @@ pub(super) struct CurrentCoverage {
     pub body_lane: Option<&'static str>,
     /// The first eligible path left unsearched, which scopes the follow-up.
     pub first_unsearched: Option<String>,
+    /// Bounded sample of unsearched paths formatted `PATH (REASON)`.
+    pub unsearched_paths: Vec<String>,
+    /// Bounded sample of paths whose parse failed (unsearched for structural queries).
+    pub parse_failure_paths: Vec<String>,
 }
 
 impl Default for CurrentCoverage {
@@ -49,6 +59,7 @@ impl Default for CurrentCoverage {
             read_files: 0,
             prefiltered_files: 0,
             excluded_files: 0,
+            oversized_unsearched: 0,
             read_failures: 0,
             walk_failures: 0,
             parse_failures: 0,
@@ -63,11 +74,34 @@ impl Default for CurrentCoverage {
             limit: None,
             body_lane: None,
             first_unsearched: None,
+            unsearched_paths: Vec::new(),
+            parse_failure_paths: Vec::new(),
         }
     }
 }
 
 impl CurrentCoverage {
+    /// Records one unsearched path and reason, bounded to [`UNSEARCHED_PATH_SAMPLE`].
+    pub(super) fn record_unsearched_path(&mut self, path: &str, reason: &str) {
+        if self.unsearched_paths.len() >= UNSEARCHED_PATH_SAMPLE {
+            return;
+        }
+        let label = format!("{path} ({reason})");
+        if !self.unsearched_paths.contains(&label) {
+            self.unsearched_paths.push(label);
+        }
+    }
+
+    /// Records a parse failure; structural queries treat these paths as unsearched.
+    pub(super) fn record_parse_failure(&mut self, path: &str) {
+        self.parse_failures = self.parse_failures.saturating_add(1);
+        if self.parse_failure_paths.len() < UNSEARCHED_PATH_SAMPLE
+            && !self.parse_failure_paths.iter().any(|known| known == path)
+        {
+            self.parse_failure_paths.push(path.to_owned());
+        }
+    }
+
     /// Records that `unsearched` eligible files, starting at `first`, were not searched.
     pub(super) fn stop(&mut self, limit: &'static str, unsearched: usize, first: Option<&str>) {
         self.complete = false;
@@ -76,12 +110,33 @@ impl CurrentCoverage {
         if self.first_unsearched.is_none() {
             self.first_unsearched = first.map(str::to_owned);
         }
+        if let Some(path) = first {
+            self.record_unsearched_path(path, limit);
+        }
     }
 
-    pub(super) fn value(&self) -> Value {
+    /// Records a stop along with up to [`UNSEARCHED_PATH_SAMPLE`] remaining paths.
+    pub(super) fn stop_with_paths(
+        &mut self,
+        limit: &'static str,
+        unsearched: usize,
+        remaining: &[String],
+    ) {
+        self.stop(limit, unsearched, remaining.first().map(String::as_str));
+        for path in remaining.iter().take(UNSEARCHED_PATH_SAMPLE) {
+            self.record_unsearched_path(path, limit);
+        }
+    }
+
+    pub(super) fn value(
+        &self,
+        complete: bool,
+        limit: Option<&'static str>,
+        unsearched_paths: &[String],
+    ) -> Value {
         let mut value = json!({
             "mode": "stateless",
-            "complete": self.complete,
+            "complete": complete,
             "walked_files": self.walked_files,
             "read_files": self.read_files,
             "prefiltered_files": self.prefiltered_files,
@@ -97,11 +152,14 @@ impl CurrentCoverage {
             "bytes_read": self.bytes_read,
             "facts_indexed": self.facts_indexed,
         });
-        if let Some(limit) = self.limit {
+        if let Some(limit) = limit {
             value["limit"] = limit.into();
         }
         if let Some(lane) = self.body_lane {
             value["body_lane"] = lane.into();
+        }
+        if !unsearched_paths.is_empty() {
+            value["unsearched_paths"] = unsearched_paths.into();
         }
         value
     }
@@ -115,6 +173,16 @@ pub(super) enum FollowUp<'a> {
     Map,
 }
 
+impl FollowUp<'_> {
+    /// Structural queries depend on complete parsing; lexical text searches do not.
+    fn requires_parsed_syntax(self) -> bool {
+        match self {
+            Self::Refs(_) | Self::Map => true,
+            Self::Search(query) => query.exact || (!query.kind.is_empty() && query.kind != "file"),
+        }
+    }
+}
+
 pub(super) fn apply(
     set: &mut ResultSet,
     current: &CurrentCoverage,
@@ -122,11 +190,30 @@ pub(super) fn apply(
     semantic_requested: bool,
     rerank_requested: bool,
 ) {
+    let structural = follow_up.requires_parsed_syntax();
+    let parse_unsearched = if structural { current.parse_failures } else { 0 };
     let unsearched = current
         .unsearched_files
         .saturating_add(current.read_failures)
         .saturating_add(current.walk_failures)
-        .saturating_add(current.parse_failures);
+        .saturating_add(current.oversized_unsearched)
+        .saturating_add(parse_unsearched);
+    let mut unsearched_paths = current.unsearched_paths.clone();
+    if structural && current.parse_failures > 0 {
+        for path in &current.parse_failure_paths {
+            if unsearched_paths.len() >= UNSEARCHED_PATH_SAMPLE {
+                break;
+            }
+            let label = format!("{path} ({LIMIT_PARSE_FAILURE})");
+            if !unsearched_paths.contains(&label) {
+                unsearched_paths.push(label);
+            }
+        }
+    }
+    let effective_limit = current
+        .limit
+        .or_else(|| (structural && current.parse_failures > 0).then_some(LIMIT_PARSE_FAILURE))
+        .or_else(|| (current.oversized_unsearched > 0).then_some(LIMIT_OVERSIZED));
     let complete = current.complete && unsearched == 0 && !current.unsearched_unknown;
     set.generation = 0;
     set.coverage["endpoint"] = "stateless_current_source".into();
@@ -137,15 +224,18 @@ pub(super) fn apply(
     set.coverage["excluded_files"] = current.excluded_files.into();
     set.coverage["walk_failures"] = current.walk_failures.into();
     set.coverage["parse_failures"] = current.parse_failures.into();
-    set.coverage["current_source"] = current.value();
+    set.coverage["current_source"] = current.value(complete, effective_limit, &unsearched_paths);
     if unsearched > 0 {
         set.coverage["current_source_unsearched"] = unsearched.into();
+    }
+    if !unsearched_paths.is_empty() {
+        set.coverage["unsearched_paths"] = unsearched_paths.into();
     }
     if set.hits.is_empty() {
         set.coverage["absence"] = if complete { "exhaustive" } else { "not_proven" }.into();
     }
     set.truncated |= !complete || current.path_catalog_truncated;
-    if let Some((hint, next)) = follow_up_hint(current, follow_up) {
+    if let Some((hint, next)) = follow_up_hint(current, effective_limit, follow_up) {
         set.coverage["hint"] = hint.into();
         if let Some(next) = next {
             set.coverage["next_step"] = next.into();
@@ -171,9 +261,10 @@ pub(super) fn apply(
 /// first unsearched path names a directory.
 fn follow_up_hint(
     current: &CurrentCoverage,
+    limit: Option<&'static str>,
     follow_up: FollowUp<'_>,
 ) -> Option<(String, Option<String>)> {
-    let limit = current.limit?;
+    let limit = limit?;
     let searched = current.read_files.saturating_add(current.prefiltered_files);
     let unsearched = if current.unsearched_lower_bound {
         format!("{}+", current.unsearched_files)
@@ -190,6 +281,14 @@ fn follow_up_hint(
                 "{limit}: {failed} source reads or walk entries failed; narrow with file:PREFIX"
             )
         }
+        (LIMIT_OVERSIZED, _) => format!(
+            "{limit}: {} oversized text file(s) exceeded the extraction byte cap",
+            current.oversized_unsearched
+        ),
+        (LIMIT_PARSE_FAILURE, _) => format!(
+            "{limit}: {} file(s) failed syntax parsing; lexical or re: search still inspects raw text",
+            current.parse_failures
+        ),
         (LIMIT_BODIES_SKIPPED, _) => {
             "path matches filled the page, so file bodies were not searched; \
              use re:TEXT or drop kind:file for body matches"

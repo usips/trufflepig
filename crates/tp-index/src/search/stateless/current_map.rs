@@ -121,8 +121,7 @@ fn map_current_file(root: &Path, relative: &Path, bytes: Vec<u8>) -> Result<Resu
         extraction.status.as_str(),
         "ok" | "parsed" | "complete" | "lexical_only" | "recovered"
     ) {
-        current.parse_failures = 1;
-        current.complete = false;
+        current.record_parse_failure(&encoded_path);
     }
     current.complete &= !truncated;
     let mut set = ResultSet {

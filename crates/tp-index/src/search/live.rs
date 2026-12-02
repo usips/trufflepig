@@ -108,6 +108,16 @@ fn live_regex_scan(
     let mut walk_entries = 0usize;
     let mut checked = 0usize;
     let mut match_iterations = 0usize;
+    let mut unsearched_paths: Vec<String> = Vec::new();
+    let record_unsearched = |paths: &mut Vec<String>, path: &str, reason: &str| {
+        if paths.len() >= 5 {
+            return;
+        }
+        let label = format!("{path} ({reason})");
+        if !paths.contains(&label) {
+            paths.push(label);
+        }
+    };
     // Neither the index cache nor a worktree view's own cache is source.
     let caches = [cache, store.results_cache()]
         .map(|cache| cache.canonicalize().unwrap_or_else(|_| cache.to_owned()));
@@ -138,8 +148,13 @@ fn live_regex_scan(
         }
         let entry = match entry {
             Ok(entry) => entry,
-            Err(_) => {
+            Err(error) => {
                 walk_failures += 1;
+                if let Some(path) =
+                    super::stateless::walk_error_path(&error, &store.root)
+                {
+                    record_unsearched(&mut unsearched_paths, &path, "walk_error");
+                }
                 continue;
             }
         };
@@ -164,6 +179,7 @@ fn live_regex_scan(
             }
             Err(_) => {
                 failures += 1;
+                record_unsearched(&mut unsearched_paths, &path, "read_error");
                 continue;
             }
         };
@@ -260,6 +276,9 @@ fn live_regex_scan(
     coverage["live_read_failures"] = failures.into();
     coverage["live_excluded_files"] = excluded.into();
     coverage["live_walk_failures"] = walk_failures.into();
+    if !unsearched_paths.is_empty() {
+        coverage["unsearched_paths"] = unsearched_paths.into();
+    }
     Ok(())
 }
 

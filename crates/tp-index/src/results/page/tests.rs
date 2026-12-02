@@ -158,8 +158,33 @@ fn stateless_member_pages_round_robin_and_preserve_coverage_and_fallback_metadat
     let lines = stateless_page_members(&parts, &metadata, 3, &lines_budget)?;
     assert!(lines.contains("first/a.rs:1-1"));
     assert!(lines.contains("second/b.rs:1-1"));
-    assert!(lines.contains("cache_fallback"));
+    assert!(
+        lines.contains(
+            "coverage: first complete; second complete; scope all; cache_fallback index_cache_unavailable"
+        ),
+        "{lines}"
+    );
+    assert!(!lines.contains("metadata="), "{lines}");
     assert!(lines.contains("truncated"));
+
+    let partial_meta = json!({
+        "workspace":"space", "source":"current_source", "cache":"unused",
+        "home":"first", "scope":"selected", "truncated":true,
+        "coverage":[
+            {"member":"first","worktree":"wt","state":"searched","truncated":true,
+             "coverage":{"complete":false,"current_source_unsearched":2,
+                "current_source":{"limit":"deadline"},
+                "unsearched_paths":["a.rs (deadline)","b.rs (deadline)"]}},
+            {"member":"second","state":"unavailable","reason":"root missing"}
+        ]
+    });
+    let partial_lines = stateless_page_members(&parts, &partial_meta, 3, &lines_budget)?;
+    assert!(
+        partial_lines.contains(
+            "coverage: first@wt partial (2 unsearched: deadline; paths: a.rs (deadline), b.rs (deadline)) truncated; second unavailable (root missing); scope selected"
+        ),
+        "{partial_lines}"
+    );
     Ok(())
 }
 

@@ -45,8 +45,32 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
     assert_eq!(current["limit"], "deadline");
     assert_eq!(current["read_files"], 3);
     assert_eq!(current["unsearched_files"], 7);
+    assert_eq!(
+        result.coverage["unsearched_paths"],
+        serde_json::json!([
+            "src/deep/f00003.rs (deadline)",
+            "src/deep/f00004.rs (deadline)",
+            "src/deep/f00005.rs (deadline)",
+            "src/deep/f00006.rs (deadline)",
+            "src/deep/f00007.rs (deadline)",
+        ])
+    );
     assert_eq!(result.coverage["complete"], false);
     assert!(result.truncated);
+    let lines_budget =
+        tp_core::output::OutputBudget::new(4_000)?.with_format(tp_core::output::OutputFormat::Lines);
+    let lines = render_with_metadata(
+        &root,
+        None,
+        &result,
+        &serde_json::json!({}),
+        10,
+        &lines_budget,
+    )?;
+    assert!(
+        lines.contains("partial (7 unsearched: deadline; paths: src/deep/f00003.rs (deadline)"),
+        "{lines}"
+    );
     let hint = result.coverage["hint"].as_str().unwrap();
     assert!(
         hint.starts_with("deadline: searched 3 files, 7 unsearched"),
@@ -298,6 +322,112 @@ fn directory_map_outlines_files_and_reports_a_partial_remainder() -> Result<()> 
             .unwrap()
             .contains("map a subdirectory")
     );
+    assert!(!cache.exists());
+    Ok(())
+}
+
+#[test]
+fn binary_excluded_stays_complete_while_oversized_text_is_partial_and_named() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (root, cache) = create_root(directory.path())?;
+    fs::write(root.join("accepted.rs"), "pub fn live_needle() {}\n")?;
+    fs::write(root.join("asset.bin"), b"live_needle\0binary")?;
+
+    for text in ["sym:live_needle", "live_needle"] {
+        let complete = search(
+            &root,
+            &cache,
+            &Query::parse(text)?,
+            &InvocationDirectory::root(),
+            &deadline(),
+            options(),
+        )?;
+        assert_eq!(
+            complete.coverage["complete"], true,
+            "{text}: {:?}",
+            complete.coverage
+        );
+        assert_eq!(complete.coverage["current_source"]["excluded_files"], 1);
+        assert!(complete.coverage.get("unsearched_paths").is_none());
+        assert!(!complete.truncated);
+    }
+
+    let huge = format!("pub fn live_needle() {{}}\n{}", " ".repeat(2 * 1024 * 1024));
+    fs::write(root.join("huge.rs"), huge)?;
+    let partial = search(
+        &root,
+        &cache,
+        &Query::parse("sym:live_needle")?,
+        &InvocationDirectory::root(),
+        &deadline(),
+        options(),
+    )?;
+    assert_eq!(partial.coverage["complete"], false);
+    assert_eq!(partial.coverage["current_source"]["limit"], "oversized");
+    assert_eq!(partial.coverage["current_source_unsearched"], 1);
+    assert_eq!(
+        partial.coverage["unsearched_paths"],
+        serde_json::json!(["huge.rs (oversized)"])
+    );
+    assert!(partial.truncated);
+    let lines_budget =
+        tp_core::output::OutputBudget::new(4_000)?.with_format(tp_core::output::OutputFormat::Lines);
+    let lines = render_with_metadata(
+        &root,
+        None,
+        &partial,
+        &serde_json::json!({}),
+        10,
+        &lines_budget,
+    )?;
+    assert!(
+        lines.contains("partial (1 unsearched: oversized; paths: huge.rs (oversized))"),
+        "{lines}"
+    );
+    assert!(!cache.exists());
+    Ok(())
+}
+
+#[test]
+fn parse_failure_keeps_lexical_complete_but_marks_structural_queries_partial() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (root, cache) = create_root(directory.path())?;
+    fs::write(root.join("good.rs"), "pub fn parse_marker() {}\n")?;
+    fs::write(root.join("broken.rs"), "pub fn parse_marker( { let = ;\n")?;
+
+    let lexical = search(
+        &root,
+        &cache,
+        &Query::parse("parse_marker")?,
+        &InvocationDirectory::root(),
+        &deadline(),
+        options(),
+    )?;
+    assert_eq!(lexical.coverage["complete"], true, "{}", lexical.coverage);
+    assert_eq!(lexical.coverage["parse_failures"], 1);
+    assert!(lexical.coverage.get("unsearched_paths").is_none());
+    assert!(!lexical.truncated);
+
+    let structural = search(
+        &root,
+        &cache,
+        &Query::parse("sym:parse_marker")?,
+        &InvocationDirectory::root(),
+        &deadline(),
+        options(),
+    )?;
+    assert_eq!(
+        structural.coverage["complete"], false,
+        "{}",
+        structural.coverage
+    );
+    assert_eq!(structural.coverage["parse_failures"], 1);
+    assert_eq!(structural.coverage["current_source"]["limit"], "parse_failure");
+    assert_eq!(
+        structural.coverage["unsearched_paths"],
+        serde_json::json!(["broken.rs (parse_failure)"])
+    );
+    assert!(structural.truncated);
     assert!(!cache.exists());
     Ok(())
 }

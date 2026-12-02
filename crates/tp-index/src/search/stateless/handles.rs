@@ -29,11 +29,11 @@ pub(super) fn attach_current_handles(
             .push(index);
     }
     let mut verified = vec![false; set.hits.len()];
-    let mut unverified_files = 0usize;
+    let mut unverified_start = None;
     let mut dropped = 0usize;
     for (position, encoded_path) in order.iter().enumerate() {
         if deadline.expired() {
-            unverified_files = order.len() - position;
+            unverified_start = Some(position);
             break;
         }
         let indices = &by_path[encoded_path];
@@ -82,8 +82,9 @@ pub(super) fn attach_current_handles(
         current.excluded_files = current.excluded_files.saturating_add(dropped);
         set.truncated = true;
     }
-    if unverified_files > 0 {
-        current.stop(LIMIT_DEADLINE, unverified_files, None);
+    if let Some(position) = unverified_start {
+        let remaining = &order[position..];
+        current.stop_with_paths(LIMIT_DEADLINE, remaining.len(), remaining);
     }
     let mut index = 0;
     set.hits.retain(|_| {

@@ -67,6 +67,12 @@ fn published_candidate_reextraction_is_bounded_and_partial() {
         result.coverage["current_source_recheck"]["unsearched_paths"],
         1
     );
+    let sample = result.coverage["unsearched_paths"].as_array().unwrap();
+    assert_eq!(sample.len(), 1);
+    assert!(
+        sample[0].as_str().unwrap().ends_with(" (recheck_cap)"),
+        "{sample:?}"
+    );
 }
 
 /// Records every scored document; scores each by its `rank N` marker so an
@@ -216,6 +222,10 @@ fn missing_candidates_disappear_and_unreadable_source_is_partial() {
     assert_eq!(
         result.coverage["current_source_recheck"]["unsearched_paths"],
         1
+    );
+    assert_eq!(
+        result.coverage["unsearched_paths"],
+        serde_json::json!(["binary.rs (binary)"])
     );
 }
 

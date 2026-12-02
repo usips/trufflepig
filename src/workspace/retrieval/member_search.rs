@@ -279,7 +279,7 @@ impl MemberSearch<'_> {
         }
         if found.coverage["truncated_files"].as_u64().unwrap_or(0) > 0 {
             let paths = super::member_coverage::fact_limit_paths(&store)?;
-            found.coverage["unsearched_paths"] = paths.into();
+            merge_unsearched_paths(&mut found.coverage, paths);
         }
         let owner = MemberSnapshot::capture(member, &store, &member_cache, found.generation)?;
         Ok(MemberAnswer::Found(Box::new(FoundMember {
@@ -324,5 +324,30 @@ impl MemberSearch<'_> {
             search::rank_definitions(&mut found.hits, origin);
         }
         Ok(found)
+    }
+}
+
+/// Appends unique unsearched paths into `coverage["unsearched_paths"]` up to five entries.
+fn merge_unsearched_paths(coverage: &mut serde_json::Value, extra: Vec<String>) {
+    let mut paths: Vec<String> = coverage["unsearched_paths"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    for path in extra {
+        if paths.len() >= 5 {
+            break;
+        }
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    if !paths.is_empty() {
+        coverage["unsearched_paths"] = paths.into();
     }
 }

@@ -176,20 +176,20 @@ The source walk remains inside the selected repository root, does not follow
 symlinks, excludes `.git`, `target`, `node_modules`, `.trufflepig`, and the
 selected cache, and observes shared file, byte, fact, walk, hit, and deadline
 limits. Extraction stops at three quarters of the remaining deadline; a walk,
-read, or extraction limit returns the hits found so far with `complete: false`
-and `current_source.limit`. Live regex deadlines return `timed_out` and discard
-partial hits. Partial pages carry a `hint` and, when a narrower scope exists, a
-`next_step` command. Read and walk failures and hit caps remain incomplete and
-name their reason. Policy-excluded resources are counted in
-`current_source.excluded_files` but do not make the eligible source scope
-incomplete. `complete` and `absence: exhaustive` cover only files eligible for
-the query; unreadable eligible sources and files left unsearched remain
-incomplete. Empty results report `absence: not_proven` when that bounded scope is
-incomplete. Coverage detail shrinks before hits do to fit the output budget. A
-cache-free hit carries a revision-bound `read:path:` handle that `show` can
-resolve from current bytes without a persisted result set. Cache-free pages do
-not persist a continuation, so `next` stays null; page truncation is separate
-from source coverage completeness.
+read, or extraction limit returns hits found so far with `complete: false`,
+`current_source.limit`, and up to five `PATH (REASON)` entries in
+`unsearched_paths` (also shown in `lines` summaries). Live regex deadlines return
+`timed_out` and discard partial hits. Partial pages carry a `hint` and, when a
+narrower scope exists, a `next_step` command. Read/walk failures, hit caps, and
+oversized text files (>2 MiB passing prefilter or >16 MiB unread) stay incomplete
+and name their reason (`source_failures`, `hit_cap`, `oversized`); binary files
+are policy-excluded (`excluded_files`) without breaking `complete`. Parse
+failures keep lexical search complete while marking structural queries (`sym:`,
+`refs`, `map`, non-`file` `kind:`) partial (`parse_failure`). Empty results
+report `absence: not_proven` when incomplete. Coverage detail shrinks before hits
+do; workspace `--no-cache` `lines` summarize each member's state and scope. A
+cache-free hit carries a revision-bound `read:path:` handle without a persisted
+set (`next` stays null); page truncation is separate from coverage completeness.
 
 An automatic cache-free retry occurs only when the selected cache is refused
 before ordinary dispatch with the typed cache-unavailable condition. The page

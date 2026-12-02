@@ -95,9 +95,7 @@ Explicit selectors never widen or establish dependency, import, or compiler-reso
 Parent answers read worktree bytes. Coverage records `state: parent_fallback`, `home_state`, `served_from`, `differs` (`null` when unknown), and `differing_hits`. Lines read `MEMBER@WT warming → served from MEMBER index`
 with `(N files differ)`, `(1 file differs)`, `(no files differ)`, or `(differences unknown)`. Changed-file hits
 ([index](index-contract.md)) end in `differs` until read from current bytes. Plain search, `sym:`, `map FILE`, and `show` re-extract changed files
-(`served_from: MEMBER index; re-extracted in worktree`). Without a parent, home reads `MEMBER@WT warming (no parent index)`. A plain or `sym:` miss without a parent candidate refreshes divergence and examines up to
-64 changed files. More paths, a failed Git probe, or an unchecked file makes coverage partial and truncated;
-absence is not exhaustive and home does not widen. Other reads may reuse divergence for five seconds.
+(`served_from: MEMBER index; re-extracted in worktree`). Without a parent, home reads `MEMBER@WT warming (no parent index)`. A plain or `sym:` miss without a parent candidate refreshes divergence; parent fallback prefilters divergent files against query literals (up to 4,096 files / 128 MiB) before re-extracting up to 64 matching files. Exceeding caps, a failed Git probe, or an unchecked file makes coverage partial and truncated; absence is not exhaustive and home does not widen. Other reads may reuse divergence for five seconds.
 Fallback handles pin the parent publication; `show`/`ctx` enforce it, while `more` keeps pages across republishes and rejects replaced worktrees. Explicit current-path `show path:` and `read:path:`
 continuations bypass selected-cache creation, marker, and seed; they work while the index warms or is
 unavailable. Index-based reads preflight the selected writable result cache before parent lookup;
@@ -117,9 +115,10 @@ resolves represented names to percent-encoded canonical roots. Coverage
 distinguishes unavailable members and retained candidate counts from exhaustive
 match counts. A member is `partial` only when files could not be examined,
 counted as `unsearched` by kind (`walk_error`, `read_error`, `fact_limit`,
-`worktree_reextraction`, `current_source_recheck`); only fact-limit paths have
-the five-path sample in `issues.unsearched_paths`. Exclusions, parse failures,
-and semantic/rerank status remain in `issues`. Lines read `MEMBER complete` or `MEMBER partial (N unsearched: KIND)`
+`worktree_reextraction`, `current_source_recheck`); up to five unsearched paths
+appear in `issues.unsearched_paths` and inside `partial (...)` lines summaries.
+Exclusions, parse failures, and semantic/rerank status remain in `issues`. Lines
+read `MEMBER complete` or `MEMBER partial (N unsearched: KIND[; paths: ...])`
 and omit lanes never configured. Each member receives an equal share of the
 retained candidate/byte ceiling; omissions are explicit rather than exhaustive
 counts. Unpublished members report `warming`; unavailable or timed-out members retain a 120-character `reason`. No answers produce `workspace_unavailable` or `timed_out`; details name the member, phase, optional worktree root, and `show path:FILE` fallback with `absence=not_proven`.
@@ -127,7 +126,7 @@ counts. Unpublished members report `warming`; unavailable or timed-out members r
 The normal 600-token `o200k_base` budget applies once to the complete response, including provenance and coverage. Compact entries carry a percent-encoded `file` URI, line span, and owner-qualified handle; lines prefix paths with the member and name every member's `partial` and `truncated` state (`src/workspace/result_cache/coverage_lines.rs`). Labels cannot be removed to fit more hits; tiny budgets retain explicit insufficient-budget behavior. Pages freeze each member's publication generation for follow-up reads, not one atomic cross-repository snapshot.
 
 `--no-cache search`, `refs NAME`, `map PATH`, and `show sym:NAME` inspect current bytes without cache access; symbol reads keep their selected owner (`--member`, else home) and fall back automatically on cache refusal. Normal root-relative path selection applies.
-The renderer round-robins member ranks under one budget and preserves every result or failure; partial scans or unavailable members cannot prove absence.
+The renderer round-robins member ranks under one budget and preserves every result or failure; `lines` pages summarize each member's complete/partial/unavailable state, sampled unsearched paths, and scope. Partial scans or unavailable members cannot prove absence.
 On `router_binary_replaced`, indexed workspace retrieval retries the same selection against
 current source with `--no-cache` (at most four seconds within the original deadline). Complete
 coverage returns current-source handles. Otherwise healthy indexed answers remain with the
