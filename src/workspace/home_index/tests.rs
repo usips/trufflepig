@@ -840,3 +840,82 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
     assert_eq!(explicit["hits"][0]["member"], "pack", "{explicit}");
     assert!(explicit["scope"].is_null(), "{explicit}");
 }
+
+#[test]
+fn workspace_refs_parent_fallback_discovers_added_and_drops_removed_sites() {
+    let seeded = SeededWorktree::new();
+    fs::write(
+        seeded.worktree.join("new_use.rs"),
+        "fn use_it() { WorktreeRefTarget(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        seeded.worktree.join("new_def.rs"),
+        "pub fn WorktreeRefTarget() {}\n",
+    )
+    .unwrap();
+
+    let page = seeded.search_json(&["refs", "WorktreeRefTarget", "in:engine"]);
+    let hits = page["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2, "{page}");
+    assert!(
+        hits[0]["file"].as_str().unwrap().ends_with("/new_def.rs"),
+        "declaration leads newly discovered worktree refs: {page}"
+    );
+    assert!(hits[1]["file"].as_str().unwrap().ends_with("/new_use.rs"));
+    assert_eq!(hits[0].get("differs"), None, "{page}");
+    let coverage = &page["coverage"][0];
+    assert_eq!(coverage["state"], "parent_fallback", "{coverage}");
+    assert_eq!(coverage["partial"], false, "{coverage}");
+    assert_eq!(coverage["reference_sites"], 2, "{coverage}");
+    assert_eq!(coverage["reference_files"], 2, "{coverage}");
+
+    let handle = hits[0]["handle"].as_str().unwrap();
+    let shown: Value = serde_json::from_str(&seeded.show(&["show", handle]).unwrap()).unwrap();
+    assert_eq!(shown["verified"], true, "{shown}");
+    assert!(shown.to_string().contains("WorktreeRefTarget"), "{shown}");
+
+    // Removing the only parent reference drops stale sites cleanly.
+    fs::write(seeded.worktree.join("lib.rs"), "pub struct RenamedThing;\n").unwrap();
+    let cleared = seeded.search_json(&["refs", "SharedThing", "in:engine"]);
+    assert!(cleared["hits"].as_array().unwrap().is_empty(), "{cleared}");
+    assert_eq!(cleared["coverage"][0]["reference_sites"], 0, "{cleared}");
+    assert_eq!(cleared["coverage"][0]["reference_files"], 0, "{cleared}");
+}
+
+#[test]
+fn workspace_own_index_refs_preserves_differs_without_double_suffix() {
+    let seeded = SeededWorktree::new();
+    fs::write(
+        seeded.worktree.join("qual.rs"),
+        "struct A;\nimpl A {\n    fn go() {}\n}\n",
+    )
+    .unwrap();
+    let cache = seeded.worktree_cache();
+    let mut store = Store::open(&seeded.worktree, &cache).unwrap();
+    store.index().unwrap();
+    drop(store);
+
+    // Edit the qualified target file without re-indexing so own-index recheck flags `differs`.
+    fs::write(
+        seeded.worktree.join("qual.rs"),
+        "// edited\nstruct A;\nimpl A {\n    fn go() {}\n}\n",
+    )
+    .unwrap();
+
+    let page = seeded.search_json(&["refs", "A::go", "in:engine"]);
+    assert_eq!(page["hits"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["hits"][0]["differs"], true, "{page}");
+    let coverage = &page["coverage"][0];
+    assert_eq!(coverage["state"], "searched", "{coverage}");
+    assert_eq!(coverage["partial"], true, "{coverage}");
+    assert_eq!(
+        coverage["issues"]["unsearched_paths"],
+        serde_json::json!(["qual.rs (cross_file_refs)"])
+    );
+
+    let lines = seeded.search(&["--format", "lines", "refs", "A::go", "in:engine"]);
+    let hit_line = lines.lines().next().unwrap();
+    assert!(hit_line.ends_with("\tdiffers"), "{lines}");
+    assert!(!hit_line.ends_with("\tdiffers\tdiffers"), "{lines}");
+}

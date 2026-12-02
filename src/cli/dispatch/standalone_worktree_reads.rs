@@ -114,7 +114,7 @@ pub(super) fn retrieve_read(
         let differing = fallback.check_hits(&store.root, &set.hits, &mut hashes, changed);
         let differing_hits = set.hits.iter().filter(|hit| differing.flags(hit)).count();
         for hit in &mut set.hits {
-            hit.differs = differing.flags(hit);
+            hit.differs |= differing.flags(hit);
         }
         fallback.describe(&mut set.coverage, &differing, differing_hits);
         let identity = parent_identity.expect("parent fallback captured above");
@@ -462,8 +462,7 @@ fn target_offset(target: &str) -> Result<Option<usize>> {
     })?))
 }
 
-/// New parent-index reads are limited to search, map, and symbol lookup.
-/// `refs` and `search refs:` retain their existing index-only behavior.
+/// New parent-index reads cover search, refs, map, and symbol lookup.
 pub(super) fn can_use_parent(options: &Arguments, error: &anyhow::Error) -> bool {
     if !(is_index_warming(error)
         || is_index_cache_unavailable(error)
@@ -471,14 +470,12 @@ pub(super) fn can_use_parent(options: &Arguments, error: &anyhow::Error) -> bool
     {
         return false;
     }
-    let supported = match options.words.first().map(String::as_str) {
-        Some("search") => !options.words[1..].join(" ").starts_with("refs:"),
-        Some("map") => true,
+    match options.words.first().map(String::as_str) {
+        Some("search" | "refs" | "map") => true,
         Some("show") => source::acquisition::show_target(&options.words)
             .is_some_and(|target| target.starts_with("sym:")),
         _ => false,
-    };
-    supported
+    }
 }
 
 pub(super) fn can_read_without_index(options: &Arguments) -> bool {

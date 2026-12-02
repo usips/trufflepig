@@ -105,6 +105,41 @@ fn cold_parent_fallback_reads_current_worktree_without_child_publication() -> Re
         "map must extract the new worktree file outline: {new_file_map}"
     );
 
+    let refs = json(invoke(
+        &fixture.worktree,
+        &fixture.child_cache,
+        &["refs", "WorktreeOnlySymbol"],
+        &[],
+    )?)?;
+    assert_eq!(
+        refs["coverage"]["parent_index"]["generation"],
+        fixture.parent_generation
+    );
+    assert_eq!(refs["coverage"]["reference_sites"], 2, "{refs}");
+    assert_eq!(refs["coverage"]["reference_files"], 2, "{refs}");
+    assert_eq!(refs["hits"].as_array().unwrap().len(), 2, "{refs}");
+    let ref_handle = refs["hits"][0]["handle"]
+        .as_str()
+        .context("refs hit has no handle")?;
+    let shown_ref = json(invoke(
+        &fixture.worktree,
+        &fixture.child_cache,
+        &["show", ref_handle],
+        &[],
+    )?)?;
+    assert_eq!(shown_ref["verified"], true, "{shown_ref}");
+    assert!(
+        shown_ref["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("WorktreeOnlySymbol")),
+        "show on parent-fallback refs handle must read worktree bytes: {shown_ref}"
+    );
+
     let path_read = json(invoke(
         &fixture.worktree,
         &fixture.child_cache,

@@ -148,6 +148,7 @@ pub(crate) fn mark_worktree_differs(text: String, hits: &[OwnedEntry]) -> String
         if body
             .split_once('\t')
             .is_some_and(|(handle, _)| differing.contains(handle))
+            && !body.ends_with("\tdiffers")
         {
             marked.push_str("\tdiffers");
         }

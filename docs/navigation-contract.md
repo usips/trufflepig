@@ -57,6 +57,16 @@ role and resolution collapse into one row whose `repeats` field holds the count
 and `reference_sites_truncated` when the site cap was reached; the coverage
 summary reads `refs T sites in F files` (`T+` when capped).
 
+Indexed `refs` verifies candidate files against current disk bytes (up to 128
+hashed and 64 re-extracted): deleted files and files where the identifier was
+removed disappear, modified unqualified files replace stale sites with current
+occurrences, and overflow, unextractable files, or modified files that still
+contain a cross-file-qualified or definition-kind target stay marked `differs`
+with partial coverage and up to five `unsearched_paths`. Linked worktrees using
+parent fallback also prefilter divergent files (up to 4,096 files / 128 MiB) to
+discover newly added sites and drop removed ones, updating `reference_sites` and
+`reference_files`.
+
 ## `map PATH`
 
 A file lists types, functions, methods, and constants in source order, then

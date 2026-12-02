@@ -20,6 +20,7 @@ use tp_index::{
 
 #[cfg(test)]
 mod tests;
+mod worktree_refs;
 
 /// Most changed files re-evaluated for one search query.
 const MAX_RECHECKED_FILES: usize = 64;
@@ -33,6 +34,15 @@ const UNSEARCHED_PATH_SAMPLE: usize = 5;
 /// Plain text and `sym:` queries can return stale indexed source candidates.
 fn rechecks_search_query(query: &Query) -> bool {
     query.exact || (!query.regex && !query.text.is_empty())
+}
+
+/// Whether a command invokes `refs` (either `refs ...` or `search refs:...`).
+fn is_refs_request(verb: &str, words: &[String]) -> bool {
+    verb == "refs"
+        || (verb == "search"
+            && words
+                .get(1)
+                .is_some_and(|word| word.starts_with("refs:")))
 }
 
 /// Tracks unsearched worktree paths without double-counting and keeps a bounded sample.
@@ -172,6 +182,26 @@ impl ParentFallback {
                 check_deadline(deadline)?;
                 return Ok(HashSet::from([path.clone()]));
             }
+        } else if is_refs_request(verb, words) {
+            let text = words.get(1..).unwrap_or_default().join(" ");
+            let ref_query = tp_index::search::reference_query(&text)?;
+            let parent = std::mem::take(&mut found.hits);
+            let symbols = self.worktree_refs(store, &ref_query, parent, hashes, deadline)?;
+            found.hits = symbols.hits;
+            found.truncated |= symbols.truncated;
+            tp_index::search::update_reference_counts(&found.hits, &mut found.coverage);
+            if symbols.incomplete {
+                found.truncated = true;
+                found.coverage["worktree_reextraction"] = serde_json::json!({
+                    "status": "incomplete",
+                    "unsearched_paths": symbols.unsearched_paths,
+                    "unsearched_paths_exact": symbols.unsearched_paths_exact,
+                });
+                if !symbols.unsearched_sample.is_empty() {
+                    found.coverage["unsearched_paths"] = symbols.unsearched_sample.into();
+                }
+            }
+            return Ok(symbols.changed);
         } else if verb == "search" && rechecks_search_query(query) {
             let parent = std::mem::take(&mut found.hits);
             let symbols = self.worktree_symbols(store, query, parent, origin, hashes, deadline)?;

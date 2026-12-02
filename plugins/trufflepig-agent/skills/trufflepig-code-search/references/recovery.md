@@ -12,8 +12,9 @@ or `--root DIR`).
   custom `--cache`; that cache holds the worktree's results and divergence.
 - Workspace parent reads use the configured member cache under the workspace
   base; worktree results and divergence stay separate.
-- Index-based parent reads need a writable selected result cache. Explicit
-  current paths read bytes without a cache; plain `refs` stays index-only.
+- Index-based parent reads need a writable selected result cache and cover
+  `search`, `refs`, `map`, and `show sym:`; explicit current paths read bytes
+  without a cache.
 - While the worktree index warms, the footer reads like
   `lunatic@wt warming → served from lunatic index (3 files differ)`. Without a
   parent it says `warming (no parent index)`, and an `index_warming` refusal
@@ -22,10 +23,12 @@ or `--root DIR`).
 - A `differs` hit can keep parent coordinates. `show` re-extracts changed files;
   failed re-extraction may show unverified parent bytes, so check `verified` and
   `source` before claiming current bytes.
-- An exact `sym:` miss with no parent-index candidate refreshes divergence and
-  checks at most 64 changed files. If more paths changed, Git probing fails, or a
-  changed file stays unchecked, coverage is partial and truncated: absence is
-  not exhaustive and workspace home does not widen.
+- A plain, `sym:`, or `refs` miss with no parent-index candidate refreshes
+  divergence, prefilters up to 4,096 divergent files against query literals, and
+  re-extracts at most 64 matching files. Exceeding caps, a failed Git probe, or
+  an unchecked file makes coverage partial and truncated (naming up to five
+  `unsearched_paths`): absence is not exhaustive and workspace home does not
+  widen.
 - Fallback reads reuse divergence for five seconds; `show`/`ctx` handles keep
   parent identity, and `more` pages survive parent republishes.
 

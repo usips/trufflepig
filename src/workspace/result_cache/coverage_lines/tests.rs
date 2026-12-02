@@ -200,6 +200,11 @@ fn differing_hit_lines_end_with_differs() {
         mark_worktree_differs(text.into(), &[hit("s:1", true), hit("s:2", false)]),
         "s:1\tm/a.rs:1-1\ta\tdiffers\n  1: fn a\ns:2\tm/a.rs:1-1\ncoverage: m complete\n"
     );
+    let already_marked = "s:1\tm/a.rs:1-1\ta\tdiffers\ncoverage: m complete\n";
+    assert_eq!(
+        mark_worktree_differs(already_marked.into(), &[hit("s:1", true)]),
+        already_marked
+    );
 }
 
 #[test]
