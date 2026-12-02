@@ -30,15 +30,18 @@ pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
 pub use import_trail::{ImportHop, trace_import};
 pub use navigation::context_entry;
 pub use navigation::{
-    REFERENCE_COVERAGE_KEYS, context, map, map_miss, outline_extracted, reference_query,
-    reference_summary, references,
+    REFERENCE_COVERAGE_KEYS, context, map, map_miss, outline_extracted, reference_hit_tier,
+    reference_query, reference_summary, reference_target_name, references,
+    refs_requires_cross_file_resolution, update_reference_counts,
 };
 pub use path_filter::{BoundPathFilter, PathFilter};
 pub use rerank_window::{FinalRerank, RerankOutcome, RerankScorer};
 pub use stateless::LiteralPrefilter;
 
 use concept_query::ConceptQuery;
-pub use current_bytes::{search_file as search_current_file, semantic_representative};
+pub use current_bytes::{
+    refs_file as refs_current_file, search_file as search_current_file, semantic_representative,
+};
 use file_ranking::FusionPolicy;
 use path_prior::PathPrior;
 

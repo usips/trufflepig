@@ -166,7 +166,8 @@ impl MemberFusion {
             let entry = OwnedEntry {
                 owner: owner_index,
                 member_rank: rank + 1,
-                worktree_differs: fallback.as_ref().is_some_and(|(_, d)| d.flags(&hit)),
+                worktree_differs: hit.differs
+                    || fallback.as_ref().is_some_and(|(_, d)| d.flags(&hit)),
                 entry: ResultEntry::LiveSource(hit),
             };
             bytes += serde_json::to_vec(&entry)?.len();

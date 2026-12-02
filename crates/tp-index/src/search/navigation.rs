@@ -3,7 +3,9 @@ mod reference_sites;
 mod structure_map;
 
 pub use reference_sites::{
-    REFERENCE_COVERAGE_KEYS, reference_query, reference_summary, references,
+    REFERENCE_COVERAGE_KEYS, reference_hit_tier, reference_query, reference_summary,
+    reference_target_name, references, refs_requires_cross_file_resolution,
+    update_reference_counts,
 };
 pub use structure_map::{map, map_miss, outline_extracted};
 use tp_core::coded_error::CodedContext;

@@ -94,14 +94,14 @@ Explicit selectors never widen or establish dependency, import, or compiler-reso
 
 Parent answers read worktree bytes. Coverage records `state: parent_fallback`, `home_state`, `served_from`, `differs` (`null` when unknown), and `differing_hits`. Lines read `MEMBER@WT warming → served from MEMBER index`
 with `(N files differ)`, `(1 file differs)`, `(no files differ)`, or `(differences unknown)`. Changed-file hits
-([index](index-contract.md)) end in `differs` until read from current bytes. Plain search, `sym:`, `map FILE`, and `show` re-extract changed files
-(`served_from: MEMBER index; re-extracted in worktree`). Without a parent, home reads `MEMBER@WT warming (no parent index)`. A plain or `sym:` miss without a parent candidate refreshes divergence; parent fallback prefilters divergent files against query literals (up to 4,096 files / 128 MiB) before re-extracting up to 64 matching files. Exceeding caps, a failed Git probe, or an unchecked file makes coverage partial and truncated; absence is not exhaustive and home does not widen. Other reads may reuse divergence for five seconds.
+([index](index-contract.md)) end in `differs` until read from current bytes. Plain search, `sym:`, `refs`, `map FILE`, and `show` re-extract changed files
+(`served_from: MEMBER index; re-extracted in worktree`). Without a parent, home reads `MEMBER@WT warming (no parent index)`. A plain, `sym:`, or `refs` miss without a parent candidate refreshes divergence; parent fallback prefilters divergent files against query literals (up to 4,096 files / 128 MiB) before re-extracting up to 64 matching files. Exceeding caps, a failed Git probe, or an unchecked file makes coverage partial and truncated; absence is not exhaustive and home does not widen. Other reads may reuse divergence for five seconds.
 Fallback handles pin the parent publication; `show`/`ctx` enforce it, while `more` keeps pages across republishes and rejects replaced worktrees. Explicit current-path `show path:` and `read:path:`
 continuations bypass selected-cache creation, marker, and seed; they work while the index warms or is
 unavailable. Index-based reads preflight the selected writable result cache before parent lookup;
 one at-most-2 s member slice covers cache registration, marker/seed, open, and indexing
 within the original query deadline. Skipped seeding does not block a usable published parent.
-Indexed `search`, `map`, `refs`, and symbol reads use the index when its cache is usable; ordinary indexed `refs` misses have no current-file fallback. Eligible `--no-cache` reads and bounded router-replacement recovery inspect current source.
+Indexed `search`, `map`, `refs`, and symbol reads use the index when its cache is usable and re-check changed files on disk; eligible `--no-cache` reads and bounded router-replacement recovery inspect current source.
 
 Each member produces its existing ranked candidate list. Retrieval collapses
 each lane to one representative occurrence per file, then fuses file ranks with

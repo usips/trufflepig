@@ -23,6 +23,62 @@ pub fn reference_query(text: &str) -> Result<Query> {
     Ok(query)
 }
 
+/// Final identifier segment searched by a `refs` query.
+pub fn reference_target_name(query: &Query) -> &str {
+    query
+        .text
+        .rsplit("::")
+        .map(str::trim)
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("")
+}
+
+/// Whether `refs` depends on cross-file target definitions that one current
+/// file cannot prove on its own (`refs A::b` or definition-kind `kind:` filters).
+pub fn refs_requires_cross_file_resolution(query: &Query) -> bool {
+    QualifiedName::parse(&query.text).is_qualified()
+        || (!query.kind.is_empty()
+            && !matches!(
+                query.kind.as_str(),
+                "declaration"
+                    | "call"
+                    | "import"
+                    | "read"
+                    | "write"
+                    | "type_reference"
+                    | "parent_call"
+                    | "parent_type"
+            ))
+}
+
+/// Recomputes `reference_sites` and `reference_files` after current-source updates.
+pub fn update_reference_counts(hits: &[crate::results::Hit], coverage: &mut serde_json::Value) {
+    let sites: usize = hits
+        .iter()
+        .map(|hit| hit.repeats.unwrap_or(1) as usize)
+        .sum();
+    let files = hits
+        .iter()
+        .map(|hit| hit.path.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    coverage["reference_sites"] = sites.into();
+    coverage["reference_files"] = files.into();
+}
+
+/// Priority tier of one reference hit: 0 declaration, 1 code, 2 import, 3 test.
+pub fn reference_hit_tier(hit: &crate::results::Hit) -> u8 {
+    if is_test_path(&hit.path) {
+        3
+    } else if hit.kind == "declaration" {
+        0
+    } else if hit.kind == "import" {
+        2
+    } else {
+        1
+    }
+}
+
 /// Occurrences named by `query.text`; `kind:` matches the occurrence role
 /// (`call`, `import`, ...) or the kind of its resolved or candidate target.
 pub fn references(store: &Store, query: &Query) -> Result<ResultSet> {
@@ -179,6 +235,21 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         hits.push(hit);
     }
     snippets::attach(store, &snippets::preview_terms(&name.name), &mut hits)?;
+    if generation > 0 && store.root == store.index_root() {
+        let deadline = store
+            .query_deadline()
+            .cloned()
+            .unwrap_or_else(tp_core::query_deadline::QueryDeadline::start);
+        crate::search::current_candidate_reads::recheck_references(
+            store,
+            query,
+            &mut hits,
+            &mut coverage,
+            &mut truncated,
+            &deadline,
+        )?;
+        update_reference_counts(&hits, &mut coverage);
+    }
     snapshot.commit()?;
     Ok(ResultSet {
         generation,

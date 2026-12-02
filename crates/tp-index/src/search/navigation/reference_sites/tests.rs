@@ -152,3 +152,123 @@ fn same_line_sites_collapse_only_with_equal_role_and_resolution() {
     );
     assert!(line.ends_with("\t×2"), "{line}");
 }
+
+#[test]
+fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
+    let (root, _cache, store) = fixture(&[
+        ("src/def.rs", b"pub struct BuildSupport;\n"),
+        (
+            "src/keep.rs",
+            b"use crate::def::BuildSupport;\nfn a() { let _ = BuildSupport; }\n",
+        ),
+        (
+            "src/remove.rs",
+            b"use crate::def::BuildSupport;\npub fn b() { let _ = BuildSupport; }\n",
+        ),
+        ("src/delete.rs", b"fn c() { let _ = BuildSupport; }\n"),
+    ]);
+    let initial = references(&store, &reference_query("BuildSupport").unwrap()).unwrap();
+    assert_eq!(initial.coverage["reference_files"], 4);
+
+    // Edit and delete files on disk without re-indexing.
+    std::fs::write(root.path().join("src/remove.rs"), b"pub fn b() {}\n").unwrap();
+    std::fs::remove_file(root.path().join("src/delete.rs")).unwrap();
+    let updated_keep = b"// shifted\nuse crate::def::BuildSupport;\nfn a() { let _ = BuildSupport; }\n";
+    std::fs::write(root.path().join("src/keep.rs"), updated_keep).unwrap();
+
+    let fresh = references(&store, &reference_query("BuildSupport").unwrap()).unwrap();
+    assert!(!fresh.truncated, "{:?}", fresh.coverage);
+    assert!(fresh.coverage.get("current_source_unsearched").is_none());
+    let paths: Vec<&str> = fresh.hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert!(!paths.contains(&"src/remove.rs"), "{paths:?}");
+    assert!(!paths.contains(&"src/delete.rs"), "{paths:?}");
+    assert_eq!(fresh.coverage["reference_files"], 2, "{:?}", fresh.coverage);
+    assert_eq!(fresh.coverage["reference_sites"], 3, "{:?}", fresh.coverage);
+    let keep_lines: Vec<usize> = fresh
+        .hits
+        .iter()
+        .filter(|hit| hit.path == "src/keep.rs")
+        .map(|hit| hit.start_line)
+        .collect();
+    assert_eq!(keep_lines, [3, 2], "{:?}", fresh.hits);
+    let keep_rev = tp_core::identity::ContentRevision::of(updated_keep).to_string();
+    assert!(
+        fresh
+            .hits
+            .iter()
+            .filter(|hit| hit.path == "src/keep.rs")
+            .all(|hit| hit.revision.as_deref() == Some(keep_rev.as_str()) && !hit.differs)
+    );
+    let id = results::save(&store, fresh).unwrap();
+    let shown = crate::source::show(
+        &store,
+        &format!("{id}:2"),
+        &tp_core::output::OutputBudget::new(4_000).unwrap(),
+    )
+    .unwrap();
+    let page: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(page["verified"], true, "{page}");
+}
+
+#[test]
+fn own_index_qualified_refs_flags_changed_files_partial_unless_identifier_removed() {
+    let (root, _cache, store) = fixture(&[(
+        "src/a.rs",
+        b"struct A;\nimpl A {\n    fn go() {}\n}\nstruct B;\nimpl B {\n    fn go() {}\n}\n",
+    )]);
+    std::fs::write(
+        root.path().join("src/a.rs"),
+        b"// edited\nstruct A;\nimpl A {\n    fn go() {}\n}\nstruct B;\nimpl B {\n    fn go() {}\n}\n",
+    )
+    .unwrap();
+    let flagged = references(&store, &reference_query("A::go").unwrap()).unwrap();
+    assert_eq!(flagged.hits.len(), 1);
+    assert!(flagged.hits[0].differs);
+    assert!(flagged.truncated);
+    assert_eq!(flagged.coverage["current_source_unsearched"], 1);
+    assert_eq!(
+        flagged.coverage["unsearched_paths"],
+        serde_json::json!(["src/a.rs (cross_file_refs)"])
+    );
+
+    // Once the identifier itself is removed, stale qualified hits drop cleanly.
+    std::fs::write(root.path().join("src/a.rs"), b"struct A;\n").unwrap();
+    let cleared = references(&store, &reference_query("A::go").unwrap()).unwrap();
+    assert!(cleared.hits.is_empty(), "{:?}", cleared.hits);
+    assert!(!cleared.truncated);
+    assert_eq!(cleared.coverage["reference_sites"], 0);
+    assert_eq!(cleared.coverage["reference_files"], 0);
+}
+
+#[test]
+fn own_index_refs_reextraction_is_bounded_and_flags_overflow_differs() {
+    let files: Vec<(String, &[u8])> = (0..65)
+        .map(|index| (format!("src/f{index:02}.rs"), b"fn use_it() { OldRef(); }\n".as_slice()))
+        .collect();
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), *bytes))
+        .collect();
+    let (root, _cache, store) = fixture(&borrowed);
+    for (path, _) in &files {
+        std::fs::write(
+            root.path().join(path),
+            b"// shifted\nfn use_it() { OldRef(); }\n",
+        )
+        .unwrap();
+    }
+    let result = references(&store, &reference_query("OldRef").unwrap()).unwrap();
+    assert_eq!(result.hits.len(), 65);
+    assert_eq!(result.hits.iter().filter(|hit| hit.differs).count(), 1);
+    assert!(result.truncated);
+    assert_eq!(
+        result.coverage["current_source_recheck"]["unsearched_paths"],
+        1
+    );
+    let sample = result.coverage["unsearched_paths"].as_array().unwrap();
+    assert_eq!(sample.len(), 1);
+    assert!(
+        sample[0].as_str().unwrap().ends_with(" (recheck_cap)"),
+        "{sample:?}"
+    );
+}

@@ -34,6 +34,42 @@ pub fn search_file(
     Ok((result.hits, result.truncated))
 }
 
+/// Runs `refs` against one current file's extracted occurrences.
+///
+/// Only unqualified names without cross-file definition `kind:` filters should
+/// be re-extracted from one file; cross-file targets cannot be proved alone.
+pub fn refs_file(
+    parent: &Store,
+    query: &Query,
+    path: &str,
+    bytes: &[u8],
+    extraction: &Extraction,
+    deadline: &QueryDeadline,
+) -> Result<(Vec<Hit>, bool)> {
+    let mut current = Store::unpublished(&parent.root, parent.results_cache())?
+        .with_query_deadline(deadline.clone());
+    current_source::insert(&current, path, bytes, extraction)?;
+    current_source::resolve_name_candidates(&mut current)?;
+    // The caller already bound `query.path` against the full parent index.
+    let single_query = Query {
+        text: query.text.clone(),
+        path: super::PathFilter::default(),
+        language: query.language.clone(),
+        kind: query.kind.clone(),
+        exact: false,
+        regex: false,
+    };
+    let mut result = super::references(&current, &single_query)?;
+    for hit in &mut result.hits {
+        if let Some(provenance) = &mut hit.provenance {
+            *provenance = format!("current_source:{provenance}");
+        } else {
+            hit.provenance = Some("current_source:refs".into());
+        }
+    }
+    Ok((result.hits, result.truncated))
+}
+
 /// A current-source placeholder for an old semantic candidate whose vector is stale.
 pub fn semantic_representative(
     query: &Query,

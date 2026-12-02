@@ -73,8 +73,8 @@ each Git probe is bounded to 2 s and a result is reused for 5 s
 (`src/workspace/home_index/worktree_divergence.rs`). A hit's file also differs
 when its worktree bytes no longer hash to the indexed revision; one query
 hashes each file once and at most 128 files (`home_index/hit_verification.rs`).
-Plain and `sym:` searches re-run retrieval against at most 64 changed files
-without publishing an index. Parent fallback prefilters divergent files against
+Plain, `sym:`, and `refs` queries re-run retrieval against at most 64 changed
+files without publishing an index. Parent fallback prefilters divergent files against
 query literals (up to 4,096 files, 128 MiB, 3/4 deadline reserve) before the
 64-file cap and refreshes discovery on a miss; own-index reads verify returned
 candidates (`current_candidate_reads.rs`). Removed matches disappear; current
