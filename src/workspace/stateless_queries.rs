@@ -155,9 +155,9 @@ fn run_query(
     let mut coverage = Vec::with_capacity(roots.len());
     let mut position = 0;
     let mut scope_label = if scope.implicit_home {
-        "home"
+        "home".to_owned()
     } else {
-        "selected"
+        "selected".to_owned()
     };
     let mut incomplete = false;
     let mut source_coverage_complete = true;
@@ -200,11 +200,12 @@ fn run_query(
                     && set.coverage["partial"] != true;
                 let complete =
                     !set.truncated && set.coverage.get("partial") != Some(&Value::Bool(true));
-                let widen = scope.implicit_home
+                let empty_home = scope.implicit_home
                     && position == 1
                     && verb != "map"
                     && set.hits.is_empty()
                     && complete;
+                let widen = empty_home && member.worktree.is_none() && roots.len() > 1;
                 let mut row = json!({"member":member.name(),"root":encode_path(&member.root),
                     "state":"searched","source":"current_source","coverage":set.coverage,
                     "truncated":set.truncated,"hits":set.hits.len()});
@@ -215,7 +216,13 @@ fn run_query(
                 answers.push((index, set));
                 if widen {
                     queue.extend((0..roots.len()).filter(|other| *other != index));
-                    scope_label = "all (no home hits)";
+                    scope_label = "all (no home hits)".to_owned();
+                } else if empty_home && member.worktree.is_some() && roots.len() > 1 {
+                    let others = roots.len() - 1;
+                    let plural = if others == 1 { "" } else { "s" };
+                    scope_label = format!(
+                        "home (linked worktree; ws:all searches {others} member{plural})"
+                    );
                 }
             }
             Err(error) => {

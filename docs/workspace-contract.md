@@ -87,7 +87,7 @@ published index (`src/workspace/home_index.rs`). Workspace parent reads use the 
 under the workspace base; worktree results and divergence remain separate. Standalone worktree parent
 reads can use a Git-verified index from the main checkout's default cache, even when `--cache` selects
 worktree results and divergence. Root mismatches fail closed; without a parent, daemon reads wait up to 8 s.
-Only complete empty home results widen; warming, unavailable, or incomplete homes do not. Pages record scope; lines append it to coverage.
+Only complete empty configured-root home results widen; warming, unavailable, incomplete, or linked-worktree homes do not (use `ws:all` or `in:MEMBER` for other members' configured roots). Pages record scope; lines append it to coverage.
 Outside members, queries search all members.
 `in:NAME` and `--member NAME` select a member; `ws:home` selects home and `ws:all` selects the workspace.
 Explicit selectors never widen or establish dependency, import, or compiler-resolution relationships.

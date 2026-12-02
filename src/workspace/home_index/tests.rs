@@ -756,3 +756,45 @@ fn worktree_hashes_are_bounded_and_cached_per_query() {
         "a file is hashed once per query"
     );
 }
+
+#[test]
+fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
+    let seeded = SeededWorktree::new();
+    let cache = seeded.worktree_cache();
+    let mut store = Store::open(&seeded.worktree, &cache).unwrap();
+    store.index().unwrap();
+    let mut pack = Store::open(
+        &seeded.fixture.root.path().join("pack"),
+        &seeded.fixture.member_cache("pack"),
+    )
+    .unwrap();
+    pack.index().unwrap();
+
+    // `pack` defines `pack_marker`; an unscoped worktree query in `engine@wt-l1`
+    // must keep 0 home hits instead of silently reading `pack`'s main checkout.
+    let regex_page = seeded.search_json(&["search", "re:pack_marker"]);
+    assert!(regex_page["hits"].as_array().unwrap().is_empty(), "{regex_page}");
+    assert_eq!(regex_page["coverage"].as_array().unwrap().len(), 1, "{regex_page}");
+    assert_eq!(regex_page["coverage"][0]["member"], "engine");
+    assert_eq!(
+        regex_page["scope"],
+        "home (linked worktree; ws:all searches 2 members)"
+    );
+    let lines = seeded.search(&["--format", "lines", "search", "re:pack_marker"]);
+    assert!(
+        coverage_line(&lines).contains("scope home (linked worktree; ws:all searches 2 members)"),
+        "{lines}"
+    );
+
+    let refs_page = seeded.search_json(&["refs", "pack_marker"]);
+    assert!(refs_page["hits"].as_array().unwrap().is_empty(), "{refs_page}");
+    assert_eq!(refs_page["coverage"].as_array().unwrap().len(), 1, "{refs_page}");
+    assert_eq!(
+        refs_page["scope"],
+        "home (linked worktree; ws:all searches 2 members)"
+    );
+
+    let explicit = seeded.search_json(&["search", "re:pack_marker ws:all"]);
+    assert_eq!(explicit["hits"][0]["member"], "pack", "{explicit}");
+    assert!(explicit["scope"].is_null(), "{explicit}");
+}

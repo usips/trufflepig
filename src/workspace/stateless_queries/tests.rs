@@ -132,3 +132,41 @@ fn expired_cache_free_workspace_request_does_not_probe_or_scan() {
     );
     assert_eq!(fs::read_dir(fixture.cache.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn cache_free_linked_worktree_empty_home_does_not_widen() {
+    let fixture = Fixture::git_backed();
+    let location = fixture.root.path().join("engine-wt-scope");
+    let worktree = fixture.worktree("engine", &location);
+
+    let output = fixture
+        .run_at(
+            &worktree,
+            &["--no-cache", "--budget", "4000", "search", "re:pack_marker"],
+        )
+        .unwrap();
+    let page: Value = serde_json::from_str(&output).unwrap();
+    assert!(page["hits"].as_array().unwrap().is_empty(), "{page}");
+    assert_eq!(page["coverage"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["coverage"][0]["member"], "engine");
+    assert_eq!(
+        page["scope"],
+        "home (linked worktree; ws:all searches 2 members)"
+    );
+
+    let widened = fixture
+        .run_at(
+            &worktree,
+            &[
+                "--no-cache",
+                "--budget",
+                "4000",
+                "search",
+                "re:pack_marker ws:all",
+            ],
+        )
+        .unwrap();
+    let widened_page: Value = serde_json::from_str(&widened).unwrap();
+    assert_eq!(widened_page["hits"][0]["member"], "pack", "{widened_page}");
+    assert_eq!(widened_page["scope"], "selected");
+}
