@@ -17,9 +17,9 @@ fn fallback_admits_only_current_path_show_targets() {
     let ineligible = [
         words(&["show", "sym:ClientCommand"]),
         words(&["show", "read:result-handle@120"]),
-        words(&["show", "8ec51b6c-ec5a-4f97-8fc0-dc90d4e1941a:1"]),
-        words(&["more", "8ec51b6c-ec5a-4f97-8fc0-dc90d4e1941a:1"]),
-        words(&["ctx", "8ec51b6c-ec5a-4f97-8fc0-dc90d4e1941a:1"]),
+        words(&["show", "8ec51b6cec5a:1"]),
+        words(&["more", "8ec51b6cec5a:1"]),
+        words(&["ctx", "8ec51b6cec5a:1"]),
         words(&["index"]),
         words(&["board", "claim", "P11.5"]),
     ];
@@ -268,8 +268,8 @@ fn a_replaced_binary_refusal_uses_bounded_retrieval_and_keeps_writes_refused() {
     ];
     for read in [
         &["show", "sym:ClientCommand"][..],
-        &["more", "8ec51b6c-ec5a-4f97-8fc0-dc90d4e1941a:1"][..],
-        &["ctx", "8ec51b6c-ec5a-4f97-8fc0-dc90d4e1941a:1"][..],
+        &["more", "8ec51b6cec5a:1"][..],
+        &["ctx", "8ec51b6cec5a:1"][..],
         &["status"][..],
     ] {
         let options = parse(&words(read)).unwrap();

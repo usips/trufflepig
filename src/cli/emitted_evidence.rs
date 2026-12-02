@@ -66,11 +66,7 @@ impl SavedEntries {
                 return Some(resolved);
             }
         }
-        let set = self
-            .singleton
-            .as_ref()?
-            .load(&handle.set.simple().to_string())
-            .ok()?;
+        let set = self.singleton.as_ref()?.load(&handle.set.to_string()).ok()?;
         let entry = set.hits.get(handle.ordinal.checked_sub(1)?)?.clone();
         Some(ResolvedEntry {
             owner_root: encode_path(&self.root),
@@ -121,7 +117,7 @@ fn resolve_workspace(
     let payload: Option<String> = connection
         .query_row(
             "SELECT payload FROM workspace_results WHERE id=?1 AND expires>?2",
-            params![handle.set.simple().to_string(), results::now()],
+            params![handle.set.to_string(), results::now()],
             |row| row.get(0),
         )
         .optional()

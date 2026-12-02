@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, thread, time::Duration};
 use tp_core::coded_error::CodedContext;
+use tp_core::identity::ResultSetId;
 use tp_core::query_deadline::QueryDeadline;
 
 mod result_set_schema;
@@ -62,11 +63,11 @@ impl ResultSetStore {
     /// evicts the oldest other sets past the retention limits.
     pub fn save(&self, mut set: StoredResultSet) -> Result<String> {
         self.ensure_live()?;
-        let id = uuid::Uuid::new_v4().simple().to_string();
         if set.hits.len() > MAX_HITS {
             set.hits.truncate(MAX_HITS);
             set.truncated = true;
         }
+        let mut id = ResultSetId::generate().to_string();
         for (ordinal, hit) in set.hits.iter_mut().enumerate() {
             *hit.handle_mut() = format!("{id}:{}", ordinal + 1);
         }
@@ -96,6 +97,18 @@ impl ResultSetStore {
         let expired = execute_sql(&self.conn, self.deadline.as_ref(), || {
             tx.execute("DELETE FROM result_sets WHERE expires<=?1", [time])
         })?;
+        while execute_sql(&self.conn, self.deadline.as_ref(), || {
+            tx.query_row("SELECT 1 FROM result_sets WHERE id=?1", [&id], |_| Ok(()))
+                .optional()
+        })?
+        .is_some()
+        {
+            id = ResultSetId::generate().to_string();
+            for (ordinal, hit) in set.hits.iter_mut().enumerate() {
+                *hit.handle_mut() = format!("{id}:{}", ordinal + 1);
+            }
+            payload = serde_json::to_string(&set)?;
+        }
         execute_sql(&self.conn, self.deadline.as_ref(), || {
             tx.execute(
                 "INSERT INTO result_sets(id,created,expires,bytes,payload) VALUES(?1,?2,?3,?4,?5)",
@@ -157,14 +170,16 @@ impl ResultSetStore {
 
     pub fn load(&self, id: &str) -> Result<StoredResultSet> {
         self.ensure_live()?;
-        uuid::Uuid::parse_str(id).with_coded_context(|| {
-            coded!(InvalidHandle, "expected immutable result-set identifier")
-        })?;
+        let id = ResultSetId::parse(id)
+            .with_coded_context(|| {
+                coded!(InvalidHandle, "expected immutable result-set identifier")
+            })?
+            .to_string();
         let row: Option<(i64, String)> = execute_sql(&self.conn, self.deadline.as_ref(), || {
             self.conn
                 .query_row(
                     "SELECT expires,payload FROM result_sets WHERE id=?1",
-                    [id],
+                    [&id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()

@@ -95,7 +95,7 @@ class HarnessResolutionTests(unittest.TestCase):
 
 class NextFooterTests(unittest.TestCase):
     def test_bare_cursor_from_every_footer_shape(self):
-        handle = "0" * 32
+        handle = "0" * 12
         shapes = {
             "next: 4f2a@20": "4f2a@20",
             "next: more 4f2a@20\nhint: -n 100 raises the page size": "4f2a@20",
@@ -348,7 +348,7 @@ sys.exit(exit_code)
         self.assertNotIn("--session", self.pending_calls()[0])
 
     def test_empty_navigation_results_signal_no_hits(self):
-        hit = "0123456789abcdef0123456789abcdef:1\ta.rs:1-1\n  1: x\ncoverage: indexed 1/1\n"
+        hit = "0123456789ab:1\ta.rs:1-1\n  1: x\ncoverage: indexed 1/1\n"
         for args, response, stderr, code, expected in (
             (("refs", "x"), "coverage: indexed 1/1; refs 0 sites in 0 files\n", "", "0", True),
             (("map", "README.md"), "coverage: indexed 1/1\n", "", "0", True),
@@ -521,7 +521,7 @@ sys.exit(exit_code)
         self.assertTrue(record["truncated"])
 
     def test_lines_page_snippets_and_scope_are_not_hits_or_members(self):
-        handle = "0" * 32
+        handle = "0" * 12
         self.env["RESPONSE"] = (
             f"{handle}:1\tlunatic/src/a.rs:3-9\trun\n  4: fn run() {{\n"
             "coverage: lunatic partial (2 unsearched); semantic unavailable; scope home (ws:all adds 2 members)\n"

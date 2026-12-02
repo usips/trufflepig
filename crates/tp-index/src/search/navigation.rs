@@ -147,7 +147,7 @@ mod tests {
         store.index().unwrap();
         let mut set = map(&store, "").unwrap();
         let mut hit = set.hits.pop().unwrap();
-        hit.handle = format!("{}:1", uuid::Uuid::new_v4());
+        hit.handle = format!("{}:1", tp_core::identity::ResultSetId::generate());
         let metadata = serde_json::json!({"member":"engine"});
         let budget = OutputBudget::new(600).unwrap();
         let output =

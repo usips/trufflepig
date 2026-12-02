@@ -324,11 +324,9 @@ fn current_path_fallback_classification_excludes_symbols_and_saved_handles() {
     assert!(!super::super::is_current_path_target(
         "read:more:result-set@20"
     ));
+    assert!(!super::super::is_current_path_target("000000000001:1"));
     assert!(!super::super::is_current_path_target(
-        "00000000-0000-0000-0000-000000000001:1"
-    ));
-    assert!(!super::super::is_current_path_target(
-        "00000000-0000-0000-0000-000000000001:arbitrary"
+        "000000000001:arbitrary"
     ));
 }
 
@@ -339,7 +337,7 @@ fn bare_result_set_id_and_page_cursor_explain_the_handle_form() {
     fs::create_dir_all(&root).unwrap();
     let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();
     let budget = OutputBudget::new(2_000).unwrap();
-    let set = "1d9b7abc8671404b89cf5ca04841be67";
+    let set = "1d9b7abc8671";
 
     let error = show(&store, set, &budget).unwrap_err().to_string();
     assert!(error.starts_with("source_unavailable:"), "{error}");
@@ -354,4 +352,39 @@ fn bare_result_set_id_and_page_cursor_explain_the_handle_form() {
 
     let error = show(&store, "missing.rs", &budget).unwrap_err().to_string();
     assert!(!error.contains("result-set ID"), "{error}");
+}
+
+#[test]
+fn mistyped_result_handles_fail_as_invalid_handle_unless_a_real_file_exists() {
+    let directory = test_directory();
+    let root = directory.path().join("repo");
+    fs::create_dir_all(&root).unwrap();
+    let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();
+    let budget = OutputBudget::new(2_000).unwrap();
+
+    for mistyped in [
+        "1d9b7abc8671a:1",
+        "1d9b7abc867:1",
+        "3369af12c56884940831898dfcc6c3bce:1",
+        "fb57548aa38c4fafbdb926f88379eac8:1",
+        "1d9b7abc867g:1",
+    ] {
+        let error = show(&store, mistyped, &budget).unwrap_err().to_string();
+        assert!(
+            error.starts_with("invalid_handle:"),
+            "{mistyped} -> {error}"
+        );
+        assert!(error.contains("12 hex chars"), "{mistyped} -> {error}");
+    }
+
+    // Explicit `path:` stays a path lookup.
+    let explicit = show(&store, "path:1d9b7abc8671a:1", &budget)
+        .unwrap_err()
+        .to_string();
+    assert!(explicit.starts_with("source_unavailable:"), "{explicit}");
+
+    // A literal file matching that spelling remains readable.
+    fs::write(root.join("1d9b7abc8671a:1"), "literal file\n").unwrap();
+    let shown = page(&store, "1d9b7abc8671a:1");
+    assert_eq!(shown["lines"][0]["text"], "literal file\n");
 }

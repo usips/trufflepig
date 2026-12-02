@@ -233,7 +233,7 @@ mod tests {
 
     fn hit(name: &str) -> ResultEntry {
         ResultEntry::LiveSource(Hit {
-            handle: "00000000000000000000000000000000:1".into(),
+            handle: "000000000000:1".into(),
             path: "src/a%20b.rs".into(),
             revision: None,
             start: 0,
@@ -267,19 +267,19 @@ mod tests {
     fn live_line_carries_member_prefix_and_optional_name() {
         assert_eq!(
             entry_line(&hit("run"), Some("lunatic"), named(true)),
-            "00000000000000000000000000000000:1\tlunatic/src/a%20b.rs:3-9\trun"
+            "000000000000:1\tlunatic/src/a%20b.rs:3-9\trun"
         );
         assert_eq!(
             entry_line(&hit(""), None, named(true)),
-            "00000000000000000000000000000000:1\tsrc/a%20b.rs:3-9"
+            "000000000000:1\tsrc/a%20b.rs:3-9"
         );
         assert_eq!(
             entry_line(&hit("run"), None, named(false)),
-            "00000000000000000000000000000000:1\tsrc/a%20b.rs:3-9"
+            "000000000000:1\tsrc/a%20b.rs:3-9"
         );
         assert_eq!(
             entry_line(&hit("src/a%20b.rs"), None, named(true)),
-            "00000000000000000000000000000000:1\tsrc/a%20b.rs:3-9"
+            "000000000000:1\tsrc/a%20b.rs:3-9"
         );
     }
 
@@ -291,7 +291,7 @@ mod tests {
         };
         assert_eq!(
             entry_line(&hit("run"), None, detail),
-            "00000000000000000000000000000000:1\tsrc/a%20b.rs:3-9\trun\n  4: fn run() {"
+            "000000000000:1\tsrc/a%20b.rs:3-9\trun\n  4: fn run() {"
         );
     }
 
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn page_text_ends_with_coverage_and_footer() {
         let entries = [hit("a"), hit("b")];
-        let next = next_cursor("00000000000000000000000000000000", 0, 2, 5).unwrap();
+        let next = next_cursor("000000000000", 0, 2, 5).unwrap();
         let text = page_text(
             entries.iter().map(|entry| (None, entry)),
             named(true),
@@ -389,7 +389,7 @@ mod tests {
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(lines.len(), 6);
         assert_eq!(lines[2], "coverage: indexed 1/1");
-        assert_eq!(lines[3], "next: more 00000000000000000000000000000000@2");
+        assert_eq!(lines[3], "next: more 000000000000@2");
         assert_eq!(lines[4], "hint: -n N raises the page size");
         assert_eq!(lines[5], "truncated: true");
         // Later pages and budget-cut pages.

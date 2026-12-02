@@ -57,21 +57,18 @@ each explanation.
 
 ## Immutable handles and pagination
 
-Persisted entries are tagged `live_source`, `commit`, or `change`. Each entry
-contains an immutable result-set identifier and an ordinal within that set.
-`show <handle>` never resolves against a client's latest search. Concurrent and
-consecutive queries cannot redirect an existing handle.
+Persisted entries (`live_source`, `commit`, `change`) carry an immutable
+12-hex-character result-set ID and ordinal. `show <handle>` never redirects to
+a newer search; a missing bare mistyped handle fails `invalid_handle` instead of
+a path error.
 
-`more <cursor>` names its result set and next ordinal explicitly; JSON pages
-carry the bare cursor as `next`. Pagination
-preserves original ranking and source revisions. Persisted sets survive daemon
-restart until their ten-minute expiry. Expiration and eviction produce explicit
-errors, never an alias to a newer set. Retention is bounded by 32 MiB total,
-50 sets, and 10,000 hits per set; capped searches report truncation. Each set
-records its payload size, so eviction never rereads payloads, and a save that
-removes sets returns up to 1,024 free pages to the filesystem. `results.sqlite3`
-is a versioned cache: an opener that finds another `user_version` drops its sets
-and rebuilds the file (`crates/tp-index/src/results/result_set_store/result_set_schema.rs`).
+`more <cursor>` names its result set and next ordinal explicitly; JSON carries
+the bare cursor as `next`. Pagination keeps original ranking and revisions, and
+persisted sets survive daemon restart until their ten-minute expiry. Expiration
+and eviction produce explicit errors. Retention caps at 32 MiB total, 50 sets,
+and 10,000 hits per set; capped searches report truncation. Each set records its
+payload size, and eviction returns up to 1,024 free pages. `results.sqlite3` and
+`workspace.sqlite3` are versioned caches rebuilt on `user_version` changes.
 
 Reference targets and candidates carry explicit path, revision, and byte spans.
 A page may shorten a candidate list while reporting `candidates_total` and

@@ -277,7 +277,7 @@ pub fn handle(store: &Store, handle: &str) -> Result<(i64, Hit)> {
 
 pub fn entry(store: &Store, handle: &str) -> Result<(i64, ResultEntry)> {
     let handle: ResultHandle = handle.parse()?;
-    let set = load_entries(store, &handle.set.simple().to_string())?;
+    let set = load_entries(store, &handle.set.to_string())?;
     let entry = set
         .hits
         .get(handle.ordinal - 1)

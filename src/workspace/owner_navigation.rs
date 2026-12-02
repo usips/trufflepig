@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tp_core::coded_error::CodedContext;
 use tp_core::{
     coded_error::{CodeDetail, ErrorCode, coded_error, error_detail},
-    identity::ResultHandle,
+    identity::{ResultHandle, ResultSetId},
     output::OutputBudget,
     query_deadline::QueryDeadline,
 };
@@ -83,7 +83,7 @@ fn read_within(
         || target
             .split(':')
             .next()
-            .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok());
+            .is_some_and(|s| ResultSetId::parse(s).is_ok());
     if addressed {
         let (handle, recorded_side, offset) = address(target)?;
         ensure!(
@@ -287,7 +287,7 @@ pub(super) fn history(
         .map(str::to_owned);
     if let Some(handle) = handle {
         let parsed: ResultHandle = handle.parse()?;
-        let original = parsed.set.simple().to_string();
+        let original = parsed.set.to_string();
         let set = results::load_entries(&store, &original)?;
         let owner = MemberSnapshot::capture(&member, &store, &cache, set.generation)?;
         let entries = set
@@ -356,8 +356,7 @@ fn render_owned_value(mut value: Value, budget: &OutputBudget) -> Result<String>
                 let removed = hits.pop().expect("nonempty");
                 if let Some(handle) = removed["handle"].as_str() {
                     let parsed: ResultHandle = handle.parse()?;
-                    value["next"] =
-                        format!("{}@{}", parsed.set.simple(), parsed.ordinal - 1).into();
+                    value["next"] = format!("{}@{}", parsed.set, parsed.ordinal - 1).into();
                 }
                 value["truncated"] = true.into();
                 continue;

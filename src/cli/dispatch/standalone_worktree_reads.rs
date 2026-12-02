@@ -313,7 +313,7 @@ fn parent_result_store(
 
 fn result_set_id(handle: &str) -> Result<String> {
     let parsed: tp_core::identity::ResultHandle = handle.parse()?;
-    Ok(parsed.set.simple().to_string())
+    Ok(parsed.set.to_string())
 }
 
 fn stored_generation(store: &Store, handle: &str) -> Result<i64> {
@@ -405,7 +405,7 @@ pub(super) fn more_read(
     budget: &OutputBudget,
 ) -> Result<String> {
     let cursor: tp_core::identity::ResultCursor = cursor.parse()?;
-    let set_id = cursor.set.simple().to_string();
+    let set_id = cursor.set.to_string();
     let set = results::load_entries(store, &set_id)?;
     if let Some(value) = set.coverage.get("parent_index") {
         let identity: crate::workspace::ParentIndexIdentity = serde_json::from_value(value.clone())
@@ -432,7 +432,7 @@ fn save_parent_identity(
     identity: &crate::workspace::ParentIndexIdentity,
 ) -> Result<String> {
     let parsed: tp_core::identity::ResultHandle = handle.parse()?;
-    let mut set = results::load_entries(store, &parsed.set.simple().to_string())?;
+    let mut set = results::load_entries(store, &parsed.set.to_string())?;
     identity.validate_publication(store)?;
     ensure!(
         set.generation == identity.generation,

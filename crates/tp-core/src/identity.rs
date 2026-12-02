@@ -108,9 +108,75 @@ impl ByteSpan {
     }
 }
 
+/// Immutable 12-hex-character (48-bit) result-set identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ResultSetId([u8; 6]);
+
+impl ResultSetId {
+    /// Canonical lowercase hex length of a serialized result-set ID.
+    pub const HEX_LEN: usize = 12;
+    /// All-zero identifier for unit-test fixtures.
+    pub const ZERO: Self = Self([0; 6]);
+
+    /// Generates a random 48-bit identifier.
+    pub fn generate() -> Self {
+        let bytes = uuid::Uuid::new_v4();
+        let mut id = [0u8; 6];
+        id.copy_from_slice(&bytes.as_bytes()[..6]);
+        Self(id)
+    }
+
+    /// Parses 12 ASCII hex characters (case-insensitive) into a result-set ID.
+    pub fn parse(value: &str) -> Result<Self> {
+        if value.len() != Self::HEX_LEN {
+            bail!(coded!(
+                InvalidHandle,
+                "invalid result-set ID; expected {} hex characters",
+                Self::HEX_LEN
+            ));
+        }
+        let mut bytes = [0u8; 6];
+        for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+            let high = hex_nibble(pair[0])?;
+            let low = hex_nibble(pair[1])?;
+            *slot = (high << 4) | low;
+        }
+        Ok(Self(bytes))
+    }
+}
+
+fn hex_nibble(byte: u8) -> Result<u8> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => bail!(coded!(
+            InvalidHandle,
+            "invalid result-set ID; expected {} hex characters",
+            ResultSetId::HEX_LEN
+        )),
+    }
+}
+
+impl fmt::Display for ResultSetId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for ResultSetId {
+    type Err = anyhow::Error;
+    fn from_str(value: &str) -> Result<Self> {
+        Self::parse(value)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResultHandle {
-    pub set: uuid::Uuid,
+    pub set: ResultSetId,
     pub ordinal: usize,
 }
 impl FromStr for ResultHandle {
@@ -119,8 +185,7 @@ impl FromStr for ResultHandle {
         let (set, ordinal) = value
             .rsplit_once(':')
             .with_coded_context(|| coded!(InvalidHandle, "expected SET:ORDINAL"))?;
-        let set = uuid::Uuid::parse_str(set)
-            .with_coded_context(|| coded!(InvalidHandle, "invalid result-set ID"))?;
+        let set = ResultSetId::parse(set)?;
         let ordinal = ordinal
             .parse::<usize>()
             .with_coded_context(|| coded!(InvalidHandle, "invalid ordinal"))?;
@@ -132,13 +197,13 @@ impl FromStr for ResultHandle {
 }
 impl fmt::Display for ResultHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.set.simple(), self.ordinal)
+        write!(f, "{}:{}", self.set, self.ordinal)
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResultCursor {
-    pub set: uuid::Uuid,
+    pub set: ResultSetId,
     pub offset: usize,
 }
 impl FromStr for ResultCursor {
@@ -160,7 +225,7 @@ impl FromStr for ResultCursor {
             .rsplit_once('@')
             .with_coded_context(|| coded!(InvalidCursor, "expected SET@OFFSET"))?;
         Ok(Self {
-            set: uuid::Uuid::parse_str(set)
+            set: ResultSetId::parse(set)
                 .with_coded_context(|| coded!(InvalidCursor, "invalid result-set ID"))?,
             offset: offset
                 .parse()
@@ -170,7 +235,7 @@ impl FromStr for ResultCursor {
 }
 impl fmt::Display for ResultCursor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}@{}", self.set.simple(), self.offset)
+        write!(f, "{}@{}", self.set, self.offset)
     }
 }
 
@@ -189,7 +254,9 @@ mod tests {
         }
         assert!(GitOid::parse("deadbeef").is_err());
         assert!(GitOid::parse(&"z".repeat(40)).is_err());
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = ResultSetId::generate().to_string();
+        assert_eq!(id.len(), ResultSetId::HEX_LEN);
+        assert!(ResultSetId::parse(&"a".repeat(32)).is_err());
         assert!(format!("{id}:0").parse::<ResultHandle>().is_err());
         assert_eq!(
             format!("{id}:1")
@@ -197,6 +264,13 @@ mod tests {
                 .unwrap()
                 .to_string(),
             format!("{id}:1")
+        );
+        assert_eq!(
+            format!("{id}@5")
+                .parse::<ResultCursor>()
+                .unwrap()
+                .to_string(),
+            format!("{id}@5")
         );
         assert!(ByteSpan::new(2, 1).is_err());
         assert!(ByteSpan::new(0, 3).unwrap().validate(2).is_err());

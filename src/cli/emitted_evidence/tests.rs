@@ -127,7 +127,7 @@ fn saved_handles_preserve_identity_and_report_unresolved_handles() {
     let response = json!({
         "hits":[
             {"handle":format!("{id}:1"),"file":"file:///wrong.rs","start_line":99,"end_line":99},
-            {"handle":"0123456789abcdef0123456789abcdef:1","file":"file:///unpersisted.rs","start_line":1,"end_line":1}
+            {"handle":"0123456789ab:1","file":"file:///unpersisted.rs","start_line":1,"end_line":1}
         ]
     });
     capture_emitted(
@@ -148,7 +148,7 @@ fn saved_handles_preserve_identity_and_report_unresolved_handles() {
 }
 
 fn handle(ordinal: usize) -> String {
-    format!("00000000000000000000000000000000:{ordinal}")
+    format!("000000000000:{ordinal}")
 }
 
 fn source_entry(rank: usize) -> ResolvedEntry {
