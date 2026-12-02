@@ -2,7 +2,10 @@
 //! file, byte, fact, and read-window limits. Each limit stops reading and
 //! records the remainder as unsearched instead of failing the scan.
 use super::{
-    coverage::{CurrentCoverage, LIMIT_BYTES, LIMIT_DEADLINE, LIMIT_FACTS, LIMIT_FILES},
+    coverage::{
+        CurrentCoverage, LIMIT_BYTES, LIMIT_DEADLINE, LIMIT_FACTS, LIMIT_FILES, LIMIT_OVERSIZED,
+        LIMIT_SOURCE_FAILURES,
+    },
     literal_prefilter::LiteralPrefilter,
     read_cutoff::ReadCutoff,
 };
@@ -44,11 +47,11 @@ pub(super) fn read_current_sources_tracked(
     for (index, encoded_path) in paths.iter().enumerate() {
         let remaining = paths.len() - index;
         if cutoff.reached() {
-            current.stop(LIMIT_DEADLINE, remaining, Some(encoded_path));
+            current.stop_with_paths(LIMIT_DEADLINE, remaining, &paths[index..]);
             break;
         }
         if current.read_files == MAX_CURRENT_FILES {
-            current.stop(LIMIT_FILES, remaining, Some(encoded_path));
+            current.stop_with_paths(LIMIT_FILES, remaining, &paths[index..]);
             break;
         }
         let relative = tp_core::path_codec::decode_path(encoded_path)?;
@@ -64,7 +67,10 @@ pub(super) fn read_current_sources_tracked(
             Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
                 store::current_source::mark_unavailable(store, encoded_path, "source_excluded", 0)?;
                 current.excluded_files += 1;
+                current.oversized_unsearched += 1;
                 current.complete = false;
+                current.limit.get_or_insert(LIMIT_OVERSIZED);
+                current.record_unsearched_path(encoded_path, LIMIT_OVERSIZED);
                 continue;
             }
             Err(_) => {
@@ -76,13 +82,15 @@ pub(super) fn read_current_sources_tracked(
                 )?;
                 current.read_failures += 1;
                 current.complete = false;
+                current.limit.get_or_insert(LIMIT_SOURCE_FAILURES);
+                current.record_unsearched_path(encoded_path, "read_error");
                 continue;
             }
         };
         if let Some(prefilter) = prefilter.as_deref_mut() {
             let scanned_bytes = current.prefilter_bytes.saturating_add(bytes.len());
             if scanned_bytes > MAX_PREFILTER_BYTES {
-                current.stop(LIMIT_BYTES, remaining, Some(encoded_path));
+                current.stop_with_paths(LIMIT_BYTES, remaining, &paths[index..]);
                 break;
             }
             current.prefilter_bytes = scanned_bytes;
@@ -103,6 +111,12 @@ pub(super) fn read_current_sources_tracked(
                 current.prefiltered_files = current.prefiltered_files.saturating_sub(1);
             }
         }
+        // Binary files are excluded by policy and do not make coverage partial.
+        if bytes.contains(&0) {
+            store::current_source::mark_unavailable(store, encoded_path, "binary", bytes.len())?;
+            current.excluded_files += 1;
+            continue;
+        }
         if bytes.len() > MAX_CURRENT_FILE_BYTES {
             store::current_source::mark_unavailable(
                 store,
@@ -111,18 +125,15 @@ pub(super) fn read_current_sources_tracked(
                 bytes.len(),
             )?;
             current.excluded_files += 1;
+            current.oversized_unsearched += 1;
             current.complete = false;
-            continue;
-        }
-        if bytes.contains(&0) {
-            store::current_source::mark_unavailable(store, encoded_path, "binary", bytes.len())?;
-            current.excluded_files += 1;
-            current.complete = false;
+            current.limit.get_or_insert(LIMIT_OVERSIZED);
+            current.record_unsearched_path(encoded_path, LIMIT_OVERSIZED);
             continue;
         }
         let next_bytes = current.bytes_read.saturating_add(bytes.len());
         if next_bytes > MAX_CURRENT_SOURCE_BYTES {
-            current.stop(LIMIT_BYTES, remaining, Some(encoded_path));
+            current.stop_with_paths(LIMIT_BYTES, remaining, &paths[index..]);
             break;
         }
         if !cutoff.admits_extraction(bytes.len()) {
@@ -133,15 +144,14 @@ pub(super) fn read_current_sources_tracked(
         let facts = extraction_fact_count(&extraction);
         let next_facts = current.facts_indexed.saturating_add(facts);
         if next_facts > MAX_CURRENT_SOURCE_FACTS {
-            current.stop(LIMIT_FACTS, remaining, Some(encoded_path));
+            current.stop_with_paths(LIMIT_FACTS, remaining, &paths[index..]);
             break;
         }
         if !matches!(
             extraction.status.as_str(),
             "ok" | "parsed" | "complete" | "lexical_only" | "recovered"
         ) {
-            current.parse_failures += 1;
-            current.complete = false;
+            current.record_parse_failure(encoded_path);
         }
         store::current_source::insert(store, encoded_path, &bytes, &extraction)?;
         current.read_files += 1;

@@ -23,10 +23,60 @@ mod tests;
 
 /// Most changed files re-evaluated for one search query.
 const MAX_RECHECKED_FILES: usize = 64;
+/// Most divergent files prefiltered against query literals before extraction.
+const MAX_PREFILTERED_FILES: usize = 4_096;
+/// Most bytes read by the divergent-file literal prefilter.
+const MAX_PREFILTER_BYTES: usize = 128 * 1024 * 1024;
+/// Most unsearched paths sampled into coverage responses.
+const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 /// Plain text and `sym:` queries can return stale indexed source candidates.
 fn rechecks_search_query(query: &Query) -> bool {
     query.exact || (!query.regex && !query.text.is_empty())
+}
+
+/// Tracks unsearched worktree paths without double-counting and keeps a bounded sample.
+struct UnsearchedTracker {
+    paths: HashSet<String>,
+    sample: Vec<String>,
+    count: usize,
+    incomplete: bool,
+    exact: bool,
+}
+
+impl UnsearchedTracker {
+    fn new(divergence_complete: bool) -> Self {
+        Self {
+            paths: HashSet::new(),
+            sample: Vec::new(),
+            count: 0,
+            incomplete: !divergence_complete,
+            exact: divergence_complete,
+        }
+    }
+
+    fn record(&mut self, path: &str, reason: &str) {
+        if self.paths.insert(path.to_owned()) {
+            self.count += 1;
+            self.incomplete = true;
+            self.push_sample(path, reason);
+        }
+    }
+
+    fn record_unknown(&mut self, path: &str, reason: &str) {
+        self.incomplete = true;
+        self.exact = false;
+        self.push_sample(path, reason);
+    }
+
+    fn push_sample(&mut self, path: &str, reason: &str) {
+        if self.sample.len() < UNSEARCHED_PATH_SAMPLE {
+            let label = format!("{path} ({reason})");
+            if !self.sample.contains(&label) {
+                self.sample.push(label);
+            }
+        }
+    }
 }
 
 /// A parent search answer brought up to the worktree.
@@ -42,6 +92,8 @@ pub(super) struct WorktreeSymbols {
     /// lower bound when discovery or hashing was incomplete.
     pub unsearched_paths: usize,
     pub unsearched_paths_exact: bool,
+    /// Bounded sample of unsearched paths formatted `PATH (REASON)`.
+    pub unsearched_sample: Vec<String>,
     /// At least one current-file retrieval lane reached its candidate limit.
     pub truncated: bool,
 }
@@ -135,6 +187,9 @@ impl ParentFallback {
                     "unsearched_paths": symbols.unsearched_paths,
                     "unsearched_paths_exact": symbols.unsearched_paths_exact,
                 });
+                if !symbols.unsearched_sample.is_empty() {
+                    found.coverage["unsearched_paths"] = symbols.unsearched_sample.into();
+                }
             }
             if !symbols.changed.is_empty()
                 && matches!(
@@ -288,79 +343,161 @@ impl ParentFallback {
             .filter(|path| query_admits_path(query, paths.as_ref(), path))
             .map(String::as_str)
             .collect();
-        let mut changed: Vec<&str> = divergent
-            .iter()
-            .copied()
-            .take(MAX_RECHECKED_FILES)
-            .collect();
-        let mut selected: HashSet<String> = changed.iter().map(|path| (*path).to_owned()).collect();
-        let mut incomplete = !self.divergence.complete || divergent.len() > changed.len();
-        let mut unsearched_paths = divergent.len().saturating_sub(changed.len());
-        let mut unsearched_paths_exact = self.divergence.complete;
-        let mut unsearched_changed_paths: HashSet<String> = divergent
-            .iter()
-            .skip(MAX_RECHECKED_FILES)
-            .map(|path| (*path).to_owned())
-            .collect();
+        let parent_paths: HashSet<&str> = parent.iter().map(|hit| hit.path.as_str()).collect();
+        // Re-extraction stops early enough to leave a quarter of the remaining
+        // deadline for the answer; unchecked files keep their parent hits, unverified.
+        let remaining = deadline.remaining();
+        let recheck_deadline = deadline.capped(remaining.saturating_sub(remaining / 4));
+        let mut prefilter = tp_index::search::LiteralPrefilter::for_search(query);
+        let mut changed: Vec<(String, Option<Vec<u8>>)> =
+            Vec::with_capacity(divergent.len().min(MAX_RECHECKED_FILES));
+        let mut selected: HashSet<String> =
+            HashSet::with_capacity(divergent.len().min(MAX_RECHECKED_FILES));
+        let mut replaced = HashSet::new();
+        let mut unextractable_paths = HashSet::new();
+        let mut unsearched = UnsearchedTracker::new(self.divergence.complete);
+        if let Some(prefilter) = prefilter.as_mut() {
+            let mut scanned_files = 0usize;
+            let mut scanned_bytes = 0usize;
+            for (index, &path) in divergent.iter().enumerate() {
+                if recheck_deadline.expired() {
+                    for &rest in &divergent[index..] {
+                        unsearched.record(rest, "deadline");
+                    }
+                    break;
+                }
+                if scanned_files == MAX_PREFILTERED_FILES {
+                    for &rest in &divergent[index..] {
+                        unsearched.record(rest, "prefilter_file_cap");
+                    }
+                    break;
+                }
+                let read = decode_path(path).and_then(|relative| {
+                    source::read_contained(root, &relative, source::MAX_READ_BYTES)
+                });
+                let bytes = match read {
+                    Ok(bytes) => bytes,
+                    Err(error) if path_missing(&error) => {
+                        replaced.insert(path.to_owned());
+                        continue;
+                    }
+                    Err(error)
+                        if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) =>
+                    {
+                        unextractable_paths.insert(path.to_owned());
+                        unsearched.record(path, "oversized");
+                        continue;
+                    }
+                    Err(_) => {
+                        unextractable_paths.insert(path.to_owned());
+                        unsearched.record(path, "read_error");
+                        continue;
+                    }
+                };
+                let next_bytes = scanned_bytes.saturating_add(bytes.len());
+                if next_bytes > MAX_PREFILTER_BYTES {
+                    for &rest in &divergent[index..] {
+                        unsearched.record(rest, "prefilter_byte_cap");
+                    }
+                    break;
+                }
+                scanned_files += 1;
+                scanned_bytes = next_bytes;
+                if bytes.contains(&0) {
+                    if parent_paths.contains(path) {
+                        unextractable_paths.insert(path.to_owned());
+                        unsearched.record(path, "binary");
+                    } else {
+                        replaced.insert(path.to_owned());
+                    }
+                    continue;
+                }
+                if !prefilter.admits(path, &bytes) {
+                    replaced.insert(path.to_owned());
+                    continue;
+                }
+                if changed.len() < MAX_RECHECKED_FILES {
+                    selected.insert(path.to_owned());
+                    changed.push((path.to_owned(), Some(bytes)));
+                } else {
+                    unsearched.record(path, "recheck_cap");
+                }
+            }
+        } else {
+            for &path in &divergent {
+                if changed.len() < MAX_RECHECKED_FILES {
+                    selected.insert(path.to_owned());
+                    changed.push((path.to_owned(), None));
+                } else {
+                    unsearched.record(path, "recheck_cap");
+                }
+            }
+        }
         for hit in &parent {
-            if selected.contains(&hit.path) {
+            if selected.contains(&hit.path)
+                || replaced.contains(&hit.path)
+                || unextractable_paths.contains(&hit.path)
+                || unsearched.paths.contains(&hit.path)
+            {
                 continue;
             }
             match hashes.check(root, &hit.path, hit.revision.as_deref()) {
                 Some(false) if changed.len() < MAX_RECHECKED_FILES => {
                     selected.insert(hit.path.clone());
-                    changed.push(&hit.path);
+                    changed.push((hit.path.clone(), None));
                 }
                 Some(false) => {
-                    incomplete = true;
-                    if unsearched_changed_paths.insert(hit.path.clone()) {
-                        unsearched_paths += 1;
-                    }
+                    unsearched.record(&hit.path, "recheck_cap");
                 }
                 Some(true) => {}
                 None => {
-                    incomplete = true;
-                    unsearched_paths_exact = false;
+                    unsearched.record_unknown(&hit.path, "hash_cap");
                     break;
                 }
             }
         }
-        let changed_order: Vec<String> = changed.iter().map(|path| (*path).to_owned()).collect();
-        let mut replaced = HashSet::with_capacity(changed.len());
-        let mut unextractable_paths = HashSet::new();
+        let changed_order: Vec<String> = changed.iter().map(|(path, _)| path.clone()).collect();
         let mut current_by_path = std::collections::HashMap::with_capacity(changed.len());
         let mut truncated = false;
-        // Re-extraction stops early enough to leave a quarter of the remaining
-        // deadline for the answer; unchecked files keep their parent hits, unverified.
-        let remaining = deadline.remaining();
-        let recheck_deadline = deadline.capped(remaining.saturating_sub(remaining / 4));
-        for path in changed {
+        for (path, prefetched) in changed {
             if recheck_deadline.expired() {
-                unextractable_paths.insert(path.to_owned());
-                incomplete = true;
-                unsearched_paths += 1;
+                unextractable_paths.insert(path.clone());
+                unsearched.record(&path, "deadline");
                 continue;
             }
-            match current_file_hits(store, path, query, &parent, &recheck_deadline) {
+            match current_file_hits(store, &path, prefetched, query, &parent, &recheck_deadline) {
                 Ok((hits, file_truncated)) => {
                     truncated |= file_truncated;
-                    current_by_path.insert(path.to_owned(), hits);
+                    current_by_path.insert(path.clone(), hits);
+                    replaced.insert(path);
+                }
+                Err(error) if path_missing(&error) => {
+                    replaced.insert(path);
+                }
+                Err(error)
+                    if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) =>
+                {
+                    if error.to_string().contains("binary") {
+                        if parent_paths.contains(path.as_str()) {
+                            unextractable_paths.insert(path.clone());
+                            unsearched.record(&path, "binary");
+                        } else {
+                            replaced.insert(path);
+                        }
+                    } else {
+                        unextractable_paths.insert(path.clone());
+                        unsearched.record(&path, "oversized");
+                    }
                 }
                 Err(error) if unextractable(&error) => {
-                    unextractable_paths.insert(path.to_owned());
-                    incomplete = true;
-                    unsearched_paths += 1;
-                    continue;
+                    unextractable_paths.insert(path.clone());
+                    unsearched.record(&path, "unextractable");
                 }
-                Err(error) if path_missing(&error) => {}
                 Err(_) => {
-                    unextractable_paths.insert(path.to_owned());
-                    incomplete = true;
-                    unsearched_paths += 1;
-                    continue;
+                    unextractable_paths.insert(path.clone());
+                    unsearched.record(&path, "read_error");
                 }
             }
-            replaced.insert(path.to_owned());
         }
         let mut emitted = HashSet::with_capacity(replaced.len());
         let mut hits = Vec::with_capacity(parent.len());
@@ -385,9 +522,10 @@ impl ParentFallback {
         Ok(WorktreeSymbols {
             hits,
             changed: replaced,
-            incomplete,
-            unsearched_paths,
-            unsearched_paths_exact,
+            incomplete: unsearched.incomplete,
+            unsearched_paths: unsearched.count,
+            unsearched_paths_exact: unsearched.exact,
+            unsearched_sample: unsearched.sample,
             truncated,
         })
     }
@@ -406,19 +544,27 @@ fn path_missing(error: &anyhow::Error) -> bool {
 fn current_file_hits(
     store: &Store,
     path: &str,
+    prefetched: Option<Vec<u8>>,
     query: &Query,
     parent: &[Hit],
     deadline: &QueryDeadline,
 ) -> Result<(Vec<Hit>, bool)> {
     check_deadline(deadline)?;
-    let bytes = source::read_contained(&store.root, &decode_path(path)?, source::MAX_READ_BYTES)?;
-    ensure!(
-        !bytes.contains(&0),
-        coded!(
-            SourceExcluded,
-            "{path} is binary; the index does not extract it"
-        )
-    );
+    let bytes = match prefetched {
+        Some(bytes) => bytes,
+        None => {
+            let bytes =
+                source::read_contained(&store.root, &decode_path(path)?, source::MAX_READ_BYTES)?;
+            ensure!(
+                !bytes.contains(&0),
+                coded!(
+                    SourceExcluded,
+                    "{path} is binary; the index does not extract it"
+                )
+            );
+            bytes
+        }
+    };
     let extraction = source::usable_extraction(path, tp_extract::extract(path, &bytes))?;
     check_deadline(deadline)?;
     let (mut hits, truncated) =

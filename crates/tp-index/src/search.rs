@@ -35,6 +35,7 @@ pub use navigation::{
 };
 pub use path_filter::{BoundPathFilter, PathFilter};
 pub use rerank_window::{FinalRerank, RerankOutcome, RerankScorer};
+pub use stateless::LiteralPrefilter;
 
 use concept_query::ConceptQuery;
 pub use current_bytes::{search_file as search_current_file, semantic_representative};

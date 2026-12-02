@@ -4,8 +4,8 @@
 use super::{
     CurrentSearchOptions,
     coverage::{
-        self, CurrentCoverage, FollowUp, LIMIT_BODIES_SKIPPED, LIMIT_DEADLINE, LIMIT_HITS,
-        LIMIT_SOURCE_FAILURES,
+        self, CurrentCoverage, FollowUp, LIMIT_BODIES_SKIPPED, LIMIT_BYTES, LIMIT_DEADLINE,
+        LIMIT_HITS, LIMIT_OVERSIZED, LIMIT_SOURCE_FAILURES, UNSEARCHED_PATH_SAMPLE,
     },
     current_walk::{self, MAX_WALK_ENTRIES},
     handles,
@@ -219,7 +219,9 @@ fn attach_filename_handles(
     let mut retained = Vec::with_capacity(hits.len());
     while let Some(mut hit) = hits.next() {
         if deadline.expired() {
-            current.stop(LIMIT_DEADLINE, 1 + hits.count(), None);
+            let mut remaining = vec![hit.path];
+            remaining.extend(hits.map(|hit| hit.path));
+            current.stop_with_paths(LIMIT_DEADLINE, remaining.len(), &remaining);
             break;
         }
         let relative = tp_core::path_codec::decode_path(&hit.path)?;
@@ -227,17 +229,21 @@ fn attach_filename_handles(
             Ok(bytes) if !bytes.contains(&0) => bytes,
             Ok(_) => {
                 current.excluded_files = current.excluded_files.saturating_add(1);
-                current.complete = false;
                 continue;
             }
             Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
                 current.excluded_files = current.excluded_files.saturating_add(1);
+                current.oversized_unsearched = current.oversized_unsearched.saturating_add(1);
                 current.complete = false;
+                current.limit.get_or_insert(LIMIT_OVERSIZED);
+                current.record_unsearched_path(&hit.path, LIMIT_OVERSIZED);
                 continue;
             }
             Err(_) => {
                 current.read_failures = current.read_failures.saturating_add(1);
                 current.complete = false;
+                current.limit.get_or_insert(LIMIT_SOURCE_FAILURES);
+                current.record_unsearched_path(&hit.path, "read_error");
                 continue;
             }
         };
@@ -248,8 +254,9 @@ fn attach_filename_handles(
             current.bytes_read.saturating_add(bytes.len())
         };
         if next_bytes > MAX_SOURCE_BYTES_FOR_FILENAME_HITS {
-            current.unsearched_files = current.unsearched_files.saturating_add(1 + hits.count());
-            current.complete = false;
+            let mut remaining = vec![hit.path];
+            remaining.extend(hits.map(|hit| hit.path));
+            current.stop_with_paths(LIMIT_BYTES, remaining.len(), &remaining);
             break;
         }
         let revision = tp_core::identity::ContentRevision::of(&bytes).to_string();
@@ -308,6 +315,17 @@ fn live_coverage(set: &ResultSet, query: &Query) -> CurrentCoverage {
     if !query.kind.is_empty() {
         current.unsearched_unknown = true;
         current.complete = false;
+    }
+    if let Some(paths) = value["unsearched_paths"].as_array() {
+        for path in paths
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .take(UNSEARCHED_PATH_SAMPLE)
+        {
+            if !current.unsearched_paths.iter().any(|known| known == path) {
+                current.unsearched_paths.push(path.to_owned());
+            }
+        }
     }
     current
 }

@@ -400,10 +400,10 @@ fn exact_parent_miss_refreshes_cached_worktree_discovery() {
 #[test]
 fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
     let seeded = SeededWorktree::new();
-    for index in 0..62 {
+    for index in 0..64 {
         fs::write(
             seeded.worktree.join(format!("a{index:03}.rs")),
-            "// no definitions\n",
+            "// OnlyAtEnd\n",
         )
         .unwrap();
     }
@@ -429,6 +429,10 @@ fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
         coverage["issues"]["worktree_reextraction"]["unsearched_paths_exact"],
         true
     );
+    assert_eq!(
+        coverage["issues"]["unsearched_paths"],
+        serde_json::json!(["z-target.rs (recheck_cap)"])
+    );
     fs::write(
         seeded.fixture.root.path().join("pack/lib.rs"),
         "pub struct OnlyAtEnd;\n",
@@ -449,9 +453,47 @@ fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
     );
     let lines = seeded.search(&["--format", "lines", "search", "sym:OnlyAtEnd", "in:engine"]);
     assert!(
-        coverage_line(&lines).contains("partial (1 unsearched: worktree_reextraction) truncated"),
+        coverage_line(&lines).contains(
+            "partial (1 unsearched: worktree_reextraction; paths: z-target.rs (recheck_cap)) truncated"
+        ),
         "{lines}"
     );
+}
+
+#[test]
+fn worktree_prefilter_skips_unrelated_divergent_files_before_extraction_cap() {
+    let seeded = SeededWorktree::new();
+    for index in 0..100 {
+        fs::write(
+            seeded.worktree.join(format!("a{index:03}.rs")),
+            "// unrelated branch edit\n",
+        )
+        .unwrap();
+    }
+    for index in 0..10 {
+        fs::write(
+            seeded.worktree.join(format!("b{index:03}.bin")),
+            b"\0binary asset",
+        )
+        .unwrap();
+    }
+    fs::write(
+        seeded.worktree.join("z-target.rs"),
+        "pub struct DeepBranchSymbol;\n",
+    )
+    .unwrap();
+
+    for query in ["sym:DeepBranchSymbol", "DeepBranchSymbol"] {
+        let page = seeded.search_json(&["search", query, "in:engine"]);
+        let hits = page["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1, "{query}: {page}");
+        assert!(hits[0]["file"].as_str().unwrap().ends_with("/z-target.rs"));
+        let coverage = &page["coverage"][0];
+        assert_eq!(coverage["state"], "parent_fallback", "{query}: {coverage}");
+        assert_eq!(coverage["partial"], false, "{query}: {coverage}");
+        assert_eq!(coverage["truncated"], false, "{query}: {coverage}");
+        assert_eq!(coverage["unsearched"], 0, "{query}: {coverage}");
+    }
 }
 
 #[test]

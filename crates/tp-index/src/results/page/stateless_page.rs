@@ -4,7 +4,7 @@ use super::{SNIPPET_PAGE_FLOOR, largest_fitting};
 use crate::results::{Hit, HitDetail, ResultEntry, ResultSet, compact_hit};
 use anyhow::Result;
 use coverage_digest::CoverageDetail;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::path::Path;
 use tp_core::output::{
     OutputBudget, OutputFormat,
@@ -231,20 +231,12 @@ impl PageParts<'_> {
                         .iter()
                         .zip(hits[..count].iter())
                         .map(|(entry, (_, _, member))| (*member, entry));
-                    let mut summary = if coverage.is_array() {
-                        "workspace current-source coverage".to_owned()
+                    let mut coverage_line = if let Some(rows) = coverage.as_array() {
+                        workspace_stateless_coverage(rows)
                     } else {
                         crate::results::result_lines::single_repo_coverage(coverage)
                     };
-                    if coverage["current_source"]["unsearched_unknown"] == true {
-                        summary.push_str("; partial (current-source count unknown)");
-                    }
-                    let metadata_line = compact_metadata(metadata)?;
-                    let mut coverage_line = if metadata_line == "{}" {
-                        summary
-                    } else {
-                        format!("{summary}; metadata={metadata_line}")
-                    };
+                    append_stateless_metadata(&mut coverage_line, metadata);
                     if next.is_none()
                         && let Some(hint) = hint
                     {
@@ -290,28 +282,97 @@ impl PageParts<'_> {
     }
 }
 
-fn compact_metadata(metadata: &Value) -> Result<String> {
-    let value = match metadata {
-        Value::Object(object) => {
-            let mut compact = Map::new();
-            for key in [
-                "workspace",
-                "source",
-                "cache",
-                "cache_fallback",
-                "home",
-                "scope",
-                "coverage",
-                "members",
-                "truncated",
-            ] {
-                if let Some(value) = object.get(key) {
-                    compact.insert(key.into(), value.clone());
+/// Per-member readable summary for workspace `--no-cache` `lines` pages.
+fn workspace_stateless_coverage(rows: &[Value]) -> String {
+    let mut parts = Vec::with_capacity(rows.len());
+    for row in rows {
+        let member = row["member"].as_str().unwrap_or("?");
+        let name = match row["worktree"].as_str() {
+            Some(label) => format!("{member}@{label}"),
+            None => member.to_owned(),
+        };
+        let state = row["state"].as_str().unwrap_or("unknown");
+        let mut part = match state {
+            "searched" => {
+                let unsearched = row["unsearched"].as_u64().unwrap_or(0);
+                let unknown = row["unsearched_unknown"].as_bool().unwrap_or(false);
+                let complete = row["complete"].as_bool().unwrap_or_else(|| {
+                    unsearched == 0 && !unknown && row["absence"] != "not_proven"
+                });
+                if complete {
+                    format!("{name} complete")
+                } else {
+                    let mut detail = Vec::with_capacity(3);
+                    let limit = row["limit"].as_str();
+                    if unsearched > 0 {
+                        let reason = limit.unwrap_or("unread");
+                        detail.push(format!("{unsearched} unsearched: {reason}"));
+                        if unknown {
+                            detail.push("count unknown".to_owned());
+                        }
+                    } else if unknown {
+                        detail.push(match limit {
+                            Some(reason) => format!("unsearched unknown: {reason}"),
+                            None => "unsearched unknown".to_owned(),
+                        });
+                    } else if let Some(reason) = limit {
+                        detail.push(reason.to_owned());
+                    }
+                    if let Some(paths) = crate::results::result_lines::format_unsearched_paths(row)
+                    {
+                        detail.push(format!("paths: {paths}"));
+                    }
+                    if detail.is_empty() {
+                        format!("{name} partial")
+                    } else {
+                        format!("{name} partial ({})", detail.join("; "))
+                    }
                 }
             }
-            Value::Object(compact)
+            _ => match row["reason"].as_str() {
+                Some(reason) => format!("{name} {state} ({})", ellipsize(reason, 120)),
+                None => format!("{name} {state}"),
+            },
+        };
+        if row["truncated"].as_bool().unwrap_or(false) {
+            part.push_str(" truncated");
         }
-        value => value.clone(),
+        parts.push(part);
+    }
+    parts.join("; ")
+}
+
+/// Appends workspace scope and auto-fallback annotations to a `lines` coverage summary.
+fn append_stateless_metadata(summary: &mut String, metadata: &Value) {
+    let mut push = |text: String| {
+        if !summary.is_empty() {
+            summary.push_str("; ");
+        }
+        summary.push_str(&text);
     };
-    serde_json::to_string(&value).map_err(Into::into)
+    if let Some(scope) = metadata["scope"].as_str() {
+        push(format!("scope {scope}"));
+    }
+    if let Some(fallback) = metadata
+        .get("cache_fallback")
+        .filter(|value| value.is_object())
+    {
+        let status = fallback["status"].as_str().unwrap_or("unavailable");
+        push(format!("cache_fallback {status}"));
+    }
+    if let Some(router) = metadata
+        .get("router_fallback")
+        .filter(|value| value.is_object())
+    {
+        let cause = router["cause"].as_str().unwrap_or("active");
+        push(format!("router_fallback {cause}"));
+    }
+}
+
+fn ellipsize(text: &str, max_chars: usize) -> String {
+    let mut short: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        short.push('…');
+    }
+    short
 }

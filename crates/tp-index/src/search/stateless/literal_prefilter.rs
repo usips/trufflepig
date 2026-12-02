@@ -4,7 +4,7 @@
 use crate::search::{Query, qualified_name::QualifiedName};
 use memchr::memmem::Finder;
 
-pub(super) struct LiteralPrefilter {
+pub struct LiteralPrefilter {
     shape: PrefilterShape,
     /// Reused ASCII-lowercased copy of the current file for term matching.
     folded: Vec<u8>,
@@ -22,7 +22,7 @@ enum PrefilterShape {
 
 impl LiteralPrefilter {
     /// The prefilter a search query admits; `None` reads every eligible file.
-    pub(super) fn for_search(query: &Query) -> Option<Self> {
+    pub fn for_search(query: &Query) -> Option<Self> {
         if query.regex || query.text.is_empty() {
             return None;
         }
@@ -62,7 +62,7 @@ impl LiteralPrefilter {
     }
 
     /// Case-sensitive prefilter for the final segment of `NAME` or `A::NAME`.
-    pub(super) fn for_name(text: &str) -> Option<Self> {
+    pub fn for_name(text: &str) -> Option<Self> {
         let name = QualifiedName::parse(text).name;
         (!name.is_empty()).then(|| Self {
             shape: PrefilterShape::Name(Box::new(Finder::new(name.as_bytes()).into_owned())),
@@ -72,7 +72,7 @@ impl LiteralPrefilter {
 
     /// Whether `bytes` (or the path, which names module rows and the path
     /// column) may hold a match and must be extracted.
-    pub(super) fn admits(&mut self, path: &str, bytes: &[u8]) -> bool {
+    pub fn admits(&mut self, path: &str, bytes: &[u8]) -> bool {
         let Self { shape, folded } = self;
         match shape {
             PrefilterShape::Name(finder) => {

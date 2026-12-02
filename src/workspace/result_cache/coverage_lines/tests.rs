@@ -102,6 +102,15 @@ fn member_summary_names_unsearched_kinds() {
         member_coverage_summary(&coverage),
         "a partial (20 unsearched: fact_limit)"
     );
+    let with_paths = [json!({
+        "member":"a","state":"searched","partial":true,"unsearched":2,
+        "unsearched_kinds":["current_source_recheck"],
+        "issues":{"unsearched_paths":["src/a.rs (recheck_cap)","src/b.rs (read_error)"]}
+    })];
+    assert_eq!(
+        member_coverage_summary(&with_paths),
+        "a partial (2 unsearched: current_source_recheck; paths: src/a.rs (recheck_cap), src/b.rs (read_error))"
+    );
 }
 
 #[test]
