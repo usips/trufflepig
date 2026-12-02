@@ -246,7 +246,7 @@ pub fn more(store: &Store, cursor: &str, limit: usize, budget: &OutputBudget) ->
     let cursor: ResultCursor = cursor.parse()?;
     page(
         store,
-        &cursor.set.simple().to_string(),
+        &cursor.set.to_string(),
         cursor.offset,
         limit,
         budget,

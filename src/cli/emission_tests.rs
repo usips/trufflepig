@@ -205,8 +205,8 @@ fn emission_unknown_command_is_usage_failure() {
         ("next", "page with `more CURSOR`"),
         ("page", "page with `more CURSOR`"),
         (
-            "00000000000000000000000000000000@20",
-            "use `more 00000000000000000000000000000000@20`",
+            "000000000000@20",
+            "use `more 000000000000@20`",
         ),
     ] {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());

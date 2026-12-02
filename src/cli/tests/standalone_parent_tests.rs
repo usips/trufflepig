@@ -839,7 +839,7 @@ fn path_cursor_span(root: &Path, start: &Value, end: &Value) -> Result<String> {
 fn saved_generation(root: &Path, cache: &Path, handle: &str) -> Result<i64> {
     let parsed: tp_core::identity::ResultHandle = handle.parse()?;
     let store = tp_index::store::Store::unpublished(root, cache)?;
-    Ok(tp_index::results::load_entries(&store, &parsed.set.simple().to_string())?.generation)
+    Ok(tp_index::results::load_entries(&store, &parsed.set.to_string())?.generation)
 }
 
 fn assert_unpublished_index(root: &Path, cache: &Path) -> Result<()> {

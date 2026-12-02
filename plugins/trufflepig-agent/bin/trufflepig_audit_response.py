@@ -80,7 +80,7 @@ def parse_lines_response(stdout: bytes) -> dict:
                         members[member.pop("name")] = member
                     else:
                         response.setdefault("annotations", []).append(part)
-            elif re.match(r"^[0-9a-f]{32}:\d+\t", line):
+            elif re.match(r"^[0-9a-f]{12}:\d+\t", line):
                 response["hits"].append({"handle": line.split("\t", 1)[0]})
             continue
     if members:

@@ -14,8 +14,8 @@ use std::{
 };
 use tp_core::coded_error::CodedContext;
 use tp_core::{
-    coded_error::{ErrorCode, coded_error},
-    identity::{ByteSpan, ContentRevision},
+    coded_error::{CodeDetail, ErrorCode, coded_error, error_detail},
+    identity::{ByteSpan, ContentRevision, ResultSetId},
 };
 
 mod stateless_path_read;
@@ -51,6 +51,7 @@ fn acquire_path_with_storage(
     origin: &InvocationDirectory,
     result_storage: PathResultStorage,
 ) -> Result<AcquiredSource> {
+    let has_path_prefix = target.starts_with("path:");
     let target = target.strip_prefix("path:").unwrap_or(target);
     let (path, lines, range) = match target.rsplit_once(':') {
         Some((path, range)) if range.contains('-') => {
@@ -68,6 +69,13 @@ fn acquire_path_with_storage(
     let bytes = match read_contained(&store.root, &relative, MAX_READ_BYTES) {
         Ok(bytes) => bytes,
         Err(error) if ErrorCode::SourceUnavailable.is_code_of(&error) => {
+            if !has_path_prefix
+                && range.is_none()
+                && error_detail(&error) == Some(CodeDetail::PathMissingOrUnsafe)
+                && let Some(invalid_handle) = malformed_handle_error(path)
+            {
+                return Err(invalid_handle);
+            }
             if range.is_none()
                 && let Some(hint) = result_set_hint(path)
                 && let Some(unavailable) = coded_error(&error)
@@ -150,13 +158,49 @@ fn acquire_path_with_storage(
     })
 }
 
+/// Diagnoses a missing bare `show` target that looks like a mistyped result handle
+/// (`SET:N` with a wrong hex length or a 1-2 char non-hex typo) as `invalid_handle`.
+fn malformed_handle_error(path: &str) -> Option<anyhow::Error> {
+    if path.contains('/') {
+        return None;
+    }
+    let (id, ordinal) = path.rsplit_once(':')?;
+    if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let wrong_hex_len = (6..=64).contains(&id.len())
+        && id.len() != ResultSetId::HEX_LEN
+        && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let near_hex_typo = id.len() == ResultSetId::HEX_LEN
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .filter(|byte| byte.is_ascii_hexdigit())
+            .count()
+            >= ResultSetId::HEX_LEN - 2
+        && !id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !wrong_hex_len && !near_hex_typo {
+        return None;
+    }
+    Some(anyhow::anyhow!(coded!(
+        InvalidHandle,
+        "`{path}` looks like a mistyped result handle, not a path; result-set IDs are {} hex chars (`SET:N`, got {}); copy the handle verbatim from search output or search again",
+        ResultSetId::HEX_LEN,
+        if wrong_hex_len {
+            format!("{} chars", id.len())
+        } else {
+            "non-hex characters".to_owned()
+        }
+    )))
+}
+
 /// Explains a missing path that is a bare result-set ID or a `more` cursor.
 fn result_set_hint(path: &str) -> Option<String> {
     let (set, offset) = match path.split_once('@') {
         Some((set, offset)) => (set, offset.parse::<usize>().ok().map(Some)?),
         None => (path, None),
     };
-    let set = uuid::Uuid::parse_str(set).ok()?.simple();
+    let set = ResultSetId::parse(set).ok()?;
     Some(match offset {
         Some(_) => format!(
             "; `{path}` is a result page cursor, not a path; continue the page with `more {path}`, or show one hit with `{set}:N`"

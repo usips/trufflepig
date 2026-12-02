@@ -16,7 +16,7 @@ def check(wrapper: str, root: Path) -> None:
         return result.stdout
 
     output = call("search", "file:")
-    match = re.search(r"^([0-9a-f]{32}:\d+)\t", output, re.M)
+    match = re.search(r"^([0-9a-f]{12}:\d+)\t", output, re.M)
     if match is None:
         raise RuntimeError("search returned no readable handle; check indexing and root coverage: " + output[:600])
     source = call("show", match[1])

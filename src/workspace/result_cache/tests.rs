@@ -208,3 +208,31 @@ fn empty_workspace_lines_page_groups_member_filter_diagnoses() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn stale_workspace_result_schema_rebuilds_and_issues_12_hex_ids() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("workspace.sqlite3");
+    let legacy = Connection::open(&db)?;
+    legacy.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         CREATE TABLE workspace_results(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL);
+         INSERT INTO workspace_results VALUES('00000000000000000000000000000000', 9999999999, '{}');",
+    )?;
+    drop(legacy);
+
+    let results = WorkspaceResults::open(directory.path(), &QueryDeadline::start())?;
+    let version: i64 = results
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    assert_eq!(version, WORKSPACE_RESULT_SCHEMA_VERSION);
+    let count: i64 = results
+        .conn
+        .query_row("SELECT count(*) FROM workspace_results", [], |row| row.get(0))?;
+    assert_eq!(count, 0);
+
+    let id = results.save(empty_set())?;
+    assert_eq!(id.len(), ResultSetId::HEX_LEN);
+    assert!(ResultSetId::parse(&id).is_ok());
+    Ok(())
+}

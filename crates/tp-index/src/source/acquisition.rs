@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Result, bail, ensure};
 use std::path::Component;
 use tp_core::coded_error::CodedContext;
-use tp_core::identity::{ByteSpan, ContentRevision, ResultHandle};
+use tp_core::identity::{ByteSpan, ContentRevision, ResultHandle, ResultSetId};
 
 mod path_read;
 pub use path_read::{cursor_matches_root, stateless_hit_handle};
@@ -154,7 +154,7 @@ fn is_result_handle_target(target: &str) -> bool {
     target.parse::<ResultHandle>().is_ok()
         || target
             .rsplit_once(':')
-            .is_some_and(|(id, _)| uuid::Uuid::parse_str(id).is_ok())
+            .is_some_and(|(id, _)| ResultSetId::parse(id).is_ok())
 }
 
 fn acquire_handle(store: &Store, handle: &str, side: Option<SourceSide>) -> Result<AcquiredSource> {

@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn emitted_handles_stop_at_coverage_line() {
-        let id = uuid::Uuid::nil().simple();
+        let id = crate::identity::ResultSetId::ZERO;
         let text = format!(
             "{id}:1\tsrc/a.rs:1-3\tname\n{id}:2\tsrc/b.rs:4-9\ncoverage: indexed 2/2\n{id}:3\tignored\n"
         );

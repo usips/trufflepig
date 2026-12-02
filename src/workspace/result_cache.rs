@@ -17,7 +17,7 @@ use std::{
 use tp_core::coded_error::CodedContext;
 use tp_core::workspace_config::WorkspaceConfig;
 use tp_core::{
-    identity::{ResultCursor, ResultHandle},
+    identity::{ResultCursor, ResultHandle, ResultSetId},
     output::{OutputBudget, OutputFormat},
     path_codec::{decode_path, encode_path},
     query_deadline::QueryDeadline,
@@ -30,6 +30,8 @@ use tp_index::{
 const WORKSPACE_SQL_BUSY_SLICE: Duration = Duration::from_millis(25);
 const WORKSPACE_BUSY_RETRY_PAUSE: Duration = Duration::from_millis(3);
 const WORKSPACE_PROGRESS_STEPS: i32 = 4_096;
+/// Bump on any change to the `workspace_results` layout or identifier format.
+const WORKSPACE_RESULT_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MemberSnapshot {
@@ -243,13 +245,12 @@ impl WorkspaceResults {
         let conn = Connection::open(cache.join("workspace.sqlite3"))
             .map_err(|error| classify_db_error(deadline, error.into()))?;
         install_deadline(&conn, deadline)?;
-        execute_workspace_sql(&conn, deadline, || {
-            conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS workspace_results(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL)")
-        })?;
+        execute_workspace_sql(&conn, deadline, || conn.execute_batch("PRAGMA journal_mode=WAL;"))?;
+        ensure_workspace_schema(&conn, deadline)?;
         check_deadline(deadline)?;
         Ok(())
     }
-    /// Opens the store [`Self::create`] made, running no DDL.
+    /// Opens the store [`Self::create`] made, running no DDL unless the schema version changed.
     pub fn open(cache: &Path, deadline: &QueryDeadline) -> Result<Self> {
         check_deadline(deadline)?;
         let conn = Connection::open_with_flags(
@@ -268,6 +269,7 @@ impl WorkspaceResults {
         execute_workspace_sql(&conn, deadline, || {
             conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_size_limit=4194304;")
         })?;
+        ensure_workspace_schema(&conn, deadline)?;
         check_deadline(deadline)?;
         Ok(Self {
             conn,
@@ -280,7 +282,7 @@ impl WorkspaceResults {
     }
     pub fn save(&self, mut set: WorkspaceSet) -> Result<String> {
         check_deadline(&self.deadline)?;
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let mut id = ResultSetId::generate().to_string();
         set.truncated |= set.hits.len() > results::MAX_HITS;
         set.hits.truncate(results::MAX_HITS);
         for (index, hit) in set.hits.iter_mut().enumerate() {
@@ -315,6 +317,22 @@ impl WorkspaceResults {
                 [results::now()],
             )
         })?;
+        while execute_workspace_sql(&self.conn, &self.deadline, || {
+            tx.query_row(
+                "SELECT 1 FROM workspace_results WHERE id=?1",
+                [&id],
+                |_| Ok(()),
+            )
+            .optional()
+        })?
+        .is_some()
+        {
+            id = ResultSetId::generate().to_string();
+            for (index, hit) in set.hits.iter_mut().enumerate() {
+                *hit.entry.handle_mut() = format!("{id}:{}", index + 1);
+            }
+            payload = serde_json::to_string(&set)?;
+        }
         check_deadline(&self.deadline)?;
         execute_workspace_sql(&self.conn, &self.deadline, || {
             tx.execute(
@@ -351,13 +369,14 @@ impl WorkspaceResults {
     }
     pub fn load(&self, id: &str) -> Result<WorkspaceSet> {
         check_deadline(&self.deadline)?;
-        uuid::Uuid::parse_str(id)
-            .with_coded_context(|| coded!(InvalidHandle, "invalid set identifier"))?;
+        let id = ResultSetId::parse(id)
+            .with_coded_context(|| coded!(InvalidHandle, "invalid set identifier"))?
+            .to_string();
         let payload: Option<String> = execute_workspace_sql(&self.conn, &self.deadline, || {
             self.conn
                 .query_row(
                     "SELECT payload FROM workspace_results WHERE id=?1 AND expires>?2",
-                    params![id, results::now()],
+                    params![&id, results::now()],
                     |r| r.get(0),
                 )
                 .optional()
@@ -386,7 +405,7 @@ impl WorkspaceResults {
     }
     pub fn entry(&self, handle: &str) -> Result<(WorkspaceSet, usize)> {
         let handle: ResultHandle = handle.parse()?;
-        let set = self.load(&handle.set.simple().to_string())?;
+        let set = self.load(&handle.set.to_string())?;
         ensure!(
             handle.ordinal <= set.hits.len(),
             coded!(InvalidHandle, "ordinal outside result set")
@@ -395,12 +414,7 @@ impl WorkspaceResults {
     }
     pub fn more(&self, cursor: &str, limit: usize, budget: &OutputBudget) -> Result<String> {
         let cursor: ResultCursor = cursor.parse()?;
-        self.page(
-            &cursor.set.simple().to_string(),
-            cursor.offset,
-            limit,
-            budget,
-        )
+        self.page(&cursor.set.to_string(), cursor.offset, limit, budget)
     }
     pub fn page(
         &self,
@@ -489,6 +503,34 @@ fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
         bail!(coded!(TimedOut, "query deadline expired"));
     }
+    Ok(())
+}
+
+/// Drops and recreates `workspace_results` when its `user_version` is stale.
+fn ensure_workspace_schema(conn: &Connection, deadline: &QueryDeadline) -> Result<()> {
+    let version: i64 = execute_workspace_sql(conn, deadline, || {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+    })?;
+    if version == WORKSPACE_RESULT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = execute_workspace_sql(conn, deadline, || {
+        rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+    })?;
+    let current: i64 = execute_workspace_sql(conn, deadline, || {
+        tx.query_row("PRAGMA user_version", [], |row| row.get(0))
+    })?;
+    if current != WORKSPACE_RESULT_SCHEMA_VERSION {
+        execute_workspace_sql(conn, deadline, || {
+            tx.execute_batch(&format!(
+                "DROP TABLE IF EXISTS workspace_results;
+                 CREATE TABLE workspace_results(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL);
+                 PRAGMA user_version={WORKSPACE_RESULT_SCHEMA_VERSION};"
+            ))
+        })?;
+    }
+    execute_workspace_sql(conn, deadline, || tx.execute_batch("COMMIT"))?;
+    drop(tx);
     Ok(())
 }
 
