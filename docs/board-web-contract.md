@@ -31,6 +31,7 @@ Mismatches fail `board_api_mismatch` without negotiation. Errors are
 |---|---|
 | `GET /`, `/board_web_main.js`, `/board_web.css` | Public shell and root assets only |
 | `GET /styles/board_overview.css` | Overview, card, and activity styles |
+| `GET /styles/board_done.css` | Done calendar and daily previews |
 | `GET /board_dom.js`, `/board_views.js`, `/board_cards.js` | Public UI modules |
 | `GET /board_working_rows.js` | Working now row module |
 | `GET /board_refs.js`, `/board_route_target.js` | Reference routes and focus targets |
@@ -38,7 +39,7 @@ Mismatches fail `board_api_mismatch` without negotiation. Errors are
 | `GET /marks/agent_marks.js` | JavaScript marks; no vendor image routes |
 | `GET /board_routing.js`, `/board_render_loop.js` | Public UI modules |
 | `GET /pages/board_pages.js`, `/pages/plan_page.js`, `/pages/proposal_page.js` | Page modules |
-| `GET /pages/done_page.js` | Completed-task page module |
+| `GET /pages/done_page.js`, `/pages/done_calendar_dates.js` | Done calendar and local month boundaries |
 | `GET /stream/board_stream.js`, `/stream/stream_parse.js` | Stream modules |
 | `GET /stream/stream_election.js` | Stream modules |
 | `GET /feedback_triage.js`, `/board_reader.js`, `/board_entries.js`, `/board_task_view.js`, `/board_grants.js` | UI modules |

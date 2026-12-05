@@ -91,7 +91,8 @@ Needs you, Working now, claims, and the feed/ticker. Stream events trigger reads
 they do not inject unrelated global events into a selected Project's ticker.
 
 Routes preserve `?project=<id>` or `?project=unscoped`, and tab `sessionStorage` stores the choice
-under `trufflepig-board-project:<board-id>`. A route selection takes precedence over stored state.
+under `trufflepig-board-project:<board-id>`. An explicit URL selection takes precedence. Back and
+Forward restore the project recorded on that history entry, including All. Fresh URLs use tab storage.
 Navigation and reload retain the choice; All clears the query and stored selection. Switching
 selection clears page cursors before reading the new scope.
 

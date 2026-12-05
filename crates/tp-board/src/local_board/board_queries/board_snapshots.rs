@@ -163,9 +163,19 @@ impl LocalBoard {
             )?,
             BoardOp::DoneTasks {
                 scope,
+                plan,
+                period,
                 before,
                 limit,
-            } => collection_nested::done_tasks_page(&tx, scope, *before, *limit, ctx.now)?,
+            } => collection_nested::done_tasks_page(
+                &tx,
+                scope,
+                *plan,
+                period.as_ref(),
+                *before,
+                *limit,
+                ctx.now,
+            )?,
             BoardOp::Claims {
                 plan,
                 own_stale,

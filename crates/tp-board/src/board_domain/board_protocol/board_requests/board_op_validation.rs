@@ -56,10 +56,14 @@ impl BoardOp {
                     bail!(coded!(InvalidReference, "overview cursor exceeds through"));
                 }
             }
-            Self::DoneTasks {
-                before: Some(before),
-                ..
-            } => before.validate()?,
+            Self::DoneTasks { before, period, .. } => {
+                if let Some(before) = before {
+                    before.validate()?;
+                }
+                if let Some(period) = period {
+                    period.validate()?;
+                }
+            }
             _ => {}
         }
         match self {

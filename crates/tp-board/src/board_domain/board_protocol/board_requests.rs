@@ -27,6 +27,45 @@ mod read_scope;
 pub use claim_fields::{ClaimDelegate, ClaimResume};
 pub use read_scope::ReadScope;
 
+const DONE_TASK_PERIOD_MAX_SECS: i64 = 32 * 24 * 60 * 60;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoneTasksPeriod {
+    Undated,
+    #[serde(untagged)]
+    Range(DoneTasksTimeRange),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoneTasksTimeRange {
+    pub start: i64,
+    pub end: i64,
+}
+
+impl DoneTasksPeriod {
+    pub(crate) fn validate(&self) -> Result<()> {
+        match self {
+            Self::Undated => {}
+            Self::Range(range) => {
+                let valid = range.start < range.end
+                    && range
+                        .end
+                        .checked_sub(range.start)
+                        .map_or(false, |duration| duration <= DONE_TASK_PERIOD_MAX_SECS);
+                if !valid {
+                    bail!(coded!(
+                        InvalidOptions,
+                        "done task period must be a positive range no longer than 32 days"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardRequest {
@@ -333,6 +372,10 @@ pub enum BoardOp {
     },
     DoneTasks {
         scope: ReadScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<PlanId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        period: Option<DoneTasksPeriod>,
         before: Option<TaskCursor>,
         limit: usize,
     },

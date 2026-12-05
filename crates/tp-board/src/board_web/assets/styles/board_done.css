@@ -1,0 +1,62 @@
+.done-page,.done-calendar,.done-day-agenda,.done-undated{min-width:0}
+.done-calendar{padding:1rem;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
+.done-calendar-heading{margin:0 0 .85rem;font-size:1.35rem;letter-spacing:-.02em}
+.done-calendar-toolbar{display:flex;align-items:end;justify-content:space-between;gap:.8rem 1.2rem;flex-wrap:wrap;margin-bottom:1rem}
+.done-calendar-nav{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.done-calendar-jump{display:flex;align-items:end;gap:.4rem;flex-wrap:wrap}
+.done-calendar-jump label{display:grid;gap:.2rem;color:var(--muted);font-size:.8rem}
+.done-calendar-jump input{min-width:9.5rem;border:1px solid var(--line);border-radius:7px;padding:.38rem .45rem;background:var(--surface);color:inherit}
+.done-calendar-weekdays,.done-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.35rem}
+.done-calendar-weekdays{margin-bottom:.35rem;color:var(--muted);font-size:.78rem;font-weight:700;text-align:center}
+.done-calendar-weekday{padding:.25rem}
+.done-calendar-grid{list-style:none;margin:0;padding:0;align-items:stretch}
+.done-calendar-day{min-width:0;min-height:9rem;padding:.45rem;border:1px solid var(--line);border-radius:7px;background:var(--surface);overflow-wrap:anywhere}
+.done-calendar-day.is-empty{min-height:4.1rem;background:var(--surface)}
+.done-calendar-day.outside-month{border-color:transparent;background:transparent}
+.done-calendar-day.is-today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.done-calendar-day-heading{display:flex;align-items:baseline;justify-content:space-between;gap:.3rem;min-width:0}
+.done-calendar-date{font-weight:750;color:inherit}
+a.done-calendar-date{color:var(--accent)}
+.done-calendar-count{flex:none;color:var(--muted);font-size:.72rem;font-weight:650;white-space:nowrap}
+.done-calendar-long-date{display:none}
+.done-calendar-long-date{color:var(--accent);font-weight:750}
+.done-calendar-preview{margin-top:.4rem;font-size:.76rem;line-height:1.35}
+.done-task-link{display:block;min-width:0;overflow-wrap:anywhere}
+.done-assigned-task{display:flex;align-items:flex-start;gap:.35rem;min-width:0}
+.done-assigned-task .agent-mark{flex:none}
+.done-calendar-preview .done-task-link{display:-webkit-box;overflow:hidden;
+ -webkit-box-orient:vertical;-webkit-line-clamp:2}
+.done-calendar-all{margin-top:.5rem;font-size:.75rem}
+.done-calendar-nav .disabled{color:var(--muted);opacity:.55;cursor:default}
+.done-calendar-undated{display:inline-block;margin-top:.8rem}
+.done-day-agenda,.done-undated{margin-top:1rem}
+.done-day-heading,.done-undated h2{margin:.3rem 0 .8rem;font-size:1.3rem;letter-spacing:-.02em}
+.done-day-task-list,.done-undated-list{display:grid;gap:.35rem;list-style:none;margin:1rem 0;padding:0}
+.done-day-task,.done-undated-task{min-width:0;padding:.6rem .75rem;border:1px solid var(--line);border-radius:7px;background:var(--surface)}
+.done-day-task .done-task-link,.done-undated-task .done-task-link{font-size:.9rem}
+
+@media(max-width:900px){
+ .done-calendar-day{min-height:7.5rem;padding:.4rem}
+ .done-calendar-preview{font-size:.72rem}
+}
+
+@media(max-width:680px){
+ .done-calendar{padding:.75rem}
+ .done-calendar-toolbar{align-items:stretch}
+ .done-calendar-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .done-calendar-nav .button{white-space:normal;text-align:center}
+ .done-calendar-jump{align-items:end}
+ .done-calendar-jump label{flex:1;min-width:9rem}
+ .done-calendar-weekdays{display:none}
+ .done-calendar-grid{grid-template-columns:minmax(0,1fr);gap:.45rem}
+ .done-calendar-day{min-height:0;padding:.55rem .65rem}
+ .done-calendar-day.is-empty,.done-calendar-day.outside-month{display:none}
+ .done-calendar-day-heading{justify-content:flex-start;gap:.5rem;flex-wrap:wrap}
+ .done-calendar-day-heading>.done-calendar-date{display:none}
+ .done-calendar-long-date{display:inline;font-weight:750}
+ .done-calendar-count{margin-left:auto}
+ .done-calendar-preview{margin-top:.45rem;font-size:.84rem;line-height:1.4}
+ .done-calendar-preview .done-task-link{display:block;overflow:visible;-webkit-line-clamp:unset}
+ .done-calendar-all{margin-top:.55rem}
+ .done-day-heading{font-size:1.15rem}
+}

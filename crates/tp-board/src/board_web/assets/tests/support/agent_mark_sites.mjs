@@ -98,7 +98,7 @@ export function doneSiteNodes(tasks) {
   const { views, planPage } = markViews();
   const plan = { id: "P1", title: "Done actors", head_revision: 9, owner_user: "fixture" };
   const view = { plan, revision: { id: "P1@9" }, repo_keys: [] };
-  const data = { tasks, next_before: null };
+  const data = { tasks, month: "2026-10", next_before: null };
   const plans = tasks.map((task, index) => {
     const id = `P${index + 1}`;
     return {
@@ -155,6 +155,8 @@ export async function actorSiteNodes() {
     ["Needs you actors", dom.add(dom.el("div"), records.map(record =>
       views.attentionCard({ type: "note", record })))],
     ["standalone revision heading", await revisionHeadingNodes(context, views, revisions)],
-    ...doneSiteNodes(assignedTasks.map(task => ({ ...task, column: "done", done_at: 1791417000 }))),
+    ...doneSiteNodes(assignedTasks.map((task, index) => ({
+      ...task, column: "done", done_at: 1791417000 + index * 86400,
+    }))),
   ]);
 }

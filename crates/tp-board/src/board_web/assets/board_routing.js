@@ -44,15 +44,17 @@ export function routeFromLocation() {
     "tab", "q", "plan", "kind", "harness", "user", "host", "task", "after", "through", "state",
     "heading", "oid", "repo", "taskAfter", "taskCeiling", "claimAfter", "repliesAfter",
     "backrefsAfter", "own_stale", "taskThrough", "claimThrough", "repliesThrough", "showInactive",
-    "backrefsThrough", "before", "project", "focus",
+    "backrefsThrough", "before", "month", "day", "project", "focus",
   ].map(key => [key, query.get(key) || ""]));
   route.showInactive = query.has("showInactive")
     ? (query.get("showInactive") === "1" ? "1" : "0")
     : savedOverviewFilter();
   saveOverviewFilter(route.showInactive);
   const launchQuery = new URLSearchParams(location.search || "");
+  const historyProject = typeof globalThis.history?.state?.boardProject === "string"
+    ? globalThis.history.state.boardProject : null;
   route.project = query.has("project") ? query.get("project")
-    : launchQuery.has("project") ? launchQuery.get("project") : savedProject();
+    : launchQuery.has("project") ? launchQuery.get("project") : historyProject ?? savedProject();
   saveProject(route.project);
   const target = decodeBoardFragment(path);
   route.view = /^P[1-9]\d*/.test(target) ? "plan"
@@ -63,6 +65,10 @@ export function routeFromLocation() {
 }
 
 export function createBoardRouting({ state, routeUrl, notice, load }) {
+  function historyStateForProject(project) {
+    const current = history.state && typeof history.state === "object" ? history.state : {};
+    return { ...current, boardProject: project || "" };
+  }
   function updateProjectSelector(projects) {
     const select = document.getElementById("project");
     if (!select) return;
@@ -96,7 +102,9 @@ export function createBoardRouting({ state, routeUrl, notice, load }) {
       if (count) { count.textContent = ""; count.hidden = true; }
     }
     state.route = next; saveProject(next.project || "");
-    if (next.project || changed) history.replaceState(history.state, "", routeUrl(next.view, next));
+    const entryState = historyStateForProject(next.project);
+    const currentUrl = typeof location.href === "string" ? location.href : routeUrl(next.view, next);
+    history.replaceState(entryState, "", next.project || changed ? routeUrl(next.view, next) : currentUrl);
     updateProjectSelector(state.projects);
   }
   function navigate(view, params = {}, replace = false, focus = true) {
@@ -106,7 +114,8 @@ export function createBoardRouting({ state, routeUrl, notice, load }) {
       for (const key of PAGE_BOUNDS) delete fields[key];
     }
     saveProject(project || "");
-    history[replace ? "replaceState" : "pushState"]({}, "", routeUrl(view, fields));
+    history[replace ? "replaceState" : "pushState"](
+      historyStateForProject(project), "", routeUrl(view, fields));
     state.navigation++;
     adoptRoute(routeFromLocation());
     notice("");
@@ -116,8 +125,8 @@ export function createBoardRouting({ state, routeUrl, notice, load }) {
     navigate(state.route.view, { ...state.route, project: event.target.value });
   });
   updateProjectSelector(state.projects);
-  if (state.route.project) {
-    history.replaceState(history.state, "", routeUrl(state.route.view, state.route));
-  }
+  const currentUrl = state.route.project ? routeUrl(state.route.view, state.route)
+    : typeof location.href === "string" ? location.href : routeUrl(state.route.view, state.route);
+  history.replaceState(historyStateForProject(state.route.project), "", currentUrl);
   return { navigate, adoptRoute, updateProjectSelector };
 }

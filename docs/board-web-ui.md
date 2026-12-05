@@ -125,14 +125,14 @@ plan's Done tab, displaying `N more →` when N (the count minus cards shown) is
 disclosure's open or closed choice survives live refresh and navigation within the same tab;
 reloading the page starts closed.
 
-The plan Done tab is `/#/P7?tab=done`; `/#/done` reads Done tasks across the selected scope.
-Completion fields and current-state paging follow the
-[CLI contract](board-cli-contract.md#collection-bounds). Groups are Today, This week, and Earlier,
-using browser-local calendar boundaries corrected by the server clock offset; the week starts
-Monday. Plan pages obtain server time from Show; board pages use DoneTasks. Missing or nonfinite
-`done_at` values belong to Earlier.
-
-Load older follows the returned `next_before` cursor.
+`/#/done` shows a calendar for the selected project. The plan Done tab (`/#/P7?tab=done`) uses
+the same calendar for that plan. The week starts Monday. Dates follow the browser's timezone and
+today follows the Board clock. A bare calendar opens the current month, falling back to the most
+recent Done task's month when the current month is empty and that task has a date.
+Each populated date shows its count and linked task previews. `month=YYYY-MM` selects a month and
+`day=YYYY-MM-DD` opens its daily agenda. Previous, Next and Today select explicit months.
+Both views page the matching [DoneTasks window](board-cli-contract.md#collection-bounds) to
+completion. `month=undated` lists tasks without a completion timestamp in cursor order.
 
 ## Agent marks
 

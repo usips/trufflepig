@@ -108,6 +108,8 @@ pub(super) fn parse_read(
             } else {
                 BoardOp::DoneTasks {
                     scope: ReadScope::All,
+                    plan: None,
+                    period: None,
                     before,
                     limit,
                 }

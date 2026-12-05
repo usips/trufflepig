@@ -368,7 +368,7 @@ export function createBoardViews(context) {
     if (data.next_after) page.append(link("Next claims", "claims", pageParams(route, data), "button"));
     return page;
   }
-  const done = createDonePage({ state, dom, taskCard });
+  const done = createDonePage({ state, dom, navigate });
   const details = createBoardDetails({
     ...context, entryCard, taskCard, workingCard, postForm, taskDetails, projectChips, ...done,
   });

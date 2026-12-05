@@ -202,8 +202,6 @@ textarea.ssot-editor{min-height:400px;
 .callout h1{font-size:1.5rem}
 .callout code{font-size:.9rem}
 .callout p{color:var(--muted)}
-.done-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:.8rem}
-.done-cards .task-card{margin:0}
 .panel>.empty{padding:1rem;margin:0}
 
 @media(max-width:1100px){.plan-layout{grid-template-columns:1fr}

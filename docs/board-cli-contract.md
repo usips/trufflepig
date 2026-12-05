@@ -173,6 +173,11 @@ read current state: reopening a task between pages removes it from Done. `done_a
 timestamp at the task's current sequence while its column is Done. Continuation hints retain the
 original project selector.
 
+A DoneTasks request can narrow its scope by `plan` and `period`. A period object carries
+`start` (inclusive) and `end` (exclusive) in Unix seconds and spans at most 32 days. `"undated"` selects tasks
+with no completion timestamp. With no period, the read includes all completion dates. Counts and
+cursors apply to the filtered collection.
+
 ## Attribution
 
 Exact co-author email domains (case-insensitive) map `anthropic.com` to `claude`,

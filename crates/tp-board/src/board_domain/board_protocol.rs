@@ -31,13 +31,14 @@ pub use board_records::{
     WORKER_FILE_PATH_LIMIT, WORKER_REF_LIMIT, WorkerRecord,
 };
 pub use board_requests::{
-    AgentClaims, BoardOp, BoardRequest, BoardRequestKey, ClaimDelegate, ClaimResume, ReadScope,
+    AgentClaims, BoardOp, BoardRequest, BoardRequestKey, ClaimDelegate, ClaimResume,
+    DoneTasksPeriod, DoneTasksTimeRange, ReadScope,
 };
 pub use board_verdict::ReviewVerdict;
 
 use anyhow::{Result, bail};
 
-pub const BOARD_API: u32 = 14;
+pub const BOARD_API: u32 = 15;
 pub const BOARD_WRITE_RECEIPT_RETENTION_SECS: i64 = 600;
 
 fn validate_claim(value: &str, field: &str) -> Result<()> {

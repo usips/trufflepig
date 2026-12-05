@@ -123,14 +123,15 @@ export function createPlanPage(context) {
         `Revision ${plan.head_revision} · Owner ${plan.owner_user} · Plan ${plan.lifecycle_state}`,
         actions
       ),
-      projectChips(view.repo_keys, projects),
-      view.can_change_lifecycle === true
-        ? panel("Plan lifecycle", lifecycleControl(plan), "plan-lifecycle-panel") : null,
-      planTabs(plan.id, route.tab || "ssot"),
-      grantPanel(view)
+      projectChips(view.repo_keys, projects)
     );
     const tab = route.tab || "ssot";
-    if (tab === "done") return add(page, doneTasks(extra, route));
+    const tabs = planTabs(plan.id, tab);
+    const lifecycle = view.can_change_lifecycle === true
+      ? panel("Plan lifecycle", lifecycleControl(plan), "plan-lifecycle-panel") : null;
+    const grants = grantPanel(view);
+    if (tab === "done") return add(page, tabs, doneTasks(extra, route), lifecycle, grants);
+    add(page, lifecycle, tabs, grants);
     if (tab === "tasks") {
       const tasks = extra.tasks, claims = extra.claims;
       const details = taskDetails({

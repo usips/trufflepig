@@ -6,12 +6,13 @@ mod route_replies;
 #[cfg(test)]
 mod tests;
 use super::{
-    BoardWebState, PUBLIC_AGENT_MARKS, PUBLIC_CARDS, PUBLIC_DOM, PUBLIC_DONE_PAGE, PUBLIC_ENTRIES,
-    PUBLIC_GRANTS, PUBLIC_INGEST, PUBLIC_LINKIFY, PUBLIC_LRU, PUBLIC_MAIN, PUBLIC_OVERVIEW_STYLE,
-    PUBLIC_PAGES, PUBLIC_PLAN_PAGE, PUBLIC_PROPOSAL_PAGE, PUBLIC_READER, PUBLIC_REFS,
-    PUBLIC_RENDER_LOOP, PUBLIC_ROUTE_TARGET, PUBLIC_ROUTING, PUBLIC_SEEN, PUBLIC_SHELL,
-    PUBLIC_STREAM, PUBLIC_STREAM_ELECTION, PUBLIC_STREAM_PARSE, PUBLIC_STYLE, PUBLIC_TASK_VIEW,
-    PUBLIC_TOKEN, PUBLIC_TRIAGE, PUBLIC_URL_POLICY, PUBLIC_VIEWS, PUBLIC_WORKING_ROWS,
+    BoardWebState, PUBLIC_AGENT_MARKS, PUBLIC_CARDS, PUBLIC_DOM, PUBLIC_DONE_DATES,
+    PUBLIC_DONE_PAGE, PUBLIC_DONE_STYLE, PUBLIC_ENTRIES, PUBLIC_GRANTS, PUBLIC_INGEST,
+    PUBLIC_LINKIFY, PUBLIC_LRU, PUBLIC_MAIN, PUBLIC_OVERVIEW_STYLE, PUBLIC_PAGES, PUBLIC_PLAN_PAGE,
+    PUBLIC_PROPOSAL_PAGE, PUBLIC_READER, PUBLIC_REFS, PUBLIC_RENDER_LOOP, PUBLIC_ROUTE_TARGET,
+    PUBLIC_ROUTING, PUBLIC_SEEN, PUBLIC_SHELL, PUBLIC_STREAM, PUBLIC_STREAM_ELECTION,
+    PUBLIC_STREAM_PARSE, PUBLIC_STYLE, PUBLIC_TASK_VIEW, PUBLIC_TOKEN, PUBLIC_TRIAGE,
+    PUBLIC_URL_POLICY, PUBLIC_VIEWS, PUBLIC_WORKING_ROWS,
     http_audit::HttpAudit,
     http_wire::{self, HttpError, HttpMethod, HttpRequest},
     web_guard::{ChallengeNonce, RouteAccess, WebGuard},
@@ -185,6 +186,7 @@ pub(super) fn public_asset(path: &str) -> Option<(&str, &str)> {
         "/pages/board_pages.js" => PUBLIC_PAGES,
         "/pages/plan_page.js" => PUBLIC_PLAN_PAGE,
         "/pages/done_page.js" => PUBLIC_DONE_PAGE,
+        "/pages/done_calendar_dates.js" => PUBLIC_DONE_DATES,
         "/pages/proposal_page.js" => PUBLIC_PROPOSAL_PAGE,
         "/stream/board_stream.js" => PUBLIC_STREAM,
         "/stream/stream_election.js" => PUBLIC_STREAM_ELECTION,
@@ -197,6 +199,7 @@ pub(super) fn public_asset(path: &str) -> Option<(&str, &str)> {
         "/state/board_lru.js" => PUBLIC_LRU,
         "/state/board_seen.js" => PUBLIC_SEEN,
         "/board_web.css" => return Some(("text/css; charset=utf-8", PUBLIC_STYLE)),
+        "/styles/board_done.css" => return Some(("text/css; charset=utf-8", PUBLIC_DONE_STYLE)),
         "/styles/board_overview.css" => {
             return Some(("text/css; charset=utf-8", PUBLIC_OVERVIEW_STYLE));
         }

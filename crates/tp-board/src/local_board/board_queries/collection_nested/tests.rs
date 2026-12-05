@@ -141,6 +141,7 @@ fn overview(
 }
 
 mod claim_cursor_tests;
+mod done_calendar_tests;
 mod done_paging_tests;
 mod entry_backref_tests;
 mod nested_scope_tests;

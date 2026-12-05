@@ -22,7 +22,8 @@ use crate::board_domain::board_collections::{TaskCeiling, TaskPage};
 use crate::board_ids::{EntryId, RepoKey};
 use crate::board_ids::{EventSeq, PlanId, TaskId};
 use crate::board_protocol::{
-    BoardOp, BoardReply, BoardResult, DoneTasksPage, ReadScope, TaskCursor, TaskOrder, TaskRecord,
+    BoardOp, BoardReply, BoardResult, DoneTasksPage, DoneTasksPeriod, ReadScope, TaskCursor,
+    TaskOrder, TaskRecord,
 };
 use crate::board_vocabulary::{PlanTitle, TaskColumn};
 pub(in crate::local_board) use claim_windows::{claim_window, claims_page};
@@ -117,6 +118,7 @@ pub(in crate::local_board) fn tasks_page(
             &ReadScope::All,
             Some(plan),
             selection.column,
+            None,
             selection.before,
             limit,
         )?;
@@ -142,11 +144,24 @@ pub(in crate::local_board) fn tasks_page(
 pub(in crate::local_board) fn done_tasks_page(
     conn: &Connection,
     scope: &ReadScope,
+    plan: Option<PlanId>,
+    period: Option<&DoneTasksPeriod>,
     before: Option<TaskCursor>,
     limit: usize,
     server_now: i64,
 ) -> Result<BoardReply, BoardError> {
-    let recent = recent_task_window(conn, scope, None, Some(TaskColumn::Done), before, limit)?;
+    if let Some(plan) = plan {
+        require_plan(conn, plan)?;
+    }
+    let recent = recent_task_window(
+        conn,
+        scope,
+        plan,
+        Some(TaskColumn::Done),
+        period,
+        before,
+        limit,
+    )?;
     Ok(BoardReply::new(
         "local",
         BoardResult::DoneTasks(DoneTasksPage {

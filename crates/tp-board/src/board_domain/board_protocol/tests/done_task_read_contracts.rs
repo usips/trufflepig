@@ -60,3 +60,56 @@ fn done_task_reads_are_query_only_and_bounded() {
         "invalid_reference:",
     );
 }
+
+#[test]
+fn done_calendar_period_has_a_bounded_wire_contract() {
+    let range = json!({
+        "op":"done_tasks",
+        "scope":"all",
+        "plan":"P7",
+        "period":{"start":100,"end":2764900},
+        "before":null,
+        "limit":20
+    });
+    let operation: BoardOp = serde_json::from_value(range.clone()).unwrap();
+    operation.validate().unwrap();
+    let encoded = serde_json::to_value(operation).unwrap();
+    assert_eq!(encoded["plan"], "P7");
+    assert_eq!(encoded["period"], range["period"]);
+
+    let undated = json!({
+        "op":"done_tasks", "scope":"all", "plan":null,
+        "period":"undated", "before":null, "limit":20
+    });
+    let operation: BoardOp = serde_json::from_value(undated.clone()).unwrap();
+    operation.validate().unwrap();
+    assert_eq!(
+        serde_json::to_value(operation).unwrap()["period"],
+        "undated"
+    );
+
+    for period in [
+        json!("week"),
+        json!({"start":100,"end":200,"unexpected":true}),
+    ] {
+        assert!(
+            serde_json::from_value::<BoardOp>(json!({
+                "op":"done_tasks", "scope":"all", "plan":null,
+                "period":period, "before":null, "limit":20
+            }))
+            .is_err()
+        );
+    }
+
+    for period in [
+        json!({"start":100,"end":100}),
+        json!({"start":100,"end":2764901}),
+        json!({"start":i64::MIN,"end":i64::MAX}),
+    ] {
+        rejected(
+            json!({"op":"done_tasks","scope":"all","plan":null,"period":period,
+                "before":null,"limit":20}),
+            "invalid_options:",
+        );
+    }
+}
