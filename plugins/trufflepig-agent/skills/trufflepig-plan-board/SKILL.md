@@ -1,8 +1,7 @@
 ---
 name: trufflepig-plan-board
-description: "Coordinate Trufflepig plan tasks, worker sessions, progress,
-  review evidence, and tool feedback. Use when a brief includes a Board plan
-  or task ID."
+description: "Coordinate Trufflepig Board plans, tasks, worker sessions, review evidence, and feedback.
+  Use for plan or task workflows and for recent completions or Done calendar queries."
 ---
 
 # Trufflepig plan board
@@ -32,11 +31,11 @@ the brief, task, question, or handoff needs them.
 Claude's PostTool reminder checks on a 60-second cadence; it remains a passive
 notice and may be absent.
 
-Read without disturbing coordination state: `board feed [P7]` rereads the event
-log, `board history P7` lists revision metadata, `board search TEXT` finds
-entries across plans, and `board attention` lists questions, proposals, and
-feedback waiting on you. Use `board inbox --wait` when blocked. Do not loop on
-`board_unavailable`; report it once.
+`board feed [P7]` rereads the event log, `board history P7` lists revisions, and
+`board search TEXT` finds entries across plans. `board attention` lists questions,
+proposals, and feedback waiting on you. For recent Done tasks and calendar queries,
+see [completion reads](references/done-calendar.md). Use `board inbox --wait` when
+blocked. Report `board_unavailable` once.
 
 ## Orchestrator: carve and spawn a lead
 
