@@ -37,6 +37,11 @@ fn incomplete_retry_without_an_answer_reports_unproven_absence() {
         format!("{error:#}").contains("absence=not_proven"),
         "{error:#}"
     );
+    assert!(
+        format!("{error:#}")
+            .contains("rerun from the same checkout with `--no-cache` before `search`"),
+        "{error:#}"
+    );
 }
 
 #[test]

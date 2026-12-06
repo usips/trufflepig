@@ -16,7 +16,10 @@ use std::{
 };
 use tp_core::daemon_transport::daemon_wire_protocol::{self, DaemonReply};
 use tp_core::daemon_transport::{request_by, running, stop};
-use tp_core::{query_deadline::QueryDeadline, request_context::RequestContext};
+use tp_core::{
+    identity::ContentRevision, query_deadline::QueryDeadline, request_context::RequestContext,
+    test_fixtures::GitFixture, workspace_config::WorkspaceConfig,
+};
 
 const RESTART_EXIT_STATUS: i32 = 75;
 
@@ -305,4 +308,145 @@ fn reads_refused_for_a_replaced_router_run_locally_and_writes_keep_the_refusal()
     assert!(stderr.contains("router_binary_replaced:"), "{stderr}");
     assert!(stderr.contains("systemctl --user restart"), "{stderr}");
     assert!(stub.served.load(Ordering::Acquire) > after_read);
+}
+
+const QUERY: &str = "re:background_tile file:crates/lunatic-client-app/";
+const FILE: &str = "crates/lunatic-client-app/src/frame/passes.rs";
+const CURRENT: &str = "fn background_tile_worktree() {}\n";
+
+struct Coordinator(Child);
+
+impl Drop for Coordinator {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn replaced_coordinator_recovers_the_linked_home_through_the_router() {
+    let home = GitFixture::new();
+    let root = home.directory.path();
+    let linked = root.join("linked");
+    let decoy = root.join("decoy");
+    for (member, source) in [
+        (&home.root, "fn parent_marker() {}\n"),
+        (&decoy, "fn background_tile_decoy() {}\n"),
+    ] {
+        let path = member.join(FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    home.git(&["add", "--", FILE]);
+    home.commit("initial fixture");
+    home.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        linked.to_str().unwrap(),
+    ]);
+    fs::write(linked.join(FILE), CURRENT).unwrap();
+    fs::write(
+        linked.join("outside_filter.rs"),
+        "fn background_tile_outside_filter() {}\n",
+    )
+    .unwrap();
+    let config = root.join("workspace.toml");
+    fs::write(
+        &config,
+        "[workspace]\nname='fixture'\n[members.home]\npath='repo'\n[members.decoy]\npath='decoy'\n",
+    )
+    .unwrap();
+    let workspace = WorkspaceConfig::load(&config).unwrap();
+    let cache = root.join("c");
+    let owner_cache = cache.join("workspace").join(&workspace.id[..24]);
+    let client = Path::new(env!("CARGO_BIN_EXE_trufflepig"));
+    let router = PrivateRouter::start(root, client, false);
+    let command = |binary: &Path| {
+        let mut command = Command::new(binary);
+        command
+            .current_dir(&linked)
+            .arg("--workspace")
+            .arg(&config)
+            .arg("--cache")
+            .arg(&cache)
+            .args(["--diagnostics", "off"])
+            .env("TRUFFLEPIG_SYSTEM_DIR", &router.runtime)
+            .env("TRUFFLEPIG_SPOOL_DIR", root.join("spool"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env_remove("TRUFFLEPIG_DAEMON_SLICE")
+            .env_remove("TRUFFLEPIG_DAEMON_SCOPE_FROM")
+            .stdin(Stdio::null());
+        command
+    };
+    let owner = install_binary(root);
+    let mut coordinator = Coordinator(command(&owner).arg("workspace-serve").spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !running(&owner_cache) {
+        assert!(Instant::now() < deadline, "coordinator did not bind");
+        assert!(
+            coordinator.0.try_wait().unwrap().is_none(),
+            "coordinator exited"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::remove_file(owner).unwrap();
+
+    let run = |words: &[&str]| {
+        let output = command(client).args(words).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{words:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let rendered = run(&["--format", "lines", "-b", "850", "search", QUERY]);
+    assert!(
+        rendered.contains("home@linked complete; scope home"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("router_fallback router_binary_replaced"),
+        "{rendered}"
+    );
+    let page: serde_json::Value =
+        serde_json::from_str(&run(&["--json", "-b", "1600", "search", QUERY])).unwrap();
+    assert_eq!(page["scope"], "home", "{page}");
+    assert_eq!(page["coverage"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["coverage"][0]["worktree"], "linked", "{page}");
+    assert_eq!(page["router_fallback"]["coverage"], "complete", "{page}");
+    assert_eq!(page["hits"].as_array().unwrap().len(), 1, "{page}");
+    let hit = &page["hits"][0];
+    assert_eq!(hit["snippet"]["text"], CURRENT.trim(), "{page}");
+    let handle = hit["handle"].as_str().unwrap();
+    assert!(
+        handle.starts_with("read:path:") && rendered.starts_with(handle),
+        "{rendered}"
+    );
+    let shown: serde_json::Value = serde_json::from_str(&run(&["--json", "show", handle])).unwrap();
+    assert_eq!(
+        shown["revision"],
+        ContentRevision::of(CURRENT.as_bytes()).to_string(),
+        "{shown}"
+    );
+    assert!(shown.to_string().contains(CURRENT.trim()), "{shown}");
+
+    for (format, budget) in [("lines", "850"), ("json", "1600")] {
+        let failed = command(client)
+            .args(["--format", format, "-b", budget, "map", "missing.rs"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert_eq!(failed.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("workspace_unavailable:"), "{stderr}");
+        assert!(stderr.contains("absence=not_proven"), "{stderr}");
+        assert!(
+            stderr.contains("with `--no-cache` before `map`"),
+            "{stderr}"
+        );
+    }
 }

@@ -20,6 +20,7 @@ use member_scope::{Scope, scope};
 use member_search::{MemberCommand, SearchedMember, search_member};
 use std::path::Path;
 use tp_core::{
+    background_process::ReplacedExecutable,
     coded_error::{CodedError, ErrorCode},
     output::OutputBudget,
     query_deadline::QueryDeadline,
@@ -115,11 +116,10 @@ where
         position += 1;
         let member = &roots[index];
         let searched = search_member(request, &command, member, position == 1, &mut map_miss)?;
-        let replaced_owner = searched
-            .answer
-            .as_ref()
-            .err()
-            .is_some_and(|error| ErrorCode::RouterBinaryReplaced.is_named_in(error));
+        let replaced_owner = searched.answer.as_ref().err().is_some_and(|error| {
+            error.chain().any(|cause| cause.is::<ReplacedExecutable>())
+                || ErrorCode::RouterBinaryReplaced.is_named_in(error)
+        });
         if !router_fallback_attempted
             && replaced_owner
             && super::stateless_queries::eligible(request.options)
@@ -171,16 +171,20 @@ where
     if let Some((member, reason)) = &router_fallback_failure
         && answered_members == 0
     {
-        if request.deadline.cancelled() || request.deadline.time_expired() {
-            anyhow::bail!(coded!(
-                TimedOut,
-                "bounded current-source recovery did not answer workspace member {member}; absence=not_proven; recovery={reason}"
-            ));
-        }
-        anyhow::bail!(coded!(
-            WorkspaceUnavailable,
-            "no workspace member answered after bounded current-source recovery for {member}; absence=not_proven; recovery={reason}"
-        ));
+        let code = if request.deadline.expired() {
+            ErrorCode::TimedOut
+        } else {
+            ErrorCode::WorkspaceUnavailable
+        };
+        let verb = command.verb;
+        return Err(CodedError::new(
+            code,
+            format!(
+                "no workspace member answered after bounded current-source recovery for {member}; \
+                 absence=not_proven; recovery={reason}; rerun from the same checkout with `--no-cache` before `{verb}`"
+            ),
+        )
+        .into());
     }
     let mut fused = fusion.interleave(map_miss, implicit_home)?;
     if command.rerank {

@@ -131,7 +131,8 @@ On `router_binary_replaced`, indexed workspace retrieval retries the same select
 current source with `--no-cache` (at most four seconds within the original deadline). Complete
 coverage returns current-source handles. Otherwise healthy indexed answers remain with the
 affected member's `issues.router_fallback`; absence stays unproven. With no answered members,
-the request fails with `absence=not_proven`.
+the request fails with `absence=not_proven` and tells the caller to add `--no-cache` to the
+original command in the same checkout.
 Semantics and reranking are unavailable, and revision-bound `read:path:` handles resolve only against configured roots; `show` rejects edits.
 
 ## Immutable navigation
