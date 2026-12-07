@@ -120,6 +120,7 @@ pub fn parse_coauthor(value: &str) -> Result<CommitCoauthor> {
         "google.com" => AgentVendor::Gemini,
         "qwen.ai" => AgentVendor::Qwen,
         "meta.com" | "muse.ai" => AgentVendor::Muse,
+        "minimax.io" => AgentVendor::Minimax,
         _ => AgentVendor::Unknown,
     };
     let harness = if vendor == AgentVendor::Unknown {

@@ -75,6 +75,35 @@ class HarnessResolutionTests(unittest.TestCase):
             self.assertEqual(self.wrapper.resolve_session("codex"), "codex-child")
             self.assertEqual(self.wrapper.resolve_session("claude"), "claude-parent")
 
+    def test_minimax_process_detection_respects_nested_marker_precedence(self):
+        self.assertEqual(self.wrapper.harness_for_process("minimax-code"), "minimax")
+        for unrelated in (
+            "mcode", "minimax", "minimax-code-worker", "Minimax-code", "node", "bun"
+        ):
+            with self.subTest(unrelated=unrelated):
+                self.assertIsNone(self.wrapper.harness_for_process(unrelated))
+
+        environment = {"CLAUDECODE": "1", "TRUFFLEPIG_AGENT_HARNESS": "codex"}
+        self.assertEqual(self.native_detection(
+            environment, ["bash", "minimax-code", "claude"]), "minimax")
+        self.assertEqual(self.native_detection(
+            environment, ["bash", "claude", "minimax-code"]), "claude")
+        with patch.dict(os.environ, environment, clear=True), self.ancestry(
+            ["bash", "minimax-code", "claude"]
+        ):
+            self.assertEqual(self.wrapper.detect_harness("human"), "minimax")
+
+        self.assertEqual(self.native_detection({}, ["bash", "minimax-code"]), "minimax")
+        self.assertEqual(self.native_detection(
+            {}, ["bash", "codex", "minimax-code"]), "codex")
+
+        distant_minimax = ["bash", "kimi-cli", "claude", "minimax-code"]
+        self.assertEqual(self.native_detection(environment, distant_minimax), "claude")
+
+    def test_non_minimax_processes_keep_environment_marker_precedence(self):
+        self.assertEqual(self.native_detection(
+            {"CLAUDECODE": "1"}, ["bash", "codex", "claude"]), "claude")
+
     def test_nested_markers_without_a_marked_ancestor_keep_the_fixed_order(self):
         environment = {"CLAUDECODE": "1", "TRUFFLEPIG_CLAUDE_SESSION": "claude-parent",
                        "CODEX_THREAD_ID": "codex-child"}

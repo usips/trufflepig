@@ -182,16 +182,16 @@ cursors apply to the filtered collection.
 
 Exact co-author email domains (case-insensitive) map `anthropic.com` to `claude`,
 `openai.com` to `codex`, `moonshot.ai` to `kimi`, `x.ai` to `grok`,
-`google.com` to `gemini`, `qwen.ai` to `qwen`, and `meta.com` or `muse.ai` to
-`muse`; other addresses become `git:<email>`. The trailer name is a model claim. Existing commit
+`google.com` to `gemini`, `qwen.ai` to `qwen`, `minimax.io` to `minimax`, and `meta.com` or `muse.ai`
+to `muse`. Other addresses become `git:<email>`. The trailer name is a model claim. Existing commit
 co-author snapshots retain their imported attribution; rescanning does not rewrite stored rows.
-No co-author means `human`; Muse/omp running Claude appears as `claude`. Claim/review vendor comes
-from the stored model snapshot: Claude, GPT/Codex/ChatGPT, Kimi, Grok, Gemini, Qwen, or Muse/Llama.
-Model prefixes are case-insensitive after trimming. Unrecognized models fall back to a known
-harness vendor (`claude`, `codex`, `kimi`, `grok`, `gemini`, `qwen`, or `muse`); other harnesses
-become `unknown`.
-`cli` and `human` claims remain human even when a model was inherited. Harnesses cannot select either
-identity label; native harness/session origin is recorded separately from actor and authority.
+No co-author means `human`. Claim and review vendors follow the stored model prefix, so Muse or
+omp running Claude appears as `claude`. Recognized prefixes are Claude, GPT/Codex/ChatGPT, Kimi,
+Grok, Gemini, Qwen, MiniMax, and Muse/Llama. Prefix matching trims whitespace and ignores case.
+Other models use the harness vendor when recognized, or `unknown` otherwise. Claims from `cli`
+always have vendor `unknown`, and claims from `human` always have vendor `human`.
+Harnesses cannot select either reserved identity label. The Board records the observed
+harness and session separately from the actor and authority.
 
 Review JSON stores per-task hand links in each linked commit's `manual_links` array. Each receipt
 has `repo_key`, `oid`, `task`, `entry`, `seq`, and `linked_by`. `linked_by` contains the linker's

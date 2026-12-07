@@ -14,6 +14,7 @@ fn vendor_attribution_uses_email_domain_and_retains_model_claim() {
         ("qwen.ai", "qwen"),
         ("meta.com", "muse"),
         ("muse.ai", "muse"),
+        ("minimax.io", "minimax"),
     ] {
         let coauthor = parse_coauthor(&format!("Model claim <agent@{domain}>")).unwrap();
         assert_eq!(coauthor.harness.as_str(), label);

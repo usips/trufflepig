@@ -1,7 +1,7 @@
 # Trufflepig agent integration
 
 Shared search and plan board skills with an audited CLI wrapper for Codex, Claude Code,
-Grok Build, Gemini CLI, Kimi Code, Muse Code, omp, and OpenCode. The [plan board
+Grok Build, Gemini CLI, Kimi Code, MiniMax Code, Muse Code, omp, and OpenCode. The [plan board
 skill](skills/trufflepig-plan-board/SKILL.md) coordinates claims, revisions, commits, and
 feedback; the [web contract](../../docs/board-web-contract.md) defines the dashboard. The
 search skill makes Trufflepig the default for project discovery, with targeted fallbacks for
@@ -126,8 +126,8 @@ search an explicit target; this does not establish compiler-equivalent binding.
 `trufflepig-agent` defaults line output, detailed diagnostics, and a client label. Native markers
 and process ancestry select the harness before the fallback hint. When several native markers are
 present, as in a nested harness that inherits its parent's markers, the nearest ancestor naming a
-marked harness wins. Kimi and Muse markers are their session variables, `KIMI_SESSION_ID` and
-`MUSE_SESSION_ID`, not any variable with that prefix. Detected harnesses cannot claim
+marked harness wins. MiniMax Code's `minimax-code` process identifies its harness as `minimax`.
+Kimi and Muse supply the session markers `KIMI_SESSION_ID` and `MUSE_SESSION_ID`. Detected harnesses cannot claim
 `human` or `cli`. Board actor session precedence is CLI `--session`, `TRUFFLEPIG_SESSION`, native
 provider ID, then `AGENT_SESSION_ID`; absent all, the actor session is unattributed. Origin preserves
 the observed harness/session despite a CLI session claim. Diagnostic baselines come only from

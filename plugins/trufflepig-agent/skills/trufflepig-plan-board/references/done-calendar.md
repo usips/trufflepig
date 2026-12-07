@@ -14,15 +14,14 @@ plan must belong to the selected project. Follow the reply’s `next` command fo
 older tasks. Its `--after SEQ:P7.N` carries the wire cursor’s sequence and task ID.
 See the [CLI collection contract](https://github.com/usips/trufflepig/blob/master/docs/board-cli-contract.md#collection-bounds).
 
-## Calendar dates on Board API 15
+## Calendar dates
 
 Calendar clients filter by the recorded `done_at` of tasks currently in Done.
 Reopening removes the task. Completing it again gives it a new completion time.
 Pass the date range in the typed `done_tasks` operation. The CLI reads above
 span all completion dates. This example is the `op` field of a request for
-December 2026 in UTC. The enclosing request carries `api: 15`. The web shell
-advertises the typed version, and `trufflepig --board-api-version` prints the
-installed CLI’s version.
+December 2026 in UTC. Set the enclosing request’s `api` field to the version
+advertised by the web shell or printed by `trufflepig --board-api-version`.
 
 ```json
 {

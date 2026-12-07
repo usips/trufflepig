@@ -38,7 +38,7 @@ pub use board_verdict::ReviewVerdict;
 
 use anyhow::{Result, bail};
 
-pub const BOARD_API: u32 = 15;
+pub const BOARD_API: u32 = 16;
 pub const BOARD_WRITE_RECEIPT_RETENTION_SECS: i64 = 600;
 
 fn validate_claim(value: &str, field: &str) -> Result<()> {

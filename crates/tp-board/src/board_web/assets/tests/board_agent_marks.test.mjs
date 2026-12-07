@@ -65,7 +65,7 @@ test("every_actor_site_renders_a_mark", async () => {
       ? MARK_VENDORS.flatMap(vendor => [vendor, vendor]) : MARK_VENDORS;
     expected[site] = site === "ticker" ? [...vendors].reverse() : vendors;
   }
-  assert.deepEqual(actual, expected, "each actor site renders all nine vendor marks");
+  assert.deepEqual(actual, expected, "each actor site renders all ten vendor marks");
   for (const [site, node] of await actorSiteNodes()) {
     assert.deepEqual(node.querySelectorAll(".agent-mark").map(mark =>
       mark.querySelector("text").textContent),
@@ -139,7 +139,7 @@ test("no_image_requests_without_logo", async () => {
   };
   try {
     for (const [site, node] of await actorSiteNodes()) {
-      const count = site === "claim badges" ? 18 : 9;
+      const count = MARK_VENDORS.length * (site === "claim badges" ? 2 : 1);
       assert.equal(node.querySelectorAll(".agent-mark").length, count, `${site} has inline marks for each rendered actor`);
       assert.equal(node.querySelectorAll("img,image").length, 0, `${site} makes no logo request`);
     }

@@ -254,6 +254,22 @@ it("Working now renders one dense row per claim with full detail in titles", () 
   }
 });
 
+it("Working now shows the MiniMax model alone only for a matching harness", () => {
+  const { data, overview } = harness();
+  const model = "minimax-4.0-m4";
+  for (const [harnessName, vendor, label] of [
+    ["cli", "unknown", `cli ${model}`],
+    ["minimax", "minimax", model],
+    ["muse", "minimax", `muse ${model}`],
+  ]) {
+    const actor = { user: "josh", host: "archlinux", harness: harnessName, session: "session-id" };
+    data.working = [{ task: "P7.27", actor, vendor, model, scope: "verify attribution", last_active: 1 }];
+    const agent = overview().querySelector(".working-row-agent");
+    assert.equal(agent.children.at(-1).textContent, label);
+    assert.equal(agent.querySelector(".agent-mark").dataset.vendor, vendor);
+  }
+});
+
 it("Working now hides zero counts and orders stale claims first, then by activity", () => {
   const { data, overview } = harness();
   const claim = (task, last_active, stale = false) => ({

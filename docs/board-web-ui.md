@@ -147,6 +147,7 @@ Module `marks/agent_marks.js` supplies these glyphs:
 | `grok` | Gk |
 | `gemini` | Ge |
 | `qwen` | Qw |
+| `minimax` | Mm |
 | `muse` | Mu |
 | `human` | Hu |
 | `unknown` | ? |

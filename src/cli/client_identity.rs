@@ -105,9 +105,8 @@ fn nonempty(value: Option<&String>) -> Option<String> {
     value.filter(|value| !value.is_empty()).cloned()
 }
 
-/// Chooses among the native markers present. A nested harness inherits its
-/// parent's markers, so the nearest ancestor naming a marked harness wins;
-/// without one, the first marker in this order decides.
+/// Resolves inherited native markers by ancestor proximity. The `minimax-code`
+/// process also identifies its harness. Shells without markers use the process fallback.
 fn native_harness(environment: &HashMap<String, String>, ancestors: &[String]) -> Option<String> {
     let has = |key: &str, value: &str| environment.get(key).is_some_and(|found| found == value);
     let present = |key: &str| nonempty(environment.get(key)).is_some();
@@ -141,11 +140,12 @@ fn native_harness(environment: &HashMap<String, String>, ancestors: &[String]) -
     if present("MUSE_SESSION_ID") {
         marked.push("muse");
     }
-    ancestors
+    let preferred = *marked.first()?;
+    let nearest = ancestors
         .iter()
-        .find_map(|comm| harness_for_process(comm).filter(|harness| marked.contains(harness)))
-        .or_else(|| marked.first().copied())
-        .map(str::to_owned)
+        .filter_map(|comm| harness_for_process(comm))
+        .find(|harness| *harness == "minimax" || marked.contains(harness));
+    Some(nearest.unwrap_or(preferred).to_owned())
 }
 
 fn process_harness(ancestors: &[String]) -> Option<String> {
@@ -156,6 +156,9 @@ fn process_harness(ancestors: &[String]) -> Option<String> {
 }
 
 fn harness_for_process(comm: &str) -> Option<&'static str> {
+    if comm == "minimax-code" {
+        return Some("minimax");
+    }
     let lowered = comm.to_ascii_lowercase();
     if lowered == "grok" || lowered.starts_with("grok-") {
         Some("grok")
@@ -383,6 +386,48 @@ mod tests {
         let context = resolved_request_context(&arguments(&[]), &environment, &ancestors).unwrap();
         assert_eq!(context.client.as_deref(), Some("claude"));
         assert_eq!(context.origin.unwrap().harness.as_str(), "claude");
+    }
+
+    #[test]
+    fn minimax_process_detection_preserves_nested_marker_precedence() {
+        assert_eq!(harness_for_process("minimax-code"), Some("minimax"));
+        for unrelated in [
+            "mcode",
+            "minimax",
+            "minimax-code-worker",
+            "Minimax-code",
+            "node",
+            "bun",
+        ] {
+            assert_eq!(harness_for_process(unrelated), None, "{unrelated}");
+        }
+
+        let claude = environment(&[("CLAUDECODE", "1"), ("TRUFFLEPIG_AGENT_HARNESS", "codex")]);
+        let no_markers = environment(&[]);
+        for (environment, names, expected) in [
+            (&claude, &["minimax-code", "claude"][..], "minimax"),
+            (&claude, &["claude", "minimax-code"], "claude"),
+            (&claude, &["kimi-cli", "claude", "minimax-code"], "claude"),
+            (&no_markers, &["codex", "minimax-code"], "codex"),
+        ] {
+            let ancestors: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+            let context =
+                resolved_request_context(&arguments(&[]), environment, &ancestors).unwrap();
+            assert_eq!(context.client.as_deref(), Some(expected));
+            assert_eq!(context.origin.unwrap().harness.as_str(), expected);
+        }
+
+        let context = resolved_request_context(
+            &arguments(&["--session", "provided-session"]),
+            &no_markers,
+            &["bash".to_owned(), "minimax-code".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(context.client.as_deref(), Some("minimax"));
+        assert_eq!(context.session.as_deref(), Some("provided-session"));
+        let origin = context.origin.unwrap();
+        assert_eq!(origin.harness.as_str(), "minimax");
+        assert_eq!(origin.session, "unattributed");
     }
 
     #[test]

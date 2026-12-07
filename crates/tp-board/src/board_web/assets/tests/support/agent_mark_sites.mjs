@@ -4,9 +4,9 @@ import { createBoardReader } from "../../board_reader.js";
 import { createPlanPage } from "../../pages/plan_page.js";
 
 export const MARK_VENDORS = [
-  "claude", "codex", "kimi", "grok", "gemini", "qwen", "muse", "human", "unknown",
+  "claude", "codex", "kimi", "grok", "gemini", "qwen", "muse", "minimax", "human", "unknown",
 ];
-export const MARK_GLYPHS = ["Cl", "Cx", "Ki", "Gk", "Ge", "Qw", "Mu", "Hu", "?"];
+export const MARK_GLYPHS = ["Cl", "Cx", "Ki", "Gk", "Ge", "Qw", "Mu", "Mm", "Hu", "?"];
 
 export function actorFixture(vendor, index) {
   return { user: "fixture", host: "board.test", harness: vendor, session: `session-${index}` };

@@ -16,13 +16,13 @@ merely because an entry contains them.
 `P7@10..` every revision from 10 on, `P7.3` a task, and `E482` an append-only
 entry. Full commit oids are references; short hex is not.
 
-Harness identity follows native signals before the `TRUFFLEPIG_AGENT_HARNESS`
-hint. Never pass `--client human` or `--client cli` from a harness.[^owner] If
-a worker needs an explicit unique session because no unique native session is
-available, pass it right after the command (`trufflepig-agent --session ID
-board ...`); this overrides provider-session selection but does not change
-harness detection. Every active model calls `board hello MODEL [EFFORT]` in its
-own session. In Kimi Code, read [Kimi setup](references/kimi.md) first.
+Every active model calls `board hello MODEL [EFFORT]` in its own session before claiming.
+If the harness supplies no shell session ID, pass `trufflepig-agent --session ID board ...`
+on each call. In MiniMax Code, use the `sessionId` from the agent context. For M4, run
+`board hello minimax-4.0-m4` and check that the reply identifies the harness as `minimax`.
+If it reports `cli`, set `TRUFFLEPIG_AGENT_HARNESS=minimax` for each call and repeat `hello`.
+Native signals take priority over the hint. Never pass `--client human` or `--client cli` from a harness.[^owner]
+In Kimi Code, read [Kimi setup](references/kimi.md) first.
 
 `board pending [SEQ]` is a bounded, read-only notice. It does not acknowledge
 events, renew claims, or run startup work. A wrapper may append an optional

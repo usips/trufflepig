@@ -81,6 +81,8 @@ def native_markers() -> list[str]:
 
 
 def harness_for_process(comm: str) -> str | None:
+    if comm == "minimax-code":
+        return "minimax"
     lowered = comm.lower()
     if lowered == "grok" or lowered.startswith("grok-"):
         return "grok"
@@ -120,16 +122,15 @@ def ancestor_comms() -> list[str]:
 
 
 def detect_native_harness() -> str | None:
-    """Match the Rust resolver: the nearest ancestor naming a marked harness wins,
-    then the first marker in priority order, then the nearest recognized ancestor."""
+    """Match Rust: nearest marked or mcode ancestor, then marker or process order."""
     marked = native_markers()
     ancestors = [harness for harness in map(harness_for_process, ancestor_comms()) if harness]
+    if not marked:
+        return ancestors[0] if ancestors else None
     for harness in ancestors:
-        if harness in marked:
+        if harness == "minimax" or harness in marked:
             return harness
-    if marked:
-        return marked[0]
-    return ancestors[0] if ancestors else None
+    return marked[0]
 
 
 def detect_harness(explicit_client: str | None = None) -> str:

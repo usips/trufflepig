@@ -17,6 +17,7 @@ pub enum AgentVendor {
     Gemini,
     Qwen,
     Muse,
+    Minimax,
     System,
     Human,
     Unknown,
@@ -32,6 +33,7 @@ impl AgentVendor {
             Self::Gemini => "gemini",
             Self::Qwen => "qwen",
             Self::Muse => "muse",
+            Self::Minimax => "minimax",
             Self::System => "system",
             Self::Human => "human",
             Self::Unknown => "unknown",
@@ -66,6 +68,8 @@ pub fn claim_vendor(harness: &HarnessLabel, model: Option<&str>) -> AgentVendor 
         AgentVendor::Qwen
     } else if model.starts_with("muse") || model.starts_with("llama") {
         AgentVendor::Muse
+    } else if model.starts_with("minimax") {
+        AgentVendor::Minimax
     } else {
         match harness.as_str() {
             "claude" => AgentVendor::Claude,
@@ -75,6 +79,7 @@ pub fn claim_vendor(harness: &HarnessLabel, model: Option<&str>) -> AgentVendor 
             "gemini" => AgentVendor::Gemini,
             "qwen" => AgentVendor::Qwen,
             "muse" => AgentVendor::Muse,
+            "minimax" => AgentVendor::Minimax,
             _ => AgentVendor::Unknown,
         }
     }

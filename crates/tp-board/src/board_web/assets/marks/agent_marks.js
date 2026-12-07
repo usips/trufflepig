@@ -6,6 +6,7 @@ export const AGENT_MARKS = {
   gemini: { glyph: "Ge", colorVar: "--mark-gemini", image: null },
   qwen: { glyph: "Qw", colorVar: "--mark-qwen", image: null },
   muse: { glyph: "Mu", colorVar: "--mark-muse", image: null },
+  minimax: { glyph: "Mm", colorVar: "--mark-minimax", image: null },
   system: { glyph: "Sy", colorVar: "--mark-system", fallbackColor: "#6b7280", image: null },
   human: { glyph: "Hu", colorVar: "--mark-human", image: null },
   unknown: { glyph: "?", colorVar: "--mark-unknown", image: null },
