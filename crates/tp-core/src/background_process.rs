@@ -5,6 +5,7 @@ use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     error::Error,
+    ffi::OsStr,
     fmt, io,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -94,10 +95,16 @@ pub fn current_background_executable(cache: &Path, owner: BackgroundOwner) -> Re
 
 /// Returns whether the raw Linux executable path carries the kernel suffix.
 pub fn background_executable_replaced(executable: &Path) -> bool {
+    replaced_executable_path(executable).is_some()
+}
+
+pub(crate) fn replaced_executable_path(executable: &Path) -> Option<&Path> {
     executable
         .as_os_str()
         .as_bytes()
-        .ends_with(DELETED_EXECUTABLE_SUFFIX)
+        .strip_suffix(DELETED_EXECUTABLE_SUFFIX)
+        .map(OsStr::from_bytes)
+        .map(Path::new)
 }
 
 fn validate_background_executable(

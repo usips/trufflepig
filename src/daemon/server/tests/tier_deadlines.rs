@@ -31,7 +31,7 @@ fn start_budget_server(tier: AdmissionTier, budget: Duration, reply: Reply) -> B
     let cache = scratch.path().join("cache");
     std::fs::create_dir(&root).unwrap();
     std::fs::create_dir(&cache).unwrap();
-    let socket = DaemonSocket::bind(&cache).unwrap();
+    let socket = DaemonSocket::bind(&cache, tier).unwrap();
     let admission = Arc::new(RequestAdmission::new("budget-test", tier, WIDE).unwrap());
     let state = Arc::new(ServerState::default());
     let handler = Arc::new(TestDaemon {

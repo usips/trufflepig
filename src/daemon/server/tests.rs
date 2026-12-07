@@ -176,7 +176,7 @@ fn daemon_exits_when_root_is_removed() {
     thread.join().unwrap().unwrap();
     assert!(!served.cache.join(SOCKET_NAME).exists());
     assert!(
-        DaemonSocket::bind(&served.cache).is_ok(),
+        DaemonSocket::bind(&served.cache, AdmissionTier::Root).is_ok(),
         "daemon.lock still held"
     );
 }

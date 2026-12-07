@@ -1,5 +1,6 @@
 use super::*;
 use crate::coded_error::CodedContext;
+use crate::daemon_transport::{connect, exchange};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -54,7 +55,7 @@ fn socket_exchange(
         }
     });
     let cache = scratch.path().to_owned();
-    let client = std::thread::spawn(move || super::super::exchange(&cache, &request, deadline));
+    let client = std::thread::spawn(move || exchange(&cache, &request, deadline, connect));
     let observed = observed_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("daemon should observe the request");
@@ -79,7 +80,7 @@ fn socket_exchange_fragmented(
         std::thread::sleep(delay);
         stream.write_all(&response[2..]).unwrap();
     });
-    let result = super::super::exchange(scratch.path(), &request, deadline);
+    let result = exchange(scratch.path(), &request, deadline, connect);
     peer.join().unwrap();
     result
 }
@@ -103,7 +104,7 @@ fn exchange_cancelled(deadline: QueryDeadline, cancel: impl FnOnce()) -> anyhow:
     let (result_tx, result_rx) = mpsc::channel();
     let client = std::thread::spawn(move || {
         result_tx
-            .send(super::super::exchange(&cache, &request, deadline))
+            .send(exchange(&cache, &request, deadline, connect))
             .unwrap();
     });
     accepted_rx
@@ -196,10 +197,11 @@ fn daemon_reply_timeout_zero_initial_budget_never_connects() {
     let scratch = scratch();
     let listener = UnixListener::bind(scratch.path().join(SOCKET_NAME)).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let error = super::super::exchange(
+    let error = exchange(
         scratch.path(),
         &arguments(&["board", "post"]),
         QueryDeadline::after(Duration::ZERO),
+        connect,
     )
     .unwrap_err();
     assert!(DaemonReplyTimeout::from_error(&error).is_none());

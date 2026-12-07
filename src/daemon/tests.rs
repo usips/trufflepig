@@ -1,3 +1,4 @@
+use super::AdmissionTier::Root;
 use super::reconciler::{
     DEBOUNCE, MAX_DEBOUNCE, RECONCILE_INTERVAL, ReconcileSchedule, WATCHED_RECONCILE_INTERVAL,
     indexed_path,
@@ -16,13 +17,33 @@ pub(super) fn scratch() -> tempfile::TempDir {
 #[test]
 fn daemon_startup_lock_preserves_active_socket() {
     let scratch = scratch();
-    let first = DaemonSocket::bind(scratch.path()).unwrap();
+    let first = DaemonSocket::bind(scratch.path(), Root).unwrap();
     let inode = fs::metadata(&first.path).unwrap().ino();
-    assert!(DaemonSocket::bind(scratch.path()).is_err());
+    assert!(DaemonSocket::bind(scratch.path(), Root).is_err());
     assert_eq!(fs::metadata(&first.path).unwrap().ino(), inode);
     drop(first);
     assert!(!scratch.path().join(SOCKET_NAME).exists());
-    assert!(DaemonSocket::bind(scratch.path()).is_ok());
+    assert!(DaemonSocket::bind(scratch.path(), Root).is_ok());
+}
+
+#[test]
+fn daemon_startup_waits_for_the_unlinked_socket_lock() {
+    let scratch = scratch();
+    let first = DaemonSocket::bind(scratch.path(), Root).unwrap();
+    fs::remove_file(&first.path).unwrap();
+    let started = Arc::new(Barrier::new(2));
+    let release = {
+        let started = Arc::clone(&started);
+        std::thread::spawn(move || {
+            started.wait();
+            std::thread::sleep(Duration::from_millis(100));
+            drop(first);
+        })
+    };
+    started.wait();
+    let replacement = DaemonSocket::bind(scratch.path(), Root);
+    release.join().unwrap();
+    assert!(replacement.unwrap().path.exists());
 }
 
 #[test]
@@ -35,7 +56,7 @@ fn daemon_concurrent_startup_has_one_owner() {
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 barrier.wait();
-                let socket = DaemonSocket::bind(&path);
+                let socket = DaemonSocket::bind(&path, Root);
                 barrier.wait();
                 socket.is_ok()
             })
@@ -55,7 +76,7 @@ fn daemon_does_not_remove_non_socket() {
     let scratch = scratch();
     let path = scratch.path().join(SOCKET_NAME);
     fs::write(&path, b"user data").unwrap();
-    assert!(DaemonSocket::bind(scratch.path()).is_err());
+    assert!(DaemonSocket::bind(scratch.path(), Root).is_err());
     assert_eq!(fs::read(path).unwrap(), b"user data");
 }
 
@@ -65,10 +86,10 @@ fn daemon_preserves_unlocked_active_socket_and_recovers_stale_socket() {
     let path = scratch.path().join(SOCKET_NAME);
     let listener = UnixListener::bind(&path).unwrap();
     let inode = fs::metadata(&path).unwrap().ino();
-    assert!(DaemonSocket::bind(scratch.path()).is_err());
+    assert!(DaemonSocket::bind(scratch.path(), Root).is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     drop(listener);
-    assert!(DaemonSocket::bind(scratch.path()).is_ok());
+    assert!(DaemonSocket::bind(scratch.path(), Root).is_ok());
 }
 
 #[test]
@@ -107,10 +128,10 @@ fn watcher_ignores_churn_in_pruned_build_and_vcs_trees() {
 #[test]
 fn daemon_shutdown_unlocks_inherited_file_description() {
     let scratch = scratch();
-    let socket = DaemonSocket::bind(scratch.path()).unwrap();
+    let socket = DaemonSocket::bind(scratch.path(), Root).unwrap();
     let inherited = socket._lock.try_clone().unwrap();
     drop(socket);
-    let replacement = DaemonSocket::bind(scratch.path()).unwrap();
+    let replacement = DaemonSocket::bind(scratch.path(), Root).unwrap();
     drop(inherited);
     assert!(replacement.path.exists());
 }
@@ -125,7 +146,7 @@ fn daemon_bind_preserves_a_socket_when_its_backlog_probe_times_out() {
         socket_connect::connect_by(&path, &QueryDeadline::after(Duration::from_secs(1))).unwrap();
     let original_inode = fs::symlink_metadata(&path).unwrap().ino();
 
-    let error = DaemonSocket::bind(scratch.path())
+    let error = DaemonSocket::bind(scratch.path(), Root)
         .err()
         .expect("a full listener backlog must not be treated as a stale socket");
 

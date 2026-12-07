@@ -2,12 +2,7 @@
 
 use crate::cli::normalized_args;
 use anyhow::{Result, bail, ensure};
-use std::{
-    fs,
-    path::Path,
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, process::Command};
 use tp_board::board_runtime_markers::record_board_database;
 use tp_core::coded_error::CodedContext;
 use tp_core::runtime_paths::system_dir;
@@ -81,9 +76,12 @@ pub(super) fn route(
             refuse_router_stop(&cache)?;
             return tp_core::daemon_transport::stop(&cache);
         }
-        if let Some(reply) =
-            tp_core::daemon_transport::request_by(&cache, &args, &context, forwarding.clone())?
-        {
+        if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
+            &cache,
+            &args,
+            &context,
+            forwarding.clone(),
+        )? {
             return Ok(reply);
         }
         let mut server = options.clone();
@@ -127,9 +125,12 @@ pub(super) fn route(
         refuse_router_stop(&cache)?;
         return tp_core::daemon_transport::stop(&cache);
     }
-    if let Some(reply) =
-        tp_core::daemon_transport::request_by(&cache, &args, &context, forwarding.clone())?
-    {
+    if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
+        &cache,
+        &args,
+        &context,
+        forwarding.clone(),
+    )? {
         return Ok(reply);
     }
     fs::create_dir_all(&cache).map_err(|error| {
@@ -210,17 +211,14 @@ fn forward_spawned(
         !forwarding.expired(),
         coded!(TimedOut, "query deadline expired")
     );
-    let deadline = Instant::now() + forwarding.cap(Duration::from_secs(3));
-    while Instant::now() < deadline {
-        if let Some(reply) =
-            tp_core::daemon_transport::request_by(cache, args, context, forwarding.clone())?
-        {
-            return Ok(reply);
-        }
-        if child.exited() && !tp_core::daemon_transport::running_by(cache, &forwarding)? {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25).min(forwarding.remaining()));
+    if let Some(reply) = tp_core::daemon_transport::wait_for_index_owner_by(
+        cache,
+        args,
+        context,
+        child,
+        &forwarding,
+    )? {
+        return Ok(reply);
     }
     ensure!(
         !forwarding.expired(),

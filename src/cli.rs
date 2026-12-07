@@ -39,7 +39,7 @@ mod workspace_emission_tests;
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -171,9 +171,12 @@ fn direct_with_deadline(
         && !matches!(verb, "index" | "init" | "semantic-check")
     {
         let args = normalized_args(options, &root);
-        if let Some(response) =
-            tp_core::daemon_transport::request_by(&cache, &args, context, deadline.clone())?
-        {
+        if let Some(response) = tp_core::daemon_transport::request_index_owner_by(
+            &cache,
+            &args,
+            context,
+            deadline.clone(),
+        )? {
             return root_reply(&root, &cache, options, response);
         }
         if !deadline.expired() {
@@ -225,22 +228,10 @@ fn direct_with_deadline(
             })();
             match spawn {
                 Ok(child) => {
-                    let spawn_deadline = Instant::now() + deadline.cap(Duration::from_secs(3));
-                    while Instant::now() < spawn_deadline {
-                        if let Some(response) = tp_core::daemon_transport::request_by(
-                            &cache,
-                            &args,
-                            context,
-                            deadline.clone(),
-                        )? {
-                            return root_reply(&root, &cache, options, response);
-                        }
-                        if child.exited()
-                            && !tp_core::daemon_transport::running_by(&cache, &deadline)?
-                        {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(25));
+                    if let Some(response) = tp_core::daemon_transport::wait_for_index_owner_by(
+                        &cache, &args, context, &child, &deadline,
+                    )? {
+                        return root_reply(&root, &cache, options, response);
                     }
                 }
                 Err(_error) if current_path_show => {}

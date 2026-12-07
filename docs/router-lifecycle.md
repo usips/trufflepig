@@ -56,6 +56,17 @@ and `system status` reports `lifecycle.binary_restart: suppressed` with
 recorded restart leaves the window. A new binary that fails at startup is
 bounded by systemd's own start limit instead.
 
+### Index owners after replacement
+
+On Linux, a current process connecting to a root daemon or workspace coordinator
+checks the executable of the same-user Unix socket peer. If the kernel identifies
+it as a deleted copy of the same installed executable, the caller sends a normal
+stop on that connection before forwarding the request. A starting index daemon
+also checks an owner that wins the socket lock during startup. Once the old
+listener releases the cache, the caller can use its successor within the request deadline.
+The successor reuses the cache, including published indexes and workspace result
+sets. This also applies when a coordinator checks a linked worktree's member daemon.
+
 ### Detached routers and manual recovery
 
 A detached router never exits for a replacement. Repair only the owner the
@@ -64,9 +75,9 @@ detached router run `trufflepig system stop`, then `trufflepig system ensure`,
 which starts the installed unit when one owns the runtime directory. A detached
 router holding the daemon lock while the unit is installed blocks the unit: stop
 it with `trufflepig system stop` (or kill its PID), then run
-`systemctl --user restart trufflepig-system.service`. For a root or coordinator
-owner, restart its unit or stop its detached daemon with that root and cache
-before retrying. Stop detached daemons before replacing their binary.
+`systemctl --user restart trufflepig-system.service`. If an index owner was
+launched from a different installation or its executable cannot be identified,
+restart its unit or stop its detached daemon with the named root and cache.
 
 The installer stops the supervised router before starting the installed binary.
 An explicit stop initiates retirement of scopes bound to that router. A service
@@ -131,9 +142,9 @@ daemon run ahead of its indexing.
   desktop, either starving the router (low) or lifting indexing (normal).
   It remains inside each daemon, where it orders requests ahead of indexing.
 
-Transient scopes need no unit files per daemon. The slice and `BindsTo=` keep
-the existing contract that stopping or restarting the router unit ends every
-daemon it spawned. `MemoryHigh=` or `MemorySwapMax=` on the slice could bound
+Transient scopes need no unit files per daemon. A scope that survives a router
+restart follows the [index owner recovery rules](#index-owners-after-replacement).
+`MemoryHigh=` or `MemorySwapMax=` on the slice could bound
 indexer memory and swap; they are not set because the limits depend on the
 machine and a hard swap limit trades swapping for reclaim stalls or OOM kills.
 

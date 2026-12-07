@@ -44,6 +44,9 @@ const EXPIRED_REPLY_GRACE: Duration = Duration::from_millis(250);
 const ACCEPTS_PER_TURN: usize = 16;
 /// How long a stopping server waits for a reconcile in progress before returning.
 const MAINTENANCE_STOP_WAIT: Duration = Duration::from_secs(1);
+/// Longest normal drain before shutdown drops the listener and its lock.
+pub(super) const LISTENER_DRAIN_WAIT: Duration =
+    FRAME_TIMEOUT.saturating_add(MAINTENANCE_STOP_WAIT);
 /// How long a stopping server lets accepted requests finish; their clients wait
 /// no longer than this for a forwarded reply anyway.
 const STOP_DRAIN: Duration = tp_core::daemon_transport::PROXY_REPLY_WAIT;
@@ -140,7 +143,7 @@ pub(super) fn serve<H: DaemonHandler>(
     let root = root.canonicalize().context("resolve watched repository")?;
     std::fs::create_dir_all(cache)?;
     let cache = cache.canonicalize()?;
-    let socket = DaemonSocket::bind(&cache)?;
+    let socket = DaemonSocket::bind(&cache, profile.tier)?;
     // Opened after the startup lock so a losing racer never discards live requests.
     let spool = profile.spool.map(SpoolServer::open).transpose()?;
     let handler = Arc::new(handler);

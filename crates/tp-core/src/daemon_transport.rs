@@ -3,6 +3,7 @@
 //! forwarding daemons, and servers share. Servers live in the `daemon` module.
 
 pub mod daemon_wire_protocol;
+mod index_owner;
 pub mod socket_connect;
 pub mod spool;
 #[cfg(test)]
@@ -15,10 +16,15 @@ use crate::request_context::RequestContext;
 use crate::runtime_paths::{spool_dir, system_dir};
 use anyhow::{Context, Result, ensure};
 use daemon_wire_protocol::DaemonRequest;
+use index_owner::connect_index_owner;
 use std::io::ErrorKind;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub use index_owner::{
+    index_owner_running_by, startup_index_owner_running_by, wait_for_index_owner_by,
+};
 pub use transport_failure::{DaemonReplyTimeout, DeadlineRead, DeadlineWrite};
 
 pub const SOCKET_NAME: &str = "daemon.sock";
@@ -57,7 +63,23 @@ pub fn request_by(
     context: &RequestContext,
     deadline: QueryDeadline,
 ) -> Result<Option<String>> {
-    exchange(cache, &arguments(args, context), deadline)
+    exchange(cache, &arguments(args, context), deadline, connect)
+}
+
+/// Requests a root daemon or workspace coordinator, retiring a replaced owner
+/// from this installation before sending the caller's request.
+pub fn request_index_owner_by(
+    cache: &Path,
+    args: &[String],
+    context: &RequestContext,
+    deadline: QueryDeadline,
+) -> Result<Option<String>> {
+    exchange(
+        cache,
+        &arguments(args, context),
+        deadline,
+        connect_index_owner,
+    )
 }
 
 fn arguments(args: &[String], context: &RequestContext) -> DaemonRequest {
@@ -73,6 +95,7 @@ pub fn stop(cache: &Path) -> Result<String> {
         cache,
         &DaemonRequest::Stop,
         QueryDeadline::after(CLIENT_REPLY_WAIT),
+        connect,
     )?
     .unwrap_or_else(|| "{\"status\":\"not_running\"}".to_owned()))
 }
@@ -144,6 +167,7 @@ fn exchange(
     cache: &Path,
     request: &DaemonRequest,
     deadline: QueryDeadline,
+    dial: impl FnOnce(&Path, &QueryDeadline) -> Result<Option<UnixStream>>,
 ) -> Result<Option<String>> {
     request.validate()?;
     let wait_budget = deadline.remaining();
@@ -151,17 +175,30 @@ fn exchange(
         !wait_budget.is_zero(),
         coded!(TimedOut, "phase=connecting no time left to reach a daemon")
     );
-    let socket_path = cache.join(SOCKET_NAME);
-    let mut stream = match socket_connect::connect_by(&socket_path, &deadline) {
-        Ok(stream) => stream,
-        Err(error) if unreachable(error.kind()) => {
-            return Ok(None);
-        }
-        Err(error) if error.kind() == ErrorKind::TimedOut => {
-            return Err(error).with_coded_context(|| coded!(TimedOut, "phase=connecting"));
-        }
-        Err(error) => return Err(error).context("connect to repository daemon"),
+    let Some(stream) = dial(cache, &deadline)? else {
+        return Ok(None);
     };
+    exchange_connected(stream, request, &deadline, wait_budget).map(Some)
+}
+
+fn connect(cache: &Path, deadline: &QueryDeadline) -> Result<Option<UnixStream>> {
+    let socket_path = cache.join(SOCKET_NAME);
+    match socket_connect::connect_by(&socket_path, deadline) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(error) if unreachable(error.kind()) => Ok(None),
+        Err(error) if error.kind() == ErrorKind::TimedOut => {
+            Err(error).with_coded_context(|| coded!(TimedOut, "phase=connecting"))
+        }
+        Err(error) => Err(error).context("connect to repository daemon"),
+    }
+}
+
+fn exchange_connected(
+    mut stream: UnixStream,
+    request: &DaemonRequest,
+    deadline: &QueryDeadline,
+    wait_budget: Duration,
+) -> Result<String> {
     ensure!(
         !deadline.expired(),
         coded!(
@@ -185,7 +222,7 @@ fn exchange(
         }
     }
     let reply_started = Instant::now();
-    let mut reader = DeadlineRead::new(&mut stream, &deadline);
+    let mut reader = DeadlineRead::new(&mut stream, deadline);
     let reply = match daemon_wire_protocol::read_reply(&mut reader) {
         Ok(reply) => reply,
         Err(error) => {
@@ -200,5 +237,5 @@ fn exchange(
             return Err(error);
         }
     };
-    reply.into_result().map(Some)
+    reply.into_result()
 }

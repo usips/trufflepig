@@ -179,9 +179,9 @@ busy or database contention; other writes have no retry guarantee
 Workspace `index` and `init` run in the client, never on a coordinator worker.
 Daemons have no build-version negotiation. On Linux, `router_binary_replaced` identifies the
 owning process, executable, and cache. A unit-supervised router restarts itself onto a settled
-replacement; routed reads it refuses run locally; detached routers and daemons need the manual
-recovery in the [router lifecycle](router-lifecycle.md), which also places spawned daemons in a
-low-weight slice. Very long cache paths can exceed Unix socket limits; use a shorter
+replacement. Indexed requests can replace an old root daemon or coordinator at the same installation
+path. The [router lifecycle](router-lifecycle.md) describes peer detection, read fallback,
+manual recovery and placement in a low-weight slice. Very long cache paths can exceed Unix socket limits; use a shorter
 `--cache` path. Watcher fallback and resource limits are documented in the
 [index contract](index-contract.md).
 

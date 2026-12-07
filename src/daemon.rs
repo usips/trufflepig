@@ -9,15 +9,22 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 use fs2::FileExt;
+use server::AdmissionTier;
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use tp_core::daemon_transport::{RUNNING_PROBE_WAIT, SOCKET_NAME, socket_connect};
+use std::time::Duration;
+use tp_core::daemon_transport::{
+    RUNNING_PROBE_WAIT, SOCKET_NAME, socket_connect, startup_index_owner_running_by,
+};
 use tp_core::query_deadline::QueryDeadline;
 
 pub use server::{AcceptedRequest, DaemonHandler};
+
+const STARTUP_LOCK_HANDOFF_WAIT: Duration = Duration::from_secs(1);
+const STARTUP_LOCK_POLL: Duration = Duration::from_millis(10);
 
 /// Serves a per-root index daemon: watches `root`, reconciles on the
 /// maintenance thread, and answers requests concurrently from the first moment.
@@ -27,7 +34,7 @@ pub fn serve(root: &Path, cache: &Path, handler: impl DaemonHandler) -> Result<(
         name: "root",
         watching: true,
         pool: tp_core::request_pool::ROOT_POOL,
-        tier: server::AdmissionTier::Root,
+        tier: AdmissionTier::Root,
         spool: None,
     };
     server::serve(root, cache, profile, handler)
@@ -39,7 +46,7 @@ pub fn serve_coordinator(root: &Path, cache: &Path, handler: impl DaemonHandler)
         name: "coordinator",
         watching: false,
         pool: tp_core::request_pool::COORDINATOR_POOL,
-        tier: server::AdmissionTier::Coordinator,
+        tier: AdmissionTier::Coordinator,
         spool: None,
     };
     server::serve(root, cache, profile, handler)
@@ -51,7 +58,7 @@ pub fn serve_router(dir: &Path, spool: &Path, handler: impl DaemonHandler) -> Re
         name: "router",
         watching: false,
         pool: tp_core::request_pool::ROUTER_POOL,
-        tier: server::AdmissionTier::Router,
+        tier: AdmissionTier::Router,
         spool: Some(spool),
     };
     server::serve(Path::new("/"), dir, profile, handler)
@@ -65,7 +72,7 @@ struct DaemonSocket {
 }
 
 impl DaemonSocket {
-    fn bind(cache: &Path) -> Result<Self> {
+    fn bind(cache: &Path, tier: AdmissionTier) -> Result<Self> {
         fs::create_dir_all(cache).context("create daemon cache directory")?;
         fs::set_permissions(cache, fs::Permissions::from_mode(0o700))?;
         let lock = OpenOptions::new()
@@ -74,9 +81,9 @@ impl DaemonSocket {
             .read(true)
             .write(true)
             .open(cache.join("daemon.lock"))?;
-        lock.try_lock_exclusive()
-            .context("a daemon already owns this repository")?;
         let path = cache.join(SOCKET_NAME);
+        lock_unowned_socket(&lock, cache, &path, tier)
+            .context("a daemon already owns this repository")?;
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_socket() => {
                 match socket_connect::connect_by(&path, &QueryDeadline::after(RUNNING_PROBE_WAIT)) {
@@ -104,6 +111,48 @@ impl DaemonSocket {
         fs::set_permissions(&socket.path, fs::Permissions::from_mode(0o600))?;
         socket.listener.set_nonblocking(true)?;
         Ok(socket)
+    }
+}
+
+fn lock_unowned_socket(
+    lock: &File,
+    cache: &Path,
+    socket: &Path,
+    tier: AdmissionTier,
+) -> Result<()> {
+    let startup = QueryDeadline::after(STARTUP_LOCK_HANDOFF_WAIT);
+    let mut retirement = None;
+    loop {
+        let deadline = retirement.as_ref().unwrap_or(&startup);
+        let error = match lock.try_lock_exclusive() {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::WouldBlock && !deadline.expired() => error,
+            Err(error) => return Err(error.into()),
+        };
+        let may_take_over = match fs::symlink_metadata(socket) {
+            // Starting or stopping owners can hold the lock with no socket.
+            Err(error) if error.kind() == ErrorKind::NotFound => true,
+            Ok(metadata)
+                if metadata.file_type().is_socket()
+                    && matches!(tier, AdmissionTier::Root | AdmissionTier::Coordinator) =>
+            {
+                // A stale owner can bind after the client's initial connection attempt.
+                let handoff = retirement.get_or_insert_with(|| {
+                    QueryDeadline::after(server::LISTENER_DRAIN_WAIT + STARTUP_LOCK_HANDOFF_WAIT)
+                });
+                !startup_index_owner_running_by(cache, handoff)?
+            }
+            _ => false,
+        };
+        if !may_take_over {
+            return Err(error.into());
+        }
+        std::thread::sleep(
+            retirement
+                .as_ref()
+                .unwrap_or(&startup)
+                .cap(STARTUP_LOCK_POLL),
+        );
     }
 }
 

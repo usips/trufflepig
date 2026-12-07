@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 use tp_core::{query_deadline::QueryDeadline, workspace_config::WorkspaceConfig};
 use tp_index::store::Store;

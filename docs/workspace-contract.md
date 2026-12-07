@@ -127,12 +127,12 @@ The normal 600-token `o200k_base` budget applies once to the complete response, 
 
 `--no-cache search`, `refs NAME`, `map PATH`, and `show sym:NAME` inspect current bytes without cache access; symbol reads keep their selected owner (`--member`, else home) and fall back automatically on cache refusal. Normal root-relative path selection applies.
 The renderer round-robins member ranks under one budget and preserves every result or failure; `lines` pages summarize each member's complete/partial/unavailable state, sampled unsearched paths, and scope. Partial scans or unavailable members cannot prove absence.
-On `router_binary_replaced`, indexed workspace retrieval retries the same selection against
-current source with `--no-cache` (at most four seconds within the original deadline). Complete
-coverage returns current-source handles. Otherwise healthy indexed answers remain with the
-affected member's `issues.router_fallback`; absence stays unproven. With no answered members,
-the request fails with `absence=not_proven` and tells the caller to add `--no-cache` to the
-original command in the same checkout.
+Indexed requests [replace stale owners](router-lifecycle.md#index-owners-after-replacement) at the same installation path.
+A remaining `router_binary_replaced` refusal retries the same selection against current source for
+up to four seconds within the original deadline. Complete coverage returns current-source handles.
+An incomplete retry preserves healthy indexed answers and records the affected member's `issues.router_fallback`.
+If no member answers, the request fails with `absence=not_proven` and tells the caller to add
+`--no-cache` to the original command in the same checkout.
 Semantics and reranking are unavailable, and revision-bound `read:path:` handles resolve only against configured roots; `show` rejects edits.
 
 ## Immutable navigation

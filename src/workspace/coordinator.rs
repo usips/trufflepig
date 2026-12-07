@@ -14,7 +14,6 @@ use anyhow::{Context, Result, ensure};
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
 use tp_core::coded_error::CodedContext;
 use tp_core::{
@@ -154,7 +153,7 @@ pub(crate) fn run_with_deadline(
         coded!(TimedOut, "query deadline expired")
     );
     if let Some(reply) =
-        tp_core::daemon_transport::request_by(&cache, &args, context, deadline.clone())?
+        tp_core::daemon_transport::request_index_owner_by(&cache, &args, context, deadline.clone())?
     {
         return wait_if_semantic_prepare(&config, &options, reply);
     }
@@ -187,17 +186,10 @@ pub(crate) fn run_with_deadline(
         coded!(TimedOut, "query deadline expired")
     );
     let child = spawn_background_for(&mut command, &executable, "workspace coordinator", &cache)?;
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(3) && !deadline.expired() {
-        if let Some(reply) =
-            tp_core::daemon_transport::request_by(&cache, &args, context, deadline.clone())?
-        {
-            return wait_if_semantic_prepare(&config, &options, reply);
-        }
-        if child.exited() && !tp_core::daemon_transport::running_by(&cache, &deadline)? {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25).min(deadline.remaining()));
+    if let Some(reply) = tp_core::daemon_transport::wait_for_index_owner_by(
+        &cache, &args, context, &child, &deadline,
+    )? {
+        return wait_if_semantic_prepare(&config, &options, reply);
     }
     ensure!(
         !deadline.expired(),
@@ -293,7 +285,7 @@ impl DaemonHandler for WorkspaceCoordinator {
         )
     }
 }
-/// Starts an unowned root asynchronously. Existing root ownership is left intact.
+/// Starts an unowned root asynchronously, after checking for a replaced owner.
 pub(super) fn ensure_member(
     member: &MemberRoot,
     options: &Arguments,
@@ -312,7 +304,7 @@ pub(super) fn ensure_member(
         coded!(TimedOut, "query deadline expired")
     );
     // Probing the startup lock instead could make a starting daemon exit.
-    if tp_core::daemon_transport::running_by(&cache, deadline)? {
+    if tp_core::daemon_transport::index_owner_running_by(&cache, deadline)? {
         return Ok(());
     }
     let mut local = super::member_options(options, member, deadline)?;
