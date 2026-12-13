@@ -33,14 +33,14 @@ The lead retains its live task claim and registers the reviewer before
 spawning it. Use a unique handle and the actual reviewed file paths.
 
 ```sh
-trufflepig-agent board worker P7.3 add proposal-review --role review --model gpt-6-luna --effort xhigh --scope "Read-only review of E482" --files docs/design.md
+trufflepig-agent board worker P7.3 add proposal-review --role review --model gpt-6.2-astra --effort xhigh --scope "Read-only review of E482" --files docs/design.md
 ```
 
 The reviewer binds its own session to that registration; it does not claim
 or resume the lead's task. Its model and effort must match the registration.
 
 ```sh
-trufflepig-agent board hello gpt-6-luna xhigh --worker P7.3/proposal-review
+trufflepig-agent board hello gpt-6.2-astra xhigh --worker P7.3/proposal-review
 trufflepig-agent board show E482
 trufflepig-agent board review P7@12
 trufflepig-agent board post P7.3 review "E482: review scope, evidence and findings" --verdict findings=1
