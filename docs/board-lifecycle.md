@@ -51,6 +51,12 @@ Normal task history and references remain attached to the source. The transfer e
 the source plan and references both task IDs. The immutable transfer record keeps source and
 destination authority bases and grant entries for audit.
 
+For column totals, count the task `column` values in `trufflepig-agent --json board show P7`.
+If `tasks_omitted` is nonzero, the totals are partial. See the [collection bounds](board-cli-contract.md#collection-bounds).
+The stored `tasks.column_name` retains the source's last column. Counting that field alone
+includes transferred cards in their old columns. Overview excludes transfer sources from
+both its active task list and its active count.
+
 Task views follow the full succession chain. They retain history and open questions from earlier
 cards; questions reach the current successor's holder and workers, and the human owner of the
 destination plan. Task state changes and further transfers require the current card. Task-addressed
