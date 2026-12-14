@@ -45,7 +45,7 @@ fn publication_reads_hold_one_generation_across_another_writer() {
     let mut writer = Store::open(&store.root, &store.cache).unwrap();
     let first = store.publication().unwrap().unwrap();
     store
-        .with_publication(|conn, publication| {
+        .with_publication(|conn, publication| -> crate::index_error::Result<()> {
             std::fs::write(writer.root.join("file.txt"), "after").unwrap();
             writer.index()?;
             let bytes: Vec<u8> = conn.query_row(
@@ -176,12 +176,20 @@ fn open_read_reports_unpublished_or_foreign_index() {
     let missing = Store::open_read(&root, &cache, QueryDeadline::start())
         .err()
         .unwrap();
-    assert!(is_index_warming(&missing), "{missing:#}");
+    assert!(
+        is_index_warming(&missing),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&missing)
+    );
     let mut writer = Store::open(&root, &cache).unwrap();
     let unpublished = Store::open_read(&root, &cache, QueryDeadline::start())
         .err()
         .unwrap();
-    assert!(is_index_warming(&unpublished), "{unpublished:#}");
+    assert!(
+        is_index_warming(&unpublished),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&unpublished)
+    );
     std::fs::write(root.join("lib.rs"), "fn alpha() {}\n").unwrap();
     writer.index().unwrap();
     let foreign = Store::open_read(directory.path(), &cache, QueryDeadline::start())
@@ -203,9 +211,11 @@ fn open_read_interrupts_statements_after_its_deadline() {
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(anyhow::Error::from)
+        .map_err(crate::IndexError::from)
         .unwrap_err();
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&deadline.classify(error)));
+    assert!(
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error.classify_deadline(&deadline))
+    );
 }
 
 #[test]
@@ -248,7 +258,11 @@ fn parent_view_reads_worktree_bytes() {
     .unwrap();
     let id = crate::results::save(&view, indexed).unwrap();
     let stale = crate::source::show(&view, &format!("{id}:1"), &budget).unwrap_err();
-    assert!(stale.to_string().contains("stale_source"), "{stale:#}");
+    assert!(
+        stale.to_string().contains("stale_source"),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&stale)
+    );
     assert!(
         worktree_cache
             .join(crate::results::RESULTS_DATABASE)

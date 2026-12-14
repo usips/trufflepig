@@ -1,6 +1,7 @@
 use super::test_fixture::{Fixture, git};
 use super::*;
 use crate::cli;
+use crate::cli_errors::ErrorCodeExt;
 use std::fs;
 use tp_index::store::Store;
 use tp_runtime::output::OutputBudget;

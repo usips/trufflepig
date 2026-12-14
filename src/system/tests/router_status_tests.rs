@@ -244,6 +244,7 @@ fn router_does_not_reset_an_expired_accepted_deadline() {
             deadline: QueryDeadline::after(Duration::ZERO),
         })
         .unwrap_err();
+    use crate::cli_errors::ErrorCodeExt as _;
     assert!(
         tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"

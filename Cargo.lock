@@ -1546,7 +1546,6 @@ checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
 name = "tp-board"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "clap",
  "libc",
@@ -1554,6 +1553,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tp-board-domain",
  "tp-board-store",
  "tp-kernel",
@@ -1566,10 +1566,10 @@ dependencies = [
 name = "tp-board-domain"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "serde",
  "serde_json",
+ "thiserror",
  "tp-kernel",
  "uuid",
 ]
@@ -1578,7 +1578,6 @@ dependencies = [
 name = "tp-board-store"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "libc",
  "pulldown-cmark",
@@ -1587,6 +1586,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
  "toml",
  "tp-board-domain",
  "tp-kernel",
@@ -1599,7 +1599,6 @@ dependencies = [
 name = "tp-board-web"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "fs2",
  "libc",
  "pulldown-cmark",
@@ -1608,6 +1607,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
  "tp-board-domain",
  "tp-board-store",
  "tp-kernel",
@@ -1635,7 +1635,6 @@ dependencies = [
 name = "tp-history"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "fs2",
  "imara-diff",
@@ -1644,6 +1643,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tp-extract",
  "tp-index",
  "tp-kernel",
@@ -1655,7 +1655,6 @@ dependencies = [
 name = "tp-index"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "fs2",
  "ignore",
@@ -1667,6 +1666,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tp-extract",
  "tp-kernel",
  "tp-runtime",
@@ -1681,10 +1681,10 @@ dependencies = [
 name = "tp-kernel"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "serde",
  "serde_json",
+ "thiserror",
  "tp-test-support",
  "uuid",
 ]
@@ -1693,7 +1693,6 @@ dependencies = [
 name = "tp-runtime"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "imara-diff",
  "libc",
@@ -1701,6 +1700,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tiktoken-rs",
  "toml",
  "tp-kernel",
@@ -1712,7 +1712,6 @@ dependencies = [
 name = "tp-semantic"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blake3",
  "fastembed",
  "fs2",
@@ -1723,6 +1722,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
  "toml",
  "tp-kernel",
  "tp-runtime",

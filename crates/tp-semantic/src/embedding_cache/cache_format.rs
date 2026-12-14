@@ -2,7 +2,7 @@ use super::super::{
     DIMENSIONS, Embedding, INPUT_VERSION, MODEL_REVISION,
     content_identity::{MODEL_MANIFEST, NORMALIZATION},
 };
-use anyhow::{Result, bail};
+use crate::semantic_error::{Result, SemanticError};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -49,10 +49,9 @@ pub(super) fn encode(vector: &Embedding) -> Result<Box<[u8; DIMENSIONS * 4]>> {
     for value in normalized.iter() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes
-        .into_boxed_slice()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!(coded!(InvalidEmbedding, "encoded vector length mismatch")))
+    bytes.into_boxed_slice().try_into().map_err(|_| {
+        SemanticError::from(coded!(InvalidEmbedding, "encoded vector length mismatch"))
+    })
 }
 
 #[expect(
@@ -99,10 +98,7 @@ pub(super) fn decode(
 
 fn validate_values(values: &[f32; DIMENSIONS]) -> Result<()> {
     if values.iter().any(|value| !value.is_finite()) {
-        bail!(coded!(
-            InvalidEmbedding,
-            "cached vector contains non-finite values"
-        ));
+        return Err(coded!(InvalidEmbedding, "cached vector contains non-finite values").into());
     }
     let norm = values
         .iter()
@@ -110,10 +106,7 @@ fn validate_values(values: &[f32; DIMENSIONS]) -> Result<()> {
         .sum::<f64>()
         .sqrt();
     if !norm.is_finite() || norm <= f64::EPSILON || (norm - 1.0).abs() > NORM_TOLERANCE {
-        bail!(coded!(
-            InvalidEmbedding,
-            "cached vector is not unit normalized"
-        ));
+        return Err(coded!(InvalidEmbedding, "cached vector is not unit normalized").into());
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
-use anyhow::{Result, bail};
-use rusqlite::{Connection, Error as SqliteError, ErrorCode};
+use crate::index_error::{IndexError, Result};
+use rusqlite::Connection;
 use std::time::Duration;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedFailure, ErrorCode};
 use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) const SQLITE_PROGRESS_STEPS: i32 = 4_096;
@@ -24,7 +24,7 @@ pub fn inline_maintenance_deadline(deadline: &QueryDeadline) -> QueryDeadline {
 
 pub(super) fn check(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
-        bail!(coded!(TimedOut, "query deadline expired"));
+        return Err(coded!(TimedOut, "query deadline expired").into());
     }
     Ok(())
 }
@@ -60,26 +60,17 @@ pub(super) fn suspend_for_commit(conn: &Connection, deadline: &QueryDeadline) ->
     Ok(())
 }
 
-pub(super) fn classify(deadline: &QueryDeadline, error: anyhow::Error) -> anyhow::Error {
-    let error = deadline.classify(error);
-    if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
-        error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
+pub(super) fn classify(deadline: &QueryDeadline, error: IndexError) -> IndexError {
+    let error = error.classify_deadline(deadline);
+    if deadline.expired() && !ErrorCode::TimedOut.matches(&error) {
+        error
+            .wrap_coded(|| coded!(TimedOut, "query deadline expired"))
+            .into()
     } else {
         error
     }
 }
 
-pub(super) fn is_deadline_interruption(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<tp_kernel::coded_error::CodedError>()
-            .is_some_and(|coded| coded.code() == tp_kernel::coded_error::ErrorCode::TimedOut)
-            || cause.downcast_ref::<SqliteError>().is_some_and(|error| {
-                matches!(
-                    error,
-                    SqliteError::SqliteFailure(failure, _)
-                        if failure.code == ErrorCode::OperationInterrupted
-                )
-            })
-    })
+pub(super) fn is_deadline_interruption(error: &IndexError) -> bool {
+    ErrorCode::TimedOut.is_anywhere_in_failure(error) || error.is_sqlite_interrupted()
 }

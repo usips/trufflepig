@@ -1,6 +1,6 @@
 //! Manual commit links resolve one oid in the plan's registered repositories.
 use super::BoardHost;
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use std::time::Duration;
 use tp_board_domain::{
     board_ids::TaskId,

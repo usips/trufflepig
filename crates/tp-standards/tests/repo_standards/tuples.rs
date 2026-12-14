@@ -62,7 +62,7 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-history/src/blame/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/commands/change_entries.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/source_diff/correspondence.rs", count: 2 },
-    TupleDebt { path: "crates/tp-history/src/storage.rs", count: 2 },
+    TupleDebt { path: "crates/tp-history/src/storage.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/tests/published_afterspan_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/working_tree.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/working_tree/tests.rs", count: 1 },

@@ -3,6 +3,7 @@
 //! Panics become failures or stop the daemon without stranding accepted sockets.
 use super::DaemonSocket;
 use super::reconciler::{self, Maintenance};
+use crate::cli_errors::{CodedContext, ErrorCodeExt, daemon_reply_from_result, reply_timeout};
 use admission_refusal::{AdmissionRefusal, RefusalCause};
 use anyhow::{Context, Result};
 use ingress_frames::{
@@ -19,7 +20,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::daemon_transport::daemon_wire_protocol::{self, DaemonReply, DaemonRequest};
 use tp_runtime::daemon_transport::spool::SpoolServer;
@@ -462,7 +462,7 @@ fn write_bounded_reply(
         ends: Instant::now() + budget,
         request_deadline,
     };
-    daemon_wire_protocol::write_reply(&mut writer, reply)
+    Ok(daemon_wire_protocol::write_reply(&mut writer, reply)?)
 }
 
 /// Writes one small overload reply without holding the accept loop on a peer.
@@ -504,7 +504,7 @@ fn write_result(stream: &UnixStream, result: Result<String>) {
         .err()
         .filter(|error| tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error))
         .map_or(FRAME_TIMEOUT, |_| EXPIRED_REPLY_GRACE);
-    let reply = DaemonReply::from_result(result);
+    let reply = daemon_reply_from_result(result);
     log_reply_failure(
         "daemon response failed",
         write_bounded_reply(stream, &reply, budget, None),
@@ -520,9 +520,10 @@ fn normalize_owned_query_timeout(
 ) -> Result<String> {
     let expired_own_budget = bounded_query_class(class)
         && deadline.time_expired()
-        && result.as_ref().err().is_some_and(|error| {
-            tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
-        });
+        && result
+            .as_ref()
+            .err()
+            .is_some_and(|error| reply_timeout(error).is_some());
     if expired_own_budget {
         result.map_err(|error| {
             error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
@@ -590,11 +591,7 @@ pub(super) fn panic_message(panic: &(dyn Any + Send)) -> String {
 
 /// A peer that closed before sending a request (a liveness probe) gets no reply.
 fn closed_before_request(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == ErrorKind::UnexpectedEof)
-    })
+    crate::cli_errors::has_io_error_kind(error, |kind| kind == ErrorKind::UnexpectedEof)
 }
 
 fn handle_frame_failure(stream: &UnixStream, failure: FrameFailure) {
@@ -758,8 +755,12 @@ fn intake_frame<H: DaemonHandler>(
                 write_bounded_reply(stream, &reply, FRAME_TIMEOUT, None),
             );
         }
-        Err(error) if closed_before_request(&error) => {}
-        Err(error) => write_result(stream, Err(error)),
+        Err(error) => {
+            let error: anyhow::Error = error.into();
+            if !closed_before_request(&error) {
+                write_result(stream, Err(error));
+            }
+        }
     }
 }
 

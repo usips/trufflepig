@@ -2,7 +2,7 @@
 //! A squatter binding the published port while board-serve is down must never
 //! pass as the real service, so its socket uid must equal our euid.
 
-use anyhow::{Result, bail};
+use crate::board_web_error::Result;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
@@ -33,11 +33,12 @@ fn require_owned_listener_at(address: &SocketAddr, table: &Path) -> Result<()> {
     let euid = current_euid();
     match listener_uid(&content, address) {
         Some(uid) if uid == euid => Ok(()),
-        Some(uid) => bail!(coded!(
+        Some(uid) => Err(coded!(
             BoardUnavailable,
             "web listener at {address} is owned by uid {uid}, not our uid {euid}"
-        )),
-        None => bail!(coded!(BoardUnavailable, "no listener at {address}")),
+        )
+        .into()),
+        None => Err(coded!(BoardUnavailable, "no listener at {address}").into()),
     }
 }
 

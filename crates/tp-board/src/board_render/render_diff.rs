@@ -1,7 +1,7 @@
 //! Revision diffs retain their recovery hint when the body exceeds the budget.
 
 use super::{BoardOmitted, RenderedBoard, cell, diff_lines, footer, require_fits};
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use std::fmt::Write;
 use tp_board_domain::board_protocol::{BoardReply, RevisionDiff};
 use tp_board_store::review_packet::{SsotDiff, build_ssot_diff};
@@ -16,16 +16,18 @@ pub(super) fn render_diff(
     let mut ssot = build_ssot_diff(&diff.before, &diff.after);
     let render = |ssot: &SsotDiff, omitted: BoardOmitted| -> Result<String> {
         if budget.format == OutputFormat::Json {
-            return budget.encode(&serde_json::json!({ "api": reply.api, "backend": reply.backend,
+            return budget
+                .encode(&serde_json::json!({ "api": reply.api, "backend": reply.backend,
                 "result": { "result": "diff", "data": ssot }, "omitted": omitted, "warnings": reply.warnings,
-                "commit_trailer": format!("Plan: {}", diff.before.id.plan) }));
+                "commit_trailer": format!("Plan: {}", diff.before.id.plan) }))
+                .map_err(Into::into);
         }
         let mut text = format!("diff {}..{}\n", diff.before.id, diff.after.id);
         diff_lines(&mut text, ssot);
         for warning in &reply.warnings {
-            writeln!(text, "warning: {}", cell(warning))?;
+            let _ = writeln!(text, "warning: {}", cell(warning));
         }
-        writeln!(text, "omitted: body_lines={}", omitted.body_lines)?;
+        let _ = writeln!(text, "omitted: body_lines={}", omitted.body_lines);
         footer(&mut text, &reply.backend, Some(diff.before.id.plan));
         Ok(text)
     };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::cli_errors::ErrorCodeExt;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,

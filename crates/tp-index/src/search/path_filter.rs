@@ -10,7 +10,7 @@ mod tests;
 
 pub use filter_diagnosis::diagnose_empty_filters;
 
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fmt::Write;
 
@@ -182,13 +182,13 @@ fn anchors_at_root(conn: &Connection, value: &str) -> Result<bool> {
 }
 
 /// The least string greater than every string starting with `prefix`; filter
-/// values are ASCII, so incrementing the last byte suffices.
+/// values are ASCII, so incrementing the final scalar suffices.
 fn upper_bound(prefix: &str) -> String {
-    let mut bytes = prefix.as_bytes().to_vec();
-    if let Some(last) = bytes.last_mut() {
-        *last += 1;
+    let mut out = prefix.to_owned();
+    if let Some(last) = out.pop() {
+        out.push(char::from_u32(u32::from(last) + 1).unwrap_or(last));
     }
-    String::from_utf8(bytes).expect("encoded filter values are ASCII")
+    out
 }
 
 fn sql_literal(value: &str) -> String {

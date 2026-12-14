@@ -8,13 +8,14 @@ mod symbol_show;
 use super::source_reads::MAX_CURRENT_FILE_BYTES;
 use super::*;
 use crate::{
+    index_error::Result,
     search::{InvocationDirectory, Query},
     source,
     store::Store,
 };
-use anyhow::Result;
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
+use tp_kernel::coded_error::ErrorChain;
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 /// Generous, so only injected cutoffs make a scan partial on a loaded machine.
@@ -57,10 +58,18 @@ fn cache_ancestor_refuses_lookup_instead_of_reporting_exhaustive_absence() -> Re
                 options(),
             )
             .unwrap_err();
-            assert!(error.to_string().starts_with("invalid_cache:"), "{error:#}");
+            assert!(
+                error.to_string().starts_with("invalid_cache:"),
+                "{}",
+                ErrorChain(&error)
+            );
         }
         let error = map_path(&root, cache, "current.rs", &deadline()).unwrap_err();
-        assert!(error.to_string().starts_with("invalid_cache:"), "{error:#}");
+        assert!(
+            error.to_string().starts_with("invalid_cache:"),
+            "{}",
+            ErrorChain(&error)
+        );
     }
     assert_eq!(fs::read_dir(&root)?.count(), 1);
     Ok(())

@@ -3,7 +3,7 @@
 mod review_packet_text;
 
 use super::{RenderedBoard, fit_items};
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use review_packet_text::review_text;
 use serde::Serialize;
 use tp_board_store::review_packet::ReviewPacket;
@@ -57,11 +57,12 @@ pub fn render_review(
             });
         }
     }
-    bail!(coded!(
+    Err(coded!(
         BudgetTooSmall,
         "minimal review packet exceeds {} o200k_base tokens; raise -b",
         budget.limit
-    ))
+    )
+    .into())
 }
 
 struct ReviewRenderContext<'a> {

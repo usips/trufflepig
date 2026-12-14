@@ -4,7 +4,7 @@
 //! Counts run in SQL; only values that matched nothing read candidate paths.
 
 use super::{BoundPathFilter, sql_literal};
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, params};
 
 const NEAREST_PATHS: usize = 3;

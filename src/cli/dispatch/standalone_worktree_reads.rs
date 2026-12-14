@@ -1,12 +1,13 @@
 //! Standalone linked-worktree read routing and immutable parent-result ownership.
 use super::Arguments;
+use crate::cli_errors::{CodedContext, ErrorCodeExt};
 use anyhow::{Result, bail, ensure};
 use std::{os::unix::fs::MetadataExt, path::Path};
 use tp_index::{
     results, search, source,
     store::{Store, is_index_cache_unavailable, is_index_cannot_open, is_index_warming},
 };
-use tp_kernel::coded_error::{CodeDetail, CodedContext, ErrorCode, coded_error, error_detail};
+use tp_kernel::coded_error::{CodeDetail, CodedFailure, ErrorCode};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 #[expect(
@@ -63,7 +64,9 @@ pub(super) fn retrieve_read(
             search::references(store, &search::reference_query(&text)?)?
         }
         "search" => {
-            let query = query.as_ref().expect("search query parsed above");
+            let Some(query) = query.as_ref() else {
+                bail!(coded!(Usage, "search requires a query"));
+            };
             let preparation_error =
                 if options.sem && !options.no_daemon && query.semantic_eligible() {
                     preparation_manager.and_then(|manager| manager.schedule(root, cache).err())
@@ -126,7 +129,12 @@ pub(super) fn retrieve_read(
             hit.differs |= differing.flags(hit);
         }
         fallback.describe(&mut set.coverage, &differing, differing_hits);
-        let identity = parent_identity.expect("parent fallback captured above");
+        let Some(identity) = parent_identity else {
+            bail!(coded!(
+                StaleResult,
+                "parent-index identity is missing; search again"
+            ));
+        };
         identity.validate_publication(store)?;
         ensure!(
             set.generation == identity.generation,
@@ -144,12 +152,11 @@ pub(super) fn retrieve_read(
     if verb == "map"
         && let Some(miss) = search::map_miss(&set)
     {
-        map_miss.get_or_insert(miss);
-        bail!(map_miss.expect("map miss was just set"));
+        bail!(map_miss.unwrap_or(miss));
     }
     let id = results::save(store, set)
         .map_err(|error| tp_index::store::index_cache_unavailable(store.results_cache(), error))?;
-    results::page(store, &id, 0, options.limit, budget)
+    Ok(results::page(store, &id, 0, options.limit, budget)?)
 }
 
 /// Records a search's server diagnostics event with its retrieval trace.
@@ -219,7 +226,7 @@ pub(super) fn show_read(
                 &mut metadata,
             );
         }
-        return source::render_owned(source, budget, &metadata);
+        return Ok(source::render_owned(source, budget, &metadata)?);
     }
     if let Some(handle) = target_handle(&target) {
         let saved_parent = parent_result_store(root, cache, &store, &handle, deadline)?;
@@ -233,7 +240,10 @@ pub(super) fn show_read(
             );
         }
         let acquired = match source::acquisition::acquire(read_store, &target, side, &origin) {
-            Err(error) if identity.is_some() && ErrorCode::StaleSource.is_code_of(&error) => {
+            Err(error)
+                if let Some(identity) = identity
+                    && ErrorCode::StaleSource.matches(&error) =>
+            {
                 let (generation, entry) = results::entry(read_store, &handle)?;
                 let _ = generation;
                 let (mut current, read) =
@@ -248,24 +258,27 @@ pub(super) fn show_read(
                         tp_kernel::identity::ByteSpan::new(offset, current.span.end_usize())?;
                 }
                 let mut metadata = serde_json::json!({
-                    "served_from": identity.as_ref().expect("checked above").served_from,
+                    "served_from": identity.served_from,
                 });
                 read.annotate(
                     identity
-                        .expect("checked above")
                         .served_from
                         .strip_suffix(" index")
                         .unwrap_or("parent"),
                     &mut metadata,
                 );
-                return source::render_owned(current, budget, &metadata);
+                return Ok(source::render_owned(current, budget, &metadata)?);
             }
             Err(error)
                 if identity.is_some()
-                    && error_detail(&error) == Some(CodeDetail::PathMissingOrUnsafe) =>
+                    && error.error_detail() == Some(CodeDetail::PathMissingOrUnsafe) =>
             {
-                let missing = coded_error(&error).expect("detail implies a coded error");
-                bail!(missing.appended("; path absent in this worktree; present in parent index"));
+                if let Some(missing) = error.coded_error() {
+                    bail!(
+                        missing.appended("; path absent in this worktree; present in parent index")
+                    );
+                }
+                return Err(error.into());
             }
             acquired => acquired?,
         };
@@ -273,9 +286,9 @@ pub(super) fn show_read(
         if let Some(identity) = identity {
             metadata["served_from"] = identity.served_from.clone().into();
         }
-        return source::render_owned(acquired, budget, &metadata);
+        return Ok(source::render_owned(acquired, budget, &metadata)?);
     }
-    source::show_with_side(&store, &target, side, budget)
+    Ok(source::show_with_side(&store, &target, side, budget)?)
 }
 
 pub(super) fn context_read(
@@ -300,13 +313,13 @@ pub(super) fn context_read(
         )
     );
     match parent_result_store(root, cache, store, &handle, deadline)? {
-        Some((parent, _identity)) => search::context(&parent, &handle, budget),
+        Some((parent, _identity)) => Ok(search::context(&parent, &handle, budget)?),
         None => {
             ensure!(
                 store.index_root() == store.root,
                 coded!(StaleResult, "parent-index origin is missing; search again")
             );
-            search::context(store, &handle, budget)
+            Ok(search::context(store, &handle, budget)?)
         }
     }
 }
@@ -357,7 +370,7 @@ fn parent_result_store_for_set(
     let parent_cache = crate::cli::cache_path(&parent_root, None)?;
     let parent =
         Store::open_read(&parent_root, &parent_cache, deadline.clone()).map_err(|error| {
-            let error = super::classify_query_error(deadline, error);
+            let error = super::classify_query_error(deadline, error.into());
             if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
                 error
             } else {
@@ -433,7 +446,7 @@ pub(super) fn more_read(
             crate::workspace::member_root::GIT_PROBE_TIMEOUT,
         )?;
     }
-    results::more(store, &cursor.to_string(), limit, budget)
+    Ok(results::more(store, &cursor.to_string(), limit, budget)?)
 }
 
 fn save_parent_identity(
@@ -473,7 +486,7 @@ fn target_offset(target: &str) -> Result<Option<usize>> {
 }
 
 /// New parent-index reads cover search, refs, map, and symbol lookup.
-pub(super) fn can_use_parent(options: &Arguments, error: &anyhow::Error) -> bool {
+pub(super) fn can_use_parent(options: &Arguments, error: &tp_index::IndexError) -> bool {
     if !(is_index_warming(error)
         || is_index_cache_unavailable(error)
         || is_index_cannot_open(error))

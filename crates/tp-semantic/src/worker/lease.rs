@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use crate::semantic_error::{Result, SemanticContext};
 use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
@@ -58,24 +58,24 @@ impl WorkerLease {
         let lease = Self { worker, device };
         if let Err(error) = lease.worker.try_lock_exclusive() {
             if error.kind() == ErrorKind::WouldBlock {
-                bail!(coded!(
-                    SemanticBusy,
-                    "inference worker owns the device/model lease"
-                ));
+                return Err(
+                    coded!(SemanticBusy, "inference worker owns the device/model lease").into(),
+                );
             }
-            return Err(error)
-                .with_coded_context(|| coded!(SemanticWorker, "acquire worker lease"));
+            return Err(coded!(SemanticWorker, "acquire worker lease")
+                .caused_by(error)
+                .into());
         }
         if let Err(error) = lease.device.try_lock_exclusive() {
             let _ = FileExt::unlock(&lease.worker);
             if error.kind() == ErrorKind::WouldBlock {
-                bail!(coded!(
-                    SemanticBusy,
-                    "another process owns the device/model lease"
-                ));
+                return Err(
+                    coded!(SemanticBusy, "another process owns the device/model lease").into(),
+                );
             }
-            return Err(error)
-                .with_coded_context(|| coded!(SemanticWorker, "acquire device/model lease"));
+            return Err(coded!(SemanticWorker, "acquire device/model lease")
+                .caused_by(error)
+                .into());
         }
         Ok(lease)
     }
@@ -107,7 +107,9 @@ impl WorkerSocket {
         let path = cache.join(SOCKET_NAME);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_socket() => match UnixStream::connect(&path) {
-                Ok(_) => bail!(coded!(SemanticWorkerBusy, "worker socket already active")),
+                Ok(_) => {
+                    return Err(coded!(SemanticWorkerBusy, "worker socket already active").into());
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -118,11 +120,14 @@ impl WorkerSocket {
                 }
                 Err(error) => return Err(error).context("inspect semantic worker socket"),
             },
-            Ok(_) => bail!(coded!(
-                SemanticWorker,
-                "refusing to remove non-socket at {}",
-                path.display()
-            )),
+            Ok(_) => {
+                return Err(coded!(
+                    SemanticWorker,
+                    "refusing to remove non-socket at {}",
+                    path.display()
+                )
+                .into());
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }

@@ -89,7 +89,7 @@ fn readonly_cantopen_and_permission_errors_report_local_storage_paths() {
         "database directory is not writable",
         "Permission denied (os error 13)",
     ] {
-        let error = anyhow::Error::new(tp_board_domain::board_protocol::BoardError::new(
+        let error = BoardTransportError::from(tp_board_domain::board_protocol::BoardError::new(
             tp_board_domain::board_protocol::BoardErrorCode::BoardUnavailable,
             detail,
         ));
@@ -109,7 +109,7 @@ fn readonly_cantopen_and_permission_errors_report_local_storage_paths() {
         assert!(!message.contains("system ensure"), "{message}");
     }
 
-    let unrelated = anyhow::Error::new(tp_board_domain::board_protocol::BoardError::new(
+    let unrelated = BoardTransportError::from(tp_board_domain::board_protocol::BoardError::new(
         tp_board_domain::board_protocol::BoardErrorCode::BoardUnavailable,
         "database is corrupt",
     ));

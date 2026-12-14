@@ -1,5 +1,5 @@
 //! Captured user/host identity and explicitly claimed harness/session labels.
-use anyhow::{Result, bail};
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{fmt, str::FromStr};
 use tp_kernel::request_context::{ActorOrigin, HarnessLabel, validate_actor_component};
@@ -122,21 +122,18 @@ impl BoardActor {
     pub fn parse(value: &str) -> Result<Self> {
         let mut parts = value.split('/');
         let user_host = parts.next().unwrap_or_default();
-        let harness = parts.next().ok_or_else(|| {
-            anyhow::anyhow!(coded!(InvalidActor, "expected user@host/harness/session"))
-        })?;
-        let session = parts.next().ok_or_else(|| {
-            anyhow::anyhow!(coded!(InvalidActor, "expected user@host/harness/session"))
-        })?;
+        let harness = parts
+            .next()
+            .ok_or_else(|| coded!(InvalidActor, "expected user@host/harness/session"))?;
+        let session = parts
+            .next()
+            .ok_or_else(|| coded!(InvalidActor, "expected user@host/harness/session"))?;
         if parts.next().is_some() {
-            bail!(coded!(
-                InvalidActor,
-                "expected exactly three identity components"
-            ));
+            return Err(coded!(InvalidActor, "expected exactly three identity components").into());
         }
-        let (user, host) = user_host.split_once('@').ok_or_else(|| {
-            anyhow::anyhow!(coded!(InvalidActor, "expected user@host/harness/session"))
-        })?;
+        let (user, host) = user_host
+            .split_once('@')
+            .ok_or_else(|| coded!(InvalidActor, "expected user@host/harness/session"))?;
         Self::new(user, host, HarnessLabel::parse(harness)?, session)
     }
     pub fn identity(&self) -> String {
@@ -161,7 +158,7 @@ impl fmt::Display for BoardActor {
     }
 }
 impl FromStr for BoardActor {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
@@ -239,13 +236,13 @@ impl fmt::Display for BoardRecipient {
     }
 }
 impl FromStr for BoardRecipient {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
 }
 impl TryFrom<String> for BoardRecipient {
-    type Error = anyhow::Error;
+    type Error = BoardDomainError;
     fn try_from(value: String) -> Result<Self> {
         Self::parse(&value)
     }

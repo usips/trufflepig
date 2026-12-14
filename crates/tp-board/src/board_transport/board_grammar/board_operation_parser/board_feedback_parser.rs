@@ -3,8 +3,7 @@ use super::{
     BoardCommand, BoardTextPayload, board_read_parser,
     board_syntax_validation::{check_flags, fixed_words, optional_text, word},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::Result;
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 use tp_board_domain::{
     board_ids::{EntryId, PlanId},
     board_protocol::{BoardOp, FeedbackMetadata, RecentCall},

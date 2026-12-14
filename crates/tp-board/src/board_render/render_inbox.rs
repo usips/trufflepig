@@ -2,7 +2,7 @@
 
 use super::render_scope_hints::cli_scope_flag;
 use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fits};
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use tp_board_domain::board_protocol::{BoardReply, BoardResult, InboxReply};
 use tp_board_domain::board_vocabulary::EntryKind;
 use tp_runtime::output::OutputBudget;
@@ -18,20 +18,18 @@ pub(super) fn render_inbox(
         .windows(2)
         .any(|events| events[0].seq >= events[1].seq)
     {
-        bail!(coded!(
-            BoardUnavailable,
-            "inbox events are not strictly ordered"
-        ));
+        return Err(coded!(BoardUnavailable, "inbox events are not strictly ordered").into());
     }
     if inbox
         .events
         .last()
         .is_some_and(|event| event.seq > inbox.scanned_through)
     {
-        bail!(coded!(
+        return Err(coded!(
             BoardUnavailable,
             "inbox scan watermark precedes selected events"
-        ));
+        )
+        .into());
     }
     let scope_flag = cli_scope_flag(&inbox.scope, project);
     let render = |count: usize, open_count: usize| {
@@ -75,10 +73,7 @@ pub(super) fn render_inbox(
     };
     let count = fit_items(inbox.events.len(), budget, |count| render(count, 0))?;
     if count == 0 && !inbox.events.is_empty() {
-        bail!(coded!(
-            BudgetTooSmall,
-            "first inbox event does not fit; raise -b"
-        ));
+        return Err(coded!(BudgetTooSmall, "first inbox event does not fit; raise -b").into());
     }
     let open_count = fit_items(inbox.open.len(), budget, |open_count| {
         render(count, open_count)

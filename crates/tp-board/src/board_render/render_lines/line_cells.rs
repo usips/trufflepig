@@ -30,19 +30,18 @@ pub(in crate::board_render) fn source_suffix(
 ) -> String {
     let mut suffix = String::new();
     if let Some(origin) = origin {
-        write!(
+        let _ = write!(
             suffix,
             "\torigin={}/{}",
             cell(origin.harness.as_str()),
             cell(&origin.session)
-        )
-        .unwrap();
+        );
         if let Some(peer_ip) = origin.peer_ip {
-            write!(suffix, "\tpeer_ip={}", cell(&peer_ip.to_string())).unwrap();
+            let _ = write!(suffix, "\tpeer_ip={}", cell(&peer_ip.to_string()));
         }
     }
     if let Some(authority) = authority {
-        write!(suffix, "\tauthority={}", cell(&authority.to_string())).unwrap();
+        let _ = write!(suffix, "\tauthority={}", cell(&authority.to_string()));
     }
     suffix
 }
@@ -56,9 +55,9 @@ pub(in crate::board_render) fn vendor_suffix(vendor: AgentVendor) -> &'static st
 }
 
 pub(in crate::board_render) fn footer(text: &mut String, backend: &str, plan: Option<PlanId>) {
-    writeln!(text, "backend: {}", cell(backend)).unwrap();
+    let _ = writeln!(text, "backend: {}", cell(backend));
     if let Some(plan) = plan {
-        writeln!(text, "commit trailer: Plan: {plan}").unwrap();
+        let _ = writeln!(text, "commit trailer: Plan: {plan}");
     }
 }
 
@@ -72,9 +71,7 @@ pub(in crate::board_render) fn cell(text: &str) -> String {
             '\t' => escaped.push_str("\\t"),
             '\\' => escaped.push_str("\\\\"),
             ch if ch.is_control() => {
-                use std::fmt::Write;
-                write!(escaped, "\\u{{{:x}}}", u32::from(ch))
-                    .expect("writing a string cannot fail");
+                let _ = write!(escaped, "\\u{{{:x}}}", u32::from(ch));
             }
             ch => escaped.push(ch),
         }

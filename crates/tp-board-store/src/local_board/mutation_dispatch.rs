@@ -86,7 +86,13 @@ impl LocalBoard {
         let claim_refresh = claim_refreshes_in_place(&tx, &request.op, ctx.actor_id)?;
         let mut reply = mutation_ops::apply_mutation(&tx, &ctx, request)?;
         if std::mem::take(&mut self.panic_after_write) {
-            panic!("injected panic after uncommitted board mutation");
+            #[expect(
+                clippy::panic,
+                reason = "explicit #[doc(hidden)] fault-injection hook exercised by cross-crate panic-rollback tests"
+            )]
+            {
+                panic!("injected panic after uncommitted board mutation");
+            }
         }
         if dedupable {
             persist_deduped_receipt(

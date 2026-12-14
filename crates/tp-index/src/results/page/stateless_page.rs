@@ -1,8 +1,8 @@
 mod coverage_digest;
 
 use super::{SNIPPET_PAGE_FLOOR, largest_fitting};
+use crate::index_error::Result;
 use crate::results::{Hit, HitDetail, ResultEntry, ResultSet, compact_hit};
-use anyhow::Result;
 use coverage_digest::CoverageDetail;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -163,10 +163,11 @@ fn render_ephemeral(
         }
     }
     best.map(|(_, rendered)| rendered).ok_or_else(|| {
-        anyhow::anyhow!(coded!(
+        coded!(
             BudgetTooSmall,
             "no stateless result page envelope fits; increase --budget"
-        ))
+        )
+        .into()
     })
 }
 
@@ -221,7 +222,7 @@ impl PageParts<'_> {
                     value.insert("hits".into(), Value::Array(rendered_hits));
                     value.insert("next".into(), Value::Null);
                     value.insert("truncated".into(), any_omitted(count).into());
-                    budget.encode(&Value::Object(value))
+                    Ok(budget.encode(&Value::Object(value))?)
                 }
                 OutputFormat::Lines => {
                     let entries = hits[..count]
@@ -263,7 +264,9 @@ impl PageParts<'_> {
                 names: true,
                 snippets: true,
             };
-            let count = largest_fitting(max_count, |count| Ok(budget.fits(&render(count, full)?)))?;
+            let count = largest_fitting(max_count, |count| {
+                render(count, full).map(|text| budget.fits(&text))
+            })?;
             if count >= snippet_floor {
                 return Ok(Some((count, render(count, full)?)));
             }
@@ -273,8 +276,9 @@ impl PageParts<'_> {
                 names,
                 snippets: false,
             };
-            let count =
-                largest_fitting(max_count, |count| Ok(budget.fits(&render(count, detail)?)))?;
+            let count = largest_fitting(max_count, |count| {
+                render(count, detail).map(|text| budget.fits(&text))
+            })?;
             if count > 0 || budget.fits(&render(0, detail)?) {
                 return Ok(Some((count, render(count, detail)?)));
             }

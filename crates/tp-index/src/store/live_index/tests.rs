@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::{Store, is_index_warming};
 use std::time::Duration;
+use tp_kernel::coded_error::ErrorChain;
 
 fn indexed_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let directory = tp_test_support::scratch_dir();
@@ -80,7 +81,7 @@ fn mismatched_schema_revision_waits_for_a_free_writer_lease() {
     fs2::FileExt::lock_exclusive(&lease).unwrap();
 
     let error = Store::open(&root, &cache).err().unwrap();
-    assert!(is_index_warming(&error), "{error:#}");
+    assert!(is_index_warming(&error), "{}", ErrorChain(&error));
     let generation: String = raw(&cache)
         .query_row("SELECT value FROM meta WHERE key='generation'", [], |row| {
             row.get(0)
@@ -145,7 +146,7 @@ fn corrupt_index_is_left_alone_while_another_writer_holds_the_lease() {
     fs2::FileExt::lock_exclusive(&lease).unwrap();
 
     let error = Store::open(&root, &cache).err().unwrap();
-    assert!(is_index_corrupt(&error), "{error:#}");
+    assert!(is_index_corrupt(&error), "{}", ErrorChain(&error));
     assert!(!cache.join(QUARANTINE_NAME).exists());
 }
 
@@ -179,7 +180,7 @@ fn corruption_found_by_an_unbounded_pass_is_quarantined_for_the_next_pass() {
     std::fs::write(root.join("lib.rs"), "pub fn beta() {}\n").unwrap();
 
     let error = store.index().unwrap_err();
-    assert!(is_index_corrupt(&error), "{error:#}");
+    assert!(is_index_corrupt(&error), "{}", ErrorChain(&error));
     assert!(cache.join(QUARANTINE_NAME).exists());
     assert_eq!(store.generation().unwrap(), 0);
     store.index().unwrap();

@@ -2,6 +2,9 @@
 
 use super::{WorkspaceConfig, hashed_member_cache, member_root::MemberRoot};
 use crate::cli::Arguments;
+use crate::cli_errors::{
+    CodedContext, ErrorCodeExt, classify_deadline, is_index_cache_unavailable,
+};
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -9,9 +12,8 @@ use std::time::Duration;
 use tp_index::{
     results::ResultSet,
     search::{InvocationDirectory, Query, stateless},
-    store::{is_index_cache_unavailable, preflight_results_cache},
+    store::preflight_results_cache,
 };
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
@@ -87,7 +89,7 @@ pub(super) fn cache_refused(
     }
     for cache in caches {
         if let Err(error) = preflight_results_cache(&cache, Some(deadline)) {
-            let error = deadline.classify(error);
+            let error = classify_deadline(deadline, error.into());
             return if is_index_cache_unavailable(&error) {
                 Ok(Some(cache_failure(&cache, &error)))
             } else {
@@ -179,11 +181,22 @@ fn run_query(
             let exclusion = hashed_member_cache(&member.root, options.cache.as_deref())?;
             let origin = InvocationDirectory::within(&member.root, &invocation);
             if verb == "map" {
-                stateless::map_path(&member.root, &exclusion, &text, deadline)
+                Ok(stateless::map_path(
+                    &member.root,
+                    &exclusion,
+                    &text,
+                    deadline,
+                )?)
             } else if references {
-                stateless::refs(&member.root, &exclusion, &text, &origin, deadline)
+                Ok(stateless::refs(
+                    &member.root,
+                    &exclusion,
+                    &text,
+                    &origin,
+                    deadline,
+                )?)
             } else {
-                stateless::search(
+                Ok(stateless::search(
                     &member.root,
                     &exclusion,
                     &query,
@@ -194,7 +207,7 @@ fn run_query(
                         semantic_requested: options.sem,
                         rerank_requested: options.rerank,
                     },
-                )
+                )?)
             }
         })();
         match found {

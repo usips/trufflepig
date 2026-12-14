@@ -1,7 +1,7 @@
 use super::{LiveRegexCheckpoint, check_live_deadline, live_regex, live_regex_with_checkpoint};
-use crate::{search::Query, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, search::Query, store::Store};
 use std::{os::unix::net::UnixStream, path::Path, sync::Arc, time::Duration};
+use tp_kernel::coded_error::ErrorChain;
 use tp_runtime::query_deadline::QueryDeadline;
 
 #[test]
@@ -344,7 +344,11 @@ fn prepared_search_propagates_live_scan_cancellation_as_an_error() {
     );
 
     let error = result.unwrap_err();
-    assert!(error.to_string().starts_with("timed_out:"), "{error:#}");
+    assert!(
+        error.to_string().starts_with("timed_out:"),
+        "{}",
+        ErrorChain(&error)
+    );
 }
 
 #[test]
@@ -393,7 +397,11 @@ fn peer_drop_is_polled_while_filters_reject_every_walked_file() {
     .unwrap_err();
     drop(checkpoint);
 
-    assert!(error.to_string().starts_with("timed_out:"), "{error:#}");
+    assert!(
+        error.to_string().starts_with("timed_out:"),
+        "{}",
+        ErrorChain(&error)
+    );
     assert_eq!(reads, 0);
     assert_eq!(
         walked, 1024,

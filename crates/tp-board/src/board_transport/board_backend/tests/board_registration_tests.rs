@@ -41,7 +41,7 @@ fn configured_repository_identity_conflicts_block_reads_and_writes_before_mutati
     ] {
         let error = run(&words).unwrap_err();
         assert_eq!(
-            error.downcast_ref::<BoardError>().map(|error| error.code),
+            error.board_error().map(|error| error.code),
             Some(tp_board_domain::board_protocol::BoardErrorCode::InvalidOptions)
         );
         assert!(error.to_string().contains(&existing));

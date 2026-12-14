@@ -9,8 +9,10 @@ use super::protocol::{self, Handshake, WorkerCommand, WorkerReply, WorkerRequest
 use super::rerank_executor::RerankLane;
 use super::scheduler::{self, FairScheduler, RequestClass};
 use super::status::{WorkerState, WorkerStatus};
-use crate::{Embedding, VerifiedAssetDigests, runtime_config::InferenceConfig};
-use anyhow::{Context, Result};
+use crate::{
+    Embedding, VerifiedAssetDigests, runtime_config::InferenceConfig,
+    semantic_error::SemanticContext,
+};
 use std::{
     collections::HashSet,
     io::ErrorKind,
@@ -24,6 +26,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tp_kernel::coded_error::{CodedContext, format_chain};
 
 const ACCEPT_SLEEP: Duration = Duration::from_millis(5);
 const FRAME_READ_TIMEOUT: Duration = Duration::from_millis(25);
@@ -125,15 +128,19 @@ enum ExecutorEvent {
 }
 
 impl WorkerRuntime {
-    pub(super) fn new(config: InferenceConfig, cache: PathBuf, handshake: Handshake) -> Self {
+    pub(super) fn new(
+        config: InferenceConfig,
+        cache: PathBuf,
+        handshake: Handshake,
+    ) -> crate::semantic_error::Result<Self> {
         let (executor_send, executor_commands) = mpsc::channel();
         let (executor_events, executor_receive) = mpsc::channel();
         thread::Builder::new()
             .name("semantic-inference".into())
             .spawn(move || inference_loop(executor_commands, &executor_events))
-            .expect("start semantic inference thread");
-        let rerank_lane = RerankLane::new(config.clone());
-        Self {
+            .with_coded_context(|| coded!(SemanticWorker, "start semantic inference thread"))?;
+        let rerank_lane = RerankLane::new(config.clone())?;
+        Ok(Self {
             config,
             cache,
             handshake,
@@ -149,14 +156,14 @@ impl WorkerRuntime {
             executor_receive,
             rerank_lane,
             lifecycle: WorkerLifecycle::Running,
-        }
+        })
     }
 
     fn is_running(&self) -> bool {
         self.lifecycle == WorkerLifecycle::Running
     }
 
-    pub(super) fn run(&mut self, socket: &WorkerSocket) -> Result<()> {
+    pub(super) fn run(&mut self, socket: &WorkerSocket) -> crate::semantic_error::Result<()> {
         let (parsed_send, parsed_receive) = mpsc::channel();
         let frame_readers = Arc::new(AtomicUsize::new(0));
         while self.is_running() {
@@ -192,7 +199,7 @@ impl WorkerRuntime {
                                 &mut stream,
                                 Instant::now() + FRAME_READ_DEADLINE,
                             )
-                            .map_err(|error| format!("protocol: {error:#}"));
+                            .map_err(|error| format!("protocol: {}", format_chain(&error)));
                             let _ = parsed_send.send((stream, request));
                             frame_readers.fetch_sub(1, Ordering::AcqRel);
                         });
@@ -238,7 +245,7 @@ impl WorkerRuntime {
                 let _ = write_reply(
                     &mut stream,
                     &WorkerReply::Error {
-                        message: format!("protocol: {error:#}"),
+                        message: format!("protocol: {error}"),
                     },
                 );
                 return;
@@ -580,7 +587,7 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: &Sender<ExecutorE
                         let _ = events.send(ExecutorEvent::Loaded(Ok(())));
                     }
                     Err(error) => {
-                        let _ = events.send(ExecutorEvent::Loaded(Err(format!("{error:#}"))));
+                        let _ = events.send(ExecutorEvent::Loaded(Err(format_chain(&error))));
                     }
                 }
             }
@@ -593,7 +600,7 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: &Sender<ExecutorE
                 let result = match (&mut engine, &request.command) {
                     (Some(engine), WorkerCommand::Embed { texts, .. }) => engine
                         .embed_batch(texts)
-                        .map_err(|error| format!("{error:#}")),
+                        .map_err(|error| format_chain(&error)),
                     (None, _) => Err("semantic_worker: engine unavailable".into()),
                     (Some(_), _) => Err("semantic_worker: invalid inference command".into()),
                 };
@@ -665,7 +672,7 @@ mod tests {
 
     fn loaded_runtime(config: InferenceConfig) -> (WorkerRuntime, Receiver<ExecutorCommand>) {
         let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake);
+        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         runtime.executor_receive = receive;
@@ -705,7 +712,7 @@ mod tests {
     fn startup_loads_a_configured_embedder_once_without_a_request() {
         let unconfigured = InferenceConfig::default();
         let handshake = Handshake::for_config(&unconfigured);
-        let mut runtime = WorkerRuntime::new(unconfigured, PathBuf::new(), handshake);
+        let mut runtime = WorkerRuntime::new(unconfigured, PathBuf::new(), handshake).unwrap();
         let (send, commands) = mpsc::channel();
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
@@ -717,7 +724,7 @@ mod tests {
             ..InferenceConfig::default()
         };
         let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake);
+        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
         let (send, commands) = mpsc::channel();
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
@@ -735,7 +742,7 @@ mod tests {
     fn failed_gpu_load_retries_after_cooldown_without_a_retry_storm() {
         let config = InferenceConfig::default();
         let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config.clone(), PathBuf::new(), handshake);
+        let mut runtime = WorkerRuntime::new(config.clone(), PathBuf::new(), handshake).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         runtime.executor_receive = receive;

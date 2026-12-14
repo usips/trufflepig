@@ -8,9 +8,9 @@ mod stateless_page;
 mod tests;
 
 use super::{HitDetail, StoredResultSet, compact_entry_for_page, load_entries};
+use crate::index_error::Result;
 use crate::results::result_lines;
 use crate::store::Store;
-use anyhow::{Result, bail};
 use serde_json::Value;
 use std::path::Path;
 use tp_kernel::{identity::ResultCursor, output_format::OutputFormat};
@@ -21,7 +21,10 @@ use tp_runtime::output::OutputBudget;
 pub(crate) const SNIPPET_PAGE_FLOOR: usize = 8;
 
 /// Largest count in `0..=max` for which `fits` holds, assuming monotonicity.
-pub fn largest_fitting(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize> {
+pub fn largest_fitting<E>(
+    max: usize,
+    mut fits: impl FnMut(usize) -> std::result::Result<bool, E>,
+) -> std::result::Result<usize, E> {
     let (mut low, mut high) = (0, max);
     while low < high {
         let count = low + (high - low).div_ceil(2);
@@ -35,11 +38,11 @@ pub fn largest_fitting(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) 
 }
 
 /// Renders the snippet tier when it keeps at least `SNIPPET_PAGE_FLOOR` hits.
-pub fn snippet_page(
+pub fn snippet_page<E>(
     max_count: usize,
     budget: &OutputBudget,
-    render: impl Fn(usize, HitDetail) -> Result<String>,
-) -> Result<Option<String>> {
+    render: impl Fn(usize, HitDetail) -> std::result::Result<String, E>,
+) -> std::result::Result<Option<String>, E> {
     let floor = max_count.min(SNIPPET_PAGE_FLOOR);
     if floor == 0 {
         return Ok(None);
@@ -68,7 +71,7 @@ pub fn page(
     let mut set = load_entries(store, id)?;
     refresh_index_progress(store, &mut set)?;
     if offset > set.hits.len() {
-        bail!(coded!(InvalidCursor, "offset outside result set"));
+        return Err(coded!(InvalidCursor, "offset outside result set").into());
     }
     let available = set.hits.len() - offset;
     let max_count = available.min(limit).min(budget.limit);
@@ -77,7 +80,7 @@ pub fn page(
     let render_detail =
         |count: usize, detail: HitDetail, candidate_limit: Option<usize>| -> Result<String> {
             match budget.format {
-                OutputFormat::Json => budget.encode(&page_value(
+                OutputFormat::Json => Ok(budget.encode(&page_value(
                     &set,
                     id,
                     store.root.as_path(),
@@ -88,7 +91,7 @@ pub fn page(
                         candidate_limit,
                         compact_live,
                     },
-                )?),
+                )?)?),
                 OutputFormat::Lines => {
                     let cursor = result_lines::next_cursor(id, offset, count, set.hits.len());
                     let next = cursor
@@ -121,7 +124,7 @@ pub fn page(
 
     for names in [false, true] {
         let low = largest_fitting(max_count, |count| {
-            Ok(budget.fits(&render(count, names, None)?))
+            render(count, names, None).map(|text| budget.fits(&text))
         })?;
         if low > 0 {
             let named = render(low, true, None)?;
@@ -163,10 +166,11 @@ pub fn page(
             return Ok(text);
         }
     }
-    bail!(coded!(
+    Err(coded!(
         BudgetTooSmall,
         "no hit and pagination envelope fit; increase --budget"
-    ))
+    )
+    .into())
 }
 
 fn refresh_index_progress(store: &Store, set: &mut StoredResultSet) -> Result<()> {
@@ -174,7 +178,7 @@ fn refresh_index_progress(store: &Store, set: &mut StoredResultSet) -> Result<()
         .query_deadline()
         .is_some_and(|deadline| deadline.expired())
     {
-        bail!(coded!(TimedOut, "query deadline expired"));
+        return Err(coded!(TimedOut, "query deadline expired").into());
     }
     if let Some(coverage) = set.coverage.as_object_mut() {
         coverage.remove("index_progress");
@@ -184,7 +188,7 @@ fn refresh_index_progress(store: &Store, set: &mut StoredResultSet) -> Result<()
         .query_deadline()
         .is_some_and(|deadline| deadline.expired())
     {
-        bail!(coded!(TimedOut, "query deadline expired"));
+        return Err(coded!(TimedOut, "query deadline expired").into());
     }
     if let (Some(progress), Some(coverage)) = (progress, set.coverage.as_object_mut()) {
         coverage.insert("index_progress".into(), serde_json::to_value(progress)?);

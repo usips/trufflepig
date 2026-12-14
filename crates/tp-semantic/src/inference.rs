@@ -16,7 +16,7 @@ pub use reranker::RerankInferenceEngine;
 pub use super::{RERANK_BATCH_SIZE, RERANK_MAX_TOKENS, check_rerank_bounds};
 
 use super::{Embedding, VerifiedAssetDigests};
-use anyhow::Result;
+use crate::semantic_error::Result;
 use fastembed::TextEmbedding;
 use std::path::Path;
 
@@ -94,18 +94,18 @@ impl SemanticProviderConfig {
     /// Validates provider values before model or runtime initialization.
     pub fn validate(&self) -> Result<()> {
         if self.arena_max_bytes == 0 {
-            anyhow::bail!(coded!(
-                SemanticUnavailable,
-                "provider arena limit must be positive"
-            ));
+            return Err(
+                coded!(SemanticUnavailable, "provider arena limit must be positive").into(),
+            );
         }
         if let SemanticProvider::Cuda { device_ordinal } = self.provider
             && device_ordinal < 0
         {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 SemanticUnavailable,
                 "CUDA device ordinal must be non-negative, got {device_ordinal}"
-            ));
+            )
+            .into());
         }
         Ok(())
     }

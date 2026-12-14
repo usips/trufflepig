@@ -3,9 +3,10 @@
 
 use super::{RERANK_BATCH_SIZE, SemanticProviderConfig, check_rerank_bounds, provider};
 use crate::VerifiedAssetDigests;
-use anyhow::{Result, bail};
+use crate::semantic_error::{Result, SemanticError};
 use fastembed::TextRerank;
 use std::path::Path;
+use tp_kernel::coded_error::CodedContext;
 
 /// A model-only reranking engine for workers that own their model lifetime.
 pub struct RerankInferenceEngine {
@@ -59,7 +60,8 @@ impl RerankInferenceEngine {
             .collect::<Vec<_>>();
         let results = self
             .model
-            .rerank(query, &sorted, false, Some(RERANK_BATCH_SIZE))?;
+            .rerank(query, &sorted, false, Some(RERANK_BATCH_SIZE))
+            .with_coded_context(|| coded!(RerankUnavailable, "reranker inference failed"))?;
         scores_in_caller_order(
             sorted_results_to_caller(&order, results.into_iter().map(|r| (r.index, r.score)))?,
             documents.len(),
@@ -84,7 +86,7 @@ fn sorted_results_to_caller(
     results
         .map(|(position, score)| {
             let index = order.get(position).ok_or_else(|| {
-                anyhow::anyhow!(coded!(
+                SemanticError::from(coded!(
                     RerankUnavailable,
                     "result index {position} out of range"
                 ))
@@ -102,13 +104,13 @@ fn scores_in_caller_order(results: Vec<(usize, f32)>, count: usize) -> Result<Ve
     let mut scores: Vec<Option<f32>> = vec![None; count];
     for (index, score) in results {
         let slot = scores.get_mut(index).ok_or_else(|| {
-            anyhow::anyhow!(coded!(
+            SemanticError::from(coded!(
                 RerankUnavailable,
                 "result index {index} out of range"
             ))
         })?;
         if slot.is_some() {
-            bail!(coded!(RerankUnavailable, "duplicate result index {index}"));
+            return Err(coded!(RerankUnavailable, "duplicate result index {index}").into());
         }
         *slot = Some(score);
     }
@@ -117,7 +119,7 @@ fn scores_in_caller_order(results: Vec<(usize, f32)>, count: usize) -> Result<Ve
         .enumerate()
         .map(|(index, score)| {
             score.ok_or_else(|| {
-                anyhow::anyhow!(coded!(RerankUnavailable, "missing result index {index}"))
+                SemanticError::from(coded!(RerankUnavailable, "missing result index {index}"))
             })
         })
         .collect()

@@ -7,8 +7,7 @@ use super::{
     board_syntax_validation::{check_flags, fixed_words, optional_text, word},
     board_task_claim_parser::{parse_claim, parse_task},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail};
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 use tp_board_domain::{
     board_ids::{BoardRef, EntryId, EventSeq, PlanRevision},
     board_protocol::{BoardOp, ReadScope},
@@ -47,10 +46,11 @@ pub(super) fn parse_board(
                     target,
                     BoardRef::Plan(_) | BoardRef::Revision(_) | BoardRef::Entry(_)
                 ) {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidReference,
                         "web requires a plan, revision, or entry"
-                    ));
+                    )
+                    .into());
                 }
             }
             return Ok(BoardCommand::Web { target });
@@ -131,10 +131,11 @@ pub(super) fn parse_board(
                 }
             } else {
                 if payload.text.trim().is_empty() {
-                    bail!(coded!(
+                    return Err(coded!(
                         Usage,
                         "board reject requires a non-blank reason; usage: board reject E485 REASON..."
-                    ));
+                    )
+                    .into());
                 }
                 BoardOp::Reject {
                     proposal,
@@ -179,13 +180,16 @@ pub(super) fn parse_board(
             }
         }
         value if value.parse::<u64>().is_ok() => return parse_inbox(options, 1),
-        _ => bail!(coded!(
-            Usage,
-            concat!(
-                "board hello|inbox|show|done|feed|attention|history|search|web|claim|post|task|propose",
-                "|review|accept|reject|edit|new|ingest|link|unlink|grant|revoke|bye|pending|worker|projects|transfer|close|reopen"
+        _ => {
+            return Err(coded!(
+                Usage,
+                concat!(
+                    "board hello|inbox|show|done|feed|attention|history|search|web|claim|post|task|propose",
+                    "|review|accept|reject|edit|new|ingest|link|unlink|grant|revoke|bye|pending|worker|projects|transfer|close|reopen"
+                )
             )
-        )),
+            .into());
+        }
     };
     Ok(BoardCommand::Op(Box::new(op)))
 }

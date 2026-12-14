@@ -1,9 +1,11 @@
-use anyhow::{Context, Result, ensure};
+use crate::runtime_error::{Result, RuntimeContext, RuntimeError};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
 use super::DaemonReplyTimeout;
-use tp_kernel::coded_error::{CodedError, ErrorCode, UncodedRelayedText};
+use tp_kernel::coded_error::{
+    CodedError, CodedFailure, ErrorCode, UncodedRelayedText, format_chain,
+};
 
 pub const REQUEST_LIMIT: usize = 256 * 1024;
 const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
@@ -23,14 +25,15 @@ impl DaemonRequest {
     pub(crate) fn validate(&self) -> Result<()> {
         if let Self::Arguments { context, args } = self {
             uuid::Uuid::parse_str(&context.request_id).context("invalid request UUID")?;
-            ensure!(args.len() <= ARGUMENT_LIMIT, "too many daemon arguments");
+            if args.len() > ARGUMENT_LIMIT {
+                return Err(RuntimeError::msg("too many daemon arguments"));
+            }
             let bytes = args
                 .iter()
                 .try_fold(0_usize, |total, arg| total.checked_add(arg.len()));
-            ensure!(
-                bytes.is_some_and(|bytes| bytes <= REQUEST_LIMIT),
-                "daemon arguments too large"
-            );
+            if !bytes.is_some_and(|bytes| bytes <= REQUEST_LIMIT) {
+                return Err(RuntimeError::msg("daemon arguments too large"));
+            }
         }
         Ok(())
     }
@@ -44,17 +47,27 @@ pub enum DaemonReply {
 }
 
 impl DaemonReply {
-    pub fn from_result(result: Result<String>) -> Self {
+    pub fn from_result<E: CodedFailure + 'static>(result: std::result::Result<String, E>) -> Self {
         match result {
             Ok(output) => Self::Success { output },
-            Err(error) => Self::Failure {
-                message: if ErrorCode::TimedOut.is_code_of(&error) {
-                    format!("{error:#}")
-                } else {
-                    DaemonReplyTimeout::from_error(&error)
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| format!("{error:#}"))
-                },
+            Err(error) => Self::from_failure_parts(
+                ErrorCode::TimedOut.matches(&error),
+                DaemonReplyTimeout::from_error(&error),
+                format_chain(&error),
+            ),
+        }
+    }
+
+    pub fn from_failure_parts(
+        is_timed_out: bool,
+        reply_timeout: Option<&DaemonReplyTimeout>,
+        message: String,
+    ) -> Self {
+        Self::Failure {
+            message: if is_timed_out {
+                message
+            } else {
+                reply_timeout.map(ToString::to_string).unwrap_or(message)
             },
         }
     }
@@ -87,14 +100,22 @@ fn read_frame(reader: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
         .read_exact(&mut header)
         .context("read daemon frame length")?;
     let length = u32::from_be_bytes(header) as usize;
-    ensure!(length <= limit, "daemon frame exceeds {limit} bytes");
+    if length > limit {
+        return Err(RuntimeError::msg(format!(
+            "daemon frame exceeds {limit} bytes"
+        )));
+    }
     let mut bytes = vec![0; length];
     reader.read_exact(&mut bytes).context("read daemon frame")?;
     Ok(bytes)
 }
 
 fn write_frame(writer: &mut impl Write, bytes: &[u8], limit: usize) -> Result<()> {
-    ensure!(bytes.len() <= limit, "daemon frame exceeds {limit} bytes");
+    if bytes.len() > limit {
+        return Err(RuntimeError::msg(format!(
+            "daemon frame exceeds {limit} bytes"
+        )));
+    }
     writer.write_all(&(bytes.len() as u32).to_be_bytes())?;
     writer.write_all(bytes)?;
     writer.flush()?;

@@ -50,14 +50,14 @@ pub(super) fn symbol_correspondence(
             .unwrap_or(&target.path),
         &new,
     );
-    if let Some(revision) = &target.revision {
-        anyhow::ensure!(
-            blake3::hash(&new).to_hex().as_str() == revision,
-            coded!(
-                StaleSource,
-                "symbol selector does not identify this historical postimage"
-            )
-        );
+    if let Some(revision) = &target.revision
+        && blake3::hash(&new).to_hex().as_str() != revision
+    {
+        return Err(coded!(
+            StaleSource,
+            "symbol selector does not identify this historical postimage"
+        )
+        .into());
     }
     let selected = after
         .definitions
@@ -95,7 +95,7 @@ pub(super) fn symbol_correspondence(
     if row.relation == source_diff::DeclarationRelation::Unchanged {
         return Ok((None, prior_span, prior_revision));
     }
-    entry.name = target.symbol.clone().expect("symbol target");
+    entry.name = target.symbol.clone().unwrap_or_default();
     entry.correspondence = serde_json::to_value(row.relation)?
         .as_str()
         .unwrap_or("uncertain")

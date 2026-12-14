@@ -1,9 +1,9 @@
 use super::{ProbeName, ProbeOutcome, ProbeResult};
 use crate::{
+    index_error::Result,
     source,
     store::{Store, extraction_cache_version},
 };
-use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::{
     path::Path,

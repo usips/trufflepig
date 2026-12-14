@@ -1,5 +1,6 @@
 use super::*;
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
+use tp_kernel::coded_error::{ErrorChain, format_chain};
 use tp_runtime::query_deadline::QueryDeadline;
 
 fn set() -> StoredResultSet {
@@ -24,8 +25,9 @@ fn expired_open_does_not_create_cache() {
     };
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(!cache.exists());
@@ -62,8 +64,9 @@ fn save_lock_wait_uses_remaining_original_budget_and_rolls_back() {
     lock.execute_batch("ROLLBACK").unwrap();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
     let count: i64 = lock
@@ -84,8 +87,9 @@ fn load_refuses_after_its_original_deadline_expires() {
     let error = store.load(&id).unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
 }
 
@@ -109,8 +113,9 @@ fn peer_drop_cancels_a_locked_save_without_persisting_rows() {
     lock.execute_batch("ROLLBACK").unwrap();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(elapsed < Duration::from_secs(1), "elapsed: {elapsed:?}");
     let count: i64 = lock
@@ -143,8 +148,9 @@ fn peer_drop_interrupts_a_long_sqlite_vm_query() {
     closer.join().unwrap();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(elapsed < Duration::from_secs(1), "elapsed: {elapsed:?}");
 }
@@ -199,7 +205,11 @@ fn eviction_uses_recorded_bytes_and_keeps_the_new_set() {
     let kept = store.save(set()).unwrap();
 
     let error = store.load(&large).unwrap_err();
-    assert!(format!("{error:#}").contains("expired_result"), "{error:#}");
+    assert!(
+        format_chain(&error).contains("expired_result"),
+        "{}",
+        ErrorChain(&error)
+    );
     assert_eq!(store.load(&kept).unwrap().generation, 7);
 }
 

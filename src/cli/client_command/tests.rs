@@ -1,6 +1,6 @@
 use super::*;
+use crate::cli_errors::{CodedContext, ErrorCodeExt, relayed_error};
 use std::{fs, time::Duration};
-use tp_kernel::coded_error::CodedContext;
 
 fn words(arguments: &[&str]) -> Vec<String> {
     arguments.iter().map(|word| (*word).to_owned()).collect()
@@ -222,7 +222,7 @@ fn cache_refusal_fallback_requires_an_exact_code_and_current_source_show() {
 
 /// Types reply text as the daemon client boundary does.
 fn relayed(text: &str) -> anyhow::Error {
-    tp_kernel::coded_error::relayed_error(text.to_owned())
+    relayed_error(text.to_owned())
 }
 
 #[test]

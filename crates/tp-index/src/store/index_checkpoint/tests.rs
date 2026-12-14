@@ -134,8 +134,9 @@ fn bounded_slices_with_a_save_budget_reuse_retained_extractions_until_publish() 
         if slice < slices {
             let error = result.expect_err("a slice stops once its save budget is spent");
             assert!(
-                tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-                "{error:#}"
+                tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+                "{}",
+                tp_kernel::coded_error::ErrorChain(&error)
             );
             assert_eq!(retained_file_count(&cache), slice * SAVES_PER_SLICE);
             let progress = progress.expect("an interrupted slice persists progress");
@@ -279,8 +280,9 @@ fn resumed_scan_invalidates_changed_and_deleted_completed_sources() {
     TEST_SAVE_BUDGET.set(None);
     match bounded_pass {
         Err(error) => assert!(
-            tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-            "{error:#}"
+            tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+            "{}",
+            tp_kernel::coded_error::ErrorChain(&error)
         ),
         Ok(None) => {}
         Ok(Some(_)) => panic!("fixture must stop after its first new saved extraction"),
@@ -363,8 +365,9 @@ fn expired_resolver_records_maintenance_and_explicit_index_finishes_retained_wor
         );
         let error = result.unwrap_err();
         assert!(
-            tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-            "{error:#}"
+            tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+            "{}",
+            tp_kernel::coded_error::ErrorChain(&error)
         );
         assert_eq!(retained_file_count(&cache), FILES);
         let progress = crate::store::read_index_progress(&root, &cache).unwrap();
@@ -409,8 +412,9 @@ fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     );
     let error = result.unwrap_err();
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
     let progress = crate::store::read_index_progress(&root, &cache).unwrap();
     assert!(!progress.maintenance_required);

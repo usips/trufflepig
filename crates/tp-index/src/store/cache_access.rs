@@ -1,57 +1,47 @@
 //! Selected-cache errors retain their cause and carry an explicit refusal marker.
-use anyhow::{Result, bail};
-use rusqlite::{Error as SqliteError, ErrorCode as SqliteCode};
+use crate::index_error::{IndexError, Result};
+use rusqlite::ErrorCode as SqliteCode;
 use std::{
-    error::Error,
-    fmt,
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tp_kernel::coded_error::{CodeDetail, CodedContext, ErrorCode};
+use tp_kernel::coded_error::{CodeDetail, CodedFailure, ErrorCode};
 use tp_runtime::query_deadline::QueryDeadline;
 
-#[derive(Debug)]
-struct SelectedCacheRefusal;
-
-impl fmt::Display for SelectedCacheRefusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("selected result cache is unusable")
-    }
-}
-
-impl Error for SelectedCacheRefusal {}
-
 /// Whether an error carries an explicit refusal for the selected cache.
-pub fn is_index_cache_unavailable(error: &anyhow::Error) -> bool {
-    !has_deadline_precedence(error) && CodeDetail::SelectedCacheRefusal.is_anywhere_in(error)
+pub fn is_index_cache_unavailable<E: CodedFailure + ?Sized>(error: &E) -> bool {
+    !has_deadline_precedence(error)
+        && CodeDetail::SelectedCacheRefusal.is_anywhere_in_failure(error)
 }
 
 /// Adds the selected cache and recovery options only for a cache failure.
-pub fn index_cache_unavailable(cache: &Path, error: anyhow::Error) -> anyhow::Error {
-    if has_deadline_precedence(&error) || ErrorCode::IndexCacheUnavailable.is_anywhere_in(&error) {
+pub fn index_cache_unavailable(cache: &Path, error: IndexError) -> IndexError {
+    if has_deadline_precedence(&error)
+        || ErrorCode::IndexCacheUnavailable.is_anywhere_in_failure(&error)
+    {
         return error;
     }
-    let marked = if has_selected_cache_marker(&error) {
-        error
-    } else if cache_refusal_cause(&error) {
-        error.context(SelectedCacheRefusal)
+    if cache_refusal_cause(&error) {
+        wrap_selected_cache_refusal(cache, error)
     } else {
-        return error;
-    };
-    marked.with_coded_context(|| {
-        coded!(
-            IndexCacheUnavailable,
-            "selected cache {} is unavailable; choose a writable path with `--cache` or set `XDG_CACHE_HOME` to a writable directory. For cache-free lookup, rerun `search`, `refs`, `map`, or `show sym:NAME` with `--no-cache`, or read `show path:FILE[:START-END]` with FILE relative to the selected repository or member root",
-            cache.display()
-        )
-        .with_detail(CodeDetail::SelectedCacheRefusal)
-    })
+        error
+    }
 }
 
-fn has_selected_cache_marker(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<SelectedCacheRefusal>().is_some()
+fn wrap_selected_cache_refusal(cache: &Path, error: IndexError) -> IndexError {
+    error
+        .context("selected result cache is unusable")
+        .wrap_coded(|| {
+            coded!(
+                IndexCacheUnavailable,
+                "selected cache {} is unavailable; choose a writable path with `--cache` or set `XDG_CACHE_HOME` to a writable directory. For cache-free lookup, rerun `search`, `refs`, `map`, or `show sym:NAME` with `--no-cache`, or read `show path:FILE[:START-END]` with FILE relative to the selected repository or member root",
+                cache.display()
+            )
+            .with_detail(CodeDetail::SelectedCacheRefusal)
+        })
+        .into()
 }
 
 /// Checks that the selected result directory and an existing database are writable.
@@ -66,12 +56,11 @@ pub fn preflight_results_cache(cache: &Path, deadline: Option<&QueryDeadline>) -
     match fs::metadata(&database) {
         Ok(metadata) if !metadata.is_file() => {
             check_deadline(deadline)?;
-            let error = anyhow::anyhow!(
+            let error = IndexError::msg(format!(
                 "selected results database has invalid shape: {}",
                 database.display()
-            )
-            .context(SelectedCacheRefusal);
-            return Err(index_cache_unavailable(cache, error));
+            ));
+            return Err(wrap_selected_cache_refusal(cache, error));
         }
         Ok(_) => {
             if let Err(error) = OpenOptions::new().read(true).write(true).open(&database) {
@@ -130,31 +119,21 @@ fn cache_io_error<T>(
 
 fn check_deadline(deadline: Option<&QueryDeadline>) -> Result<()> {
     if deadline.is_some_and(QueryDeadline::expired) {
-        bail!(coded!(TimedOut, "query deadline expired"));
+        return Err(coded!(TimedOut, "query deadline expired").into());
     }
     Ok(())
 }
 
-fn has_deadline_precedence(error: &anyhow::Error) -> bool {
-    ErrorCode::TimedOut.is_anywhere_in(error)
+fn has_deadline_precedence<E: CodedFailure + ?Sized>(error: &E) -> bool {
+    ErrorCode::TimedOut.is_anywhere_in_failure(error)
 }
 
-fn cache_refusal_cause(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<io::Error>()
-            .is_some_and(cache_refusal_io)
-            || cause.downcast_ref::<SqliteError>().is_some_and(|error| {
-                // Scoped by the caller: only `index_cache_unavailable` reaches
-                // here, with the cache the failed open targeted.
-                matches!(
-                    error,
-                    SqliteError::SqliteFailure(failure, _)
-                        if failure.code == SqliteCode::ReadOnly
-                            || failure.code == SqliteCode::CannotOpen
-                )
-            })
-    })
+fn cache_refusal_cause(error: &IndexError) -> bool {
+    // Scoped by the caller: only `index_cache_unavailable` reaches here, with
+    // the cache the failed open targeted.
+    error.has_io_error(cache_refusal_io)
+        || error
+            .is_sqlite_code(|code| code == SqliteCode::ReadOnly || code == SqliteCode::CannotOpen)
 }
 
 fn cache_refusal_io(error: &io::Error) -> bool {

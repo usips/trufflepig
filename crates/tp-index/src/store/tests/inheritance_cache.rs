@@ -288,7 +288,7 @@ fn staged_resolver_failure_preserves_published_generation_and_graph() {
         .store
         .index_with_resolver(|_staged| {
             resolver_called = true;
-            anyhow::bail!("injected resolver bound failure")
+            Err(crate::IndexError::msg("injected resolver bound failure"))
         })
         .unwrap_err();
 

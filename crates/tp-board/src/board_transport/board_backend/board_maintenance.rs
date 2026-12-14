@@ -4,7 +4,7 @@ use super::{
     BoardHost, BoardMaintenanceClock,
     board_writer::{BoardHostBackendAccess, lock_before},
 };
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use std::{
     sync::TryLockError,
     time::{Duration, Instant},
@@ -117,10 +117,11 @@ impl BoardHost {
             .with_system_origin("ingest")?;
         let reply = self.handle_by(&request, deadline)?;
         let BoardResult::Repositories(targets) = reply.result else {
-            bail!(coded!(
+            return Err(coded!(
                 BoardApiMismatch,
                 "repositories backend returned an unexpected result"
-            ));
+            )
+            .into());
         };
         Ok(targets
             .into_iter()
@@ -145,7 +146,7 @@ impl BoardHost {
                 return Ok((
                     targets,
                     tp_board_store::commit_ingest::IngestReport {
-                        errors: vec![format!("{error:#}")],
+                        errors: vec![tp_kernel::coded_error::format_chain(&error)],
                         ..tp_board_store::commit_ingest::IngestReport::default()
                     },
                 ));

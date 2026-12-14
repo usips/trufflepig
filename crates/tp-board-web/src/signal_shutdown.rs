@@ -4,13 +4,14 @@
 //! stops, Ctrl-C, hangups, and quits all remove the published endpoint
 //! before the process exits.
 
-use super::published_endpoint::{PublishedEndpoint, remove_published_endpoint};
-use anyhow::Result;
+use super::{
+    board_web_error::Result,
+    published_endpoint::{PublishedEndpoint, remove_published_endpoint},
+};
 use std::{
     sync::Arc,
     thread::{self, JoinHandle},
 };
-use tp_kernel::coded_error::CodedContext;
 
 const TERMINATION: [i32; 4] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT];
 
@@ -42,8 +43,9 @@ fn block(signals: &[i32]) -> Result<()> {
     // calling thread's signal mask.
     let result = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) };
     if result != 0 {
-        return Err(std::io::Error::from_raw_os_error(result))
-            .with_coded_context(|| coded!(BoardWebShutdown, "block termination signals"));
+        return Err(coded!(BoardWebShutdown, "block termination signals")
+            .caused_by(std::io::Error::from_raw_os_error(result))
+            .into());
     }
     Ok(())
 }
@@ -81,13 +83,15 @@ fn signal_set(signals: &[i32]) -> Result<libc::sigset_t> {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         if libc::sigemptyset(&mut set) != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_coded_context(|| coded!(BoardWebShutdown, "build signal set"));
+            return Err(coded!(BoardWebShutdown, "build signal set")
+                .caused_by(std::io::Error::last_os_error())
+                .into());
         }
         for &signal in signals {
             if libc::sigaddset(&mut set, signal) != 0 {
-                return Err(std::io::Error::last_os_error())
-                    .with_coded_context(|| coded!(BoardWebShutdown, "build signal set"));
+                return Err(coded!(BoardWebShutdown, "build signal set")
+                    .caused_by(std::io::Error::last_os_error())
+                    .into());
             }
         }
         Ok(set)

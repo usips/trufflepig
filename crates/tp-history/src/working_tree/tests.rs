@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::Value;
 use std::{path::Path, process::Command};
+use tp_kernel::identity::ContentRevision;
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")

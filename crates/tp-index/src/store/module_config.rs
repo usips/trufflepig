@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};

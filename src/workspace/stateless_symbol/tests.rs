@@ -95,7 +95,7 @@ fn late_workspace_refusal_retains_provenance_without_guessing_cache_owner() {
         std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),
     );
     let shown: Value = serde_json::from_str(
-        &read_after_refusal(&config, &options, &QueryDeadline::start(), error).unwrap(),
+        &read_after_refusal(&config, &options, &QueryDeadline::start(), error.into()).unwrap(),
     )
     .unwrap();
     assert_eq!(shown["member"], "engine");

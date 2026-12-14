@@ -12,6 +12,7 @@ mod tests;
 
 use super::{WorkspaceConfig, home_index::HomeIndexPolicy, result_cache::WorkspaceResults};
 use crate::cli::Arguments;
+use crate::cli_errors::{ErrorCodeExt, replaced_executable};
 use crate::workspace::MemberRoot;
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::Result;
@@ -24,9 +25,7 @@ use tp_kernel::{
     coded_error::{CodedError, ErrorCode},
     request_context::RequestContext,
 };
-use tp_runtime::{
-    background_process::ReplacedExecutable, output::OutputBudget, query_deadline::QueryDeadline,
-};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 /// One workspace retrieval command (`search`, `refs`, or `map`) and where it
 /// reads and persists results.
@@ -117,7 +116,7 @@ where
         let member = &roots[index];
         let searched = search_member(request, &command, member, position == 1, &mut map_miss)?;
         let replaced_owner = searched.answer.as_ref().err().is_some_and(|error| {
-            error.chain().any(|cause| cause.is::<ReplacedExecutable>())
+            replaced_executable(error).is_some()
                 || ErrorCode::RouterBinaryReplaced.is_named_in(error)
         });
         if !router_fallback_attempted

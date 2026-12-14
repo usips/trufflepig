@@ -1,5 +1,5 @@
 //! Compact review outcomes attached to review entries and worker records.
-use anyhow::{Result, bail};
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
 
@@ -17,18 +17,15 @@ impl ReviewVerdict {
             _ => {
                 if let Some(count) = value.strip_prefix("findings=") {
                     return count.parse::<u32>().map(Self::Findings).map_err(|_| {
-                        anyhow::anyhow!(coded!(InvalidVerdict, "findings requires a u32 count"))
+                        coded!(InvalidVerdict, "findings requires a u32 count").into()
                     });
                 }
                 if let Some(count) = value.strip_prefix("blocking=") {
                     return count.parse::<u32>().map(Self::Blocking).map_err(|_| {
-                        anyhow::anyhow!(coded!(InvalidVerdict, "blocking requires a u32 count"))
+                        coded!(InvalidVerdict, "blocking requires a u32 count").into()
                     });
                 }
-                bail!(coded!(
-                    InvalidVerdict,
-                    "expected clean, findings=N, or blocking=N"
-                ))
+                Err(coded!(InvalidVerdict, "expected clean, findings=N, or blocking=N").into())
             }
         }
     }
@@ -45,7 +42,7 @@ impl fmt::Display for ReviewVerdict {
 }
 
 impl FromStr for ReviewVerdict {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)

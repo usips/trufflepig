@@ -1,13 +1,13 @@
 //! Entries, inbox events, and mutation addresses.
 use super::{EntryCapabilities, FeedbackRecord, LinkedCommit, ProposalRecord};
 use crate::board_collections::EntryCursor;
+use crate::board_domain_error::Result;
 use crate::board_protocol::{AuthoritySource, ReadScope, ReviewVerdict};
 use crate::{
     board_actor::{AgentVendor, BoardActor, BoardRecipient},
     board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey, TaskId},
     board_vocabulary::{EntryKind, EntryText, FeedbackState, ProposalState},
 };
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use tp_kernel::request_context::ActorOrigin;
 
@@ -27,10 +27,7 @@ impl FeedbackVia {
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "outbox" => Ok(Self::Outbox),
-            _ => bail!(coded!(
-                InvalidState,
-                "unknown feedback provenance '{value}'"
-            )),
+            _ => Err(coded!(InvalidState, "unknown feedback provenance '{value}'").into()),
         }
     }
     pub fn as_str(self) -> &'static str {

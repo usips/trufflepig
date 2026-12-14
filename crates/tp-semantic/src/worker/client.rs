@@ -1,6 +1,5 @@
 use super::{WorkerStatus, lease, protocol};
-use crate::runtime_config::InferenceConfig;
-use anyhow::{Result, bail};
+use crate::{runtime_config::InferenceConfig, semantic_error::Result};
 #[cfg(feature = "semantic")]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
@@ -36,15 +35,13 @@ pub fn rerank_query(
     let cache = super::lease::worker_cache_dir()?;
     let remaining = deadline_instant.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        bail!(coded!(
-            SemanticTimeout,
-            "request exceeded its deadline before send"
-        ));
+        return Err(coded!(SemanticTimeout, "request exceeded its deadline before send").into());
     }
     let deadline_ms = SystemTime::now()
         .checked_add(remaining)
         .with_coded_context(|| coded!(SemanticWorker, "system clock overflow"))?
-        .duration_since(UNIX_EPOCH)?
+        .duration_since(UNIX_EPOCH)
+        .with_coded_context(|| coded!(SemanticWorker, "system clock precedes unix epoch"))?
         .as_millis() as u64;
     let request = protocol::WorkerRequest::new(
         &config,
@@ -62,7 +59,7 @@ pub fn rerank_query(
                 || error.kind() == ErrorKind::ConnectionRefused =>
         {
             let _ = super::ensure_started_until(cache_identity, deadline_instant)?;
-            bail!(coded!(SemanticLoading, "inference worker is starting"))
+            return Err(coded!(SemanticLoading, "inference worker is starting").into());
         }
         Err(error) => return Err(error.into()),
     };
@@ -70,9 +67,9 @@ pub fn rerank_query(
     protocol::write_request_with_deadline(&mut stream, &request, deadline_instant)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline_instant)? {
         protocol::WorkerReply::Scores { values } => Ok(values),
-        protocol::WorkerReply::Error { message } => bail!(coded!(RerankWorker, "{message}")),
+        protocol::WorkerReply::Error { message } => Err(coded!(RerankWorker, "{message}").into()),
         protocol::WorkerReply::Status(_) | protocol::WorkerReply::Embeddings { .. } => {
-            bail!(coded!(RerankWorker, "invalid rerank response"))
+            Err(coded!(RerankWorker, "invalid rerank response").into())
         }
     }
 }
@@ -136,17 +133,17 @@ pub(super) fn request_status(
     config: &InferenceConfig,
     deadline: Instant,
 ) -> Result<WorkerStatus> {
-    let mut stream = connect(cache, deadline).map_err(anyhow::Error::from)?;
+    let mut stream = connect(cache, deadline)?;
     configure_io(&stream, deadline)?;
     let request = protocol::WorkerRequest::new(config, protocol::WorkerCommand::Status);
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         protocol::WorkerReply::Status(status) => Ok(*status),
         protocol::WorkerReply::Error { message } => {
-            Err(tp_kernel::coded_error::relayed_error(message))
+            Err(tp_kernel::coded_error::relayed_error(message).into())
         }
         protocol::WorkerReply::Embeddings { .. } | protocol::WorkerReply::Scores { .. } => {
-            bail!(coded!(SemanticWorker, "invalid status response"))
+            Err(coded!(SemanticWorker, "invalid status response").into())
         }
     }
 }

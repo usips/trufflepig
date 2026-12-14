@@ -1,5 +1,13 @@
 //! Source-byte extraction with file-local definition indices and explicit provenance.
 //! Parsing failure leaves lexical indexing available to the caller.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout
+)]
 
 mod binding_index;
 mod bindings;

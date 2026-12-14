@@ -26,7 +26,7 @@ use render_lines::{cell, claim_line, diff_lines, entry_line, footer, lines_resul
 use render_pending::render_pending;
 use render_task::render_task;
 
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use tp_board_domain::{
     board_ids::EventSeq,
     board_protocol::{BOARD_API, BoardReply, BoardResult},
@@ -51,11 +51,12 @@ pub(crate) fn render_cli_reply(
     project: Option<&str>,
 ) -> Result<RenderedBoard> {
     if reply.api != BOARD_API {
-        bail!(coded!(
+        return Err(coded!(
             BoardApiMismatch,
             "expected {BOARD_API}, received {}",
             reply.api
-        ));
+        )
+        .into());
     }
     match &reply.result {
         BoardResult::Inbox(inbox) => render_inbox(reply, inbox, budget, project),

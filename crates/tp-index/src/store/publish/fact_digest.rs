@@ -1,6 +1,6 @@
 //! Row digests and staged-to-live id translation for diff publication. Digests
 //! exclude row ids and compare definition references in live id space.
-use anyhow::{Context, Result};
+use crate::index_error::{IndexContext, Result};
 
 /// Odd multiplier of the order-sensitive sequence digest.
 const SEQUENCE_MULTIPLIER: u128 = 0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835;
@@ -43,7 +43,28 @@ impl RowEncoder {
 
     pub(super) fn hash(&self) -> u128 {
         let digest = blake3::hash(&self.buffer);
-        u128::from_le_bytes(digest.as_bytes()[..16].try_into().expect("sixteen bytes"))
+        let [
+            b0,
+            b1,
+            b2,
+            b3,
+            b4,
+            b5,
+            b6,
+            b7,
+            b8,
+            b9,
+            b10,
+            b11,
+            b12,
+            b13,
+            b14,
+            b15,
+            ..,
+        ] = *digest.as_bytes();
+        u128::from_le_bytes([
+            b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15,
+        ])
     }
 }
 

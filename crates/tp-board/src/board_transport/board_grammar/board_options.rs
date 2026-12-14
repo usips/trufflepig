@@ -1,7 +1,7 @@
 //! Options shared by board and feedback command transport.
 #[cfg(test)]
 mod tests;
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use clap::Args;
 use std::path::PathBuf;
 
@@ -110,30 +110,26 @@ impl BoardOptions {
     /// Reject board-specific options outside their command families.
     pub fn validate_for_verb(&self, verb: Option<&str>) -> Result<()> {
         if !matches!(verb, Some("board" | "feedback")) && self.has_options() {
-            bail!(coded!(
-                InvalidOptions,
-                "board options require board or feedback"
-            ));
+            return Err(coded!(InvalidOptions, "board options require board or feedback").into());
         }
         if self.all && self.project.is_some() {
-            bail!(coded!(
-                InvalidOptions,
-                "--project and --all are mutually exclusive"
-            ));
+            return Err(
+                coded!(InvalidOptions, "--project and --all are mutually exclusive").into(),
+            );
         }
         if self
             .project
             .as_ref()
             .is_some_and(|selector| selector.trim().is_empty())
         {
-            bail!(coded!(InvalidOptions, "--project requires a name or ID"));
+            return Err(coded!(InvalidOptions, "--project requires a name or ID").into());
         }
         if self
             .recent_calls
             .as_ref()
             .is_some_and(|text| text.len() > 2_048)
         {
-            bail!(coded!(InvalidOptions, "--recent-calls exceeds 2048 bytes"));
+            return Err(coded!(InvalidOptions, "--recent-calls exceeds 2048 bytes").into());
         }
         Ok(())
     }

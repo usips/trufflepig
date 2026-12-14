@@ -7,7 +7,7 @@ use super::{
 use crate::background_process::BackgroundChild;
 #[cfg(target_os = "linux")]
 use crate::background_process::replaced_executable_path;
-use anyhow::Result;
+use crate::runtime_error::{Result, RuntimeError};
 #[cfg(target_os = "linux")]
 use std::{fs, os::fd::AsRawFd, os::unix::fs::MetadataExt};
 use std::{io, os::unix::net::UnixStream, path::Path, time::Duration};
@@ -197,17 +197,15 @@ fn peer_pid(_stream: &UnixStream) -> Option<libc::pid_t> {
     None
 }
 
-fn peer_closed(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause.downcast_ref::<io::Error>().is_some_and(|error| {
-            matches!(
-                error.kind(),
-                io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::UnexpectedEof
-            )
-        })
+fn peer_closed(error: &RuntimeError) -> bool {
+    error.has_io_error_kind(|kind| {
+        matches!(
+            kind,
+            io::ErrorKind::BrokenPipe
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::UnexpectedEof
+        )
     })
 }
 

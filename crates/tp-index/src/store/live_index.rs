@@ -3,11 +3,8 @@
 //! rebuildable cache, so another revision or a corrupt file is replaced, never
 //! migrated ([storage contract](../../docs/index-storage-contract.md)).
 use super::{cache_access, index_deadline, publish, schema};
-use anyhow::{Context, Result};
-use rusqlite::{
-    Connection, Error as SqliteError, ErrorCode, OptionalExtension, Transaction,
-    TransactionBehavior,
-};
+use crate::index_error::{IndexContext, IndexError, Result};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 use std::time::Duration;
 use tp_kernel::path_codec::encode_path;
@@ -88,12 +85,12 @@ fn initialize(
         })
         .optional()?;
     let encoded_root = encode_path(root);
-    anyhow::ensure!(
+    IndexError::ensure(
         stored_root
             .as_ref()
             .is_none_or(|stored| stored == &encoded_root),
-        "cache belongs to another repository root"
-    );
+        "cache belongs to another repository root",
+    )?;
     conn.execute(
         "INSERT OR IGNORE INTO meta(key,value) VALUES('root',?1)",
         [&encoded_root],
@@ -113,10 +110,11 @@ fn ensure_schema_revision(conn: &Connection, cache: &Path) -> Result<()> {
     }
     if !table_names(conn, false)?.is_empty() {
         let Some(_lease) = try_writer_lease(cache)? else {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 IndexWarming,
                 "index schema revision differs and another writer holds the lease"
-            ));
+            )
+            .into());
         };
         discard_tables(conn)?;
     }
@@ -204,16 +202,8 @@ fn enable_incremental_vacuum(conn: &Connection) -> Result<()> {
 }
 
 /// Whether SQLite reported the database file corrupt or not a database.
-pub(super) fn is_index_corrupt(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause.downcast_ref::<SqliteError>().is_some_and(|error| {
-            matches!(
-                error,
-                SqliteError::SqliteFailure(failure, _)
-                    if matches!(failure.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-            )
-        })
-    })
+pub(super) fn is_index_corrupt(error: &IndexError) -> bool {
+    error.is_sqlite_corrupt()
 }
 
 /// Quarantines the index when the writer lease is free; false when another writer holds it.

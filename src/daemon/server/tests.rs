@@ -96,7 +96,11 @@ impl Served {
 
     fn ask(&self, args: &[&str]) -> Result<Option<String>> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        request(&self.cache, &args, &RequestContext::new(None, None))
+        Ok(request(
+            &self.cache,
+            &args,
+            &RequestContext::new(None, None),
+        )?)
     }
 
     fn stop(mut self) -> Result<()> {

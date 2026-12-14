@@ -1,6 +1,10 @@
 //! Typed board failures and their classification of crate-wide error codes.
+use crate::board_domain_error::{BoardDomainError, downcast_boxed};
 use serde::{Deserialize, Serialize};
-use tp_kernel::coded_error::{CodedError, ErrorCode};
+use tp_kernel::{
+    coded_error::{CodedError, CodedFailure, ErrorCode, format_chain},
+    kernel_error::KernelError,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,16 +77,31 @@ impl BoardErrorCode {
         })
     }
 
-    /// Classifies typed errors: a [`BoardError`], then the first crate-wide
-    /// code with a board classification.
-    pub fn from_error(error: &anyhow::Error) -> Option<Self> {
-        if let Some(typed) = error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<BoardError>())
-        {
+    /// Classifies a typed [`CodedFailure`]: any [`BoardError`] in its source
+    /// chain, then its outermost or chained [`CodedError`] with a board code.
+    pub fn from_failure<E: CodedFailure + ?Sized>(error: &E) -> Option<Self> {
+        if let Some(typed) = error.source().and_then(board_error_in_chain) {
             return Some(typed.code);
         }
-        board_coded_error(error).map(|(code, _)| code)
+        if let Some(code) = error
+            .coded_error()
+            .and_then(|coded| Self::from_code(coded.code()))
+        {
+            return Some(code);
+        }
+        error
+            .source()
+            .and_then(board_coded_error_in_chain)
+            .map(|(code, _)| code)
+    }
+
+    /// Classifies an error chain: a [`BoardError`] (direct or inside
+    /// [`BoardDomainError`]), then the first crate-wide code with a board code.
+    pub fn from_error_chain(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        if let Some(typed) = board_error_in_chain(error) {
+            return Some(typed.code);
+        }
+        board_coded_error_in_chain(error).map(|(code, _)| code)
     }
 
     pub fn is_domain_answer(self) -> bool {
@@ -99,12 +118,31 @@ pub struct BoardError {
     pub message: String,
 }
 
+const _: () = assert!(size_of::<BoardError>() <= 32);
+
 impl BoardError {
     pub fn new(code: BoardErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
+    }
+
+    /// Classifies any [`CodedFailure`] into a wire-safe [`BoardError`], keeping
+    /// embedded [`BoardError`]s, coded messages with sources, or full chains.
+    pub fn from_failure<E: CodedFailure + 'static>(error: &E) -> Self {
+        if let Some(typed) = board_error_in_chain(error) {
+            return typed.clone();
+        }
+        if let Some(coded) = error.coded_error()
+            && let Some(code) = BoardErrorCode::from_code(coded.code())
+        {
+            return Self::new(code, coded_message_with_sources(coded));
+        }
+        if let Some((code, coded)) = board_coded_error_in_chain(error) {
+            return Self::new(code, coded_message_with_sources(coded));
+        }
+        Self::new(BoardErrorCode::BoardUnavailable, format_chain(error))
     }
 }
 
@@ -114,16 +152,48 @@ impl std::fmt::Display for BoardError {
     }
 }
 impl std::error::Error for BoardError {}
+
+fn board_error_in_chain<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a BoardError> {
+    let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        if let Some(typed) = downcast_boxed::<BoardError>(cause) {
+            return Some(typed);
+        }
+        if let Some(typed) =
+            downcast_boxed::<BoardDomainError>(cause).and_then(BoardDomainError::board_error)
+        {
+            return Some(typed);
+        }
+        current = cause.source();
+    }
+    None
+}
+
 /// The first [`CodedError`] in `error`'s chain that has a board classification.
-fn board_coded_error(error: &anyhow::Error) -> Option<(BoardErrorCode, &CodedError)> {
-    error.chain().find_map(|cause| {
-        let coded = cause.downcast_ref::<CodedError>()?;
-        BoardErrorCode::from_code(coded.code()).map(|code| (code, coded))
-    })
+fn board_coded_error_in_chain<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<(BoardErrorCode, &'a CodedError)> {
+    let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        let coded = downcast_boxed::<CodedError>(cause)
+            .or_else(|| {
+                downcast_boxed::<BoardDomainError>(cause).and_then(CodedFailure::coded_error)
+            })
+            .or_else(|| downcast_boxed::<KernelError>(cause).and_then(CodedFailure::coded_error));
+        if let Some(coded) = coded
+            && let Some(code) = BoardErrorCode::from_code(coded.code())
+        {
+            return Some((code, coded));
+        }
+        current = cause.source();
+    }
+    None
 }
 
 /// A coded error's message after its code, followed by its source chain as
-/// `{error:#}` renders it, so `with_coded_context` keeps the inner failure.
+/// `format_chain` renders it, so `with_coded_context` keeps the inner failure.
 fn coded_message_with_sources(coded: &CodedError) -> String {
     let mut message = coded.message().to_owned();
     let mut cause = std::error::Error::source(coded);
@@ -135,17 +205,20 @@ fn coded_message_with_sources(coded: &CodedError) -> String {
     message
 }
 
-impl From<anyhow::Error> for BoardError {
-    fn from(error: anyhow::Error) -> Self {
-        if let Some(typed) = error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<BoardError>())
-        {
-            return typed.clone();
-        }
-        if let Some((code, coded)) = board_coded_error(&error) {
-            return Self::new(code, coded_message_with_sources(coded));
-        }
-        Self::new(BoardErrorCode::BoardUnavailable, format!("{error:#}"))
+impl From<BoardDomainError> for BoardError {
+    fn from(error: BoardDomainError) -> Self {
+        Self::from_failure(&error)
+    }
+}
+
+impl From<KernelError> for BoardError {
+    fn from(error: KernelError) -> Self {
+        Self::from_failure(&error)
+    }
+}
+
+impl From<CodedError> for BoardError {
+    fn from(error: CodedError) -> Self {
+        Self::from_failure(&error)
     }
 }

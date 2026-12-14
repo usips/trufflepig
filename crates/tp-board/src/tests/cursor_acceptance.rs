@@ -131,9 +131,10 @@ fn expired_accepted_board_write_never_opens_storage_or_commits_an_event() {
             QueryDeadline::after(Duration::ZERO),
         )
         .unwrap_err();
+    use tp_kernel::coded_error::CodedFailure;
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        error.has_code(tp_kernel::coded_error::ErrorCode::TimedOut),
+        "{error}"
     );
     assert!(
         !fixture.config.db_path.exists(),

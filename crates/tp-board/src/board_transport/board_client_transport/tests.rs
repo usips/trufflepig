@@ -42,14 +42,13 @@ impl BoardGateway for FakeGateway {
         }
         self.replies.pop_front().unwrap_or(Ok(None))
     }
-    fn ensure(&mut self, deadline: &QueryDeadline) -> Result<()> {
+    fn ensure(&mut self, deadline: &QueryDeadline) {
         self.ensured += 1;
         let remaining = self.observe_deadline(deadline);
         self.ensure_remaining.push(remaining);
         if !self.ensure_delay.is_zero() {
             std::thread::sleep(self.ensure_delay);
         }
-        Ok(())
     }
     fn probe_socket(&mut self, _: &Path) -> std::io::Result<()> {
         if self.socket_denied {

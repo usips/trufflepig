@@ -11,10 +11,16 @@ struct RecordingScorer {
 }
 
 impl RerankScorer for RecordingScorer {
-    fn score(&self, _: &Path, _: &str, documents: &[String], _: Duration) -> Result<Vec<f32>> {
+    fn score(
+        &self,
+        _: &Path,
+        _: &str,
+        documents: &[String],
+        _: Duration,
+    ) -> tp_index::index_error::Result<Vec<f32>> {
         self.documents.borrow_mut().extend_from_slice(documents);
         if let Some(failure) = self.failure {
-            anyhow::bail!("{failure}");
+            return Err(tp_index::IndexError::msg(failure));
         }
         Ok(documents
             .iter()

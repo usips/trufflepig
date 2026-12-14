@@ -2,17 +2,17 @@
 //! serving daemon to republish, then locate the definition in current bytes.
 use super::{AcquiredSource, acquire_entry};
 use crate::{
+    index_error::{IndexError, Result},
     results::{self, Hit, ResultEntry},
     store::Store,
 };
-use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::{
     path::Path,
     thread,
     time::{Duration, Instant},
 };
-use tp_kernel::coded_error::coded_error;
+use tp_kernel::coded_error::{CodedFailure, ErrorCode, format_chain};
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// Longest a stale `sym:` read waits for a serving daemon to republish.
@@ -44,10 +44,12 @@ pub(super) fn acquire_symbol_entry(
         Ok(Some(source)) => source,
         Ok(None) => return Err(error),
         Err(unavailable) => {
-            let stale = coded_error(&error).expect("is_stale_source checked a coded error");
-            return Err(stale
-                .appended(&format!("; current bytes: {unavailable:#}"))
-                .into());
+            return Err(match error.coded_error() {
+                Some(stale) => stale
+                    .appended(&format!("; current bytes: {}", format_chain(&unavailable)))
+                    .into(),
+                None => error,
+            });
         }
     };
     if republished && published_revision(store, &hit.path)? == Some(source.revision.to_string()) {
@@ -68,8 +70,8 @@ fn published_revision(store: &Store, path: &str) -> Result<Option<String>> {
         .flatten())
 }
 
-fn is_stale_source(error: &anyhow::Error) -> bool {
-    tp_kernel::coded_error::ErrorCode::StaleSource.is_code_of(error)
+fn is_stale_source(error: &IndexError) -> bool {
+    ErrorCode::StaleSource.matches(error)
 }
 
 /// Waits while a daemon serves this index for a generation after `seen`. A
@@ -118,7 +120,7 @@ fn running_for_republish(cache: &Path, deadline: &QueryDeadline) -> Result<bool>
     check_query_deadline(deadline)?;
     let probe_deadline = deadline.capped(tp_runtime::daemon_transport::RUNNING_PROBE_WAIT);
     liveness_probe_result(
-        tp_runtime::daemon_transport::running_by(cache, &probe_deadline),
+        tp_runtime::daemon_transport::running_by(cache, &probe_deadline).map_err(IndexError::from),
         deadline,
     )
 }
@@ -129,13 +131,8 @@ fn liveness_probe_result(result: Result<bool>, deadline: &QueryDeadline) -> Resu
             check_query_deadline(deadline)?;
             Ok(serving)
         }
-        Err(error)
-            if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error)
-                && !deadline.expired() =>
-        {
-            Ok(true)
-        }
-        Err(error) if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) => Err(error),
+        Err(error) if ErrorCode::TimedOut.matches(&error) && !deadline.expired() => Ok(true),
+        Err(error) if ErrorCode::TimedOut.matches(&error) => Err(error),
         Err(_) if deadline.expired() => Err(query_timeout_error()),
         Err(_) => Ok(false),
     }
@@ -148,8 +145,8 @@ fn check_query_deadline(deadline: &QueryDeadline) -> Result<()> {
     Ok(())
 }
 
-fn query_timeout_error() -> anyhow::Error {
-    anyhow::anyhow!(coded!(TimedOut, "stale symbol republish wait"))
+fn query_timeout_error() -> IndexError {
+    coded!(TimedOut, "stale symbol republish wait").into()
 }
 
 /// `hit`'s definition in its original container, located in the file's current

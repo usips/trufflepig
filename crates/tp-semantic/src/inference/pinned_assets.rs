@@ -2,7 +2,7 @@
 //! A [`VerifiedAssetDigests`] memo lets a reload skip unchanged files.
 
 use crate::VerifiedAssetDigests;
-use anyhow::{Context, Result, bail};
+use crate::semantic_error::{Result, SemanticContext, SemanticError};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
@@ -99,7 +99,9 @@ fn check_digest(actual: &[u8], expected: &str, name: &str, error_prefix: &str) -
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     if actual != expected {
-        bail!("{error_prefix} pinned asset checksum mismatch: {name}");
+        return Err(SemanticError::msg(format!(
+            "{error_prefix} pinned asset checksum mismatch: {name}"
+        )));
     }
     Ok(())
 }

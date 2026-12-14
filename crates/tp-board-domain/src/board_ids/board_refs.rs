@@ -1,6 +1,6 @@
 //! Complete board reference parsing and free-text extraction.
 use super::{EntryId, PlanId, PlanRevision, RevisionSpan, TaskId};
-use anyhow::Result;
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{fmt, str::FromStr};
 use tp_kernel::identity::GitOid;
@@ -21,7 +21,7 @@ const _: () = assert!(size_of::<Option<BoardRef>>() <= 40);
 impl BoardRef {
     pub fn parse(value: &str) -> Result<Self> {
         if matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return GitOid::parse(value).map(Self::Commit);
+            return Ok(Self::Commit(GitOid::parse(value)?));
         }
         if value.starts_with('P') {
             if value.contains("..") {
@@ -39,10 +39,11 @@ impl BoardRef {
             return EntryId::parse(value).map(Self::Entry);
         }
         GitOid::parse(value).map(Self::Commit).map_err(|_| {
-            anyhow::anyhow!(coded!(
+            coded!(
                 InvalidReference,
                 "expected plan, revision, task, entry, or full oid"
-            ))
+            )
+            .into()
         })
     }
     pub fn plan_id(&self) -> Option<PlanId> {
@@ -76,7 +77,7 @@ impl fmt::Display for BoardRef {
     }
 }
 impl FromStr for BoardRef {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }

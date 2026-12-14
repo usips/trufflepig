@@ -4,7 +4,7 @@ use super::{
     DeclarationCorrespondence,
     correspondence::{MatchFact, match_facts},
 };
-use anyhow::{Result, ensure};
+use crate::{HistoryError, Result};
 use imara_diff::{InternedInput, TokenSource};
 use serde::{Deserialize, Serialize};
 use tp_kernel::identity::{ByteSpan, ContentRevision};
@@ -21,13 +21,16 @@ pub struct FingerprintLines {
 
 impl FingerprintLines {
     fn validate(&self) -> Result<usize> {
-        ensure!(
-            self.offsets.len() == self.fingerprints.len() + 1
-                && self.offsets.first() == Some(&0)
-                && self.offsets.windows(2).all(|pair| pair[0] < pair[1]),
-            "invalid fingerprint line coordinates"
-        );
-        Ok(*self.offsets.last().expect("validated nonempty offsets"))
+        if !(self.offsets.len() == self.fingerprints.len() + 1
+            && self.offsets.first() == Some(&0)
+            && self.offsets.windows(2).all(|pair| pair[0] < pair[1]))
+        {
+            return Err(HistoryError::msg("invalid fingerprint line coordinates"));
+        }
+        self.offsets
+            .last()
+            .copied()
+            .ok_or_else(|| HistoryError::msg("invalid fingerprint line coordinates"))
     }
 }
 

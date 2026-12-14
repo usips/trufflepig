@@ -11,6 +11,7 @@ use benchmark_scenarios::{
     run_batches, run_long_probe, synthetic_batch, synthetic_tokens, with_shape,
 };
 use std::time::Instant;
+use tp_semantic::semantic_error::{Result, SemanticError};
 
 const MAX_REGION_BYTES: usize = 4096;
 const MAX_INPUT_TOKENS: usize = 4096;
@@ -21,7 +22,9 @@ fn main() {
         Ok(report) => {
             println!(
                 "{}",
-                serde_json::to_string(&report).expect("report serializes")
+                serde_json::to_string(&report).unwrap_or_else(|error| {
+                    format!(r#"{{"status":"unavailable","error":{error:?}}}"#)
+                })
             );
             if report["status"] != "passed" {
                 std::process::exit(3);
@@ -35,21 +38,27 @@ fn main() {
             });
             println!(
                 "{}",
-                serde_json::to_string(&report).expect("report serializes")
+                serde_json::to_string(&report).unwrap_or_else(|error| {
+                    format!(r#"{{"status":"unavailable","error":{error:?}}}"#)
+                })
             );
             std::process::exit(2);
         }
     }
 }
 
-fn run() -> anyhow::Result<serde_json::Value> {
+fn run() -> Result<serde_json::Value> {
     let args = parse_args()?;
     let inputs = load_inputs(&args.inputs)?;
     let started = Instant::now();
     let provider = match args.provider.as_str() {
         "cpu" => tp_semantic::SemanticProviderConfig::cpu(),
         "cuda" => tp_semantic::SemanticProviderConfig::cuda(args.ordinal),
-        value => anyhow::bail!("provider must be cpu or cuda, got {value}"),
+        value => {
+            return Err(SemanticError::msg(format!(
+                "provider must be cpu or cuda, got {value}"
+            )));
+        }
     }
     .with_arena_max_bytes(args.arena_bytes);
     let mut engine = tp_semantic::SemanticInferenceEngine::open_with_runtime(

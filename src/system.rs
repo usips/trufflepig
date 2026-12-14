@@ -36,9 +36,9 @@ use tp_runtime::{
 
 /// Stops a listening system daemon through its socket.
 pub fn stop() -> Result<String> {
-    tp_runtime::daemon_transport::stop(
+    Ok(tp_runtime::daemon_transport::stop(
         &system_dir().with_coded_context(|| coded!(SystemUnavailable, "no runtime dir"))?,
-    )
+    )?)
 }
 
 /// Longest `ensure` waits for a spawned router's first status answer.
@@ -83,7 +83,12 @@ fn spawn_router() -> Result<BackgroundChild> {
     let executable = current_background_executable(&cache, BackgroundOwner::Command)?;
     let mut command = Command::new(&executable);
     command.arg("system-serve");
-    spawn_background_for(&mut command, &executable, "system router", &cache)
+    Ok(spawn_background_for(
+        &mut command,
+        &executable,
+        "system router",
+        &cache,
+    )?)
 }
 
 /// Starts the router with `start`, then polls its status. A detached child is
@@ -195,7 +200,7 @@ fn poll_at(
             match tp_runtime::daemon_transport::request_by(dir, ping, context, deadline.clone()) {
                 Ok(reply) => reply,
                 Err(error) if poll_budget_spent(&error) => None,
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             };
         if let Some(reply) = reply {
             return Ok((!deadline.expired()).then_some(reply));
@@ -208,20 +213,16 @@ fn poll_at(
         Ok(_) if deadline.expired() => Ok(None),
         Ok(reply) => Ok(reply),
         Err(error) if poll_budget_spent(&error) => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
 /// Whether a bounded poll error only reports its own expired budget.
-fn poll_budget_spent(error: &anyhow::Error) -> bool {
+fn poll_budget_spent(error: &tp_runtime::runtime_error::RuntimeError) -> bool {
     tp_runtime::daemon_transport::spool::is_spool_or_coded_timeout(error)
-        || tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
-        || error.chain().any(|cause| {
-            matches!(
-                cause.downcast_ref::<std::io::Error>(),
-                Some(io) if matches!(io.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-            )
-        })
+        || error.reply_timeout().is_some()
+        || error
+            .has_io_error_kind(|kind| matches!(kind, ErrorKind::WouldBlock | ErrorKind::TimedOut))
 }
 
 /// Serves the system daemon, proxying socket and spooled requests to their

@@ -3,7 +3,7 @@ mod snapshot;
 
 use super::content_identity::NORMALIZATION;
 use super::{CACHE_BYTES, DIMENSIONS, INPUT_VERSION, MODEL_REVISION};
-use anyhow::{Result, bail};
+use crate::semantic_error::{Result, SemanticError};
 use cache_format::{CacheCounters, encode, manifest_digest};
 use rusqlite::{Connection, OpenFlags, params, params_from_iter};
 use std::{
@@ -42,7 +42,9 @@ impl EmbeddingCache {
 
     fn with_limit(directory: &Path, limit: u64) -> Result<Self> {
         if limit < MIN_LIMIT {
-            bail!("embedding cache limit must be at least 64 KiB");
+            return Err(SemanticError::msg(
+                "embedding cache limit must be at least 64 KiB",
+            ));
         }
         fs::create_dir_all(directory)?;
         let database_path = directory.join("embeddings.sqlite");
@@ -132,10 +134,7 @@ impl EmbeddingCache {
             |row| row.get(0),
         )?;
         if schema_version != 0 || tables != 0 {
-            bail!(coded!(
-                SemanticCacheUnavailable,
-                "cache schema is not ready"
-            ));
+            return Err(coded!(SemanticCacheUnavailable, "cache schema is not ready").into());
         }
         db.execute_batch(
             "PRAGMA page_size=4096;
@@ -173,10 +172,7 @@ impl EmbeddingCache {
         db.busy_timeout(read_busy_timeout)?;
         let schema_version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if schema_version != SCHEMA_VERSION || !has_current_schema(&db)? {
-            bail!(coded!(
-                SemanticCacheUnavailable,
-                "cache schema is not ready"
-            ));
+            return Err(coded!(SemanticCacheUnavailable, "cache schema is not ready").into());
         }
         Self::from_existing(db, database_path, read_busy_timeout)
     }
@@ -247,7 +243,9 @@ impl EmbeddingCache {
         let mut writes = Vec::new();
         for entry in entries {
             if writes.len() == MAX_BATCH_ENTRIES {
-                bail!("embedding cache batch exceeds {MAX_BATCH_ENTRIES} entries");
+                return Err(SemanticError::msg(format!(
+                    "embedding cache batch exceeds {MAX_BATCH_ENTRIES} entries"
+                )));
             }
             writes.push(CacheWrite {
                 key: entry.key().to_owned(),

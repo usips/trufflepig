@@ -95,12 +95,12 @@ impl WorktreeFixture {
     }
 
     pub(super) fn current_parent_generation(&self) -> Result<i64> {
-        tp_index::store::Store::open_read(
+        Ok(tp_index::store::Store::open_read(
             &self.main,
             &self.main_cache,
             tp_runtime::query_deadline::QueryDeadline::start(),
         )?
-        .generation()
+        .generation()?)
     }
 }
 

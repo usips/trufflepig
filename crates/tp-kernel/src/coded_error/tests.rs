@@ -1,5 +1,4 @@
 use super::*;
-use anyhow::{Context, anyhow, bail};
 
 #[test]
 fn every_code_parses_from_its_own_spelling() {
@@ -19,17 +18,14 @@ fn every_code_parses_from_its_own_spelling() {
 #[test]
 fn raised_codes_render_exactly_code_colon_message() {
     let path = "src/lib.rs";
-    let error = anyhow!(coded!(StaleSource, "{path} changed; search again"));
+    let error = coded!(StaleSource, "{path} changed; search again");
     assert_eq!(
         error.to_string(),
         "stale_source: src/lib.rs changed; search again"
     );
-    assert_eq!(format!("{error:#}"), error.to_string());
-    assert_eq!(error_code(&error), Some(ErrorCode::StaleSource));
-    assert_eq!(
-        coded_error(&error).unwrap().message(),
-        "src/lib.rs changed; search again"
-    );
+    assert_eq!(format_chain(&error), error.to_string());
+    assert_eq!(error.error_code(), Some(ErrorCode::StaleSource));
+    assert_eq!(error.message(), "src/lib.rs changed; search again");
 }
 
 #[test]
@@ -37,20 +33,16 @@ fn every_code_renders_as_the_text_it_replaced() {
     for &code in ErrorCode::ALL {
         let cause = || std::io::Error::other("cause");
         let text = format!("{code}: detail {}", 7);
-        let raised = anyhow::Error::from(CodedError::new(code, format!("detail {}", 7)));
-        assert_eq!(raised.to_string(), anyhow!(text.clone()).to_string());
+        let raised = CodedError::new(code, format!("detail {}", 7));
+        assert_eq!(raised.to_string(), text);
         let coded = Err::<(), _>(cause())
             .with_coded_context(|| CodedError::new(code, "detail 7"))
-            .unwrap_err()
-            .context("outer");
-        let plain = Err::<(), _>(cause())
-            .context(text.clone())
-            .unwrap_err()
-            .context("outer");
-        assert_eq!(format!("{coded:#}"), format!("{plain:#}"), "{code}");
-        assert_eq!(format!("{coded}"), format!("{plain}"), "{code}");
+            .unwrap_err();
+        assert_eq!(format_chain(&coded), format!("{text}: cause"), "{code}");
+        assert_eq!(coded.to_string(), text, "{code}");
         assert_eq!(
-            CodedError::from_relayed(format!("daemon: {raised:#}")).map(|relayed| relayed.code()),
+            CodedError::from_relayed(format!("daemon: {}", format_chain(&raised)))
+                .map(|relayed| relayed.code()),
             Ok(code),
             "relayed {code}"
         );
@@ -58,42 +50,29 @@ fn every_code_renders_as_the_text_it_replaced() {
 }
 
 #[test]
-fn coded_context_renders_like_anyhow_context() {
+fn coded_context_preserves_cause_chain_and_codes() {
     let io = || std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
     let coded = Err::<(), _>(io())
         .with_coded_context(|| coded!(SourceUnavailable, "path missing or unsafe"))
         .unwrap_err();
-    let plain = Err::<(), _>(io())
-        .context("source_unavailable: path missing or unsafe")
-        .unwrap_err();
-    {
-        let (coded, plain) = (&coded, &plain);
-        assert_eq!(coded.to_string(), plain.to_string());
-        assert_eq!(format!("{coded:#}"), format!("{plain:#}"));
-    }
     assert_eq!(
-        format!("{coded:#}"),
+        format_chain(&coded),
         "source_unavailable: path missing or unsafe: gone"
     );
-    assert!(ErrorCode::SourceUnavailable.is_code_of(&coded));
-    assert!(coded.chain().any(|cause| cause.is::<std::io::Error>()));
-
-    let wrapped = coded.context("show");
-    assert_eq!(
-        format!("{wrapped:#}"),
-        "show: source_unavailable: path missing or unsafe: gone"
+    assert!(ErrorCode::SourceUnavailable.matches(&coded));
+    assert!(
+        std::error::Error::source(&coded)
+            .is_some_and(|cause| cause.downcast_ref::<std::io::Error>().is_some())
     );
-    assert_eq!(error_code(&wrapped), Some(ErrorCode::SourceUnavailable));
 
     let missing = None::<()>
         .with_coded_context(|| coded!(Usage, "show TARGET"))
         .unwrap_err();
-    assert_eq!(format!("{missing:#}"), "usage: show TARGET");
+    assert_eq!(format_chain(&missing), "usage: show TARGET");
 }
 
-/// A wrapper that keeps an anyhow error as its source, as `CurrentPathHelp` does.
 #[derive(Debug)]
-struct HelpfulWrapper(anyhow::Error);
+struct HelpfulWrapper(CodedError);
 
 impl fmt::Display for HelpfulWrapper {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -103,7 +82,7 @@ impl fmt::Display for HelpfulWrapper {
 
 impl std::error::Error for HelpfulWrapper {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.0.as_ref())
+        Some(&self.0)
     }
 }
 
@@ -112,40 +91,23 @@ fn codes_stay_visible_through_wrapping_errors() {
     let inner = Err::<(), _>(std::io::Error::other("denied"))
         .with_coded_context(|| coded!(SourceUnavailable, "path missing or unsafe"))
         .unwrap_err();
-    let wrapped = anyhow::Error::new(HelpfulWrapper(inner));
-    assert_eq!(error_code(&wrapped), Some(ErrorCode::SourceUnavailable));
-}
-
-#[test]
-fn the_outermost_code_wins() {
-    let inner = anyhow!(coded!(StaleSource, "changed"));
-    let outer = inner.with_coded_context(|| coded!(TimedOut, "query deadline expired"));
-    assert_eq!(error_code(&outer), Some(ErrorCode::TimedOut));
+    let wrapped = HelpfulWrapper(inner);
     assert_eq!(
-        format!("{outer:#}"),
-        "timed_out: query deadline expired: stale_source: changed"
+        coded_error_in(&wrapped).map(CodedError::code),
+        Some(ErrorCode::SourceUnavailable)
     );
 }
 
 #[test]
-fn bail_and_ensure_keep_the_typed_error() {
-    fn bails() -> anyhow::Result<()> {
-        bail!(coded!(IndexWarming, "initial reconcile has not published"))
-    }
-    fn ensures(ready: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(ready, coded!(Usage, "show TARGET"));
-        Ok(())
-    }
-    assert!(ErrorCode::IndexWarming.is_code_of(&bails().unwrap_err()));
-    let usage = ensures(false).unwrap_err();
-    assert_eq!(usage.to_string(), "usage: show TARGET");
-    assert!(ErrorCode::Usage.is_code_of(&usage));
-}
-
-#[test]
-fn uncoded_text_has_no_code() {
-    let error = anyhow!("stale_source: plain text is not a code");
-    assert_eq!(error_code(&error), None);
+fn the_outermost_code_wins_and_inner_stays_discoverable() {
+    let inner = crate::kernel_error::KernelError::from(coded!(StaleSource, "changed"));
+    let outer = inner.wrap_coded(|| coded!(TimedOut, "query deadline expired"));
+    assert_eq!(outer.error_code(), Some(ErrorCode::TimedOut));
+    assert!(outer.has_code_anywhere(ErrorCode::StaleSource));
+    assert_eq!(
+        format_chain(&outer),
+        "timed_out: query deadline expired: stale_source: changed"
+    );
 }
 
 #[test]
@@ -158,13 +120,12 @@ fn details_and_appended_text_keep_the_code() {
         hinted.to_string(),
         "source_unavailable: path missing or unsafe; present in parent index"
     );
-    let error = anyhow::Error::from(hinted);
     assert_eq!(
-        format!("{error:#}"),
-        error.to_string(),
+        format_chain(&hinted),
+        hinted.to_string(),
         "appended drops the source"
     );
-    assert_eq!(error_detail(&error), Some(CodeDetail::PathMissingOrUnsafe));
+    assert_eq!(hinted.error_detail(), Some(CodeDetail::PathMissingOrUnsafe));
 }
 
 #[test]

@@ -4,8 +4,7 @@ use super::{
     coverage::{CurrentCoverage, LIMIT_DEADLINE, LIMIT_SOURCE_FAILURES, LIMIT_WALK},
     read_cutoff::ReadCutoff,
 };
-use crate::{search::InvocationDirectory, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, search::InvocationDirectory, store::Store};
 use ignore::WalkBuilder;
 use std::path::{Path, PathBuf};
 

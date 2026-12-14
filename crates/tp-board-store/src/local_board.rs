@@ -220,31 +220,99 @@ pub fn sqlite_board_code(error: &rusqlite::Error) -> BoardErrorCode {
 }
 
 /// Classifies a board or SQLite storage error into its `BoardErrorCode`.
-pub fn classify_store_error(error: &anyhow::Error) -> Option<BoardErrorCode> {
-    if let Some(code) = BoardErrorCode::from_error(error) {
+pub fn classify_store_error(error: &(dyn std::error::Error + 'static)) -> Option<BoardErrorCode> {
+    if let Some(typed) = store_board_error_in_chain(error) {
+        return Some(typed.code);
+    }
+    if let Some(code) = BoardErrorCode::from_error_chain(error) {
         return Some(code);
     }
-    error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
-        .map(sqlite_board_code)
+    if let Some(code) = store_coded_error_in_chain(error) {
+        return Some(code);
+    }
+    sqlite_error_in_chain(error).map(sqlite_board_code)
 }
 
-/// Converts a board or SQLite storage error into a typed `BoardError`.
-pub fn store_error_from_anyhow(error: anyhow::Error) -> BoardError {
-    if let Some(typed) = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<BoardError>())
-    {
+/// Converts a typed failure carrying board, coded, or SQLite errors into a `BoardError`.
+pub fn store_error_from_failure<E: tp_kernel::coded_error::CodedFailure + 'static>(
+    error: &E,
+) -> BoardError {
+    let as_error: &(dyn std::error::Error + 'static) = error;
+    if let Some(store) = as_error.downcast_ref::<crate::board_store_error::BoardStoreError>() {
+        return store.to_board_error();
+    }
+    if let Some(typed) = store_board_error_in_chain(as_error) {
         return typed.clone();
     }
-    if let Some(sqlite) = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+    if let Some(coded) = error.coded_error()
+        && BoardErrorCode::from_code(coded.code()).is_some()
     {
-        return BoardError::new(sqlite_board_code(sqlite), format!("{error:#}"));
+        return BoardError::from_failure(coded);
     }
-    BoardError::from(error)
+    if let Some(sqlite) = sqlite_error_in_chain(as_error) {
+        return BoardError::new(
+            sqlite_board_code(sqlite),
+            tp_kernel::coded_error::format_chain(as_error),
+        );
+    }
+    BoardError::from_failure(error)
+}
+
+fn store_board_error_in_chain<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a BoardError> {
+    use crate::board_store_error::{BoardStoreError, downcast_boxed};
+    let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        if let Some(typed) = downcast_boxed::<BoardError>(cause)
+            .or_else(|| {
+                downcast_boxed::<BoardStoreError>(cause).and_then(BoardStoreError::board_error)
+            })
+            .or_else(|| {
+                downcast_boxed::<tp_board_domain::BoardDomainError>(cause)
+                    .and_then(tp_board_domain::BoardDomainError::board_error)
+            })
+        {
+            return Some(typed);
+        }
+        current = cause.source();
+    }
+    None
+}
+
+fn store_coded_error_in_chain(error: &(dyn std::error::Error + 'static)) -> Option<BoardErrorCode> {
+    use crate::board_store_error::{BoardStoreError, downcast_boxed};
+    use tp_kernel::coded_error::CodedFailure;
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        let coded = downcast_boxed::<BoardStoreError>(cause)
+            .and_then(CodedFailure::coded_error)
+            .or_else(|| {
+                downcast_boxed::<tp_runtime::runtime_error::RuntimeError>(cause)
+                    .and_then(CodedFailure::coded_error)
+            });
+        if let Some(code) = coded.and_then(|coded| BoardErrorCode::from_code(coded.code())) {
+            return Some(code);
+        }
+        current = cause.source();
+    }
+    None
+}
+
+fn sqlite_error_in_chain<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a rusqlite::Error> {
+    use crate::board_store_error::{BoardStoreError, downcast_boxed};
+    let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        if let Some(sqlite) = downcast_boxed::<rusqlite::Error>(cause).or_else(|| {
+            downcast_boxed::<BoardStoreError>(cause).and_then(BoardStoreError::sqlite_error)
+        }) {
+            return Some(sqlite);
+        }
+        current = cause.source();
+    }
+    None
 }
 
 #[expect(

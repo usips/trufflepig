@@ -1,7 +1,7 @@
 //! Deadline-bound spool requests and reply polling.
 
 use super::{
-    Context, DaemonReply, DaemonRequest, ErrorKind, Path, QueryDeadline, REPLY_POLL, Result, bail,
+    DaemonReply, DaemonRequest, ErrorKind, Path, QueryDeadline, REPLY_POLL, Result, RuntimeContext,
     fs, heartbeat_alive, request_id, spool_test_deadline, spool_timeout, temporary_path,
     write_request_atomic,
 };
@@ -62,16 +62,10 @@ fn request_until(
     };
     check_deadline(&deadline)?;
     if let Err(error) = write_result {
-        let spool_unavailable = error.chain().any(|cause| {
+        let spool_unavailable = error.has_io_error_kind(|kind| {
             matches!(
-                cause.downcast_ref::<std::io::Error>(),
-                Some(io)
-                    if matches!(
-                        io.kind(),
-                        ErrorKind::NotFound
-                            | ErrorKind::PermissionDenied
-                            | ErrorKind::ReadOnlyFilesystem
-                    )
+                kind,
+                ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
             )
         });
         if spool_unavailable {
@@ -106,10 +100,11 @@ fn request_until(
                 let _ = fs::remove_file(spool.join(format!("{id}.claimed")));
             }
             check_deadline(&deadline)?;
-            bail!(coded!(
+            return Err(coded!(
                 DaemonUnavailable,
                 "router stopped while answering a spooled request"
-            ));
+            )
+            .into());
         }
         let wait = deadline.cap(REPLY_POLL);
         if wait.is_zero() {

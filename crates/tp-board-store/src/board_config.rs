@@ -1,5 +1,5 @@
 //! Strict board configuration with passwd-derived identity and durable data paths.
-use anyhow::{Result, bail};
+use crate::board_store_error::Result;
 use serde::Deserialize;
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 use tp_board_domain::board_actor::BoardActor;
@@ -71,7 +71,7 @@ impl BoardConfig {
             if let Some(previous) = repos.insert(origin.clone(), key.clone())
                 && previous != key
             {
-                bail!(coded!(
+                return Err(coded!(
                     InvalidOptions,
                     concat!(
                         "repository origin {origin} has conflicting identity ",
@@ -80,7 +80,8 @@ impl BoardConfig {
                     origin = origin,
                     previous = previous,
                     key = key
-                ));
+                )
+                .into());
             }
         }
         defaults.repos = repos;
@@ -104,16 +105,16 @@ impl BoardConfig {
     }
 
     pub fn actor(&self, client: Option<&str>, session: Option<&str>) -> Result<BoardActor> {
-        BoardActor::new(
+        Ok(BoardActor::new(
             &self.user,
             &self.host,
             HarnessLabel::parse(client.unwrap_or("cli"))?,
             session.unwrap_or("unattributed"),
-        )
+        )?)
     }
 
     pub fn system_actor(&self) -> Result<BoardActor> {
-        BoardActor::system(&self.user, &self.host)
+        Ok(BoardActor::system(&self.user, &self.host)?)
     }
 
     pub fn claim_ttl_seconds(&self) -> i64 {
@@ -122,10 +123,11 @@ impl BoardConfig {
 
     pub fn ensure_local(&self) -> Result<()> {
         if self.mode == BoardMode::Remote {
-            bail!(coded!(
+            return Err(coded!(
                 BoardRemoteUnsupported,
                 "remote coordinator is not available; use mode = \"local\""
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -134,29 +136,28 @@ impl BoardConfig {
         validate_actor_component(&self.user, "user")?;
         validate_actor_component(&self.host, "host")?;
         if self.claim_ttl_minutes == 0 || self.claim_ttl_minutes > (i64::MAX as u64) / 60 {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "claim_ttl_minutes must be positive and fit Unix seconds"
-            ));
+            )
+            .into());
         }
         if !self.db_path.is_absolute() {
-            bail!(coded!(
-                InvalidOptions,
-                "board database path must be absolute"
-            ));
+            return Err(coded!(InvalidOptions, "board database path must be absolute").into());
         }
         for origin in self.repos.keys() {
             if origin.is_empty() || origin.len() > 4096 || origin.chars().any(char::is_control) {
-                bail!(coded!(
+                return Err(coded!(
                     InvalidOptions,
                     "repository override origin must be bounded and nonempty"
-                ));
+                )
+                .into());
             }
         }
         if let Some(url) = &self.url
             && (url.is_empty() || url.len() > 2048 || url.chars().any(char::is_control))
         {
-            bail!(coded!(InvalidOptions, "invalid board URL"));
+            return Err(coded!(InvalidOptions, "invalid board URL").into());
         }
         Ok(())
     }
@@ -199,8 +200,9 @@ impl BoardConfigSource {
             Ok(input) => BoardConfig::from_toml(&input, self.defaults.clone())?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => self.defaults.clone(),
             Err(error) => {
-                return Err(error)
-                    .with_coded_context(|| coded!(InvalidOptions, "read {}", self.path.display()));
+                return Err(coded!(InvalidOptions, "read {}", self.path.display())
+                    .caused_by(error)
+                    .into());
             }
         };
         config.validate()?;
@@ -247,19 +249,20 @@ fn passwd_account() -> Result<PasswdAccount> {
             continue;
         }
         if status != 0 {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidActor,
                 "passwd lookup failed: {}",
                 std::io::Error::from_raw_os_error(status)
-            ));
+            )
+            .into());
         }
         if result.is_null() {
-            bail!(coded!(InvalidActor, "current uid has no passwd entry"));
+            return Err(coded!(InvalidActor, "current uid has no passwd entry").into());
         }
         // SAFETY: a non-null successful result guarantees initialization of the passwd record.
         let record = unsafe { record.assume_init() };
         if record.pw_name.is_null() || record.pw_dir.is_null() {
-            bail!(coded!(InvalidActor, "passwd entry lacks user or home"));
+            return Err(coded!(InvalidActor, "passwd entry lacks user or home").into());
         }
         // SAFETY: pw_name is non-null, NUL-terminated inside buffer, and copied before buffer drops.
         let user = unsafe { CStr::from_ptr(record.pw_name) }
@@ -270,7 +273,7 @@ fn passwd_account() -> Result<PasswdAccount> {
         let home = unsafe { CStr::from_ptr(record.pw_dir) };
         let home = PathBuf::from(std::ffi::OsStr::from_bytes(home.to_bytes()));
         if !home.is_absolute() {
-            bail!(coded!(InvalidActor, "passwd home is not absolute"));
+            return Err(coded!(InvalidActor, "passwd home is not absolute").into());
         }
         validate_actor_component(&user, "user")?;
         return Ok(PasswdAccount { user, home });
@@ -284,8 +287,9 @@ fn machine_hostname() -> Result<String> {
     // SAFETY: gethostname receives a writable fixed-size buffer with its exact capacity.
     let status = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
     if status != 0 {
-        return Err(std::io::Error::last_os_error())
-            .with_coded_context(|| coded!(InvalidActor, "hostname lookup failed"));
+        return Err(coded!(InvalidActor, "hostname lookup failed")
+            .caused_by(std::io::Error::last_os_error())
+            .into());
     }
     let length = buffer
         .iter()
@@ -300,17 +304,11 @@ fn machine_hostname() -> Result<String> {
 
 #[cfg(not(unix))]
 fn passwd_account() -> Result<PasswdAccount> {
-    bail!(coded!(
-        InvalidActor,
-        "board passwd identity requires a Unix host"
-    ))
+    Err(coded!(InvalidActor, "board passwd identity requires a Unix host").into())
 }
 #[cfg(not(unix))]
 fn machine_hostname() -> Result<String> {
-    bail!(coded!(
-        InvalidActor,
-        "board hostname capture requires a Unix host"
-    ))
+    Err(coded!(InvalidActor, "board hostname capture requires a Unix host").into())
 }
 
 #[cfg(test)]

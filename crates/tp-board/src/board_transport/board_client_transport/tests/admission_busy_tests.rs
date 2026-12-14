@@ -10,14 +10,14 @@ fn capability_status(database: &Path) -> String {
     .to_string()
 }
 
-fn busy_gateway(database: &Path, error: anyhow::Error) -> FakeGateway {
+fn busy_gateway(database: &Path, error: BoardTransportError) -> FakeGateway {
     FakeGateway {
         replies: VecDeque::from([Ok(Some(capability_status(database))), Err(error)]),
         ..Default::default()
     }
 }
 
-fn relayed_busy(detail: &str) -> anyhow::Error {
+fn relayed_busy(detail: &str) -> BoardTransportError {
     CodedError::from_relayed(format!("daemon: daemon_busy: {detail}"))
         .expect("daemon busy refusal is a typed relayed error")
         .into()
@@ -53,15 +53,24 @@ fn invoke_owner_write(
     BoardClientTransport::default().run_prepared(&request, &mut env)
 }
 
-fn assert_typed_busy_is_preserved(error: &anyhow::Error) {
+fn assert_typed_busy_is_preserved(error: &BoardTransportError) {
     assert!(
-        error.chain().any(|cause| {
-            cause
-                .downcast_ref::<CodedError>()
-                .is_some_and(|coded| coded.code() == ErrorCode::DaemonBusy)
-        }),
-        "typed daemon_busy error was lost: {error:#}"
+        error.has_code_anywhere(ErrorCode::DaemonBusy),
+        "typed daemon_busy error was lost: {error}"
     );
+    let mut current = std::error::Error::source(error);
+    let mut found = false;
+    while let Some(cause) = current {
+        if cause
+            .downcast_ref::<CodedError>()
+            .is_some_and(|coded| coded.code() == ErrorCode::DaemonBusy)
+        {
+            found = true;
+            break;
+        }
+        current = cause.source();
+    }
+    assert!(found, "typed daemon_busy source was lost: {error}");
 }
 
 #[test]
@@ -158,8 +167,8 @@ fn incomplete_or_other_busy_details_do_not_claim_a_safe_direct_retry() {
 
     let directory = scratch();
     let database = directory.path().join("board.sqlite3");
-    let prose = anyhow::anyhow!(
-        "daemon_busy: pool=router-board queue_depth=32 queue_capacity=32 cause=queue_full retry_after_ms=250 hint=retry_with_bounded_backoff"
+    let prose = BoardTransportError::msg(
+        "daemon_busy: pool=router-board queue_depth=32 queue_capacity=32 cause=queue_full retry_after_ms=250 hint=retry_with_bounded_backoff",
     );
     let mut gateway = busy_gateway(&database, prose);
     let error =

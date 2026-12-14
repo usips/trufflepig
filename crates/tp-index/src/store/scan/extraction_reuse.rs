@@ -1,6 +1,6 @@
 //! Durable extraction facts keyed by revision, grammar, and
 //! [`extraction_cache_version`] ([cache identity](../../../docs/index-storage-contract.md#extraction-cache-identity)).
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use tp_extract::Extraction;
 
@@ -17,11 +17,8 @@ pub(crate) fn extraction_cache_version() -> i64 {
     version.update(b"trufflepig-extraction-cache-v2");
     version.update(&EXTRACTION_CONTRACT_REVISION.to_le_bytes());
     version.update(GRAMMAR_VERSIONS.as_bytes());
-    i64::from_le_bytes(
-        version.finalize().as_bytes()[..8]
-            .try_into()
-            .expect("eight hash bytes"),
-    )
+    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = *version.finalize().as_bytes();
+    i64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
 }
 
 /// The cache grammar key: the path's final extension.

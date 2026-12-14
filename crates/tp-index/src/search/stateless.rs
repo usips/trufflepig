@@ -17,11 +17,11 @@ mod stateless_scan;
 mod tests;
 
 use crate::{
+    index_error::Result,
     results::ResultSet,
     search::{InvocationDirectory, Query},
     source::acquisition::AcquiredSource,
 };
-use anyhow::Result;
 use read_cutoff::ReadCutoff;
 use serde_json::Value;
 use std::path::Path;

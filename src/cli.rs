@@ -2,8 +2,8 @@
 mod board_api_probe;
 mod board_request_bridge;
 mod client_command;
+use crate::cli_errors::{CodedContext, classify_deadline, is_index_cache_unavailable};
 use client_command::ClientCommand;
-use tp_kernel::coded_error::CodedContext;
 mod client_identity;
 pub use client_identity::request_context;
 mod dispatch;
@@ -124,8 +124,8 @@ fn direct_with_deadline(
     if options.is_symbol_show()
         && let Err(error) = tp_index::store::preflight_results_cache(&cache, Some(deadline))
     {
-        let error = deadline.classify(error);
-        return if tp_index::store::is_index_cache_unavailable(&error) {
+        let error = classify_deadline(deadline, error.into());
+        return if is_index_cache_unavailable(&error) {
             stateless_dispatch::run_fallback(
                 &root,
                 &cache,
@@ -145,13 +145,13 @@ fn direct_with_deadline(
         seed_linked_worktree_cache(&root, &cache);
     }
     if verb == "history-serve" {
-        return tp_history::history_worker::serve(
+        return Ok(tp_history::history_worker::serve(
             options
                 .history_cache
                 .as_deref()
                 .context("history worker requires --history-cache")?,
         )
-        .map(|()| String::new());
+        .map(|()| String::new())?);
     }
     if verb == "serve" {
         crate::system::daemon_scope::enter_from_environment();
@@ -159,11 +159,13 @@ fn direct_with_deadline(
     }
     if verb == "stop" {
         Store::open(&root, &cache)?;
-        return OutputBudget::new(options.budget)?.render(&serde_json::from_str::<
-            serde_json::Value,
-        >(
-            &tp_runtime::daemon_transport::stop(&cache)?,
-        )?);
+        return Ok(
+            OutputBudget::new(options.budget)?.render(
+                &serde_json::from_str::<serde_json::Value>(&tp_runtime::daemon_transport::stop(
+                    &cache,
+                )?)?,
+            )?,
+        );
     }
     let metadata_only = verb == "semantic"
         && options
@@ -351,5 +353,5 @@ fn wait_for_history(root: &Path, options: &Arguments, response: String) -> Resul
         std::thread::sleep(Duration::from_millis(100));
         status = history.status()?;
     }
-    OutputBudget::new(options.budget)?.render(&status)
+    Ok(OutputBudget::new(options.budget)?.render(&status)?)
 }

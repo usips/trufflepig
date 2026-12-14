@@ -1,11 +1,9 @@
 use crate::cli::{normalized_args, parse};
+use crate::cli_errors::CodedContext;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use tp_index::search::Query;
-use tp_kernel::{
-    coded_error::CodedContext,
-    output_format::{OutputFormat, lines_format::COVERAGE_KEY},
-};
+use tp_kernel::output_format::{OutputFormat, lines_format::COVERAGE_KEY};
 use tp_runtime::output::OutputBudget;
 
 const FALLBACK_BUDGET_RESERVE: usize = 128;
@@ -357,7 +355,7 @@ mod tests {
         };
         let output = r#"{"coverage":{"indexed_files":3},"hits":[],"next":null}"#;
         let local = fallback.annotate(output).unwrap_err();
-        let relayed = tp_kernel::coded_error::relayed_error(format!("daemon: {local:#}"));
+        let relayed = crate::cli_errors::relayed_error(format!("daemon: {local:#}"));
         (local, relayed)
     }
 
@@ -373,8 +371,12 @@ mod tests {
 
     #[test]
     fn oversized_json_annotation_classifies_in_process_as_relayed() {
-        use crate::{cli::emission::error_outcome, diagnostics::Outcome};
-        use tp_kernel::coded_error::{ErrorCode, named_codes};
+        use crate::{
+            cli::emission::error_outcome,
+            cli_errors::{ErrorCodeExt, named_codes},
+            diagnostics::Outcome,
+        };
+        use tp_kernel::coded_error::ErrorCode;
         let (local, relayed) = oversized_json_annotation();
         assert!(ErrorCode::BudgetTooSmall.is_anywhere_in(&local));
         assert_eq!(

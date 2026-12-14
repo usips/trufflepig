@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::Result;
 use tp_index::{
     results::{self, Hit, ResultEntry},
     store::Store,
@@ -45,10 +45,7 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
                 }
             }
             ResultEntry::Commit(_) => {
-                anyhow::bail!(coded!(
-                    InvalidTarget,
-                    "commit handle is not a source selector"
-                ))
+                return Err(coded!(InvalidTarget, "commit handle is not a source selector").into());
             }
         })));
     }
@@ -70,10 +67,11 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
         let mut retained = super::staging::StagingBudget::new(super::staging::ENTRY_BYTES);
         for row in rows {
             let hit = row?;
-            anyhow::ensure!(
-                hits.len() < tp_index::results::MAX_HITS,
-                coded!(HistoryResourceLimited, "symbol candidate staging limit")
-            );
+            if hits.len() >= tp_index::results::MAX_HITS {
+                return Err(
+                    coded!(HistoryResourceLimited, "symbol candidate staging limit").into(),
+                );
+            }
             retained.reserve(super::staging::entry_charge(&ResultEntry::LiveSource(
                 hit.clone(),
             ))?)?;
@@ -93,13 +91,13 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
     }
     let path = value.strip_prefix("path:").unwrap_or(value).to_owned();
     let decoded = tp_kernel::path_codec::decode_path(&path)?;
-    anyhow::ensure!(
-        decoded
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
-            && !decoded.as_os_str().is_empty(),
-        coded!(InvalidPath, "expected confined root-relative path")
-    );
+    if !(decoded
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+        && !decoded.as_os_str().is_empty())
+    {
+        return Err(coded!(InvalidPath, "expected confined root-relative path").into());
+    }
     Ok(Selection::Target(Box::new(Target {
         path,
         revision: None,

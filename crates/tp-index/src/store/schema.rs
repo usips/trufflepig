@@ -1,7 +1,7 @@
 //! `index.sqlite3` tables. The live index and in-memory views carry secondary
 //! indexes and the FTS5 `documents` table; a staged build loads plain tables
 //! first and adds the indexes its resolvers need afterwards.
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::Connection;
 
 /// Stamped into `PRAGMA user_version`; bump on any table, column, or index

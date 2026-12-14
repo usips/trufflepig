@@ -3,7 +3,7 @@ use super::{
     CPU_CUDA_PARITY_COSINE, MAX_BATCH_INPUTS, MAX_BATCH_PADDED_TOKENS, MAX_INPUT_TOKENS,
     SemanticInferenceEngine, SemanticProvider, SemanticProviderConfig, batch,
 };
-use anyhow::{Result, bail};
+use crate::semantic_error::Result;
 use fastembed::TextEmbedding;
 use serde_json::Value;
 use std::{fs, path::Path, time::Instant};
@@ -18,15 +18,17 @@ pub(super) fn check_parity(model: &mut TextEmbedding) -> Result<f32> {
     let source = batch::infer(model, PARITY_SOURCE)?;
     let cosine = query.cosine(&source);
     if (cosine - 0.7281749).abs() > 0.002 {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "publisher parity gate failed: cosine {cosine}"
-        ));
+        )
+        .into());
     }
     Ok(cosine)
 }
 
 struct CpuCudaComparison {
+    device_ordinal: i32,
     cpu_publisher_parity: f32,
     cuda_publisher_parity: f32,
     query_cosine: f32,
@@ -42,12 +44,13 @@ fn cpu_cuda_comparison(
     model_dir: &Path,
     cuda_provider: SemanticProviderConfig,
 ) -> Result<CpuCudaComparison> {
-    if !matches!(cuda_provider.provider, SemanticProvider::Cuda { .. }) {
-        bail!(coded!(
+    let SemanticProvider::Cuda { device_ordinal } = cuda_provider.provider else {
+        return Err(coded!(
             SemanticUnavailable,
             "CPU/CUDA comparison requires a CUDA provider"
-        ));
-    }
+        )
+        .into());
+    };
     let mut digests = crate::VerifiedAssetDigests::default();
     let mut cpu = SemanticInferenceEngine::open_with_provider(
         model_dir,
@@ -78,12 +81,14 @@ fn cpu_cuda_comparison(
         || !batch_consistency.is_finite()
         || batch_consistency < CPU_CUDA_PARITY_COSINE
     {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "CPU/CUDA cached-bypass parity failed: cpu_cuda_min={minimum_cosine}, batch_consistency_min={batch_consistency}, required >= {CPU_CUDA_PARITY_COSINE}"
-        ));
+        )
+        .into());
     }
     Ok(CpuCudaComparison {
+        device_ordinal,
         cpu_publisher_parity: cpu.publisher_parity_cosine(),
         cuda_publisher_parity: cuda.publisher_parity_cosine(),
         query_cosine,
@@ -100,16 +105,12 @@ fn cpu_cuda_comparison(
 pub fn run_gpu_gate(model_dir: &Path, cuda_provider: SemanticProviderConfig) -> Result<Value> {
     let started = Instant::now();
     let comparison = cpu_cuda_comparison(model_dir, cuda_provider)?;
-    let device_ordinal = match cuda_provider.provider {
-        SemanticProvider::Cuda { device_ordinal } => device_ordinal,
-        SemanticProvider::Cpu => unreachable!("compare_cpu_cuda validates the provider"),
-    };
     Ok(serde_json::json!({
         "status": "passed",
         "model": MODEL_NAME,
         "revision": MODEL_REVISION,
         "provider": "CUDA",
-        "device_ordinal": device_ordinal,
+        "device_ordinal": comparison.device_ordinal,
         "tf32": false,
         "error_on_failure": true,
         "arena_max_bytes": cuda_provider.arena_max_bytes,
@@ -156,10 +157,11 @@ pub fn run_gate(model_dir: &Path) -> Result<Value> {
                 .and_then(|value| value.parse::<u64>().ok())
         });
     if peak_rss_kib.is_some_and(|rss| rss > 4 * 1024 * 1024) {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "small-input gate exceeded 4 GiB peak RSS"
-        ));
+        )
+        .into());
     }
     Ok(serde_json::json!({
         "status": "passed", "model": MODEL_NAME, "revision": MODEL_REVISION,

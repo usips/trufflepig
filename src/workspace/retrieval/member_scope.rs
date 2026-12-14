@@ -1,7 +1,7 @@
 //! Which members a query searches, from its selectors and the home member.
+use crate::cli_errors::CodedContext;
 use crate::{cli::Arguments, workspace::member_root::MemberRoot};
 use anyhow::{Result, ensure};
-use tp_kernel::coded_error::CodedContext;
 
 /// Members to search. Without a selector, only the home member is searched when
 /// one exists (`implicit_home`); `search` widens to all members when home has no
@@ -44,7 +44,7 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
         }
         Some("ws:all") => None,
         None => home,
-        Some(s) => Some(s.strip_prefix("in:").expect("validated selector")),
+        Some(s) => Some(s.strip_prefix("in:").unwrap_or(s)),
     };
     if let Some(name) = selected {
         ensure!(

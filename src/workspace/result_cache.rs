@@ -2,6 +2,7 @@
 mod coverage_lines;
 mod index_progress_source;
 use super::member_root::{GIT_PROBE_TIMEOUT, MemberRoot, linked_root_of_member};
+use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use anyhow::{Result, bail, ensure};
 use coverage_lines::{compact_coverage, mark_worktree_differs, member_coverage_summary};
 pub(super) use index_progress_source::IndexProgressSource;
@@ -18,7 +19,6 @@ use tp_index::{
     results::{self, HitDetail, ResultEntry},
     store::Store,
 };
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::{
     identity::{ResultCursor, ResultHandle, ResultSetId},
     output_format::OutputFormat,
@@ -80,7 +80,7 @@ impl MemberSnapshot {
         if let Err(error) = std::fs::create_dir_all(cache) {
             let error = tp_index::store::index_cache_unavailable(cache, error.into());
             check_deadline()?;
-            return Err(error);
+            return Err(error.into());
         }
         check_deadline()?;
         let canonical_cache = match cache.canonicalize() {
@@ -88,7 +88,7 @@ impl MemberSnapshot {
             Err(error) => {
                 let error = tp_index::store::index_cache_unavailable(cache, error.into());
                 check_deadline()?;
-                return Err(error);
+                return Err(error.into());
             }
         };
         check_deadline()?;
@@ -234,7 +234,7 @@ impl WorkspaceResults {
     /// (or local command), never per request.
     pub fn create(cache: &Path, deadline: &QueryDeadline) -> Result<()> {
         Self::create_schema(cache, deadline).map_err(|error| {
-            tp_index::store::index_cache_unavailable(cache, classify_db_error(deadline, error))
+            crate::cli_errors::index_cache_unavailable(cache, classify_db_error(deadline, error))
         })
     }
 
@@ -447,7 +447,9 @@ impl WorkspaceResults {
         let render_detail = |count: usize, detail: HitDetail| -> Result<String> {
             check_deadline(&self.deadline)?;
             match budget.format {
-                OutputFormat::Json => budget.encode(&page_value(&set, id, offset, count, detail)?),
+                OutputFormat::Json => {
+                    Ok(budget.encode(&page_value(&set, id, offset, count, detail)?)?)
+                }
                 OutputFormat::Lines => {
                     let cursor =
                         results::result_lines::next_cursor(id, offset, count, set.hits.len());
@@ -482,7 +484,7 @@ impl WorkspaceResults {
         };
         for names in [false, true] {
             let low = results::largest_fitting(max_count, |count| {
-                Ok(budget.fits(&render(count, names)?))
+                render(count, names).map(|text| budget.fits(&text))
             })?;
             if low > 0 {
                 let named = render(low, true)?;
@@ -582,7 +584,7 @@ fn install_deadline(connection: &Connection, deadline: &QueryDeadline) -> Result
 }
 
 fn classify_db_error(deadline: &QueryDeadline, error: anyhow::Error) -> anyhow::Error {
-    let error = deadline.classify(error);
+    let error = classify_deadline(deadline, error);
     if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
         error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
     } else {

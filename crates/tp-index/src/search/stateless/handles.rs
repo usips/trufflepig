@@ -1,9 +1,9 @@
 use super::coverage::{CurrentCoverage, LIMIT_DEADLINE};
 use crate::{
+    index_error::Result,
     results::ResultSet,
     source::{self, acquisition::stateless_hit_handle},
 };
-use anyhow::{Result, bail};
 use std::{collections::HashMap, path::Path};
 use tp_kernel::identity::ContentRevision;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -58,10 +58,13 @@ pub(super) fn attach_current_handles(
         for &index in indices {
             let hit = &mut set.hits[index];
             match hit.revision() {
-                Some(expected) if expected != revision => bail!(coded!(
-                    StaleSource,
-                    "current file changed during stateless search; search again"
-                )),
+                Some(expected) if expected != revision => {
+                    return Err(coded!(
+                        StaleSource,
+                        "current file changed during stateless search; search again"
+                    )
+                    .into());
+                }
                 Some(_) => {}
                 None if hit.kind.as_ref() == "file" => hit.set_revision(Some(revision.as_str())),
                 None => {

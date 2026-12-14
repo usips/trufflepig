@@ -1,10 +1,10 @@
 //! `<cache>/results.sqlite3`: persisted result sets, apart from the published
 //! index so saving a query's results never waits behind a publication.
 use super::{MAX_BYTES, MAX_HITS, StoredResultSet, now};
-use anyhow::{Context, Result, bail};
+use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, thread, time::Duration};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailure};
 use tp_kernel::identity::ResultSetId;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -81,10 +81,7 @@ impl ResultSetStore {
             self.ensure_live()?;
         }
         if payload.len() > MAX_BYTES {
-            bail!(coded!(
-                ResultCacheUnavailable,
-                "metadata exceeds cache capacity"
-            ));
+            return Err(coded!(ResultCacheUnavailable, "metadata exceeds cache capacity").into());
         }
         self.ensure_live()?;
         let tx = execute_sql(&self.conn, self.deadline.as_ref(), || {
@@ -186,13 +183,14 @@ impl ResultSetStore {
         })?;
         self.ensure_live()?;
         let Some((expires, payload)) = row else {
-            bail!(coded!(
+            return Err(coded!(
                 ExpiredResult,
                 "result set expired or was evicted; search again"
-            ));
+            )
+            .into());
         };
         if expires <= now() {
-            bail!(coded!(ExpiredResult, "result set expired; search again"));
+            return Err(coded!(ExpiredResult, "result set expired; search again").into());
         }
         self.ensure_live()?;
         let set = serde_json::from_str(&payload).with_coded_context(|| {
@@ -230,19 +228,19 @@ fn commit(
     ensure_live(deadline)
 }
 
-fn classify(deadline: Option<&QueryDeadline>, error: anyhow::Error) -> anyhow::Error {
+fn classify(deadline: Option<&QueryDeadline>, error: IndexError) -> IndexError {
     match deadline {
-        Some(deadline) if deadline.expired() => {
-            error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
-        }
-        Some(deadline) => deadline.classify(error),
+        Some(deadline) if deadline.expired() => error
+            .wrap_coded(|| coded!(TimedOut, "query deadline expired"))
+            .into(),
+        Some(deadline) => error.classify_deadline(deadline),
         None => error,
     }
 }
 
 fn ensure_live(deadline: Option<&QueryDeadline>) -> Result<()> {
     if deadline.is_some_and(QueryDeadline::expired) {
-        bail!(coded!(TimedOut, "query deadline expired"));
+        return Err(coded!(TimedOut, "query deadline expired").into());
     }
     Ok(())
 }
@@ -259,9 +257,9 @@ fn execute_sql<T>(
         ensure_live(Some(deadline))?;
         conn.busy_timeout(deadline.cap(SQL_BUSY_SLICE))
             .map_err(|error| {
-                deadline.classify(
-                    anyhow::Error::new(error).context("set bounded result-set SQL timeout"),
-                )
+                IndexError::from(error)
+                    .context("set bounded result-set SQL timeout")
+                    .classify_deadline(deadline)
             })?;
         match operation() {
             Ok(value) => {
@@ -272,14 +270,14 @@ fn execute_sql<T>(
                 ensure_live(Some(deadline))?;
                 let pause = deadline.cap(BUSY_RETRY_PAUSE);
                 if pause.is_zero() {
-                    bail!(coded!(TimedOut, "query deadline expired"));
+                    return Err(coded!(TimedOut, "query deadline expired").into());
                 }
                 thread::sleep(pause);
             }
             Err(error) => {
-                return Err(
-                    deadline.classify(anyhow::Error::new(error).context("execute result-set SQL"))
-                );
+                return Err(IndexError::from(error)
+                    .context("execute result-set SQL")
+                    .classify_deadline(deadline));
             }
         }
     }

@@ -28,12 +28,12 @@ impl RerankScorer for RecordingScorer {
         _query: &str,
         documents: &[String],
         budget: Duration,
-    ) -> anyhow::Result<Vec<f32>> {
+    ) -> tp_index::index_error::Result<Vec<f32>> {
         self.requests.borrow_mut().push((documents.len(), budget));
         if let Some(failure) = self.failure {
             // The worker client raises its relayed failures as coded errors.
             let coded = tp_kernel::coded_error::CodedError::from_relayed(failure.to_owned());
-            anyhow::bail!(coded.expect("fake failures carry a registered code"));
+            return Err(coded.expect("fake failures carry a registered code").into());
         }
         Ok(documents
             .iter()

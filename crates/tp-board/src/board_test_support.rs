@@ -46,9 +46,12 @@ struct BoardCommandLine {
 }
 
 /// Parses board argv with the CLI's board defaults for budget and limit.
-pub(crate) fn parse_board_arguments(args: &[String]) -> anyhow::Result<BoardArguments> {
+pub(crate) fn parse_board_arguments(
+    args: &[String],
+) -> crate::board_transport_error::Result<BoardArguments> {
     use clap::Parser;
-    let line = BoardCommandLine::try_parse_from(args)?;
+    let line = BoardCommandLine::try_parse_from(args)
+        .map_err(|error| crate::BoardTransportError::msg(error.to_string()))?;
     let search_flag = [
         ("sem", line.sem),
         ("no-sem", line.no_sem),

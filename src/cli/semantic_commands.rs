@@ -7,9 +7,10 @@ mod semantic_handlers;
 mod tests;
 
 use super::Arguments;
+use crate::cli_errors::CodedContext;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
-use tp_kernel::{coded_error::CodedContext, request_context::RequestContext};
+use tp_kernel::request_context::RequestContext;
 use tp_runtime::{
     output::OutputBudget, query_deadline::QueryDeadline, workspace_config::WorkspaceConfig,
 };
@@ -73,7 +74,7 @@ pub(crate) fn local(
     #[cfg(not(feature = "semantic"))]
     {
         let _ = (root, cache, options, manager);
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -86,7 +87,7 @@ pub(crate) fn worker_command(options: &Arguments) -> Result<String> {
     #[cfg(not(feature = "semantic"))]
     {
         let _ = options;
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -99,7 +100,7 @@ pub(crate) fn serve_worker(options: &Arguments) -> Result<String> {
     #[cfg(not(feature = "semantic"))]
     {
         let _ = options;
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -120,7 +121,7 @@ pub(crate) fn wait_for_schedule(
         if !options.wait || options.no_daemon {
             return Ok(response);
         }
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -140,7 +141,7 @@ pub(crate) fn wait_for_workspace(
         if !options.wait || options.no_daemon {
             return Ok(response);
         }
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -158,7 +159,7 @@ pub(crate) fn workspace(
     #[cfg(not(feature = "semantic"))]
     {
         let _ = (config, options, context, deadline);
-        Err(tp_index::semantic_runtime::unavailable())
+        Err(tp_index::semantic_runtime::unavailable().into())
     }
 }
 
@@ -172,12 +173,12 @@ pub(crate) fn semantic_check(options: &Arguments, budget: &OutputBudget) -> Resu
         None => {
             #[cfg(feature = "semantic")]
             {
-                budget.render(&tp_semantic::run_gate(Path::new(path))?)
+                Ok(budget.render(&tp_semantic::run_gate(Path::new(path))?)?)
             }
             #[cfg(not(feature = "semantic"))]
             {
                 let _ = (path, budget);
-                Err(tp_index::semantic_runtime::unavailable())
+                Err(tp_index::semantic_runtime::unavailable().into())
             }
         }
         Some("cuda") => {
@@ -195,15 +196,15 @@ pub(crate) fn semantic_check(options: &Arguments, budget: &OutputBudget) -> Resu
                 .context("invalid CUDA device ordinal")?;
             #[cfg(feature = "semantic")]
             {
-                budget.render(&tp_semantic::run_gpu_gate(
+                Ok(budget.render(&tp_semantic::run_gpu_gate(
                     Path::new(path),
                     tp_semantic::SemanticProviderConfig::cuda(ordinal),
-                )?)
+                )?)?)
             }
             #[cfg(not(feature = "semantic"))]
             {
                 let _ = (path, ordinal, budget);
-                Err(tp_index::semantic_runtime::unavailable())
+                Err(tp_index::semantic_runtime::unavailable().into())
             }
         }
         Some(provider) => bail!(coded!(

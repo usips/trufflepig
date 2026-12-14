@@ -2,6 +2,7 @@
 //! when that unit owns the router runtime directory, so no detached router races
 //! the unit for the daemon lock, and watches the unit while it starts.
 
+use crate::cli_errors::CodedContext;
 use anyhow::{Context, Result, anyhow};
 use std::{
     ffi::OsString,
@@ -11,7 +12,6 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use tp_kernel::coded_error::CodedContext;
 use tp_runtime::process_capture::{self, CaptureError};
 use tp_runtime::{background_process::BackgroundChild, query_deadline::QueryDeadline};
 

@@ -14,12 +14,12 @@ use super::{
     source_reads::{self, MAX_CURRENT_FILE_BYTES, MAX_CURRENT_FILES},
 };
 use crate::{
+    index_error::Result,
     results::{Hit, MAX_HITS, ResultSet},
     search::{self, InvocationDirectory, Query, telemetry::RetrievalTrace},
     source,
     store::{self, Store},
 };
-use anyhow::{Result, bail, ensure};
 use serde_json::json;
 use std::{collections::HashMap, path::Path};
 use tp_kernel::coded_error::ErrorCode;
@@ -104,10 +104,9 @@ pub(super) fn search_root(
         }
     }
 
-    ensure!(
-        !deadline.cancelled(),
-        coded!(TimedOut, "stateless current-source query was cancelled")
-    );
+    if deadline.cancelled() {
+        return Err(coded!(TimedOut, "stateless current-source query was cancelled").into());
+    }
     let mut set = match path_first {
         Some(found) if current.body_lane == Some("skipped") => found,
         Some(found) => {
@@ -260,7 +259,7 @@ fn attach_filename_handles(
                 current.excluded_files = current.excluded_files.saturating_add(1);
                 continue;
             }
-            Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+            Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
                 current.excluded_files = current.excluded_files.saturating_add(1);
                 current.oversized_unsearched = current.oversized_unsearched.saturating_add(1);
                 current.complete = false;
@@ -292,10 +291,11 @@ fn attach_filename_handles(
         if let Some(expected) = hit.revision()
             && expected != revision
         {
-            bail!(coded!(
+            return Err(coded!(
                 StaleSource,
                 "current file changed during stateless search; search again"
-            ));
+            )
+            .into());
         }
         hit.set_revision(Some(revision));
         let end = if hit.kind.as_ref() == "file" && hit.start == 0 && hit.end == 0 {
@@ -392,34 +392,35 @@ pub(super) fn current_relative_path(path: &str) -> Result<std::path::PathBuf> {
     let path = path.strip_prefix("./").unwrap_or(path);
     let path = path.trim_end_matches('/');
     let relative = tp_kernel::path_codec::decode_path(path)?;
-    ensure!(
-        !relative.as_os_str().is_empty()
-            && relative
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_))),
-        coded!(InvalidPath, "use one root-relative current path")
-    );
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(coded!(InvalidPath, "use one root-relative current path").into());
+    }
     Ok(relative)
 }
 
 pub(super) fn validate_cache_exclusion(root: &Path, cache: &Path) -> Result<()> {
-    ensure!(
-        !root.starts_with(current_walk::normalized_path(cache)),
-        coded!(
+    if root.starts_with(current_walk::normalized_path(cache)) {
+        return Err(coded!(
             InvalidCache,
             "selected cache cannot contain the repository root"
         )
-    );
+        .into());
+    }
     Ok(())
 }
 
 /// Nothing has been read when a scan starts after its deadline, so that fails.
 pub(super) fn check_entry(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
-        bail!(coded!(
+        return Err(coded!(
             TimedOut,
             "stateless current-source query deadline expired before reading"
-        ));
+        )
+        .into());
     }
     Ok(())
 }

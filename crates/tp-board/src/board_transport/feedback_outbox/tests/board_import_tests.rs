@@ -236,8 +236,8 @@ fn oversized_record_quarantines_on_first_attempt_with_size_code() {
         Some("String or BLOB exceeds size limit".into()),
     );
     assert_eq!(
-        tp_board_store::local_board::store_error_from_anyhow(
-            anyhow::Error::new(sqlite).context("import feedback")
+        tp_board_store::local_board::store_error_from_failure(
+            &tp_board_store::BoardStoreError::from(sqlite).context("import feedback"),
         )
         .code,
         BoardErrorCode::InvalidBody,

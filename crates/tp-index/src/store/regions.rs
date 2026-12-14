@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Transaction, params};
 use std::cmp::Reverse;
 use tp_extract::Definition;
@@ -164,8 +164,7 @@ fn definition_forest(spans: &[DefinitionSpan]) -> Vec<DefinitionNode> {
     let mut roots = Vec::new();
     let mut stack: Vec<DefinitionNode> = Vec::new();
     for &span in spans {
-        while stack.last().is_some_and(|node| span.start >= node.span.end) {
-            let node = stack.pop().expect("checked stack");
+        while let Some(node) = stack.pop_if(|node| span.start >= node.span.end) {
             attach_definition_node(&mut roots, &mut stack, node);
         }
         if stack.last().is_some_and(|node| span.end > node.span.end) {

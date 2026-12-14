@@ -1,7 +1,7 @@
 //! Search results fit as complete immutable hits with explicit budget omissions.
 use super::render_budget::{BoardOmitted, render_complete, require_fits};
 use super::{RenderedBoard, fit_items};
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use tp_board_domain::board_protocol::{BoardReply, BoardResult, BoardSearchReply};
 use tp_runtime::output::OutputBudget;
 #[cfg(test)]
@@ -41,10 +41,7 @@ pub(super) fn render(
     };
     let count = fit_items(result.hits.len(), budget, encode)?;
     if count == 0 && !result.hits.is_empty() {
-        bail!(coded!(
-            BudgetTooSmall,
-            "first search hit does not fit; raise -b"
-        ));
+        return Err(coded!(BudgetTooSmall, "first search hit does not fit; raise -b").into());
     }
     Ok(RenderedBoard {
         text: require_fits(encode(count)?, budget)?,

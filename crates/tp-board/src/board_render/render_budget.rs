@@ -5,7 +5,7 @@ mod collection_budget;
 pub(super) use collection_budget::render_collections;
 
 use super::{cell, footer, lines_result};
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use serde::Serialize;
 use std::fmt::Write;
 use tp_board_domain::board_ids::{EventSeq, PlanId};
@@ -68,26 +68,28 @@ pub(super) fn render_complete(
 ) -> Result<String> {
     let plan = reply_plan(reply);
     if budget.format == OutputFormat::Json {
-        return budget.encode(&RenderEnvelope {
-            reply,
-            omitted,
-            rendered_through: rendered,
-            next,
-            commit_trailer: plan.map(|plan| format!("Plan: {plan}")),
-        });
+        return budget
+            .encode(&RenderEnvelope {
+                reply,
+                omitted,
+                rendered_through: rendered,
+                next,
+                commit_trailer: plan.map(|plan| format!("Plan: {plan}")),
+            })
+            .map_err(Into::into);
     }
     let mut text = lines_result(&reply.result);
     if matches!(reply.result, BoardResult::Inbox(_)) {
-        writeln!(
+        let _ = writeln!(
             text,
             "rendered through: {}",
             rendered.map_or_else(|| "-".into(), |seq| seq.to_string())
-        )?;
+        );
     }
     for warning in &reply.warnings {
-        writeln!(text, "warning: {}", cell(warning))?;
+        let _ = writeln!(text, "warning: {}", cell(warning));
     }
-    writeln!(
+    let _ = writeln!(
         text,
         "omitted: events={} open_entries={} entries={} plans={} feedback={} body_lines={}",
         omitted.events,
@@ -96,7 +98,7 @@ pub(super) fn render_complete(
         omitted.plans,
         omitted.feedback,
         omitted.body_lines
-    )?;
+    );
     if omitted.claims > 0
         || omitted.grants > 0
         || omitted.commits > 0
@@ -107,7 +109,7 @@ pub(super) fn render_complete(
         || omitted.worker_files > 0
         || omitted.progress_gates > 0
     {
-        writeln!(
+        let _ = writeln!(
             text,
             "nested omitted: claims={} grants={} commits={} commit_worker_refs={} commit_claim_links={} notices={} workers={} worker_files={} progress_gates={}",
             omitted.claims,
@@ -119,10 +121,10 @@ pub(super) fn render_complete(
             omitted.workers,
             omitted.worker_files,
             omitted.progress_gates
-        )?;
+        );
     }
     if let Some(next) = next {
-        writeln!(text, "next: {next}")?;
+        let _ = writeln!(text, "next: {next}");
     }
     footer(&mut text, &reply.backend, plan);
     Ok(text)
@@ -208,11 +210,12 @@ pub fn fit_items(
 
 pub(super) fn require_fits(text: String, budget: &OutputBudget) -> Result<String> {
     if !budget.fits(&text) {
-        bail!(coded!(
+        return Err(coded!(
             BudgetTooSmall,
             "complete board response exceeds {} o200k_base tokens",
             budget.limit
-        ));
+        )
+        .into());
     }
     Ok(text)
 }

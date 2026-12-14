@@ -2,6 +2,7 @@
 //! `tp_runtime::line_diff` changes.
 
 mod correspondence;
+mod correspondence_passes;
 mod fingerprints;
 #[cfg(test)]
 mod tests;

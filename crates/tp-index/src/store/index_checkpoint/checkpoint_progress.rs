@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use crate::index_error::{IndexContext, IndexError, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
@@ -155,14 +155,16 @@ pub(super) fn read_record(cache: &Path) -> Option<ProgressRecord> {
 
 pub(super) fn write(cache: &Path, record: &ProgressRecord) -> Result<()> {
     let bytes = serde_json::to_vec(record).context("serialize index progress")?;
-    anyhow::ensure!(
+    IndexError::ensure(
         bytes.len() as u64 <= MAX_PROGRESS_BYTES,
-        "index progress too large"
-    );
+        "index progress too large",
+    )?;
     let mut temporary = tempfile::NamedTempFile::new_in(cache)?;
     std::io::Write::write_all(&mut temporary, &bytes)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(cache.join(PROGRESS_FILE))?;
+    temporary
+        .persist(cache.join(PROGRESS_FILE))
+        .map_err(|error| error.error)?;
     std::fs::File::open(cache)?.sync_all()?;
     Ok(())
 }

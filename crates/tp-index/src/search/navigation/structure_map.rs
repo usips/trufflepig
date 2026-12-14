@@ -4,11 +4,11 @@
 //! prefix lists one row per file naming its top-level items. A path with no
 //! indexed file fails with `no_indexed_path` and up to three nearest paths.
 use crate::{
+    index_error::Result,
     results::{Hit, MAX_HITS, ResultSet},
     search::{BoundPathFilter, HitRowReader, PathFilter, snippets},
     store::Store,
 };
-use anyhow::Result;
 use rusqlite::params;
 use tp_extract::Definition;
 

@@ -9,8 +9,7 @@ use super::{
     qualified_name::QualifiedName,
     telemetry::{Lane, LaneOutcome, RetrievalTrace},
 };
-use crate::{results::Hit, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, results::Hit, store::Store};
 use rusqlite::params;
 
 #[cfg(test)]

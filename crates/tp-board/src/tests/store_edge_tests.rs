@@ -37,10 +37,10 @@ fn maximum_escaped_entry_fits_daemon_request_frame() {
 #[test]
 fn daemon_reply_timeout_is_not_a_board_error() {
     let wait = std::time::Duration::from_millis(200);
-    let error = anyhow::Error::new(tp_runtime::daemon_transport::DaemonReplyTimeout::new(
-        wait, wait,
-    ));
-    assert_eq!(BoardErrorCode::from_error(&error), None);
+    let error = crate::BoardTransportError::from(
+        tp_runtime::daemon_transport::DaemonReplyTimeout::new(wait, wait),
+    );
+    assert_eq!(error.classify_board_error(), None);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn schema_newer_error_gives_upgrade_advice_without_system_ensure() {
         &config,
         directory.path(),
         &QueryDeadline::start(),
-        anyhow::Error::new(error),
+        crate::BoardTransportError::from(error),
     )
     .unwrap_err();
     assert!(

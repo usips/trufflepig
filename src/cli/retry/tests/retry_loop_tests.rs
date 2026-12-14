@@ -1,4 +1,5 @@
 use super::*;
+use crate::cli_errors::error_code;
 use std::{
     cell::Cell,
     collections::VecDeque,
@@ -13,7 +14,6 @@ use std::{
     thread,
     time::Instant,
 };
-use tp_kernel::coded_error::error_code;
 
 struct FakeRun {
     result: Result<String>,

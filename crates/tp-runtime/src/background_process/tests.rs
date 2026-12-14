@@ -1,7 +1,6 @@
 use super::{
-    BackgroundOwner, ReplacedExecutable, background_executable_replaced,
-    current_background_executable, spawn_background, spawn_background_for,
-    validate_background_executable,
+    BackgroundOwner, background_executable_replaced, current_background_executable,
+    spawn_background, spawn_background_for, validate_background_executable,
 };
 use std::{io, path::PathBuf, process::Command};
 
@@ -61,7 +60,7 @@ fn deleted_executable_has_typed_owner_specific_recovery_advice() {
     for (owner, owner_context, recovery, forbidden) in owners {
         let error = validate_background_executable(executable.clone(), &cache, owner).unwrap_err();
         let replaced = error
-            .downcast_ref::<ReplacedExecutable>()
+            .replaced_executable()
             .expect("typed replaced-executable error");
         assert_eq!(replaced.executable, executable);
         assert_eq!(replaced.cache, cache);
@@ -125,7 +124,7 @@ fn deleted_executable_child_entry() {
     );
     let error = current_background_executable(&cache, BackgroundOwner::SystemRouter).unwrap_err();
     let replaced = error
-        .downcast_ref::<ReplacedExecutable>()
+        .replaced_executable()
         .expect("kernel-deleted executable keeps the typed error");
     assert_eq!(replaced.executable, raw_executable);
     assert_eq!(replaced.cache, cache);
@@ -146,13 +145,11 @@ fn spawn_failure_keeps_io_cause_and_names_executable_role_and_cache() {
     };
 
     assert!(
-        error
-            .chain()
-            .filter_map(|cause| cause.downcast_ref::<io::Error>())
-            .any(|cause| cause.kind() == io::ErrorKind::NotFound),
-        "{error:#}"
+        error.has_io_error_kind(|kind| kind == io::ErrorKind::NotFound),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
-    let message = format!("{error:#}");
+    let message = tp_kernel::coded_error::format_chain(&error);
     assert!(message.contains("background_spawn_failed:"), "{message}");
     assert!(message.contains("workspace daemon"), "{message}");
     assert!(

@@ -1,4 +1,4 @@
-use super::{BTreeMap, FileChange, HashMap, Result, StagingBudget, TreeFile, ensure, staging};
+use super::{BTreeMap, FileChange, HashMap, Result, StagingBudget, TreeFile, staging};
 use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn compare_trees(
@@ -44,7 +44,9 @@ pub(super) fn compare_trees(
         *old_counts.entry(file.oid.clone()).or_insert(0usize) += 1;
     }
     for (index, file) in added.iter().enumerate() {
-        let file = file.as_ref().expect("unclaimed addition");
+        let Some(file) = file.as_ref() else {
+            continue;
+        };
         let item = new_indexes
             .entry(file.oid.clone())
             .or_insert((0usize, index));
@@ -98,10 +100,9 @@ pub(super) fn compare_trees(
 fn change_charge(change: &FileChange) -> Result<usize> {
     let mut size = 2 * std::mem::size_of::<FileChange>() + change.status.capacity();
     for file in change.before.iter().chain(change.after.iter()) {
-        ensure!(
-            file.path.len() <= staging::PATH_BYTES,
-            coded!(HistoryResourceLimited, "cached path staging limit")
-        );
+        if file.path.len() > staging::PATH_BYTES {
+            return Err(coded!(HistoryResourceLimited, "cached path staging limit").into());
+        }
         size += file.path.capacity() + file.mode.capacity();
     }
     Ok(size)
@@ -137,10 +138,9 @@ pub(super) fn decode_changes(payload: &str) -> Result<Vec<FileChange>> {
             Ok(changes)
         }
     }
-    ensure!(
-        payload.len() <= staging::CACHE_BYTES,
-        coded!(HistoryResourceLimited, "cached payload staging limit")
-    );
+    if payload.len() > staging::CACHE_BYTES {
+        return Err(coded!(HistoryResourceLimited, "cached payload staging limit").into());
+    }
     let mut decoder = serde_json::Deserializer::from_str(payload);
     let changes = serde::de::Deserializer::deserialize_seq(&mut decoder, Changes)?;
     decoder.end()?;

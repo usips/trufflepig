@@ -10,10 +10,10 @@ use super::{
     read_cutoff::ReadCutoff,
 };
 use crate::{
+    index_error::Result,
     source,
     store::{self, Store},
 };
-use anyhow::Result;
 use std::collections::HashSet;
 use tp_kernel::coded_error::ErrorCode;
 
@@ -140,7 +140,7 @@ fn read_source_bytes(
     };
     match source::read_contained(&store.root, &relative, read_limit) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+        Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
             mark_oversized(store, encoded_path, 0, current)?;
             Ok(None)
         }

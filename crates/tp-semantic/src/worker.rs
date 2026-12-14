@@ -18,8 +18,11 @@ pub use status::{WorkerState, WorkerStatus};
 use tp_kernel::coded_error::CodedContext;
 
 use super::Embedding;
-use crate::{VerifiedAssetDigests, runtime_config::InferenceConfig};
-use anyhow::{Result, bail, ensure};
+use crate::{
+    VerifiedAssetDigests,
+    runtime_config::InferenceConfig,
+    semantic_error::{Result, SemanticError},
+};
 pub use client::RERANK_DEADLINE;
 #[cfg(feature = "semantic")]
 pub use client::rerank_query;
@@ -174,9 +177,9 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         WorkerReply::Status(status) => Ok(*status),
-        WorkerReply::Error { message } => bail!(coded!(SemanticWorker, "{message}")),
+        WorkerReply::Error { message } => Err(coded!(SemanticWorker, "{message}").into()),
         WorkerReply::Embeddings { .. } | WorkerReply::Scores { .. } => {
-            bail!(coded!(SemanticWorker, "invalid stop response"))
+            Err(coded!(SemanticWorker, "invalid stop response").into())
         }
     }
 }
@@ -185,10 +188,10 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
 #[cfg(feature = "semantic")]
 pub fn embed_query(cache_identity: &Path, text: &str) -> Result<Embedding> {
     let results = embed(EmbedKind::Query, cache_identity, &[text.to_owned()])?;
-    results
+    Ok(results
         .into_iter()
         .next()
-        .with_coded_context(|| coded!(SemanticWorker, "missing query embedding"))
+        .with_coded_context(|| coded!(SemanticWorker, "missing query embedding"))?)
 }
 
 /// Submit a bounded batch to the shared worker.
@@ -209,15 +212,13 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
     let cache = worker_cache_dir()?;
     let remaining = deadline_instant.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        bail!(coded!(
-            SemanticTimeout,
-            "request exceeded its deadline before send"
-        ));
+        return Err(coded!(SemanticTimeout, "request exceeded its deadline before send").into());
     }
     let deadline_ms = SystemTime::now()
         .checked_add(remaining)
         .with_coded_context(|| coded!(SemanticWorker, "system clock overflow"))?
-        .duration_since(UNIX_EPOCH)?
+        .duration_since(UNIX_EPOCH)
+        .with_coded_context(|| coded!(SemanticWorker, "system clock precedes unix epoch"))?
         .as_millis() as u64;
     let request = WorkerRequest::new(
         &config,
@@ -235,7 +236,7 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
                 || error.kind() == ErrorKind::ConnectionRefused =>
         {
             let _ = ensure_started_until(root_id, deadline_instant)?;
-            bail!(coded!(SemanticLoading, "inference worker is starting"))
+            return Err(coded!(SemanticLoading, "inference worker is starting").into());
         }
         Err(error) => return Err(error.into()),
     };
@@ -246,9 +247,9 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
             .into_iter()
             .map(|values| Embedding::from_values(&values))
             .collect(),
-        WorkerReply::Error { message } => bail!(coded!(SemanticWorker, "{message}")),
+        WorkerReply::Error { message } => Err(coded!(SemanticWorker, "{message}").into()),
         WorkerReply::Status(_) | WorkerReply::Scores { .. } => {
-            bail!(coded!(SemanticWorker, "invalid embedding response"))
+            Err(coded!(SemanticWorker, "invalid embedding response").into())
         }
     }
 }
@@ -270,7 +271,7 @@ pub fn serve(cache_override: Option<&Path>) -> Result<()> {
     };
     let socket = WorkerSocket::bind(&cache)?;
     let handshake = Handshake::for_config(&config);
-    let mut state = WorkerRuntime::new(config, cache, handshake);
+    let mut state = WorkerRuntime::new(config, cache, handshake)?;
     state.start_eager_load(Instant::now());
     state.run(&socket)
 }
@@ -298,13 +299,13 @@ fn require_foreground_cuda_mask(config: &InferenceConfig) -> Result<()> {
         .cuda_visible_devices()
         .with_coded_context(|| coded!(InferenceConfigInvalid, "cuda requires gpu_uuid"))?;
     let visible = env::var("CUDA_VISIBLE_DEVICES").unwrap_or_default();
-    ensure!(
-        visible == expected,
-        coded!(
+    if visible != expected {
+        return Err(coded!(
             SemanticCuda,
             "foreground inference requires CUDA_VISIBLE_DEVICES={expected}"
         )
-    );
+        .into());
+    }
     Ok(())
 }
 
@@ -326,26 +327,19 @@ fn ensure_started_until(cache_identity: &Path, deadline: Instant) -> Result<Work
     if let Ok(status) = request_status_until(&cache, &config, deadline) {
         return Ok(status);
     }
-    ensure!(
-        Instant::now() < deadline,
-        coded!(
+    if Instant::now() >= deadline {
+        return Err(coded!(
             SemanticTimeout,
             "request exceeded its deadline while starting worker"
         )
-    );
+        .into());
+    }
     start_worker(cache_identity, &config, &cache)?;
     Ok(WorkerStatus::loading(&config))
 }
 
-fn is_not_running(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
-            matches!(
-                io.kind(),
-                ErrorKind::NotFound | ErrorKind::ConnectionRefused
-            )
-        })
-    })
+fn is_not_running(error: &SemanticError) -> bool {
+    error.is_io_kind(|kind| matches!(kind, ErrorKind::NotFound | ErrorKind::ConnectionRefused))
 }
 
 #[cfg(test)]

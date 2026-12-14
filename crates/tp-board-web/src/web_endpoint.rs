@@ -6,10 +6,10 @@ mod port_file;
 mod tests;
 
 use super::{
+    board_web_error::Result,
     http_wire,
     web_guard::{BoardWebToken, WebGuard},
 };
-use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -21,7 +21,7 @@ use std::{
 };
 use tp_board_domain::{board_ids::BoardRef, board_protocol::BOARD_API};
 use tp_board_store::board_config::BoardConfig;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailure, CodedFailureContext};
 
 const ENDPOINT_FILE: &str = "board-web.json";
 const ENDPOINT_LIMIT: u64 = 16 * 1024;
@@ -35,18 +35,14 @@ struct WebEndpoint {
 }
 
 pub(super) fn publish(runtime: &Path, address: SocketAddr, database: &Path) -> Result<()> {
-    ensure!(
-        database.is_absolute(),
-        coded!(BoardUnavailable, "database must be absolute")
-    );
+    if !database.is_absolute() {
+        return Err(coded!(BoardUnavailable, "database must be absolute").into());
+    }
     fs::create_dir_all(runtime)?;
     let destination = runtime.join(ENDPOINT_FILE);
     match open_private(&destination) {
         Ok(_) => {}
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(error) if error.has_io_error_kind(|kind| kind == std::io::ErrorKind::NotFound) => {}
         Err(error) => return Err(error),
     }
     let pending = runtime.join(format!(
@@ -65,10 +61,9 @@ pub(super) fn publish(runtime: &Path, address: SocketAddr, database: &Path) -> R
             address,
             database: database.to_owned(),
         })?;
-        ensure!(
-            bytes.len() as u64 <= ENDPOINT_LIMIT,
-            coded!(BoardUnavailable, "endpoint metadata too large")
-        );
+        if bytes.len() as u64 > ENDPOINT_LIMIT {
+            return Err(coded!(BoardUnavailable, "endpoint metadata too large").into());
+        }
         file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&pending, destination)?;
@@ -184,52 +179,47 @@ fn link_at(runtime: &Path, config: &BoardConfig, target: Option<&BoardRef>) -> R
     config.ensure_local()?;
     if let Some(target) = target {
         target.validate()?;
-        ensure!(
-            matches!(
-                target,
-                BoardRef::Plan(_) | BoardRef::Revision(_) | BoardRef::Entry(_)
-            ),
-            coded!(InvalidReference, "board web accepts P#, P#@#, or E#")
-        );
+        if !matches!(
+            target,
+            BoardRef::Plan(_) | BoardRef::Revision(_) | BoardRef::Entry(_)
+        ) {
+            return Err(coded!(InvalidReference, "board web accepts P#, P#@#, or E#").into());
+        }
     }
     let mut file = match open_private(&runtime.join(ENDPOINT_FILE)) {
         Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            anyhow::bail!(coded!(
+        Err(error) if error.has_io_error_kind(|kind| kind == std::io::ErrorKind::NotFound) => {
+            return Err(coded!(
                 BoardUnavailable,
                 "board web is not listening; run board-serve"
-            ));
+            )
+            .into());
         }
         Err(error) => {
-            return Err(error)
-                .with_coded_context(|| coded!(BoardUnavailable, "unsafe web endpoint"));
+            return Err(error
+                .wrap_coded(|| coded!(BoardUnavailable, "unsafe web endpoint"))
+                .into());
         }
     };
     let mut bytes = Vec::with_capacity(512);
     Read::by_ref(&mut file)
         .take(ENDPOINT_LIMIT + 1)
         .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= ENDPOINT_LIMIT,
-        coded!(BoardUnavailable, "endpoint metadata too large")
-    );
+    if bytes.len() as u64 > ENDPOINT_LIMIT {
+        return Err(coded!(BoardUnavailable, "endpoint metadata too large").into());
+    }
     let endpoint: WebEndpoint = serde_json::from_slice(&bytes)
         .with_coded_context(|| coded!(BoardUnavailable, "invalid web endpoint"))?;
-    ensure!(
-        endpoint.api == BOARD_API,
-        coded!(BoardApiMismatch, "restart board-serve")
-    );
-    ensure!(
-        endpoint.database.is_absolute() && same_database(&endpoint.database, &config.db_path),
-        coded!(
+    if endpoint.api != BOARD_API {
+        return Err(coded!(BoardApiMismatch, "restart board-serve").into());
+    }
+    if !endpoint.database.is_absolute() || !same_database(&endpoint.database, &config.db_path) {
+        return Err(coded!(
             BoardUnavailable,
             "running web database differs from configured database"
         )
-    );
+        .into());
+    }
     tp_board_store::board_runtime_markers::validate_board_database(runtime, &config.db_path)?;
     let token = BoardWebToken::read_at(&runtime.join("board-web.token"))?;
     let guard = WebGuard::with_token(endpoint.address, token.clone())
@@ -242,7 +232,7 @@ fn link_at(runtime: &Path, config: &BoardConfig, target: Option<&BoardRef>) -> R
                 Instant::now() + http_wire::REQUEST_TIMEOUT,
             )
         })
-        .with_coded_context(|| {
+        .with_coded_cause(|| {
             coded!(
                 BoardUnavailable,
                 "no verified listener at {}; run board-serve",
@@ -277,12 +267,12 @@ fn open_private(path: &Path) -> Result<File> {
     let euid =
         // SAFETY: geteuid has no preconditions and cannot fail.
         unsafe { libc::geteuid() };
-    ensure!(
-        metadata.is_file() && metadata.mode() & 0o7777 == 0o600 && metadata.uid() == euid,
-        coded!(
+    if !metadata.is_file() || metadata.mode() & 0o7777 != 0o600 || metadata.uid() != euid {
+        return Err(coded!(
             BoardUnavailable,
             "endpoint must be an owned regular 0600 file"
         )
-    );
+        .into());
+    }
     Ok(file)
 }

@@ -7,7 +7,7 @@ use tp_board_domain::{
 };
 use tp_board_store::local_board::LocalBoard;
 
-fn reply_timeout() -> anyhow::Error {
+fn reply_timeout() -> BoardTransportError {
     tp_runtime::daemon_transport::DaemonReplyTimeout::new(
         Duration::from_secs(30),
         Duration::from_secs(30),

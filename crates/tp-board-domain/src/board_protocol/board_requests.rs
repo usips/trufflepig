@@ -6,13 +6,13 @@ use super::{
 };
 use crate::{
     board_actor::{BoardActor, BoardRecipient},
+    board_domain_error::Result,
     board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey, TaskId},
     board_vocabulary::{
         EntryKind, EntryText, FeedbackImportKey, FeedbackKind, FeedbackState, PlanText, PlanTitle,
         TaskColumn, WorkerEndReason,
     },
 };
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize, de};
 use std::{fmt, path::PathBuf, str::FromStr};
 use tp_kernel::identity::GitOid;
@@ -57,10 +57,11 @@ impl DoneTasksPeriod {
                         .checked_sub(range.start)
                         .is_some_and(|duration| duration <= DONE_TASK_PERIOD_MAX_SECS);
                 if !valid {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "done task period must be a positive range no longer than 32 days"
-                    ));
+                    )
+                    .into());
                 }
             }
         }
@@ -221,20 +222,18 @@ impl BoardRequest {
     }
 
     pub fn observe_peer_ip(&mut self, peer_ip: std::net::IpAddr) {
-        if self.origin.is_none() {
-            self.origin = Some(self.actor.origin());
-        }
-        let origin = self.origin.as_mut().expect("origin was initialized");
+        let origin = self.origin.get_or_insert_with(|| self.actor.origin());
         origin.peer_ip = Some(peer_ip);
         self.observed_peer_ip = Some(peer_ip);
     }
 
     pub fn with_system_origin(mut self, session: impl Into<String>) -> Result<Self> {
         if !self.trusted_internal {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidActor,
                 "a system origin requires a trusted internal request"
-            ));
+            )
+            .into());
         }
         self.origin = Some(ActorOrigin::system(session)?);
         Ok(self)
@@ -258,34 +257,34 @@ impl BoardRequest {
 
     pub fn validate(&self) -> Result<()> {
         if self.api != BOARD_API {
-            bail!(coded!(
+            return Err(coded!(
                 BoardApiMismatch,
                 "expected {BOARD_API}, received {}",
                 self.api
-            ));
+            )
+            .into());
         }
         self.actor.validate()?;
         if self.actor.harness.is_system() != self.trusted_internal {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidActor,
                 "system actor requires a trusted internal request"
-            ));
+            )
+            .into());
         }
         if self.actor.harness.as_str().starts_with("git:") {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidActor,
                 "git co-author labels cannot act as request harnesses"
-            ));
+            )
+            .into());
         }
         if let Some(origin) = &self.origin {
             origin.validate_for_request(self.trusted_internal)?;
             if let Some(peer_ip) = origin.peer_ip
                 && self.observed_peer_ip != Some(peer_ip)
             {
-                bail!(coded!(
-                    InvalidOrigin,
-                    "peer IP must be observed by the server"
-                ));
+                return Err(coded!(InvalidOrigin, "peer IP must be observed by the server").into());
             }
         }
         if let Some(head) = self.trusted_head.as_ref() {
@@ -294,10 +293,13 @@ impl BoardRequest {
                     progress: Some(progress),
                     ..
                 } if progress.head.as_ref() == Some(head) => {}
-                _ => bail!(coded!(
-                    InvalidProgress,
-                    "trusted head must match the progress OID"
-                )),
+                _ => {
+                    return Err(coded!(
+                        InvalidProgress,
+                        "trusted head must match the progress OID"
+                    )
+                    .into());
+                }
             }
         }
         if matches!(
@@ -308,10 +310,11 @@ impl BoardRequest {
             }
         ) && !self.trusted_internal
         {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidWorker,
                 "claim_ended is reserved for trusted internal requests"
-            ));
+            )
+            .into());
         }
         if let Some(claims) = &self.claims {
             if let Some(model) = &claims.model {

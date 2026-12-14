@@ -1,7 +1,7 @@
 //! Sequence-gated inbox waiting and bounded waiter admission.
 
 use super::{BoardHost, board_writer::recover_lock};
-use anyhow::Result;
+use crate::board_transport_error::{BoardTransportError, Result};
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
@@ -10,6 +10,7 @@ use tp_board_domain::{
     board_ids::EventSeq,
     board_protocol::{BoardOp, BoardReply, BoardRequest, BoardResult, InboxWait},
 };
+use tp_kernel::coded_error::CodedFailure;
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// Inbox waiters one host parks at once. Each holds its router worker, so the
@@ -161,8 +162,8 @@ fn set_wait(reply: &mut BoardReply, wait: InboxWait) {
     }
 }
 
-pub(super) fn waiter_transient(error: &anyhow::Error) -> bool {
-    tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error)
-        || tp_board_domain::board_protocol::BoardErrorCode::from_error(error)
+pub(super) fn waiter_transient(error: &BoardTransportError) -> bool {
+    error.has_code(tp_kernel::coded_error::ErrorCode::TimedOut)
+        || error.classify_board_error()
             == Some(tp_board_domain::board_protocol::BoardErrorCode::DatabaseLocked)
 }

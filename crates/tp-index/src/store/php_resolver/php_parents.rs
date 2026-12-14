@@ -2,7 +2,7 @@ use super::hierarchy_index::{
     PhpClassFact, PhpClassKind, PhpClassRole, PhpHierarchyIndex, PhpMethodFact, PhpParentCandidate,
     PhpParentKind, PhpParentStatus, PhpVisibility,
 };
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use tp_extract::php_markers::{self, ClassRole, DecodedMarker, Marker, ParentKind, Visibility};

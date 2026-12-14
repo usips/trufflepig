@@ -34,7 +34,7 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
                 .filter_map(|event| event.plan)
                 .collect::<std::collections::BTreeSet<_>>()
                 .len();
-            writeln!(
+            let _ = writeln!(
                 text,
                 "inbox {} {first}..{last} ({} events, {plans} plans) wait={}",
                 cell(&inbox.actor.identity()),
@@ -45,13 +45,12 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
                     InboxWait::Timeout => "timeout",
                     InboxWait::Busy => "busy",
                 }
-            )
-            .unwrap();
-            writeln!(text, "scanned through: {}", inbox.scanned_through).unwrap();
+            );
+            let _ = writeln!(text, "scanned through: {}", inbox.scanned_through);
             for event in &inbox.events {
                 let source = source_suffix(event.origin.as_ref(), event.authority.as_ref());
                 let vendor = vendor_suffix(event.vendor);
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\t{}\t{}\t{}\t{}{}{}{}{}",
                     event.seq,
@@ -73,8 +72,7 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
                     },
                     vendor,
                     source
-                )
-                .unwrap();
+                );
             }
             if !inbox.open.is_empty() {
                 text.push_str("--- still open ---\n");
@@ -85,22 +83,20 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
         }
         BoardResult::Entry(view) => {
             entry_line(&mut text, &view.entry);
-            writeln!(
+            let _ = writeln!(
                 text,
                 "permissions: decide={} supersede={}",
                 view.capabilities.can_decide(),
                 view.capabilities.can_supersede()
-            )
-            .unwrap();
+            );
             if let Some(proposal) = &view.proposal {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "proposal {} base={}@{} state={}",
                     proposal.entry, proposal.plan, proposal.base_revision, proposal.state
-                )
-                .unwrap();
+                );
                 for line in proposal.body.as_str().split_inclusive('\n') {
-                    writeln!(text, "| {}", cell(line.trim_end_matches('\n'))).unwrap();
+                    let _ = writeln!(text, "| {}", cell(line.trim_end_matches('\n')));
                 }
             }
             for entry in &view.replies {
@@ -109,83 +105,92 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
             for entry in &view.backrefs {
                 entry_line(&mut text, entry);
             }
-            writeln!(
+            let _ = writeln!(
                 text,
                 "omitted: replies={} backrefs={}",
                 view.replies_omitted, view.backrefs_omitted
-            )
-            .unwrap();
+            );
         }
         BoardResult::Plan(view) => plan_lines(&mut text, view),
         BoardResult::Revision(revision) => revision_lines(&mut text, revision),
         BoardResult::Search(result) => {
-            writeln!(text, "search truncated={}", result.truncated).unwrap();
+            let _ = writeln!(text, "search truncated={}", result.truncated);
             for hit in &result.hits {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{:?}\t{}",
                     hit.target,
                     hit.source,
                     cell(&hit.snippet)
-                )
-                .unwrap();
+                );
             }
         }
-        BoardResult::Session(session) => writeln!(
-            text,
-            "hello {} model={} effort={} cursor={}",
-            cell(&session.actor.identity()),
-            cell(session.model.as_deref().unwrap_or("unclaimed")),
-            cell(session.effort.as_deref().unwrap_or("unclaimed")),
-            session.cursor
-        )
-        .unwrap(),
-        BoardResult::Cursor(seq) => writeln!(text, "cursor {seq}").unwrap(),
-        BoardResult::Bye(bye) => writeln!(text, "{}", bye_line(bye)).unwrap(),
-        BoardResult::Change(change) => writeln!(
-            text,
-            "{} seq={} plan={} revision={} task={} deduplicated={}",
-            change.entry,
-            change.seq,
-            change.plan.map_or_else(|| "-".into(), |v| v.to_string()),
-            change
-                .revision
-                .map_or_else(|| "-".into(), |v| v.to_string()),
-            change.task.map_or_else(|| "-".into(), |v| v.to_string()),
-            change.deduplicated
-        )
-        .unwrap(),
-        BoardResult::Receipt(receipt) => match (receipt.state, &receipt.change) {
-            (BoardReceiptState::Committed, Some(change)) => writeln!(
+        BoardResult::Session(session) => {
+            let _ = writeln!(
                 text,
-                "receipt key={} committed entry={} seq={} plan={} revision={} task={}",
-                receipt.key,
+                "hello {} model={} effort={} cursor={}",
+                cell(&session.actor.identity()),
+                cell(session.model.as_deref().unwrap_or("unclaimed")),
+                cell(session.effort.as_deref().unwrap_or("unclaimed")),
+                session.cursor
+            );
+        }
+        BoardResult::Cursor(seq) => {
+            let _ = writeln!(text, "cursor {seq}");
+        }
+        BoardResult::Bye(bye) => {
+            let _ = writeln!(text, "{}", bye_line(bye));
+        }
+        BoardResult::Change(change) => {
+            let _ = writeln!(
+                text,
+                "{} seq={} plan={} revision={} task={} deduplicated={}",
                 change.entry,
                 change.seq,
-                change.plan.map_or_else(|| "-".into(), |value| value.to_string()),
+                change.plan.map_or_else(|| "-".into(), |v| v.to_string()),
                 change
                     .revision
-                    .map_or_else(|| "-".into(), |value| value.to_string()),
-                change.task.map_or_else(|| "-".into(), |value| value.to_string())
-            )
-            .unwrap(),
-            (BoardReceiptState::Unknown, None) => writeln!(
-                text,
-                "receipt key={} unknown; no BoardChange receipt is available; this does not establish whether the write failed or is still pending",
-                receipt.key
-            )
-            .unwrap(),
+                    .map_or_else(|| "-".into(), |v| v.to_string()),
+                change.task.map_or_else(|| "-".into(), |v| v.to_string()),
+                change.deduplicated
+            );
+        }
+        BoardResult::Receipt(receipt) => match (receipt.state, &receipt.change) {
+            (BoardReceiptState::Committed, Some(change)) => {
+                let _ = writeln!(
+                    text,
+                    "receipt key={} committed entry={} seq={} plan={} revision={} task={}",
+                    receipt.key,
+                    change.entry,
+                    change.seq,
+                    change
+                        .plan
+                        .map_or_else(|| "-".into(), |value| value.to_string()),
+                    change
+                        .revision
+                        .map_or_else(|| "-".into(), |value| value.to_string()),
+                    change
+                        .task
+                        .map_or_else(|| "-".into(), |value| value.to_string())
+                );
+            }
+            (BoardReceiptState::Unknown, None) => {
+                let _ = writeln!(
+                    text,
+                    "receipt key={} unknown; no BoardChange receipt is available; this does not establish whether the write failed or is still pending",
+                    receipt.key
+                );
+            }
             _ => text.push_str("invalid Board receipt response\n"),
         },
         BoardResult::Feedback(feedback) => {
             text.push_str("feedback\n");
             for report in &feedback.feedback {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\t{}",
                     report.entry.id, report.kind, report.state
-                )
-                .unwrap();
+                );
                 entry_line(&mut text, &report.entry);
             }
         }
@@ -201,60 +206,59 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
         | BoardResult::Claims(_) => collection_lines::lines(&mut text, result),
         BoardResult::Repositories(repositories) => {
             for repository in repositories {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "repo {}\t{}\t{}",
                     repository.registration.repo_key,
                     cell(&repository.registration.common_dir.to_string_lossy()),
                     cell(repository.scan_error.as_deref().unwrap_or("ready"))
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::Projects(projects) => {
             for project in projects {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "project {}\t{}\tplans={}\tunavailable={}",
                     cell(&project.id),
                     cell(&project.name),
                     project.plan_count,
                     project.unavailable.len()
-                )
-                .unwrap();
+                );
                 for member in &project.unavailable {
-                    writeln!(
+                    let _ = writeln!(
                         text,
                         "unavailable {}\t{}",
                         cell(&member.name),
                         cell(&member.root)
-                    )
-                    .unwrap();
+                    );
                 }
             }
         }
-        BoardResult::Registered(repository) => writeln!(
-            text,
-            "registered {}\t{}",
-            repository.repo_key,
-            cell(&repository.common_dir.to_string_lossy())
-        )
-        .unwrap(),
+        BoardResult::Registered(repository) => {
+            let _ = writeln!(
+                text,
+                "registered {}\t{}",
+                repository.repo_key,
+                cell(&repository.common_dir.to_string_lossy())
+            );
+        }
         BoardResult::CommitsLinked(result) => {
-            writeln!(text, "ingest inserted={}", result.inserted).unwrap();
+            let _ = writeln!(text, "ingest inserted={}", result.inserted);
             for plan in &result.unknown_plans {
-                writeln!(text, "unknown plan: {plan}").unwrap();
+                let _ = writeln!(text, "unknown plan: {plan}");
             }
             for task in &result.unknown_tasks {
-                writeln!(text, "unknown task: {task}; commit linked to its plan").unwrap();
+                let _ = writeln!(text, "unknown task: {task}; commit linked to its plan");
             }
         }
-        BoardResult::Queued { import_key } => writeln!(
-            text,
-            "queued: pending import ({})",
-            cell(&import_key.to_string())
-        )
-        .unwrap(),
+        BoardResult::Queued { import_key } => {
+            let _ = writeln!(
+                text,
+                "queued: pending import ({})",
+                cell(&import_key.to_string())
+            );
+        }
         BoardResult::ScanRecorded => text.push_str("scan recorded\n"),
         BoardResult::RepoPathForgotten => text.push_str("repository path removed\n"),
         BoardResult::Diff(_) | BoardResult::Review(_) => {

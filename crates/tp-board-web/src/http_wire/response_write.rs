@@ -88,17 +88,16 @@ pub(crate) fn send_unavailable(
 
 /// Precompute once for the accept loop's single nonblocking busy-response write.
 pub(crate) fn unavailable_response(retry_after_seconds: u32, body: &[u8]) -> Vec<u8> {
-    let header = encode_headers(
+    let header = format_headers(
         &ResponseHeaders::unavailable(retry_after_seconds),
         body.len(),
-    )
-    .expect("fixed JSON response headers are valid");
+    );
     response_bytes(&header, body)
 }
 
 /// Precompute a fixed JSON response with the shared response security headers.
 pub(crate) fn fixed_json_response(status: u16, body: &[u8]) -> Vec<u8> {
-    let header = encode_headers(
+    let header = format_headers(
         &ResponseHeaders {
             status,
             content_type: "application/json",
@@ -106,8 +105,7 @@ pub(crate) fn fixed_json_response(status: u16, body: &[u8]) -> Vec<u8> {
             allow: None,
         },
         body.len(),
-    )
-    .expect("fixed JSON response headers are valid");
+    );
     response_bytes(&header, body)
 }
 
@@ -131,10 +129,9 @@ fn write_response(
 
 fn encode_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> io::Result<String> {
     let &ResponseHeaders {
-        status,
         content_type,
-        retry_after_seconds,
         allow,
+        ..
     } = headers;
     if content_type.is_empty() || content_type.bytes().any(|byte| !(32..127).contains(&byte)) {
         return Err(io::Error::new(
@@ -150,6 +147,16 @@ fn encode_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> io::R
             "invalid allow list",
         ));
     }
+    Ok(format_headers(headers, content_length))
+}
+
+fn format_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> String {
+    let &ResponseHeaders {
+        status,
+        content_type,
+        retry_after_seconds,
+        allow,
+    } = headers;
     let cache = "Cache-Control: no-store\r\n";
     let retry_after = retry_after_seconds
         .map(|seconds| format!("Retry-After: {seconds}\r\n"))
@@ -157,7 +164,7 @@ fn encode_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> io::R
     let allow = allow
         .map(|methods| format!("Allow: {methods}\r\n"))
         .unwrap_or_default();
-    Ok(format!(
+    format!(
         concat!(
             "HTTP/1.1 {status} {}\r\n",
             "Content-Type: {content_type}\r\n",
@@ -173,7 +180,7 @@ fn encode_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> io::R
         retry_after = retry_after,
         allow = allow,
         SECURITY_HEADERS = SECURITY_HEADERS,
-    ))
+    )
 }
 
 fn write_before(stream: &mut TcpStream, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {

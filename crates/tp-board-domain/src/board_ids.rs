@@ -1,5 +1,5 @@
 //! Canonical board addresses and portable repository identities.
-use anyhow::{Result, bail};
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{fmt, num::NonZeroU64, str::FromStr};
 
@@ -10,33 +10,21 @@ fn positive_number(value: &str) -> Result<u64> {
         || value.starts_with('0')
         || !value.bytes().all(|byte| byte.is_ascii_digit())
     {
-        bail!(coded!(
-            InvalidReference,
-            "expected a canonical positive number"
-        ));
+        return Err(coded!(InvalidReference, "expected a canonical positive number").into());
     }
     let number = value
         .parse::<u64>()
-        .map_err(|_| anyhow::anyhow!(coded!(InvalidReference, "number is too large")))?;
+        .map_err(|_| coded!(InvalidReference, "number is too large"))?;
     check_positive(number)?;
     Ok(number)
 }
 
 fn check_positive(value: u64) -> Result<NonZeroU64> {
     if value > MAX_BOARD_NUMBER {
-        bail!(coded!(
-            InvalidReference,
-            "number must be 1..{}",
-            MAX_BOARD_NUMBER
-        ));
+        return Err(coded!(InvalidReference, "number must be 1..{}", MAX_BOARD_NUMBER).into());
     }
-    NonZeroU64::new(value).ok_or_else(|| {
-        anyhow::anyhow!(coded!(
-            InvalidReference,
-            "number must be 1..{}",
-            MAX_BOARD_NUMBER
-        ))
-    })
+    NonZeroU64::new(value)
+        .ok_or_else(|| coded!(InvalidReference, "number must be 1..{}", MAX_BOARD_NUMBER).into())
 }
 
 macro_rules! string_serde {
@@ -86,11 +74,11 @@ macro_rules! numbered_id {
             }
             pub fn parse(value: &str) -> Result<Self> {
                 let suffix = value.strip_prefix($prefix).ok_or_else(|| {
-                    anyhow::anyhow!(coded!(
+                    coded!(
                         InvalidReference,
                         "expected {} followed by a number",
                         $prefix
-                    ))
+                    )
                 })?;
                 Self::new(positive_number(suffix)?)
             }
@@ -101,7 +89,7 @@ macro_rules! numbered_id {
             }
         }
         impl FromStr for $name {
-            type Err = anyhow::Error;
+            type Err = BoardDomainError;
             fn from_str(value: &str) -> Result<Self> {
                 Self::parse(value)
             }
@@ -129,10 +117,11 @@ impl EventSeq {
     }
     pub fn try_new(value: u64) -> Result<Self> {
         if value > MAX_BOARD_NUMBER {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidReference,
                 "event sequence exceeds SQLite integer range"
-            ));
+            )
+            .into());
         }
         Ok(Self(value))
     }
@@ -152,7 +141,7 @@ impl fmt::Display for EventSeq {
     }
 }
 impl FromStr for EventSeq {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }

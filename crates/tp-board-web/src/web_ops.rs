@@ -18,7 +18,7 @@ pub(super) fn check_router_identity(runtime: &Path, database: &Path) -> Result<(
         tp_kernel::request_context::RequestContext::new(Some("web".into()), Some("human".into()));
     startup_probe(database, ROUTER_MIGRATION_WAIT, &mut |args, deadline| {
         tp_runtime::daemon_transport::request_by(runtime, args, &context, deadline)
-            .map_err(BoardError::from)
+            .map_err(|error| BoardError::from_failure(&error))
     })
 }
 
@@ -32,6 +32,6 @@ pub(super) fn relay_ingest(
     let deadline = QueryDeadline::after(expires.saturating_duration_since(Instant::now()));
     ingest_via(&config.db_path, deadline, &mut |args, deadline| {
         tp_runtime::daemon_transport::request_by(&store.runtime, args, &context, deadline)
-            .map_err(BoardError::from)
+            .map_err(|error| BoardError::from_failure(&error))
     })
 }

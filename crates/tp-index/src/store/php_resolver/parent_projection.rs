@@ -1,7 +1,7 @@
 use super::hierarchy_index::PhpHierarchyIndex;
 use super::parent_lookup;
+use crate::index_error::{IndexError, Result};
 use crate::store::inheritance::DerivedBudget;
-use anyhow::{Result, bail, ensure};
 use rusqlite::{Connection, Statement, params};
 use tp_extract::php_markers::{self, Marker};
 
@@ -80,14 +80,14 @@ pub(super) fn resolve_parent_calls(
 
     for projection in projections {
         let candidates = serde_json::to_string(&projection.candidate_ids)?;
-        ensure!(
+        IndexError::ensure(
             update_occurrence.execute(params![
                 candidates,
                 projection.occurrence_provenance,
                 projection.occurrence_id
             ])? == 1,
-            "PHP parent-call occurrence changed during projection"
-        );
+            "PHP parent-call occurrence changed during projection",
+        )?;
         for relationship in projection.relationships {
             insert_relationship.execute(params![
                 relationship.source,
@@ -127,12 +127,12 @@ fn load_parent_call_markers(conn: &Connection) -> Result<Vec<ParentCallMarker>> 
             continue;
         }
         let Some(owner_class_id) = decoded.target else {
-            bail!("PHP parent-call marker has no owner class");
+            return Err(IndexError::msg("PHP parent-call marker has no owner class"));
         };
-        ensure!(
+        IndexError::ensure(
             markers.len() < MAX_PARENT_CALL_MARKERS,
-            "PHP parent-call marker limit exceeded"
-        );
+            "PHP parent-call marker limit exceeded",
+        )?;
         markers.push(ParentCallMarker {
             caller_method_id: decoded.source,
             owner_class_id,
@@ -154,23 +154,25 @@ fn indexed_call(
 ) -> Result<IndexedCall> {
     let mut rows = statement.query(params![file_id, start, end])?;
     let Some(row) = rows.next()? else {
-        bail!("PHP parent-call marker has no indexed call occurrence");
+        return Err(IndexError::msg(
+            "PHP parent-call marker has no indexed call occurrence",
+        ));
     };
     let occurrence_id: i64 = row.get(0)?;
     let method_name: String = row.get(1)?;
     let target: Option<i64> = row.get(2)?;
-    ensure!(
+    IndexError::ensure(
         target.is_none(),
-        "PHP parent-call occurrence has a concrete target"
-    );
-    ensure!(
+        "PHP parent-call occurrence has a concrete target",
+    )?;
+    IndexError::ensure(
         !method_name.is_empty(),
-        "PHP parent-call occurrence has no token name"
-    );
-    ensure!(
+        "PHP parent-call occurrence has no token name",
+    )?;
+    IndexError::ensure(
         rows.next()?.is_none(),
-        "PHP parent-call marker matches multiple indexed call occurrences"
-    );
+        "PHP parent-call marker matches multiple indexed call occurrences",
+    )?;
     Ok(IndexedCall {
         occurrence_id,
         method_name,

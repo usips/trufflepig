@@ -1,6 +1,6 @@
 //! Client and worker identities carried by Board v11 evidence.
+use crate::board_domain_error::{BoardDomainError, Result};
 use crate::board_ids::TaskId;
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -16,10 +16,11 @@ impl WorkerHandle {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte)
             })
         {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidWorker,
                 "handle must be 1..32 lowercase ASCII letters, digits, '_' or '-'"
-            ));
+            )
+            .into());
         }
         Ok(Self(value.to_owned()))
     }
@@ -36,7 +37,7 @@ impl fmt::Display for WorkerHandle {
 }
 
 impl FromStr for WorkerHandle {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
@@ -44,7 +45,7 @@ impl FromStr for WorkerHandle {
 }
 
 impl TryFrom<String> for WorkerHandle {
-    type Error = anyhow::Error;
+    type Error = BoardDomainError;
 
     fn try_from(value: String) -> Result<Self> {
         Self::parse(&value)
@@ -73,9 +74,9 @@ impl WorkerAddress {
     pub fn parse(value: &str) -> Result<Self> {
         let (task, handle) = value
             .split_once('/')
-            .ok_or_else(|| anyhow::anyhow!(coded!(InvalidWorker, "expected P7.3/HANDLE")))?;
+            .ok_or_else(|| coded!(InvalidWorker, "expected P7.3/HANDLE"))?;
         if handle.contains('/') {
-            bail!(coded!(InvalidWorker, "expected P7.3/HANDLE"));
+            return Err(coded!(InvalidWorker, "expected P7.3/HANDLE").into());
         }
         Self::new(task.parse()?, WorkerHandle::parse(handle)?)
     }
@@ -94,7 +95,7 @@ impl fmt::Display for WorkerAddress {
 }
 
 impl FromStr for WorkerAddress {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)

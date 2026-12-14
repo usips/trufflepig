@@ -27,7 +27,7 @@ pub(crate) fn list(options: &Arguments) -> Result<String> {
                     "error": workspace.error})
             })
             .collect();
-        return budget.render(&json!({"workspaces": rows}));
+        return Ok(budget.render(&json!({"workspaces": rows}))?);
     }
     let capacity = workspaces
         .iter()

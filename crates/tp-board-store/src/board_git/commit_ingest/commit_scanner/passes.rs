@@ -1,6 +1,6 @@
 //! Body-free second passes: per-commit statistics and misplaced-trailer grep.
+use crate::board_store_error::Result;
 use crate::commit_trailers::shortstat;
-use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use tp_kernel::identity::{GitOid, GitOidHex};
 
@@ -44,15 +44,13 @@ pub(super) fn parse_stats(bytes: &[u8]) -> Result<HashMap<GitOid, (u64, u64, u64
     if bytes.is_empty() {
         return Ok(HashMap::new());
     }
-    ensure!(
-        bytes[0] == 0,
-        coded!(BoardScan, "invalid Git stats framing")
-    );
+    if bytes[0] != 0 {
+        return Err(coded!(BoardScan, "invalid Git stats framing").into());
+    }
     let fields: Vec<_> = bytes[1..].split(|byte| *byte == 0).collect();
-    ensure!(
-        fields.len() % 2 == 0,
-        coded!(BoardScan, "incomplete Git stats record")
-    );
+    if fields.len() % 2 != 0 {
+        return Err(coded!(BoardScan, "incomplete Git stats record").into());
+    }
     let mut stats = HashMap::with_capacity(fields.len() / 2);
     for record in fields.as_chunks::<2>().0 {
         let oid = GitOid::parse(std::str::from_utf8(record[0])?)?;
@@ -68,12 +66,13 @@ pub(super) fn parse_grep_log(bytes: &[u8]) -> Result<Vec<GitOid>> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    ensure!(bytes[0] == 0, coded!(BoardScan, "invalid Git grep framing"));
+    if bytes[0] != 0 {
+        return Err(coded!(BoardScan, "invalid Git grep framing").into());
+    }
     let fields: Vec<_> = bytes[1..].split(|byte| *byte == 0).collect();
-    ensure!(
-        fields.len() % 5 == 0,
-        coded!(BoardScan, "incomplete Git grep record")
-    );
+    if fields.len() % 5 != 0 {
+        return Err(coded!(BoardScan, "incomplete Git grep record").into());
+    }
     let mut oids = Vec::with_capacity(fields.len() / 5);
     for record in fields.as_chunks::<5>().0 {
         let oid = GitOid::parse(std::str::from_utf8(record[0])?)?;

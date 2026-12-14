@@ -1,5 +1,5 @@
 use super::{PreparationState, PreparationStatus, PublishedGeneration};
-use anyhow::{Context, Result, bail};
+use crate::index_error::{IndexContext, Result};
 use fs2::FileExt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
@@ -127,10 +127,7 @@ impl PreparationCache {
 
     pub(super) fn request(&mut self, generation: i64) -> Result<bool> {
         if generation <= 0 {
-            bail!(coded!(
-                PreparationUnavailable,
-                "no published source generation"
-            ));
+            return Err(coded!(PreparationUnavailable, "no published source generation").into());
         }
         let previous = self.requested_generation()?;
         self.db.execute(
@@ -443,7 +440,7 @@ impl PreparationCache {
         #[cfg(feature = "semantic")]
         {
             let CachedSnapshot::Semantic(snapshot) = snapshot;
-            snapshot.get(key).map(|vector| vector.is_some())
+            Ok(snapshot.get(key)?.is_some())
         }
         #[cfg(not(feature = "semantic"))]
         {

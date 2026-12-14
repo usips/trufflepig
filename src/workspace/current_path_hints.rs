@@ -88,6 +88,7 @@ pub(super) fn decorate_source_unavailable(
 }
 
 fn is_source_unavailable(error: &Error) -> bool {
+    use crate::cli_errors::ErrorCodeExt as _;
     tp_kernel::coded_error::ErrorCode::SourceUnavailable.is_anywhere_in(error)
 }
 

@@ -1,12 +1,17 @@
 //! Local dispatch against published live and captured historical identities.
 use super::{Arguments, emission, request_context, validate};
+#[cfg(test)]
+use crate::cli_errors::is_index_warming;
+use crate::cli_errors::{
+    CodedContext, ErrorCodeExt, classify_deadline, is_index_cache_unavailable,
+};
 use anyhow::{Result, bail};
 use std::path::Path;
-use tp_index::store::{
-    IndexProgressPhase, Store, index_cache_unavailable, is_index_cache_unavailable,
-    is_index_cannot_open, is_index_warming, preflight_results_cache,
+use tp_index::{
+    IndexError,
+    store::{IndexProgressPhase, Store, index_cache_unavailable, preflight_results_cache},
 };
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedFailure;
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 mod standalone_worktree_reads;
@@ -63,7 +68,7 @@ pub(super) fn local_with_session(
     );
     let result = match result {
         Err(error) if options.is_symbol_show() => {
-            let error = deadline.classify(error);
+            let error = classify_deadline(deadline, error);
             if !tp_kernel::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
                 && is_index_cache_unavailable(&error)
             {
@@ -170,7 +175,8 @@ fn local_dispatch(
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
-        let store = Store::unpublished(root, cache).map_err(|error| deadline.classify(error))?;
+        let store =
+            Store::unpublished(root, cache).map_err(|error| error.classify_deadline(deadline))?;
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
@@ -178,13 +184,13 @@ fn local_dispatch(
         let acquired = tp_index::source::acquisition::acquire_current_path_without_cache(
             &store, &target, side, &origin,
         )
-        .map_err(|error| deadline.classify(error))?;
+        .map_err(|error| error.classify_deadline(deadline))?;
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
         let rendered =
             tp_index::source::render_owned(acquired, &page_budget, &serde_json::json!({}))
-                .map_err(|error| deadline.classify(error))?;
+                .map_err(|error| error.classify_deadline(deadline))?;
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
@@ -203,7 +209,7 @@ fn local_dispatch(
         && super::stateless_dispatch::eligible(options)
         && let Err(error) = preflight_results_cache(cache, Some(deadline))
     {
-        let error = deadline.classify(error);
+        let error = classify_deadline(deadline, error.into());
         return if is_index_cache_unavailable(&error) {
             super::stateless_dispatch::run_fallback(root, cache, options, deadline, &error)
         } else {
@@ -215,29 +221,29 @@ fn local_dispatch(
             read_store(root, cache, options, daemon_running, deadline)?
         } else if verb == "status" {
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(deadline, error))
+                .map_err(|error| classify_index_error(deadline, error))
             {
-                Err(error) if is_index_warming(&error) => {
+                Err(error) if tp_index::store::is_index_warming(&error) => {
                     if deadline.expired() {
                         bail!(coded!(TimedOut, "query deadline expired"));
                     }
                     return warming_status(root, cache, &budget);
                 }
-                Err(error) if is_index_cache_unavailable(&error) => {
-                    return Err(index_cache_unavailable(cache, error));
+                Err(error) if tp_index::store::is_index_cache_unavailable(&error) => {
+                    return Err(index_cache_unavailable(cache, error).into());
                 }
                 opened => opened?,
             };
             (store, None)
         } else if verb == "doctor" {
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(deadline, error))
+                .map_err(|error| classify_index_error(deadline, error))
             {
                 Ok(store) => store,
-                Err(error) if is_index_warming(&error) => {
+                Err(error) if tp_index::store::is_index_warming(&error) => {
                     Store::unpublished(root, cache)?.with_query_deadline(deadline.clone())
                 }
-                Err(error) => return Err(index_cache_unavailable(cache, error)),
+                Err(error) => return Err(index_cache_unavailable(cache, error).into()),
             };
             (store, None)
         } else if matches!(
@@ -248,13 +254,13 @@ fn local_dispatch(
             // History reads never create or write the index; `since
             // --uncommitted` keeps the writer below because it reindexes.
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(deadline, error))
+                .map_err(|error| classify_index_error(deadline, error))
             {
                 Ok(store) => store,
-                Err(error) if is_index_warming(&error) => {
+                Err(error) if tp_index::store::is_index_warming(&error) => {
                     Store::unpublished(root, cache)?.with_query_deadline(deadline.clone())
                 }
-                Err(error) => return Err(index_cache_unavailable(cache, error)),
+                Err(error) => return Err(index_cache_unavailable(cache, error).into()),
             };
             (store, None)
         } else {
@@ -287,7 +293,7 @@ fn local_dispatch(
             history.index()?;
         }
         return match verb {
-            "hist-status" => budget.render(&history.status()?),
+            "hist-status" => Ok(budget.render(&history.status()?)?),
             "hist-index" => {
                 if options.no_daemon || options.wait {
                     let mut status = history.index()?;
@@ -295,29 +301,31 @@ fn local_dispatch(
                     {
                         status = history.index()?;
                     }
-                    budget.render(&status)
+                    Ok(budget.render(&status)?)
                 } else {
                     let status = history.schedule()?;
                     tp_history::history_worker::start(root, &history_cache)?;
-                    budget.render(&status)
+                    Ok(budget.render(&status)?)
                 }
             }
-            "hist" => history.hist(&mut store, argument()?, &budget),
-            "since" => history.since(
+            "hist" => Ok(history.hist(&mut store, argument()?, &budget)?),
+            "since" => Ok(history.since(
                 &mut store,
                 argument()?,
                 options.words.get(2).map(String::as_str),
                 options.uncommitted,
                 &budget,
-            ),
-            "diff" => history.diff(&mut store, argument()?, options.target.as_deref(), &budget),
-            "blame" => history.blame(
+            )?),
+            "diff" => {
+                Ok(history.diff(&mut store, argument()?, options.target.as_deref(), &budget)?)
+            }
+            "blame" => Ok(history.blame(
                 &mut store,
                 argument()?,
                 options.raw,
                 options.ignore_revs_file.as_deref(),
                 &budget,
-            ),
+            )?),
             _ => unreachable!(),
         };
     }
@@ -326,7 +334,7 @@ fn local_dispatch(
             crate::diagnostics::DiagnosticStore::open(cache, emission::diagnostics_mode(options))?;
         return match verb {
             "session" => match argument()? {
-                "start" => budget.render(&diagnostics.start_session(&mut store)?),
+                "start" => Ok(budget.render(&diagnostics.start_session(&mut store)?)?),
                 "end" => {
                     let report = diagnostics.end_session(
                         &mut store,
@@ -335,29 +343,29 @@ fn local_dispatch(
                             .get(2)
                             .with_coded_context(|| coded!(Usage, "session end ID"))?,
                     )?;
-                    budget.render(&report).or_else(|_| budget.render(&serde_json::json!({
+                    Ok(budget.render(&report).or_else(|_| budget.render(&serde_json::json!({
                         "session":report["session"],"status":report["status"],
                         "before_generation":report["before_generation"],"after_generation":report["after_generation"],
                         "changed_files":report["changes"].as_array().map_or(0,Vec::len),
                         "changes_truncated":report["changes_truncated"],
                         "overlapping_observation":report["overlapping_observation"],
                         "details":"audit SESSION_ID", "output_truncated":true
-                    })))
+                    })))?)
                 }
                 _ => bail!(coded!(Usage, "session start | session end ID")),
             },
             "audit" => diagnostics.render_audit(&budget, options.words.get(1).map(String::as_str)),
             "forget-logs" => {
                 diagnostics.forget()?;
-                budget.render(&serde_json::json!({"status":"forgotten"}))
+                Ok(budget.render(&serde_json::json!({"status":"forgotten"}))?)
             }
             _ => unreachable!(),
         };
     }
     let response = match verb {
-        "index"|"init"=>{let coverage=store.index()?;budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":coverage}))},
-        "doctor"=>budget.render(&tp_index::probes::doctor(&store, cache, session)?),
-        "status"=>budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":store.coverage()?,"semantic_feature":cfg!(feature="semantic"),"tokenizer":"o200k_base"})),
+        "index"|"init"=>{let coverage=store.index()?;budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":coverage})).map_err(Into::into)},
+        "doctor"=>budget.render(&tp_index::probes::doctor(&store, cache, session)?).map_err(Into::into),
+        "status"=>budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":store.coverage()?,"semantic_feature":cfg!(feature="semantic"),"tokenizer":"o200k_base"})).map_err(Into::into),
         "show"=>standalone_worktree_reads::show_read(root,cache,store,parent_fallback.take(),options,&page_budget,deadline),
         "more"=>standalone_worktree_reads::more_read(&store,argument()?,options.limit,&page_budget),
         "ctx"=>standalone_worktree_reads::context_read(root,cache,&store,argument()?,deadline,&budget),
@@ -366,7 +374,7 @@ fn local_dispatch(
         }
         _ => bail!(coded!(InvalidCommand, "unknown command {verb}; use search for queries")),
     };
-    let response = response.map_err(|error| deadline.classify(error))?;
+    let response = response.map_err(|error| classify_deadline(deadline, error))?;
     if bounded_read && deadline.expired() {
         bail!(coded!(TimedOut, "query deadline expired"));
     }
@@ -385,18 +393,18 @@ fn read_store(
     let verb = options.words.first().map_or("status", String::as_str);
     if matches!(verb, "search" | "refs" | "map" | "show") {
         preflight_results_cache(cache, Some(deadline))
-            .map_err(|error| classify_query_error(deadline, error))?;
+            .map_err(|error| classify_index_error(deadline, error))?;
     }
     let reads_without_index = standalone_worktree_reads::can_read_without_index(options);
     let opened = Store::open_read(root, cache, deadline.clone())
-        .map_err(|error| classify_query_error(deadline, error));
+        .map_err(|error| classify_index_error(deadline, error));
     let (opened_store, open_error) = match opened {
         Ok(store) => (Some(store), None),
         Err(error) => {
             if reads_without_index
-                && (is_index_warming(&error)
-                    || is_index_cache_unavailable(&error)
-                    || is_index_cannot_open(&error))
+                && (tp_index::store::is_index_warming(&error)
+                    || tp_index::store::is_index_cache_unavailable(&error)
+                    || tp_index::store::is_index_cannot_open(&error))
             {
                 return Ok((
                     Store::unpublished(root, cache)?.with_query_deadline(deadline.clone()),
@@ -421,7 +429,9 @@ fn read_store(
             && tp_index::source::acquisition::show_target(&options.words)
                 .is_some_and(|target| target.starts_with("sym:"));
     let open_error_can_reconcile = open_error.as_ref().is_some_and(|error| {
-        is_index_warming(error) || is_index_cache_unavailable(error) || is_index_cannot_open(error)
+        tp_index::store::is_index_warming(error)
+            || tp_index::store::is_index_cache_unavailable(error)
+            || tp_index::store::is_index_cannot_open(error)
     });
     let needs_reconcile = !reads_without_index
         && ((query_needs_fresh_local_index && opened_store.is_some()) || open_error_can_reconcile);
@@ -458,13 +468,30 @@ fn read_store(
         Some(store) => Ok((store, None)),
         None => Err(index_cache_unavailable(
             cache,
-            open_error.expect("a missing store has an open error"),
-        )),
+            open_error.unwrap_or_else(|| {
+                IndexError::Coded(coded!(
+                    IndexCacheUnavailable,
+                    "index store could not be opened"
+                ))
+            }),
+        )
+        .into()),
+    }
+}
+
+fn classify_index_error(deadline: &QueryDeadline, error: IndexError) -> IndexError {
+    let error = error.classify_deadline(deadline);
+    if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error) {
+        error
+            .wrap_coded(|| coded!(TimedOut, "query deadline expired"))
+            .into()
+    } else {
+        error
     }
 }
 
 fn classify_query_error(deadline: &QueryDeadline, error: anyhow::Error) -> anyhow::Error {
-    let error = deadline.classify(error);
+    let error = classify_deadline(deadline, error);
     if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
         error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
     } else {
@@ -521,7 +548,8 @@ fn reconcile_inline(
             );
         }
         Err(error)
-            if (is_index_warming(&error) || is_index_cache_unavailable(&error))
+            if (tp_index::store::is_index_warming(&error)
+                || tp_index::store::is_index_cache_unavailable(&error))
                 && (own_view.is_some() || parent_view.is_some()) =>
         {
             return available_or_warming(
@@ -532,7 +560,7 @@ fn reconcile_inline(
                 "inline maintenance could not acquire a writable view",
             );
         }
-        Err(error) => return Err(index_cache_unavailable(cache, error)),
+        Err(error) => return Err(index_cache_unavailable(cache, error).into()),
     };
 
     let attempt = if own_view.is_some() || parent_view.is_some() {
@@ -546,7 +574,7 @@ fn reconcile_inline(
                 return Ok((view.store, Some(view.fallback)));
             }
             let store = Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(deadline, error))?;
+                .map_err(|error| classify_index_error(deadline, error))?;
             Ok((store, None))
         }
         Ok(None) => available_or_warming(
@@ -565,25 +593,28 @@ fn reconcile_inline(
                 "inline maintenance budget expired before publication",
             )
         }
-        Err(error) if is_index_warming(&error) && (own_view.is_some() || parent_view.is_some()) => {
+        Err(error)
+            if tp_index::store::is_index_warming(&error)
+                && (own_view.is_some() || parent_view.is_some()) =>
+        {
             available_or_warming(
                 root,
                 cache,
                 own_view,
                 parent_view,
-                "index preparation is still in progress",
+                "inline maintenance could not acquire a writable view",
             )
         }
-        Err(error) => Err(index_cache_unavailable(cache, error)),
+        Err(error) => Err(index_cache_unavailable(cache, error).into()),
     }
 }
 
 fn maintenance_slice_ended(
     maintenance: &QueryDeadline,
     original: &QueryDeadline,
-    error: &anyhow::Error,
+    error: &IndexError,
 ) -> bool {
-    tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error)
+    tp_kernel::coded_error::ErrorCode::TimedOut.matches(error)
         && !original.expired()
         && maintenance.expired()
 }
@@ -632,7 +663,7 @@ fn try_standalone_parent(
     root: &Path,
     cache: &Path,
     options: &Arguments,
-    error: &anyhow::Error,
+    error: &IndexError,
     deadline: &QueryDeadline,
 ) -> Option<crate::workspace::ParentIndexView> {
     if deadline.expired() {
@@ -651,12 +682,12 @@ fn warming_status(root: &Path, cache: &Path, budget: &OutputBudget) -> Result<St
     if let Some(progress) = &index_progress {
         coverage["index_progress"] = serde_json::to_value(progress)?;
     }
-    budget.render(&serde_json::json!({
+    Ok(budget.render(&serde_json::json!({
         "generation": 0,
         "coverage": coverage,
         "state": "warming",
         "index_progress": index_progress,
         "semantic_feature": cfg!(feature = "semantic"),
         "tokenizer": "o200k_base",
-    }))
+    }))?)
 }

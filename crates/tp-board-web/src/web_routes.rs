@@ -61,7 +61,8 @@ fn handle_request(
         }
     };
     audit.request(&request);
-    let access = if request.path() == "/" || public_asset(request.path()).is_some() {
+    let asset = public_asset(request.path());
+    let access = if request.path() == "/" || asset.is_some() {
         RouteAccess::Public
     } else if request.path() == "/api/v1/challenge" {
         RouteAccess::Challenge
@@ -86,8 +87,8 @@ fn handle_request(
     {
         return send_board_error(&mut stream, &error);
     }
-    match (request.method, request.path()) {
-        (HttpMethod::Get, "/") => {
+    match (request.method, request.path(), asset) {
+        (HttpMethod::Get, "/", _) => {
             let shell = PUBLIC_SHELL
                 .replace("__BOARD_API__", &BOARD_API.to_string())
                 .replace("__BOARD_ID__", &state.board_id);
@@ -99,65 +100,64 @@ fn handle_request(
             );
             200
         }
-        (HttpMethod::Get, path) if public_asset(path).is_some() => {
-            let (content_type, body) = public_asset(path).unwrap();
+        (HttpMethod::Get, _, Some((content_type, body))) => {
             let _ = http_wire::send_response(&mut stream, 200, content_type, body.as_bytes());
             200
         }
-        (HttpMethod::Post, "/api/v1/challenge") => {
+        (HttpMethod::Post, "/api/v1/challenge", _) => {
             send_json_result(&mut stream, challenge_reply(&request, &state.guard))
         }
-        (HttpMethod::Get, "/api/v1/events") => {
+        (HttpMethod::Get, "/api/v1/events", _) => {
             let prepared = stream_request(&request)
                 .and_then(|request| state.streams.reserve().map(|permit| (request, permit)));
             stream_subscription(stream, prepared, &state.streams, audit.defer())
         }
-        (HttpMethod::Post, "/api/v1/board") => {
+        (HttpMethod::Post, "/api/v1/board", _) => {
             let result = decode::<WebRequest>(&request)
                 .and_then(|request| web_ops::execute(&state.store, request, peer_ip, expires));
             send_json_result(&mut stream, result)
         }
-        (HttpMethod::Post, "/api/v1/ingest") => {
+        (HttpMethod::Post, "/api/v1/ingest", _) => {
             let result = decode::<ApiRequest>(&request).and_then(|request| request.validate());
             match result {
                 Ok(()) => ingest_accepted(stream, state),
                 Err(error) => send_board_error(&mut stream, &error),
             }
         }
-        (HttpMethod::Get, path) if path.starts_with("/api/v1/render/plan/") => {
+        (HttpMethod::Get, path, _) if path.starts_with("/api/v1/render/plan/") => {
             let target = decode_render_target(&path["/api/v1/render/plan/".len()..]);
             send_json_result(
                 &mut stream,
                 target.and_then(|target| render_plan(state, &target, peer_ip, expires)),
             )
         }
-        (HttpMethod::Get, path) if path.starts_with("/api/v1/render/diff/") => {
+        (HttpMethod::Get, path, _) if path.starts_with("/api/v1/render/diff/") => {
             let target = decode_render_target(&path["/api/v1/render/diff/".len()..]);
             send_json_result(
                 &mut stream,
                 target.and_then(|target| render_diff(state, &target, peer_ip, expires)),
             )
         }
-        (HttpMethod::Get, path) if path.starts_with("/api/v1/render/proposal/") => {
+        (HttpMethod::Get, path, _) if path.starts_with("/api/v1/render/proposal/") => {
             let target = decode_render_target(&path["/api/v1/render/proposal/".len()..]);
             send_json_result(
                 &mut stream,
                 target.and_then(|target| render_proposal(state, &target, peer_ip, expires)),
             )
         }
-        (HttpMethod::Post, "/api/v1/events") => send_http_error(
+        (HttpMethod::Post, "/api/v1/events", _) => send_http_error(
             &mut stream,
             &HttpError::new(405, "events route requires GET").with_allow("GET"),
         ),
-        (HttpMethod::Get, "/api/v1/board") => send_http_error(
+        (HttpMethod::Get, "/api/v1/board", _) => send_http_error(
             &mut stream,
             &HttpError::new(405, "board route requires POST").with_allow("POST"),
         ),
-        (HttpMethod::Get, "/api/v1/ingest") => send_http_error(
+        (HttpMethod::Get, "/api/v1/ingest", _) => send_http_error(
             &mut stream,
             &HttpError::new(405, "ingest route requires POST").with_allow("POST"),
         ),
-        (HttpMethod::Post, path)
+        (HttpMethod::Post, path, _)
             if path.starts_with("/api/v1/render/plan/")
                 || path.starts_with("/api/v1/render/diff/")
                 || path.starts_with("/api/v1/render/proposal/") =>

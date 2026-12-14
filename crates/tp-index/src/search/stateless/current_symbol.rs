@@ -8,10 +8,10 @@ use super::{
     stateless_scan::{check_entry, validate_cache_exclusion},
 };
 use crate::{
+    index_error::Result,
     search::{self, InvocationDirectory, Query},
     store::{self, Store},
 };
-use anyhow::{Result, bail, ensure};
 use std::path::Path;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -22,10 +22,9 @@ pub(super) fn show_symbol_root(
     origin: &InvocationDirectory,
     deadline: &QueryDeadline,
 ) -> Result<super::StatelessSymbolRead> {
-    ensure!(
-        target.starts_with("sym:"),
-        coded!(Usage, "show sym:NAME [file:P] [lang:L] [kind:K]")
-    );
+    if !target.starts_with("sym:") {
+        return Err(coded!(Usage, "show sym:NAME [file:P] [lang:L] [kind:K]").into());
+    }
     check_entry(deadline)?;
     let query = Query::parse(target)?;
     let store = Store::unpublished(root, cache_exclusion)?.with_query_deadline(deadline.clone());
@@ -85,10 +84,9 @@ pub(super) fn show_symbol_root(
             )?;
         }
     }
-    ensure!(
-        !deadline.cancelled(),
-        coded!(TimedOut, "cache-free symbol lookup was cancelled")
-    );
+    if deadline.cancelled() {
+        return Err(coded!(TimedOut, "cache-free symbol lookup was cancelled").into());
+    }
 
     let mut found = search::definitions(&store, &query, origin)?;
     coverage::apply(
@@ -97,14 +95,14 @@ pub(super) fn show_symbol_root(
         FollowUp::Search(&query),
         search::RetrievalLanes::LexicalOnly,
     );
-    ensure!(
-        found.coverage["complete"] == true,
-        coded!(
+    if found.coverage["complete"] != true {
+        return Err(coded!(
             SourceUnavailable,
             "cache-free symbol lookup could not rank a complete current-source snapshot; coverage={}",
             found.coverage
         )
-    );
+        .into());
+    }
     let coverage = found.coverage.clone();
     let source =
         crate::source::acquisition::read_symbol_without_cache(&store, &query, found, origin)?;
@@ -128,7 +126,7 @@ fn follow_symbol_imports(
     let mut candidates = search::definitions(store, query, origin)?;
     if candidates.hits.is_empty() && needs_path_catalog {
         let Some(mut namesake_prefilter) = LiteralPrefilter::for_search(query) else {
-            bail!(coded!(Usage, "show sym:NAME"));
+            return Err(coded!(Usage, "show sym:NAME").into());
         };
         let unread = unread_paths(store, supplement_paths)?;
         source_reads::read_current_sources_tracked(

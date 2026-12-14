@@ -1,21 +1,22 @@
 use super::{MAX_BATCH_INPUTS, MAX_BATCH_PADDED_TOKENS, MAX_INPUT_TOKENS};
 use crate::Embedding;
-use anyhow::{Context, Result, bail};
+use crate::semantic_error::{Result, SemanticError};
 use fastembed::TextEmbedding;
 use std::ops::Range;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailure, CodedFailureContext, format_chain};
 
 fn token_length(model: &TextEmbedding, text: &str, index: usize) -> Result<usize> {
     let encoded = model
         .tokenizer
         .encode(text, true)
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        .map_err(|e| SemanticError::msg(e.to_string()))?;
     let length = encoded.len();
     if length > MAX_INPUT_TOKENS {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "input at batch index {index} exceeds {MAX_INPUT_TOKENS} model tokens (got {length})"
-        ));
+        )
+        .into());
     }
     Ok(length)
 }
@@ -23,10 +24,11 @@ fn token_length(model: &TextEmbedding, text: &str, index: usize) -> Result<usize
 pub(super) fn plan_batch_ranges(token_lengths: &[usize]) -> Result<Vec<Range<usize>>> {
     for (index, &length) in token_lengths.iter().enumerate() {
         if length > MAX_INPUT_TOKENS {
-            bail!(coded!(
+            return Err(coded!(
                 SemanticUnavailable,
                 "input at batch index {index} exceeds {MAX_INPUT_TOKENS} model tokens (got {length})"
-            ));
+            )
+            .into());
         }
     }
     let mut ranges = Vec::with_capacity(token_lengths.len().div_ceil(MAX_BATCH_INPUTS));
@@ -44,10 +46,11 @@ pub(super) fn plan_batch_ranges(token_lengths: &[usize]) -> Result<Vec<Range<usi
             end += 1;
         }
         if end == start {
-            bail!(coded!(
+            return Err(coded!(
                 SemanticUnavailable,
                 "input at batch index {start} cannot fit the padded token limit"
-            ));
+            )
+            .into());
         }
         ranges.push(start..end);
         start = end;
@@ -69,24 +72,28 @@ pub(super) fn infer_batch(model: &mut TextEmbedding, texts: &[&str]) -> Result<V
     for range in ranges {
         let batch = model
             .embed(&texts[range.clone()], Some(range.len()))
-            .with_context(|| {
-                format!(
-                    "semantic_unavailable: inference failed for batch inputs {}..{}",
-                    range.start, range.end
+            .with_coded_context(|| {
+                coded!(
+                    SemanticUnavailable,
+                    "inference failed for batch inputs {}..{}",
+                    range.start,
+                    range.end
                 )
             })?;
         if batch.len() != range.len() {
-            bail!(coded!(
+            return Err(coded!(
                 SemanticUnavailable,
                 "model returned {} embeddings for {} inputs",
                 batch.len(),
                 range.len()
-            ));
+            )
+            .into());
         }
         for (offset, vector) in batch.iter().enumerate() {
-            embeddings.push(Embedding::from_values(vector).with_context(|| {
-                format!(
-                    "semantic_unavailable: invalid model output for batch input {}",
+            embeddings.push(Embedding::from_values(vector).with_coded_cause(|| {
+                coded!(
+                    SemanticUnavailable,
+                    "invalid model output for batch input {}",
                     range.start + offset
                 )
             })?);
@@ -114,23 +121,37 @@ pub(super) fn infer_batch_isolated(
     let ranges = match plan_batch_ranges(&lengths) {
         Ok(ranges) => ranges,
         Err(error) => {
-            let error = error.to_string();
+            let message = format_chain(&error);
             for (index, _) in valid {
-                results[index] = Some(Err(anyhow::anyhow!(error.clone())));
+                let cloned = match error.coded_error() {
+                    Some(coded) => SemanticError::Coded(coded.appended("")),
+                    None => SemanticError::msg(message.clone()),
+                };
+                results[index] = Some(Err(cloned));
             }
-            return results
-                .into_iter()
-                .map(|result| result.expect("every batch input has a result"))
-                .collect();
+            return finalize_isolated_results(results);
         }
     };
 
     for range in ranges {
         isolate_batch(model, texts, &valid, range, &mut results);
     }
+    finalize_isolated_results(results)
+}
+
+fn finalize_isolated_results(results: Vec<Option<Result<Embedding>>>) -> Vec<Result<Embedding>> {
     results
         .into_iter()
-        .map(|result| result.expect("every batch input has a result"))
+        .enumerate()
+        .map(|(index, result)| {
+            result.unwrap_or_else(|| {
+                Err(coded!(
+                    SemanticUnavailable,
+                    "missing isolated inference result for batch input {index}"
+                )
+                .into())
+            })
+        })
         .collect()
 }
 
@@ -171,41 +192,46 @@ fn infer_one_planned_batch(
     texts: &[&str],
     original_indices: &[usize],
 ) -> Result<Vec<Embedding>> {
-    let batch = model.embed(texts, Some(texts.len())).with_context(|| {
-        format!(
-            "semantic_unavailable: inference failed for batch inputs {}..{}",
-            original_indices.first().copied().unwrap_or(0),
-            original_indices
-                .last()
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(1)
-        )
-    })?;
+    let batch = model
+        .embed(texts, Some(texts.len()))
+        .with_coded_context(|| {
+            coded!(
+                SemanticUnavailable,
+                "inference failed for batch inputs {}..{}",
+                original_indices.first().copied().unwrap_or(0),
+                original_indices
+                    .last()
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(1)
+            )
+        })?;
     if batch.len() != texts.len() {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "model returned {} embeddings for {} inputs",
             batch.len(),
             texts.len()
-        ));
+        )
+        .into());
     }
     batch
         .iter()
         .enumerate()
         .map(|(offset, vector)| {
-            Embedding::from_values(vector).with_context(|| {
-                format!(
-                    "semantic_unavailable: invalid model output for batch input {}",
+            Ok(Embedding::from_values(vector).with_coded_cause(|| {
+                coded!(
+                    SemanticUnavailable,
+                    "invalid model output for batch input {}",
                     original_indices[offset]
                 )
-            })
+            })?)
         })
         .collect()
 }
 
 pub(super) fn infer(model: &mut TextEmbedding, text: &str) -> Result<Embedding> {
-    infer_batch(model, &[text])?
+    Ok(infer_batch(model, &[text])?
         .pop()
-        .with_coded_context(|| coded!(SemanticUnavailable, "missing model output"))
+        .with_coded_context(|| coded!(SemanticUnavailable, "missing model output"))?)
 }

@@ -6,17 +6,14 @@ use super::{
     member_search::{FoundMember, MemberAnswer, SearchedMember},
     timeout_without_member_answer,
 };
+use crate::cli_errors::{CodeDetailExt, ErrorCodeExt, is_index_warming};
 use crate::workspace::{
     WorkspaceConfig,
     member_root::MemberRoot,
     result_cache::{OwnedEntry, WorkspaceSet},
 };
 use anyhow::{Result, ensure};
-use tp_index::{
-    results::ResultEntry,
-    search,
-    store::{Store, is_index_warming},
-};
+use tp_index::{results::ResultEntry, search, store::Store};
 use tp_kernel::coded_error::{CodeDetail, CodedError, ErrorCode};
 
 /// Workspace results as members answer, before interleaving.
@@ -299,10 +296,9 @@ fn describe_worktree_reextraction(row: &mut serde_json::Value, detail: &serde_js
             if !row["unsearched_kinds"].is_array() {
                 row["unsearched_kinds"] = serde_json::Value::Array(Vec::new());
             }
-            let kinds = row["unsearched_kinds"]
-                .as_array_mut()
-                .expect("array initialized above");
-            if !kinds.iter().any(|kind| kind == "worktree_reextraction") {
+            if let Some(kinds) = row["unsearched_kinds"].as_array_mut()
+                && !kinds.iter().any(|kind| kind == "worktree_reextraction")
+            {
                 kinds.push("worktree_reextraction".into());
             }
         }

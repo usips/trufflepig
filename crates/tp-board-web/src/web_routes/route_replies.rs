@@ -40,10 +40,7 @@ pub(super) fn send_http_error(stream: &mut TcpStream, error: &HttpError) -> u16 
         _ => "invalid_options",
     };
     if error.status == 405 {
-        let body = serde_json::to_vec(
-            &serde_json::json!({ "error": { "code": code, "message": error.message } }),
-        )
-        .expect("error serialization cannot fail");
+        let body = error_envelope_body(code, error.message);
         let _ = http_wire::send_method_refusal(stream, &body, error.allow.unwrap_or("GET, POST"));
         return error.status;
     }
@@ -51,13 +48,19 @@ pub(super) fn send_http_error(stream: &mut TcpStream, error: &HttpError) -> u16 
 }
 
 pub(super) fn send_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) -> u16 {
-    let body =
-        serde_json::to_vec(&serde_json::json!({ "error": { "code": code, "message": message } }))
-            .expect("error serialization cannot fail");
+    let body = error_envelope_body(code, message);
     if status == 503 {
         let _ = http_wire::send_unavailable(stream, 1, &body);
     } else {
         let _ = http_wire::send_response(stream, status, "application/json", &body);
     }
     status
+}
+
+fn error_envelope_body(code: &str, message: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "error": { "code": code, "message": message } }))
+        .unwrap_or_else(|_| {
+            br#"{"error":{"code":"board_unavailable","message":"error serialization failed"}}"#
+                .to_vec()
+        })
 }

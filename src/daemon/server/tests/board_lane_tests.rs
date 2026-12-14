@@ -23,11 +23,11 @@ fn board_router(host: tp_board::BoardHost) -> Arc<Served> {
                 "waiter"
             };
             let context = RequestContext::new(Some(session.into()), Some("codex".into()));
-            host.run(
+            Ok(host.run(
                 &options.board_arguments(),
                 &context,
                 request.deadline.capped(Duration::from_secs(6)),
-            )
+            )?)
         }),
         reconcile: quiet(),
     })

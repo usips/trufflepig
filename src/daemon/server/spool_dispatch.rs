@@ -4,6 +4,7 @@ use super::{
     RequestAdmission, ServerState, apply_semantic_fallback, discards_late_result, guarded_request,
     normalize_owned_query_timeout, refusal_for_snapshot,
 };
+use crate::cli_errors::answer_spooled_result;
 use std::sync::{Arc, Mutex};
 use tp_runtime::daemon_transport::spool::{ClaimedSpoolRequest, SpoolServer};
 use tp_runtime::request_pool::PooledJob;
@@ -27,10 +28,13 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
         state.touch();
         let deadline = claimed.deadline(admission.accepted_budget());
         if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired before classification"
-            ))));
+            answer_spooled_result(
+                claimed,
+                Err(anyhow::anyhow!(coded!(
+                    TimedOut,
+                    "spooled request expired before classification"
+                ))),
+            );
             continue;
         }
         let (context, args) = match claimed.arguments() {
@@ -46,16 +50,19 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
             continue;
         }
         if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired before classification"
-            ))));
+            answer_spooled_result(
+                claimed,
+                Err(anyhow::anyhow!(coded!(
+                    TimedOut,
+                    "spooled request expired before classification"
+                ))),
+            );
             continue;
         }
         let classified = match crate::cli::classify_daemon_request(&args) {
             Ok(classified) => classified,
             Err(error) => {
-                claimed.answer_result(Err(error));
+                answer_spooled_result(claimed, Err(error));
                 continue;
             }
         };
@@ -63,10 +70,13 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
             continue;
         }
         if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired during classification"
-            ))));
+            answer_spooled_result(
+                claimed,
+                Err(anyhow::anyhow!(coded!(
+                    TimedOut,
+                    "spooled request expired during classification"
+                ))),
+            );
             continue;
         }
         let original_class = classified.class;
@@ -84,11 +94,11 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
                 .with_active_verb(snapshot.active_verb)
                 .with_root_limit(limit.outstanding, limit.limit);
                 refusal.log();
-                claimed.answer_result(Err(refusal.error().into()));
+                claimed.answer_result(Err(refusal.error()));
                 continue;
             }
             Err(error) => {
-                claimed.answer_result(Err(error));
+                answer_spooled_result(claimed, Err(error));
                 continue;
             }
         };
@@ -96,10 +106,13 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
             continue;
         }
         if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired during admission"
-            ))));
+            answer_spooled_result(
+                claimed,
+                Err(anyhow::anyhow!(coded!(
+                    TimedOut,
+                    "spooled request expired during admission"
+                ))),
+            );
             continue;
         }
         let class = admitted.class;
@@ -138,7 +151,7 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
                         result
                     };
                     let result = normalize_owned_query_timeout(class, result, &deadline);
-                    claimed.answer_result(result);
+                    answer_spooled_result(claimed, result);
                 }
             })
         };
@@ -149,7 +162,7 @@ pub(in crate::daemon) fn dispatch_spooled<H: DaemonHandler>(
             {
                 let refusal = refusal_for_snapshot(pool.name(), pool.snapshot(), cause);
                 refusal.log();
-                claimed.answer_result(Err(refusal.error().into()));
+                claimed.answer_result(Err(refusal.error()));
             }
         }
     }

@@ -13,8 +13,8 @@ use super::scope_read_repo_key;
 use crate::{
     board_grammar::{self, BoardArguments, BoardCommand},
     board_render::{render_cli_reply, render_reply},
+    board_transport_error::Result,
 };
-use anyhow::{Result, bail};
 use host_registration::RegistrationContext;
 use std::time::Duration;
 use tp_board_domain::board_actor::BoardActor;
@@ -54,7 +54,7 @@ impl BoardHost {
         let command = board_grammar::parse(options, None)?;
         let deadline = local_read_deadline(&command, deadline);
         if matches!(&command, BoardCommand::Web { .. }) {
-            bail!(coded!(InvalidOptions, "board web must run on the client"));
+            return Err(coded!(InvalidOptions, "board web must run on the client").into());
         }
         let config = self.config()?;
         let actor = config.actor(context.client.as_deref(), context.session.as_deref())?;

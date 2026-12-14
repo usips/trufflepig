@@ -1,5 +1,6 @@
 //! Current task-linked commit identities independent of review windows and plans.
 use super::super::{BoardError, sql_error};
+use crate::board_store_error::BoardStoreError;
 use rusqlite::{Connection, params};
 use std::collections::BTreeSet;
 use tp_board_domain::board_ids::RepoKey;
@@ -16,8 +17,8 @@ pub(in crate::local_board) fn linked_commit_oids(
     if oids.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let candidates =
-        serde_json::to_string(oids).map_err(|error| BoardError::from(anyhow::Error::new(error)))?;
+    let candidates = serde_json::to_string(oids)
+        .map_err(|error| BoardError::from(BoardStoreError::from(error)))?;
     let mut statement = conn
         .prepare(concat!(
             "SELECT oid FROM commit_tasks WHERE repo_key=?1 ",

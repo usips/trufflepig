@@ -125,7 +125,7 @@ fn spool_reports_handler_failure_and_ignores_foreign_files() {
         std::thread::sleep(Duration::from_millis(5));
     }
     for claimed in server.claim() {
-        claimed.answer(|_, _| anyhow::bail!("boom"));
+        claimed.answer(|_, _| Err(crate::runtime_error::RuntimeError::msg("boom")));
     }
     let error = client.join().unwrap().unwrap_err();
     assert!(error.to_string().contains("boom"), "{error:#}");
@@ -183,8 +183,9 @@ fn spool_client_deadline_expires_while_fresh_heartbeat_is_not_drained() {
     let error = spool::request(&dir, &["status".to_owned()], &context, deadline).unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
     assert!(
         started.elapsed() < Duration::from_secs(1),

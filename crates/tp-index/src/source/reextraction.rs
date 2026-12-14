@@ -1,8 +1,7 @@
 //! Current-bytes definition lookup for files whose published revision is behind
 //! disk: extracts one file in memory without touching any index.
 use super::{line_span, read_contained};
-use crate::results::Hit;
-use anyhow::{Result, bail, ensure};
+use crate::{index_error::Result, results::Hit};
 use std::path::Path;
 use tp_extract::Extraction;
 use tp_kernel::identity::{ByteSpan, ContentRevision};
@@ -50,14 +49,14 @@ pub fn reextract_definition(root: &Path, hit: &Hit) -> Result<Option<Reextracted
         &tp_kernel::path_codec::decode_path(&hit.path)?,
         crate::store::MAX_SOURCE_BYTES as usize,
     )?;
-    ensure!(
-        !bytes.contains(&0),
-        coded!(
+    if bytes.contains(&0) {
+        return Err(coded!(
             SourceExcluded,
             "{} is binary; the index does not extract it",
             hit.path
         )
-    );
+        .into());
+    }
     let extraction = usable_extraction(&hit.path, tp_extract::extract(&hit.path, &bytes))?;
     let Some(definition) = extraction
         .definitions
@@ -102,11 +101,12 @@ pub fn usable_extraction(path: &str, extraction: Extraction) -> Result<Extractio
     let factless_failure = extraction.definitions.is_empty()
         && !matches!(extraction.status.as_str(), "complete" | "lexical_only");
     if extraction.status == "cancelled" || factless_failure {
-        bail!(coded!(
+        return Err(coded!(
             ExtractionUnavailable,
             "{path} extraction {}; its definitions are unknown",
             extraction.status
-        ));
+        )
+        .into());
     }
     Ok(extraction)
 }
@@ -154,7 +154,8 @@ mod tests {
             .unwrap();
         assert!(
             binary.to_string().starts_with("source_excluded"),
-            "{binary:#}"
+            "{}",
+            tp_kernel::coded_error::ErrorChain(&binary)
         );
         let cancelled = Extraction {
             status: tp_extract::ExtractionStatus::Cancelled,
@@ -163,7 +164,8 @@ mod tests {
         let error = usable_extraction("lib.rs", cancelled).err().unwrap();
         assert!(
             error.to_string().contains("extraction cancelled"),
-            "{error:#}"
+            "{}",
+            tp_kernel::coded_error::ErrorChain(&error)
         );
         let hit = found.hit();
         assert_eq!(hit.provenance(), Some("reextracted"));

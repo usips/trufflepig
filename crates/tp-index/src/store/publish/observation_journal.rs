@@ -1,8 +1,8 @@
 //! The publication journal: per-generation observations of edits, additions,
 //! deletions, and coverage changes, bounded by window, count, and bytes
 //! ([coherent publication](../../../docs/index-contract.md#coherent-publication)).
+use crate::index_error::{IndexError, Result};
 use crate::store::{Publication, PublicationChange, PublicationObservations};
-use anyhow::Result;
 use rusqlite::{Connection, params};
 use tp_kernel::identity::ContentRevision;
 use tp_kernel::path_codec::decode_path;
@@ -100,10 +100,10 @@ pub(in crate::store) fn observations_since(
     from: i64,
     to: i64,
 ) -> Result<PublicationObservations> {
-    anyhow::ensure!(
+    IndexError::ensure(
         from >= 0 && from <= to,
-        "invalid publication observation generation"
-    );
+        "invalid publication observation generation",
+    )?;
     let floor: i64 = conn.query_row(
         "SELECT coalesce(min(generation),?1) FROM publication_windows",
         [to + 1],

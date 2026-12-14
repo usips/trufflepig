@@ -2,7 +2,7 @@
 use super::{BoardOmitted, fit_items, render_complete, require_fits};
 use crate::board_render::RenderedBoard;
 use crate::board_render::render_scope_hints::cli_scope_flag;
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 use tp_board_domain::board_protocol::{
     BoardReply, BoardResult, EntryCursor, EntryRecord, OverviewCursor, ReadScope, TaskCursor,
     TaskOrder, TaskRecord,
@@ -51,10 +51,7 @@ pub(in crate::board_render) fn render_collections(
     };
     let count = fit_items(maximum, budget, |count| encode(count, 0))?;
     if maximum > 0 && count == 0 {
-        bail!(coded!(
-            BudgetTooSmall,
-            "first board item does not fit; raise -b"
-        ));
+        return Err(coded!(BudgetTooSmall, "first board item does not fit; raise -b").into());
     }
     let claims = if let BoardResult::Attention(page) = &reply.result {
         fit_items(page.stale_claims.len(), budget, |claims| {

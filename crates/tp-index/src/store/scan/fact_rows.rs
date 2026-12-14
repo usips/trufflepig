@@ -1,5 +1,5 @@
 //! Inserts one file's extracted facts into a staged or in-memory index.
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Transaction, params};
 use tp_extract::Extraction;
 

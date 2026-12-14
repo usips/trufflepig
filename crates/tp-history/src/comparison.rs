@@ -1,6 +1,5 @@
 use super::staging::{self, StagingBudget};
-use super::{GitOid, History, Path, Result, storage};
-use anyhow::{Context, ensure};
+use super::{GitOid, History, Path, Result, history_error::HistoryContext, storage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::ffi::OsStrExt;
@@ -69,15 +68,13 @@ fn parse_tree(data: &[u8]) -> Result<BTreeMap<String, TreeFile>> {
         let fields = std::str::from_utf8(&row[..split])?
             .split_whitespace()
             .collect::<Vec<_>>();
-        ensure!(
-            fields.len() == 3,
-            coded!(HistoryUnavailable, "malformed tree entry")
-        );
+        if fields.len() != 3 {
+            return Err(coded!(HistoryUnavailable, "malformed tree entry").into());
+        }
         let raw = &row[split + 1..];
-        ensure!(
-            raw.len() <= staging::PATH_BYTES / 3,
-            coded!(HistoryResourceLimited, "historical path staging limit")
-        );
+        if raw.len() > staging::PATH_BYTES / 3 {
+            return Err(coded!(HistoryResourceLimited, "historical path staging limit").into());
+        }
         let path = tp_kernel::path_codec::encode_path(Path::new(std::ffi::OsStr::from_bytes(raw)));
         budget.reserve(
             path.capacity()
@@ -173,10 +170,9 @@ pub(super) fn source(
     revision: &GitOid,
     file: &TreeFile,
 ) -> Result<HistoricalSource> {
-    ensure!(
-        matches!(file.mode.as_str(), "100644" | "100755"),
-        coded!(HistorySourceExcluded, "symlink or gitlink")
-    );
+    if !matches!(file.mode.as_str(), "100644" | "100755") {
+        return Err(coded!(HistorySourceExcluded, "symlink or gitlink").into());
+    }
     let bytes = history.repository.blob(&file.oid)?;
     Ok(HistoricalSource {
         repository: tp_kernel::path_codec::encode_path(&history.repository.common_dir),

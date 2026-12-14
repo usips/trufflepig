@@ -13,6 +13,7 @@ use std::{
     thread,
     time::Instant,
 };
+use tp_kernel::coded_error::{CodedContext, format_chain};
 
 enum RerankExecutorCommand {
     Load(InferenceConfig),
@@ -62,13 +63,13 @@ impl RerankLane {
     /// Builds the lane and, when a reranker is configured, starts loading it
     /// immediately so the first `Rerank` request need not pay for a cold
     /// start it triggered itself.
-    pub(super) fn new(config: InferenceConfig) -> Self {
+    pub(super) fn new(config: InferenceConfig) -> crate::semantic_error::Result<Self> {
         let (executor_send, executor_commands) = mpsc::channel();
         let (executor_events, executor_receive) = mpsc::channel();
         thread::Builder::new()
             .name("semantic-rerank".into())
             .spawn(move || rerank_inference_loop(executor_commands, &executor_events))
-            .expect("start semantic rerank thread");
+            .with_coded_context(|| coded!(SemanticWorker, "start semantic rerank thread"))?;
         let rerank_enabled = config.rerank_enabled();
         let mut lane = Self {
             config,
@@ -85,7 +86,7 @@ impl RerankLane {
         if rerank_enabled {
             lane.start_loader();
         }
-        lane
+        Ok(lane)
     }
 
     /// Queues a `Rerank` connection for FIFO dispatch.
@@ -416,7 +417,7 @@ fn rerank_inference_loop(
                         let _ = events.send(RerankExecutorEvent::Loaded(Ok(())));
                     }
                     Err(error) => {
-                        let _ = events.send(RerankExecutorEvent::Loaded(Err(format!("{error:#}"))));
+                        let _ = events.send(RerankExecutorEvent::Loaded(Err(format_chain(&error))));
                     }
                 }
             }
@@ -434,7 +435,7 @@ fn rerank_inference_loop(
                         },
                     ) => engine
                         .rerank(query, documents)
-                        .map_err(|error| format!("{error:#}")),
+                        .map_err(|error| format_chain(&error)),
                     (None, _) => Err("rerank_unavailable: engine unavailable".into()),
                     (Some(_), _) => Err("rerank_unavailable: invalid inference command".into()),
                 };
@@ -504,7 +505,7 @@ mod tests {
     #[test]
     fn queued_rerank_triggers_exactly_one_load() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -526,7 +527,7 @@ mod tests {
     #[test]
     fn rerank_load_failure_sets_error_without_marking_loaded() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, _commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -550,7 +551,7 @@ mod tests {
     #[test]
     fn completed_rerank_event_writes_scores_reply() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, _commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -590,7 +591,7 @@ mod tests {
     #[test]
     fn admit_on_handshake_mismatch_replies_with_error() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let handshake = protocol::Handshake::for_config(&config);
         let admission = AdmissionController::default();
         let (stream, mut peer) = UnixStream::pair().unwrap();
@@ -613,7 +614,7 @@ mod tests {
     #[test]
     fn admit_on_admission_rejection_replies_with_error() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let handshake = protocol::Handshake::for_config(&config);
         let admission = AdmissionController::new(AdmissionLimits {
             max_admitted: 1,
@@ -640,7 +641,7 @@ mod tests {
     #[test]
     fn admit_while_unloaded_replies_loading_and_starts_exactly_one_load() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (_events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -674,7 +675,7 @@ mod tests {
     #[test]
     fn admit_with_expired_deadline_sends_no_reply_and_closes_the_stream() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let handshake = protocol::Handshake::for_config(&config);
         let admission = AdmissionController::default();
         let (stream, mut peer) = UnixStream::pair().unwrap();
@@ -690,7 +691,7 @@ mod tests {
     #[test]
     fn disconnected_executor_events_channel_fails_load_and_drains_queue() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, _commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -739,7 +740,7 @@ mod tests {
     #[test]
     fn admit_during_retry_cooldown_replies_with_recorded_load_error() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (_events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -780,7 +781,7 @@ mod tests {
             idle_unload_seconds: Some(600),
             ..InferenceConfig::default()
         };
-        let mut lane = RerankLane::new(config.clone());
+        let mut lane = RerankLane::new(config.clone()).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         lane.executor_receive = receive;
@@ -803,7 +804,7 @@ mod tests {
     #[test]
     fn reranker_stays_resident_without_idle_unload() {
         let config = InferenceConfig::default();
-        let mut lane = RerankLane::new(config);
+        let mut lane = RerankLane::new(config).unwrap();
         let (events, receive) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         lane.executor_receive = receive;

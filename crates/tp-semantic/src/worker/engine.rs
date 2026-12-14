@@ -1,14 +1,14 @@
 use super::super::Embedding;
+#[cfg(feature = "semantic")]
+use crate::semantic_error::SemanticContext;
 use crate::{
     VerifiedAssetDigests,
     runtime_config::{InferenceConfig, InferenceProvider},
+    semantic_error::Result,
 };
-use anyhow::Result;
-#[cfg(feature = "semantic")]
-use anyhow::{Context, bail};
 use std::path::Path;
 #[cfg(feature = "semantic")]
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailureContext};
 
 pub trait Engine: Send {
     fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Embedding>>;
@@ -54,8 +54,9 @@ impl Drop for DynamicLibraryGuard {
 #[cfg(feature = "semantic")]
 fn preload_library(path: &Path) -> Result<DynamicLibraryGuard> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| anyhow::anyhow!(coded!(SemanticUnavailable, "invalid CUDA preload path")))?;
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        crate::SemanticError::from(coded!(SemanticUnavailable, "invalid CUDA preload path"))
+    })?;
     #[expect(
         unsafe_code,
         reason = "preload CUDA shared library with RTLD_GLOBAL before ORT init"
@@ -63,11 +64,12 @@ fn preload_library(path: &Path) -> Result<DynamicLibraryGuard> {
     // SAFETY: `path` is a valid NUL-terminated C string.
     let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
     if handle.is_null() {
-        bail!(coded!(
+        return Err(coded!(
             SemanticUnavailable,
             "cannot preload CUDA library {}",
             path.to_string_lossy()
-        ));
+        )
+        .into());
     }
     Ok(DynamicLibraryGuard(handle))
 }
@@ -102,7 +104,7 @@ fn open_cpu(
 ) -> Result<Box<dyn Engine>> {
     let model = config
         .model_dir()
-        .with_coded_context(|| coded!(SemanticWorker, "model directory is not configured"))?;
+        .with_coded_cause(|| coded!(SemanticWorker, "model directory is not configured"))?;
     let provider = crate::SemanticProviderConfig::cpu().with_arena_max_bytes(config.arena_bytes);
     let engine = match config.runtime_library() {
         Ok(runtime) => {
@@ -139,7 +141,7 @@ fn open_cuda(
     .with_coded_context(|| coded!(CudaUnavailable, "device ordinal does not fit i32"))?;
     let model = config
         .model_dir()
-        .with_coded_context(|| coded!(SemanticWorker, "model directory is not configured"))?;
+        .with_coded_cause(|| coded!(SemanticWorker, "model directory is not configured"))?;
     let provider = embed_cuda_provider(ordinal, config.arena_bytes);
     let preload = config
         .cuda_preload_library
@@ -192,10 +194,7 @@ pub fn open_rerank_engine(
 ) -> Result<Box<dyn RerankEngine>> {
     config.validate()?;
     if !config.rerank_enabled() {
-        anyhow::bail!(coded!(
-            RerankUnavailable,
-            "rerank_model_dir is not configured"
-        ));
+        return Err(coded!(RerankUnavailable, "rerank_model_dir is not configured").into());
     }
     match config.provider {
         InferenceProvider::Cpu => open_rerank_cpu(config, digests),

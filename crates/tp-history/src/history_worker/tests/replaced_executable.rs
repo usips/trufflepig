@@ -1,5 +1,6 @@
 //! History start refuses a running executable that was replaced on disk.
-use tp_runtime::background_process::{BackgroundOwner, ReplacedExecutable};
+use tp_kernel::coded_error::format_chain;
+use tp_runtime::background_process::BackgroundOwner;
 
 #[test]
 fn history_start_rejects_a_deleted_running_executable() {
@@ -17,12 +18,12 @@ fn history_start_child_entry() {
     let error = super::start(&child.root, &child.cache)
         .expect_err("history start rejects the deleted running executable");
     let replaced = error
-        .downcast_ref::<ReplacedExecutable>()
+        .replaced_executable()
         .expect("history start preserves the typed replaced-executable error");
     assert_eq!(replaced.executable, raw_executable);
     assert_eq!(replaced.cache, child.cache.canonicalize().unwrap());
     assert_eq!(replaced.owner, BackgroundOwner::RootDaemon);
-    let message = format!("{error:#}");
+    let message = format_chain(&error);
     assert!(message.starts_with("router_binary_replaced:"), "{message}");
     assert!(
         message.contains(

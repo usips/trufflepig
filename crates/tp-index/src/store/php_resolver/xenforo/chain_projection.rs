@@ -1,5 +1,5 @@
 use super::chain_adapter::PreparedChainProjection;
-use anyhow::{Context, Result, ensure};
+use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 
@@ -11,13 +11,13 @@ pub(super) fn project(conn: &Connection, prepared: &PreparedChainProjection) -> 
         "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
     )?;
     for edge in &prepared.parent_edges {
-        ensure!(
+        IndexError::ensure(
             edge.child_class_id > 0
                 && edge.predecessor_class_id > 0
                 && edge.file_id > 0
                 && edge.span.start < edge.span.end,
-            "invalid source in prepared XenForo parent edge"
-        );
+            "invalid source in prepared XenForo parent edge",
+        )?;
         insert_relationship.execute(params![
             edge.child_class_id,
             edge.predecessor_class_id,
@@ -33,10 +33,10 @@ pub(super) fn project(conn: &Connection, prepared: &PreparedChainProjection) -> 
         "SELECT count(*),min(id) FROM definitions WHERE file_id=?1 AND kind='xenforo_class_extension' AND start=?2 AND end=?3",
     )?;
     for issue in &prepared.issues {
-        ensure!(
+        IndexError::ensure(
             issue.file_id > 0 && issue.span.start < issue.span.end,
-            "invalid evidence in prepared XenForo inheritance issue"
-        );
+            "invalid evidence in prepared XenForo inheritance issue",
+        )?;
         let start = i64::try_from(issue.span.start)?;
         let end = i64::try_from(issue.span.end)?;
         let source = match issue.child_class_id {
@@ -46,22 +46,22 @@ pub(super) fn project(conn: &Connection, prepared: &PreparedChainProjection) -> 
                     .query_row(params![issue.file_id, start, end], |row| {
                         Ok((row.get(0)?, row.get(1)?))
                     })?;
-                ensure!(
+                IndexError::ensure(
                     count == 1,
-                    "XenForo inheritance issue has no unique XML declaration"
-                );
+                    "XenForo inheritance issue has no unique XML declaration",
+                )?;
                 let extension =
                     extension.context("XenForo inheritance issue declaration has no definition")?;
                 if let Some(expected) = issue.extension_definition_id {
-                    ensure!(
+                    IndexError::ensure(
                         expected == extension,
-                        "XenForo inheritance issue definition does not match its XML span"
-                    );
+                        "XenForo inheritance issue definition does not match its XML span",
+                    )?;
                 }
                 extension
             }
         };
-        ensure!(source > 0, "invalid source ID in XenForo inheritance issue");
+        IndexError::ensure(source > 0, "invalid source ID in XenForo inheritance issue")?;
         insert_relationship.execute(params![
             source,
             None::<i64>,
@@ -87,35 +87,35 @@ fn project_placeholder_updates(
     )?;
     let mut seen_occurrences = HashSet::with_capacity(prepared.placeholder_updates.len());
     for update in &prepared.placeholder_updates {
-        ensure!(
+        IndexError::ensure(
             seen_occurrences.insert(update.occurrence_id),
-            "duplicate XenForo placeholder update"
-        );
-        ensure!(
+            "duplicate XenForo placeholder update",
+        )?;
+        IndexError::ensure(
             update.occurrence_id > 0,
-            "invalid placeholder occurrence ID"
-        );
-        ensure!(update.file_id > 0, "invalid placeholder source file ID");
-        ensure!(
+            "invalid placeholder occurrence ID",
+        )?;
+        IndexError::ensure(update.file_id > 0, "invalid placeholder source file ID")?;
+        IndexError::ensure(
             update.span.start < update.span.end,
-            "invalid placeholder source span"
-        );
-        ensure!(
+            "invalid placeholder source span",
+        )?;
+        IndexError::ensure(
             !update.provenance.is_empty(),
-            "placeholder provenance is empty"
-        );
+            "placeholder provenance is empty",
+        )?;
 
         let mut candidates = update.target_class_ids.clone();
         candidates.sort_unstable();
         candidates.dedup();
-        ensure!(
+        IndexError::ensure(
             candidates.len() <= MAX_CANDIDATES,
-            "XenForo placeholder candidate limit exceeded"
-        );
-        ensure!(
+            "XenForo placeholder candidate limit exceeded",
+        )?;
+        IndexError::ensure(
             candidates.iter().all(|candidate| *candidate > 0),
-            "invalid class ID in XenForo placeholder candidates"
-        );
+            "invalid class ID in XenForo placeholder candidates",
+        )?;
 
         let changed = update_placeholder.execute(params![
             serde_json::to_string(&candidates)?,
@@ -125,10 +125,10 @@ fn project_placeholder_updates(
             i64::try_from(update.span.start)?,
             i64::try_from(update.span.end)?,
         ])?;
-        ensure!(
+        IndexError::ensure(
             changed == 1,
-            "prepared XenForo placeholder occurrence is missing or changed"
-        );
+            "prepared XenForo placeholder occurrence is missing or changed",
+        )?;
     }
     Ok(())
 }
@@ -154,27 +154,27 @@ fn project_class_occurrence_updates(
     let mut seen = HashSet::with_capacity(prepared.class_occurrence_updates.len());
 
     for update in &prepared.class_occurrence_updates {
-        ensure!(
+        IndexError::ensure(
             update.file_id > 0 && update.span.start < update.span.end,
-            "invalid XenForo class occurrence update evidence"
-        );
-        ensure!(
+            "invalid XenForo class occurrence update evidence",
+        )?;
+        IndexError::ensure(
             seen.insert((
                 update.file_id,
                 update.span.start,
                 update.span.end,
-                update.role
+                update.role,
             )),
-            "duplicate XenForo class occurrence update"
-        );
+            "duplicate XenForo class occurrence update",
+        )?;
 
         let mut candidates = update.class_ids.clone();
         candidates.sort_unstable();
         candidates.dedup();
-        ensure!(
+        IndexError::ensure(
             candidates.len() <= MAX_CANDIDATES && candidates.iter().all(|candidate| *candidate > 0),
-            "invalid XenForo class occurrence candidates"
-        );
+            "invalid XenForo class occurrence candidates",
+        )?;
 
         let changed = update_occurrence.execute(params![
             serde_json::to_string(&candidates)?,
@@ -185,10 +185,10 @@ fn project_class_occurrence_updates(
             update.role,
             &update.name,
         ])?;
-        ensure!(
+        IndexError::ensure(
             changed == 1,
-            "prepared XenForo class occurrence is missing or changed"
-        );
+            "prepared XenForo class occurrence is missing or changed",
+        )?;
 
         let start = i64::try_from(update.tag_span.start)?;
         let end = i64::try_from(update.tag_span.end)?;
@@ -196,10 +196,10 @@ fn project_class_occurrence_updates(
             .query_row(params![update.file_id, start, end], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
-        ensure!(
+        IndexError::ensure(
             count == 1,
-            "XenForo class occurrence has no unique extension declaration"
-        );
+            "XenForo class occurrence has no unique extension declaration",
+        )?;
         let extension = extension.context("XenForo extension declaration has no definition")?;
         let (candidate_kind, unresolved_kind) = class_occurrence_kinds(update.role)?;
         delete_relationships.execute(params![
@@ -238,10 +238,10 @@ fn class_occurrence_kinds(role: &str) -> Result<(&'static str, &'static str)> {
             "xenforo_class_extension",
         ));
     }
-    ensure!(
+    IndexError::ensure(
         role == "xenforo_extension_implementation",
-        "unsupported XenForo class occurrence role"
-    );
+        "unsupported XenForo class occurrence role",
+    )?;
     Ok((
         "xenforo_class_extension_implementation_candidate",
         "xenforo_class_extension_implementation",

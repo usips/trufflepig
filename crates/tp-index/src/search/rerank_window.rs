@@ -11,13 +11,13 @@ use super::{
     path_prior::PathPrior,
     telemetry::{Lane, LaneOutcome, RetrievalTrace},
 };
-use crate::{results::Hit, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, results::Hit, store::Store};
 use rusqlite::OptionalExtension;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use tp_kernel::coded_error::format_chain;
 use tp_runtime::query_deadline::QueryDeadline;
 
 #[cfg(test)]
@@ -47,7 +47,14 @@ impl RerankScorer for crate::semantic_runtime::SemanticSession {
         documents: &[String],
         budget: Duration,
     ) -> Result<Vec<f32>> {
-        self.rerank(cache_identity, query, documents, budget)
+        #[cfg(feature = "semantic")]
+        {
+            Ok(self.rerank(cache_identity, query, documents, budget)?)
+        }
+        #[cfg(not(feature = "semantic"))]
+        {
+            self.rerank(cache_identity, query, documents, budget)
+        }
     }
 }
 
@@ -212,7 +219,7 @@ impl RerankStage<'_> {
                     scored_positions.push(position);
                 }
                 Ok(None) => {}
-                Err(error) => return failed(trace, format!("{error:#}")),
+                Err(error) => return failed(trace, format_chain(&error)),
             }
         }
         if documents.is_empty() {
@@ -232,7 +239,7 @@ impl RerankStage<'_> {
                 return failed(trace, reason.to_string());
             }
             Ok(scores) => scores,
-            Err(error) => return failed(trace, format!("{error:#}")),
+            Err(error) => return failed(trace, format_chain(&error)),
         };
         let mut window_scores: Vec<Option<f32>> = vec![None; window.len()];
         for (&position, &score) in scored_positions.iter().zip(scores.iter()) {

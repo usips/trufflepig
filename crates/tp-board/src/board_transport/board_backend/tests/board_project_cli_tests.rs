@@ -67,11 +67,16 @@ impl ProjectCliFixture {
         }
     }
 
-    fn run(&self, root: &Path, words: &[&str]) -> anyhow::Result<String> {
+    fn run(&self, root: &Path, words: &[&str]) -> crate::board_transport_error::Result<String> {
         self.run_as(root, words, "codex")
     }
 
-    fn run_as(&self, root: &Path, words: &[&str], client: &str) -> anyhow::Result<String> {
+    fn run_as(
+        &self,
+        root: &Path,
+        words: &[&str],
+        client: &str,
+    ) -> crate::board_transport_error::Result<String> {
         let mut args = vec![
             "--root".to_owned(),
             root.to_string_lossy().into_owned(),

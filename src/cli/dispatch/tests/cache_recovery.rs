@@ -22,7 +22,7 @@ fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
         .err()
         .expect("the slow reconcile must expire");
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
         "{error:#}"
     );
     assert!(started.elapsed() < Duration::from_secs(2), "{error:#}");

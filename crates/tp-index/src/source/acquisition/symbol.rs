@@ -4,11 +4,11 @@
 use super::AcquiredSource;
 use super::stale_symbol::acquire_symbol_entry;
 use crate::{
+    index_error::{IndexError, Result},
     results::{self, Hit, ResultEntry, ResultSet},
     search::{ImportHop, InvocationDirectory, Query},
     store::Store,
 };
-use anyhow::{Result, bail, ensure};
 
 /// Other same-named definitions listed after a `sym:` read.
 const SYMBOL_ALTERNATIVES: usize = 5;
@@ -60,13 +60,16 @@ pub(super) fn acquire_symbol(
 /// Shows the best of `found` (definitions of `query` in rank order, from the
 /// index or brought up to a worktree): follows a leading import, saves the
 /// candidates, and reads the shown row with `read_first(handle, hit)`.
-pub fn read_symbol(
+pub fn read_symbol<E>(
     store: &Store,
     query: &Query,
     found: ResultSet,
     origin: &InvocationDirectory,
-    read_first: impl FnOnce(&str, Hit) -> Result<AcquiredSource>,
-) -> Result<AcquiredSource> {
+    read_first: impl FnOnce(&str, Hit) -> std::result::Result<AcquiredSource, E>,
+) -> std::result::Result<AcquiredSource, E>
+where
+    E: From<IndexError>,
+{
     let generation = found.generation;
     let coverage = found.coverage;
     let truncated = found.truncated;
@@ -102,14 +105,14 @@ pub(crate) fn read_symbol_without_cache(
         first.path, first.start_line, first.end_line
     );
     let mut source = super::acquire_current_path_without_cache(store, &target, None, origin)?;
-    if let Some(expected) = first.revision() {
-        ensure!(
-            expected == source.revision.to_string(),
-            coded!(
-                StaleSource,
-                "current file changed during cache-free symbol read; search again"
-            )
-        );
+    if let Some(expected) = first.revision()
+        && expected != source.revision.to_string()
+    {
+        return Err(coded!(
+            StaleSource,
+            "current file changed during cache-free symbol read; search again"
+        )
+        .into());
     }
     source.definitions = Some(chosen.selection);
     Ok(source)
@@ -129,11 +132,7 @@ fn choose_symbol(
     origin: &InvocationDirectory,
 ) -> Result<ChosenSymbol> {
     if hits.is_empty() {
-        bail!(coded!(
-            NoDefinition,
-            "{}",
-            no_definition(store, query, origin)?
-        ));
+        return Err(coded!(NoDefinition, "{}", no_definition(store, query, origin)?).into());
     }
     let imports = hits
         .iter()

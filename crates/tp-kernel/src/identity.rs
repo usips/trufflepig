@@ -4,7 +4,7 @@ mod git_oid;
 pub use git_oid::{ContentRevision, GitOid, GitOidHex};
 
 use crate::coded_error::CodedContext;
-use anyhow::{Result, bail};
+use crate::kernel_error::{KernelError, Result};
 use serde::{Deserialize, Serialize};
 use std::{fmt, num::NonZeroU32, ops::Range, str::FromStr};
 
@@ -20,7 +20,7 @@ const _: () = assert!(size_of::<ByteSpan>() == 8);
 impl ByteSpan {
     pub fn new(start: usize, end: usize) -> Result<Self> {
         if start > end {
-            bail!(coded!(InvalidSpan, "reversed byte range"));
+            return Err(coded!(InvalidSpan, "reversed byte range").into());
         }
         let start = u32::try_from(start)
             .with_coded_context(|| coded!(InvalidSpan, "byte span exceeds u32 range"))?;
@@ -43,7 +43,7 @@ impl ByteSpan {
 
     pub fn validate(self, length: usize) -> Result<Self> {
         if self.start > self.end || (self.end as usize) > length {
-            bail!(coded!(InvalidSpan, "coordinates outside verified source"));
+            return Err(coded!(InvalidSpan, "coordinates outside verified source").into());
         }
         Ok(self)
     }
@@ -72,11 +72,12 @@ impl ResultSetId {
     /// Parses 12 ASCII hex characters (case-insensitive) into a result-set ID.
     pub fn parse(value: &str) -> Result<Self> {
         if value.len() != Self::HEX_LEN {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidHandle,
                 "invalid result-set ID; expected {} hex characters",
                 Self::HEX_LEN
-            ));
+            )
+            .into());
         }
         let mut bytes = [0u8; 6];
         let (pairs, _) = value.as_bytes().as_chunks::<2>();
@@ -94,11 +95,12 @@ fn hex_nibble(byte: u8) -> Result<u8> {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => bail!(coded!(
+        _ => Err(coded!(
             InvalidHandle,
             "invalid result-set ID; expected {} hex characters",
             ResultSetId::HEX_LEN
-        )),
+        )
+        .into()),
     }
 }
 
@@ -112,7 +114,7 @@ impl fmt::Display for ResultSetId {
 }
 
 impl FromStr for ResultSetId {
-    type Err = anyhow::Error;
+    type Err = KernelError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
@@ -135,7 +137,7 @@ impl ResultHandle {
 }
 
 impl FromStr for ResultHandle {
-    type Err = anyhow::Error;
+    type Err = KernelError;
 
     fn from_str(value: &str) -> Result<Self> {
         let (set, ordinal) = value
@@ -172,20 +174,22 @@ impl ResultCursor {
 }
 
 impl FromStr for ResultCursor {
-    type Err = anyhow::Error;
+    type Err = KernelError;
 
     fn from_str(value: &str) -> Result<Self> {
         if value.starts_with("read:path:") {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidCursor,
                 "path cursors resume with `show` using the same cursor; `more` takes SET@OFFSET"
-            ));
+            )
+            .into());
         }
         if value.starts_with("read:") {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidCursor,
                 "source cursors resume with `show` using the same cursor; `more` takes SET@OFFSET"
-            ));
+            )
+            .into());
         }
         let (set, offset) = value
             .rsplit_once('@')

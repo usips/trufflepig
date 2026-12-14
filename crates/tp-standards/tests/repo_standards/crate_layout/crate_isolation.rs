@@ -77,3 +77,21 @@ fn pure_kernel_has_no_io_deps_and_tiktoken_is_isolated() {
     }
     report("crate_layout::kernel_and_tiktoken_isolation", &failures);
 }
+
+#[test]
+fn library_crates_use_typed_errors_instead_of_anyhow() {
+    let members = workspace_members(&read(WORKSPACE_MANIFEST));
+    let mut failures = Vec::new();
+    for member in members {
+        let manifest = format!("{member}/Cargo.toml");
+        if normal_dependencies(&read(&manifest))
+            .iter()
+            .any(|dep| dep == "anyhow")
+        {
+            failures.push(format!(
+                "{manifest}: library crates must use per-crate thiserror enums, reserving anyhow for the root CLI boundary; rust-standards rule 20"
+            ));
+        }
+    }
+    report("crate_layout::typed_library_errors", &failures);
+}

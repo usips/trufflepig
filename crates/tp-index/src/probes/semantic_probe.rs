@@ -1,5 +1,5 @@
 use super::{ProbeName, ProbeOutcome, ProbeResult, connection};
-use anyhow::Result;
+use crate::index_error::Result;
 use std::{path::Path, time::Instant};
 use tp_semantic::{DIMENSIONS, INPUT_VERSION, MODEL_REVISION};
 

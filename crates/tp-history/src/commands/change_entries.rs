@@ -25,15 +25,13 @@ pub(super) fn entries(
             Ok(entry) => entry,
             Err(error) => {
                 excluded += 1;
-                let file = change
-                    .after
-                    .as_ref()
-                    .or(change.before.as_ref())
-                    .expect("change file");
+                let Some(file) = change.after.as_ref().or(change.before.as_ref()) else {
+                    continue;
+                };
                 let status = match file.mode.as_str() {
                     "120000" => "symlink_excluded",
                     "160000" => "gitlink_excluded",
-                    _ if tp_runtime::git_runner::is_resource_limited(&error) => "resource_excluded",
+                    _ if error.is_resource_limited() => "resource_excluded",
                     _ => "object_unavailable",
                 };
                 let excluded_entry =
@@ -84,8 +82,12 @@ pub(super) fn entries(
                     .min(remaining),
             ) {
                 let mut hunk = entry.clone();
-                hunk.before.as_mut().expect("preimage").span = context_span(&old, change.before);
-                hunk.after.as_mut().expect("postimage").span = context_span(&new, change.after);
+                if let Some(preimage) = hunk.before.as_mut() {
+                    preimage.span = context_span(&old, change.before);
+                }
+                if let Some(postimage) = hunk.after.as_mut() {
+                    postimage.span = context_span(&new, change.after);
+                }
                 entries.push(ResultEntry::Change(Box::new(hunk)));
             }
         } else {

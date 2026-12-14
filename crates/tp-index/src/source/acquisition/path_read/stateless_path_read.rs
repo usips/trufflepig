@@ -1,5 +1,5 @@
 use super::{PathCursorRootIdentity, stateless_handle};
-use anyhow::{Context, Result, ensure};
+use crate::index_error::{IndexContext, Result};
 use std::path::{Component, Path};
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::{ByteSpan, ContentRevision};
@@ -15,13 +15,13 @@ pub fn stateless_hit_handle(
     start: usize,
     end: usize,
 ) -> Result<String> {
-    ensure!(
-        !relative.as_os_str().is_empty()
-            && relative
-                .components()
-                .all(|part| matches!(part, Component::Normal(_))),
-        coded!(InvalidPath, "hit path is outside the configured root")
-    );
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(coded!(InvalidPath, "hit path is outside the configured root").into());
+    }
     let span = ByteSpan::new(start, end)
         .with_coded_context(|| coded!(InvalidRange, "invalid current-source hit span"))?
         .validate(bytes.len())

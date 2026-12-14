@@ -1,7 +1,7 @@
 use super::ClassExtension;
 use super::MAX_METADATA_FACTS;
 use super::MAX_METADATA_SOURCE_BYTES;
-use anyhow::{Context, Result, bail, ensure};
+use crate::index_error::{IndexContext, IndexError, Result};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
@@ -12,10 +12,10 @@ pub(super) fn parse(source: &[u8]) -> Result<Vec<ClassExtension>> {
 }
 
 fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
-    ensure!(
+    IndexError::ensure(
         source.len() <= MAX_METADATA_SOURCE_BYTES,
-        "class extension XML exceeds source limit"
-    );
+        "class extension XML exceeds source limit",
+    )?;
     std::str::from_utf8(source).context("class extension XML is not UTF-8")?;
     let mut reader = Reader::from_reader(source);
     reader.config_mut().trim_text(true);
@@ -31,85 +31,83 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
             Event::Start(element) => {
                 let name = element.name();
                 if !saw_root && depth == 0 {
-                    ensure!(
+                    IndexError::ensure(
                         name.as_ref() == b"class_extensions",
-                        "unexpected class extension root"
-                    );
-                    ensure!(
+                        "unexpected class extension root",
+                    )?;
+                    IndexError::ensure(
                         element.attributes().next().is_none(),
-                        "unexpected class extension root attributes"
-                    );
+                        "unexpected class extension root attributes",
+                    )?;
                     saw_root = true;
                     depth = 1;
                 } else {
-                    bail!("class extension entries must be empty elements");
+                    return Err(IndexError::msg(
+                        "class extension entries must be empty elements",
+                    ));
                 }
             }
             Event::Empty(element) => {
                 if !saw_root && depth == 0 {
-                    ensure!(
+                    IndexError::ensure(
                         element.name().as_ref() == b"class_extensions",
-                        "unexpected class extension root"
-                    );
-                    ensure!(
+                        "unexpected class extension root",
+                    )?;
+                    IndexError::ensure(
                         element.attributes().next().is_none(),
-                        "unexpected class extension root attributes"
-                    );
+                        "unexpected class extension root attributes",
+                    )?;
                     saw_root = true;
                     root_closed = true;
                     buffer.clear();
                     continue;
                 }
-                ensure!(
+                IndexError::ensure(
                     saw_root && !root_closed && depth == 1,
-                    "class extension outside root"
-                );
-                ensure!(
+                    "class extension outside root",
+                )?;
+                IndexError::ensure(
                     element.name().as_ref() == b"extension",
-                    "unexpected class extension child"
-                );
+                    "unexpected class extension child",
+                )?;
                 if extensions.len() == MAX_METADATA_FACTS {
-                    bail!("class extension row limit exceeded");
+                    return Err(IndexError::msg("class extension row limit exceeded"));
                 }
                 extensions.push(parse_extension_element(
                     &element, source, event_end, &reader,
                 )?);
             }
             Event::End(element) => {
-                ensure!(
+                IndexError::ensure(
                     saw_root && !root_closed && depth == 1,
-                    "unexpected class extension closing tag"
-                );
-                ensure!(
+                    "unexpected class extension closing tag",
+                )?;
+                IndexError::ensure(
                     element.name().as_ref() == b"class_extensions",
-                    "unexpected class extension closing tag"
-                );
+                    "unexpected class extension closing tag",
+                )?;
                 depth = 0;
                 root_closed = true;
             }
-            Event::Text(text) => {
-                let bytes: &[u8] = text.as_ref();
-                ensure!(
-                    bytes.iter().all(u8::is_ascii_whitespace),
-                    "unexpected class extension text"
-                );
-            }
-            Event::CData(text) => {
-                let bytes: &[u8] = text.as_ref();
-                ensure!(
-                    bytes.iter().all(u8::is_ascii_whitespace),
-                    "unexpected class extension text"
-                );
-            }
+            Event::Text(text) => IndexError::ensure(
+                text.iter().all(u8::is_ascii_whitespace),
+                "unexpected class extension text",
+            )?,
+            Event::CData(text) => IndexError::ensure(
+                text.iter().all(u8::is_ascii_whitespace),
+                "unexpected class extension text",
+            )?,
             Event::DocType(_) | Event::GeneralRef(_) => {
-                bail!("DTD/entity is not accepted in class extension XML")
+                return Err(IndexError::msg(
+                    "DTD/entity is not accepted in class extension XML",
+                ));
             }
             Event::Eof => break,
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) => {}
         }
         buffer.clear();
     }
-    ensure!(saw_root && root_closed, "incomplete class extension XML");
+    IndexError::ensure(saw_root && root_closed, "incomplete class extension XML")?;
     mark_duplicate_extensions(&mut extensions);
     Ok(extensions)
 }
@@ -165,10 +163,10 @@ fn parse_extension_element(
     }
     let from_class = values.remove("from_class").context("missing from_class")?;
     let to_class = values.remove("to_class").context("missing to_class")?;
-    ensure!(
+    IndexError::ensure(
         valid_class_name(&from_class) && valid_class_name(&to_class),
-        "invalid class name in extension metadata"
-    );
+        "invalid class name in extension metadata",
+    )?;
     let from_offset = spans.get("from_class").context("missing from_class span")?;
     let to_offset = spans.get("to_class").context("missing to_class span")?;
     let active = values
@@ -196,10 +194,10 @@ fn parse_extension_element(
 }
 
 fn event_tag_span(source: &[u8], end: usize) -> Result<Range<usize>> {
-    ensure!(
+    IndexError::ensure(
         end > 1 && source.get(end - 1) == Some(&b'>'),
-        "invalid XML event span"
-    );
+        "invalid XML event span",
+    )?;
     let start = source[..end]
         .iter()
         .rposition(|byte| *byte == b'<')
@@ -208,7 +206,7 @@ fn event_tag_span(source: &[u8], end: usize) -> Result<Range<usize>> {
 }
 
 fn attribute_value_spans(tag: &[u8]) -> Result<HashMap<String, Range<usize>>> {
-    ensure!(tag.first() == Some(&b'<'), "invalid XML tag bytes");
+    IndexError::ensure(tag.first() == Some(&b'<'), "invalid XML tag bytes")?;
     let mut cursor = 1;
     while cursor < tag.len()
         && !tag[cursor].is_ascii_whitespace()
@@ -231,27 +229,27 @@ fn attribute_value_spans(tag: &[u8]) -> Result<HashMap<String, Range<usize>>> {
         {
             cursor += 1;
         }
-        ensure!(cursor > name_start, "invalid XML attribute name");
+        IndexError::ensure(cursor > name_start, "invalid XML attribute name")?;
         let name = std::str::from_utf8(&tag[name_start..cursor])?.to_owned();
         while cursor < tag.len() && tag[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
-        ensure!(
+        IndexError::ensure(
             tag.get(cursor) == Some(&b'='),
-            "missing XML attribute equals"
-        );
+            "missing XML attribute equals",
+        )?;
         cursor += 1;
         while cursor < tag.len() && tag[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
         let quote = *tag.get(cursor).context("missing XML attribute value")?;
-        ensure!(matches!(quote, b'\'' | b'\"'), "unquoted XML attribute");
+        IndexError::ensure(matches!(quote, b'\'' | b'\"'), "unquoted XML attribute")?;
         cursor += 1;
         let value_start = cursor;
         while cursor < tag.len() && tag[cursor] != quote {
             cursor += 1;
         }
-        ensure!(cursor < tag.len(), "unterminated XML attribute");
+        IndexError::ensure(cursor < tag.len(), "unterminated XML attribute")?;
         spans.insert(name, value_start..cursor);
         cursor += 1;
     }

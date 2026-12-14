@@ -1,10 +1,10 @@
 //! Authority grants visible in plan views.
 use crate::{
     board_actor::BoardRecipient,
+    board_domain_error::Result,
     board_ids::{EntryId, PlanId},
     board_protocol::AuthorityRole,
 };
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ impl GrantSource {
         match value {
             "owner" => Ok(Self::Owner),
             "migration" => Ok(Self::Migration),
-            _ => bail!(coded!(InvalidState, "unknown grant source '{value}'")),
+            _ => Err(coded!(InvalidState, "unknown grant source '{value}'").into()),
         }
     }
 }

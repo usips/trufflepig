@@ -3,7 +3,7 @@
 //! occurrences, or relationships differ from the live index.
 use super::definition_matching::{DefinitionRewrite, map_definitions};
 use super::fact_digest::{RowEncoder, RowSetDigest, StagedIdMap, translate_candidates};
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
 

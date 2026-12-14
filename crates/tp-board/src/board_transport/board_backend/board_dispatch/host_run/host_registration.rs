@@ -7,6 +7,7 @@ use super::{
 use tp_board_domain::board_actor::BoardActor;
 use tp_board_domain::board_protocol::RepoRegistration;
 use tp_board_store::BoardConfig;
+use tp_kernel::coded_error::ErrorChain;
 
 pub(super) struct RegistrationContext<'a> {
     pub(super) options: &'a BoardArguments,
@@ -61,13 +62,15 @@ impl BoardHost {
                 "repository identity",
             )
             .and_then(|mut cache| {
-                cache.register(
-                    &reg.options.root,
-                    &reg.actor.host,
-                    op.plan_id(),
-                    &reg.config.repos,
-                    reg.deadline.cap(Duration::from_secs(5)),
-                )
+                cache
+                    .register(
+                        &reg.options.root,
+                        &reg.actor.host,
+                        op.plan_id(),
+                        &reg.config.repos,
+                        reg.deadline.cap(Duration::from_secs(5)),
+                    )
+                    .map_err(Into::into)
             })
         };
         match probe {
@@ -86,7 +89,7 @@ impl BoardHost {
                 probe.registration
             }
             Err(error) => {
-                warnings.push(format!("repository registration: {error:#}"));
+                warnings.push(format!("repository registration: {}", ErrorChain(&error)));
                 None
             }
         }
@@ -115,12 +118,12 @@ impl BoardHost {
                     .push("board_api_mismatch: unexpected repository registration reply".into()),
             },
             Err(error)
-                if error.downcast_ref::<BoardError>().map(|error| error.code)
+                if error.board_error().map(|error| error.code)
                     == Some(BoardErrorCode::InvalidOptions) =>
             {
                 return Err(error);
             }
-            Err(error) => warnings.push(format!("repository registration: {error:#}")),
+            Err(error) => warnings.push(format!("repository registration: {}", ErrorChain(&error))),
         }
         Ok(())
     }
@@ -160,7 +163,10 @@ impl BoardHost {
                     }
                 }
             }
-            Err(error) => warnings.push(format!("repository identity lookup: {error:#}")),
+            Err(error) => warnings.push(format!(
+                "repository identity lookup: {}",
+                ErrorChain(&error)
+            )),
         }
         Ok(())
     }
@@ -188,7 +194,7 @@ impl BoardHost {
             ),
             reg.deadline,
         ) {
-            warnings.push(format!("repository registration: {error:#}"));
+            warnings.push(format!("repository registration: {}", ErrorChain(&error)));
         }
     }
 }

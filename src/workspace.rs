@@ -15,6 +15,7 @@ pub(crate) mod workspace_discovery;
 mod workspace_list;
 mod worktree_cache;
 use crate::cli::Arguments;
+use crate::cli_errors::{CodedContext, classify_deadline};
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use coordinator::{apply_config, run_with_deadline};
 pub(crate) use home_index::{
@@ -26,7 +27,6 @@ use result_cache::WorkspaceResults;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tp_index::{search::InvocationDirectory, store::Store};
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::{path_codec::encode_path, request_context::RequestContext};
 use tp_runtime::workspace_config::{self, WorkspaceConfig};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
@@ -193,16 +193,13 @@ fn member_options(
     } else {
         member_cache(member, options.cache.as_deref())?
     };
-    local.cache = Some(cache);
     local.resolved_history_cache = tp_history::history_worker::resolve_cache(
         &member.root,
-        options
-            .cache
-            .as_ref()
-            .map(|_| local.cache.as_deref().expect("member cache")),
+        options.cache.as_ref().map(|_| cache.as_path()),
         options.history_cache.as_deref(),
     )
     .ok();
+    local.cache = Some(cache);
     local.workspace = None;
     local.no_workspace = true;
     local.member = None;
@@ -277,9 +274,15 @@ pub(super) fn current_path_show(
         &store, &target, side, &origin,
     )
     .map_err(|error| {
-        current_path_hints::decorate_source_unavailable(config, &member, &target, error, deadline)
+        current_path_hints::decorate_source_unavailable(
+            config,
+            &member,
+            &target,
+            error.into(),
+            deadline,
+        )
     })
-    .map_err(|error| deadline.classify(error))?;
+    .map_err(|error| classify_deadline(deadline, error))?;
     ensure!(
         !deadline.expired(),
         coded!(TimedOut, "query deadline expired")
@@ -443,9 +446,8 @@ fn inspect(
                     value["coverage"] = serde_json::to_value(store.coverage()?)?;
                 }
                 Err(error) if deadline.expired() => {
-                    return Err(
-                        error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
-                    );
+                    return Err(anyhow::Error::from(error)
+                        .with_coded_context(|| coded!(TimedOut, "query deadline expired")));
                 }
                 Err(error) if tp_index::store::is_index_warming(&error) => {
                     value["generation"] = 0.into();
@@ -461,7 +463,7 @@ fn inspect(
         coded!(TimedOut, "query deadline expired")
     );
     let home = config.home_root(&start)?;
-    budget.render(&json!({"workspace":config.name,"config":encode_path(&config.path),"home":home.as_ref().map(MemberRoot::name),"members":members}))
+    Ok(budget.render(&json!({"workspace":config.name,"config":encode_path(&config.path),"home":home.as_ref().map(MemberRoot::name),"members":members}))?)
 }
 pub fn discover_paths(paths: &[String], budget: usize) -> Result<String> {
     ensure!(!paths.is_empty(), coded!(Usage, "ws discover PATH..."));
@@ -509,7 +511,7 @@ pub fn discover_paths(paths: &[String], budget: usize) -> Result<String> {
         ),
         ("members".into(), toml::Value::Table(members)),
     ])))?;
-    OutputBudget::new(budget)?.render(&json!({"proposal":proposal,"applied":false}))
+    Ok(OutputBudget::new(budget)?.render(&json!({"proposal":proposal,"applied":false}))?)
 }
 #[cfg(test)]
 mod tests;

@@ -21,8 +21,8 @@ pub mod seed;
 mod tests;
 mod worktree_seed_source;
 
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::results::ResultSetStore;
-use anyhow::{Context, Result};
 pub use cache_access::{
     index_cache_unavailable, is_index_cache_unavailable, preflight_results_cache,
 };
@@ -142,16 +142,16 @@ impl Store {
         let root = root
             .canonicalize()
             .context("canonicalize repository root")?;
-        anyhow::ensure!(root.is_dir(), "repository root is not a directory");
+        IndexError::ensure(root.is_dir(), "repository root is not a directory")?;
         std::fs::create_dir_all(cache)
             .map_err(|error| cache_access::index_cache_unavailable(cache, error.into()))?;
         let cache = cache
             .canonicalize()
             .map_err(|error| cache_access::index_cache_unavailable(cache, error.into()))?;
-        anyhow::ensure!(
+        IndexError::ensure(
             !root.starts_with(&cache),
-            "cache must not contain the repository root"
-        );
+            "cache must not contain the repository root",
+        )?;
         if let Some(deadline) = &deadline {
             index_deadline::check(deadline)?;
         }
@@ -246,16 +246,23 @@ impl Store {
 
     /// Reads metadata and file revisions/content from the same SQLite snapshot.
     /// Publication is local to this database, not atomic with any history database.
-    pub fn with_publication<T>(
+    pub fn with_publication<T, E>(
         &self,
-        read: impl FnOnce(&Connection, &Publication) -> Result<T>,
-    ) -> Result<T> {
-        let transaction = self.conn.unchecked_transaction()?;
+        read: impl FnOnce(&Connection, &Publication) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<IndexError>,
+    {
+        let transaction = self
+            .conn
+            .unchecked_transaction()
+            .map_err(IndexError::from)?;
         let publication = self
             .publication()?
-            .with_coded_context(|| coded!(WorkingTreeUnavailable, "no published capture"))?;
+            .with_coded_context(|| coded!(WorkingTreeUnavailable, "no published capture"))
+            .map_err(IndexError::from)?;
         let result = read(&transaction, &publication)?;
-        transaction.commit()?;
+        transaction.commit().map_err(IndexError::from)?;
         Ok(result)
     }
 
@@ -292,10 +299,9 @@ impl Store {
     }
 
     pub fn index(&mut self) -> Result<Coverage> {
-        anyhow::ensure!(
-            self.access == StoreAccess::Writer,
-            coded!(ReadOnlyStore, "indexing requires Store::open")
-        );
+        if self.access != StoreAccess::Writer {
+            return Err(coded!(ReadOnlyStore, "indexing requires Store::open").into());
+        }
         self.index_with_resolver(resolve_all)
     }
 
@@ -322,10 +328,11 @@ impl Store {
         deadline: &QueryDeadline,
         wait_for_writer: bool,
     ) -> Result<Option<Coverage>> {
-        anyhow::ensure!(
-            self.access == StoreAccess::Writer,
-            coded!(ReadOnlyStore, "indexing requires Store::open_for_reconcile")
-        );
+        if self.access != StoreAccess::Writer {
+            return Err(
+                coded!(ReadOnlyStore, "indexing requires Store::open_for_reconcile").into(),
+            );
+        }
         index_deadline::check(deadline)?;
         let writer_lock = self
             .writer_lease_file()

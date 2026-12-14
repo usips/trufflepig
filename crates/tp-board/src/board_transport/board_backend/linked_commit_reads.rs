@@ -1,6 +1,6 @@
 //! Deadline-bound host reads of current task-linked commit identities.
 use super::{BoardBackend, BoardHost, board_writer::check_deadline};
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use std::{collections::BTreeSet, time::Duration};
 use tp_board_domain::board_ids::RepoKey;
 use tp_board_store::local_board::LocalBoard;

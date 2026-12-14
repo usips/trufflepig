@@ -1,10 +1,17 @@
 //! Pinned embeddings, shared inference, and bounded exact vector ranking.
 //! Inputs contain source text only; callers join cached vectors to their read snapshot.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout
+)]
 
 #[macro_use]
 extern crate tp_kernel;
 
-use anyhow::{Result, bail};
 #[cfg(feature = "semantic")]
 use std::cmp::Ordering;
 
@@ -20,7 +27,11 @@ pub use inference::{
 };
 
 pub mod runtime_config;
+pub mod semantic_error;
+pub use semantic_error::SemanticError;
 pub mod worker;
+
+use semantic_error::Result;
 
 mod session;
 pub use session::{ResidencySample, SemanticSession};
@@ -54,27 +65,30 @@ pub const RERANK_BATCH_SIZE: usize = 8;
 /// `semantic` feature.
 pub fn check_rerank_bounds(query: &str, documents: &[impl AsRef<str>]) -> Result<()> {
     if documents.len() > RERANK_MAX_DOCUMENTS {
-        bail!(coded!(
+        return Err(coded!(
             RerankAdmission,
             "{} documents exceeds the limit of {RERANK_MAX_DOCUMENTS}",
             documents.len()
-        ));
+        )
+        .into());
     }
     if query.len() > RERANK_MAX_DOCUMENT_BYTES {
-        bail!(coded!(
+        return Err(coded!(
             RerankAdmission,
             "query of {} bytes exceeds the limit of {RERANK_MAX_DOCUMENT_BYTES}",
             query.len()
-        ));
+        )
+        .into());
     }
     for (index, document) in documents.iter().enumerate() {
         let document = document.as_ref();
         if document.len() > RERANK_MAX_DOCUMENT_BYTES {
-            bail!(coded!(
+            return Err(coded!(
                 RerankAdmission,
                 "document at index {index} is {} bytes, exceeding the limit of {RERANK_MAX_DOCUMENT_BYTES}",
                 document.len()
-            ));
+            )
+            .into());
         }
     }
     Ok(())
@@ -114,7 +128,7 @@ impl Embedding {
 
     pub fn from_values(values: &[f32]) -> Result<Self> {
         if values.len() != DIMENSIONS || values.iter().any(|v| !v.is_finite()) {
-            bail!(coded!(InvalidEmbedding, "expected 768 finite f32 values"));
+            return Err(coded!(InvalidEmbedding, "expected 768 finite f32 values").into());
         }
         let norm = values
             .iter()
@@ -122,7 +136,7 @@ impl Embedding {
             .sum::<f64>()
             .sqrt();
         if norm <= f64::EPSILON {
-            bail!(coded!(InvalidEmbedding, "zero vector"));
+            return Err(coded!(InvalidEmbedding, "zero vector").into());
         }
         let boxed: Box<[f32; DIMENSIONS]> = values
             .iter()
@@ -130,7 +144,7 @@ impl Embedding {
             .collect::<Box<[f32]>>()
             .try_into()
             .map_err(|_| {
-                anyhow::anyhow!(coded!(InvalidEmbedding, "expected 768 finite f32 values"))
+                SemanticError::from(coded!(InvalidEmbedding, "expected 768 finite f32 values"))
             })?;
         Ok(Self(boxed))
     }
@@ -165,11 +179,12 @@ impl PartialOrd for SemanticHit {
     }
 }
 
-pub fn unavailable() -> anyhow::Error {
-    anyhow::anyhow!(coded!(
+pub fn unavailable() -> SemanticError {
+    coded!(
         SemanticUnavailable,
         "build with --features semantic-cuda (or semantic for CPU), install the pinned assets in evaluation/semantic_gate/model.json, configure inference.toml, then run semantic prepare"
-    ))
+    )
+    .into()
 }
 
 #[cfg(not(feature = "semantic"))]

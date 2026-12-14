@@ -3,15 +3,15 @@ mod passes;
 
 use super::COMMIT_LIMIT;
 use crate::{
+    board_store_error::{BoardStoreError, Result},
     commit_trailers::{LOG_FORMAT, ParsedCommit, parse_log},
     repo_identity::{detached_head, remaining},
 };
-use anyhow::{Result, ensure};
 use passes::{GREP_FORMAT, MISPLACED_PATTERN, STATS_FORMAT, log_args, parse_grep_log, parse_stats};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 use tp_board_domain::board_protocol::{LinkedCommit, RepoRegistration};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::ErrorChain;
 use tp_kernel::identity::{GitOid, GitOidHex};
 use tp_runtime::git_runner::{run_bounded, run_bounded_strict};
 
@@ -49,28 +49,27 @@ pub(super) fn collect_tips(registration: &RepoRegistration, deadline: Instant) -
     for oid in std::str::from_utf8(&refs)?.lines() {
         all.insert(GitOid::parse(oid)?);
     }
-    ensure!(
-        all.len() <= TIP_LIMIT,
-        coded!(BoardScan, "branch tips exceed resource limit")
-    );
+    if all.len() > TIP_LIMIT {
+        return Err(coded!(BoardScan, "branch tips exceed resource limit").into());
+    }
     let mut detached = BTreeSet::new();
     add_detached(common, &mut detached, deadline)?;
     let worktrees = match std::fs::read_dir(common.join("worktrees")) {
         Ok(entries) => Some(entries),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
-            return Err(error)
-                .with_coded_context(|| coded!(BoardScan, "enumerate linked worktrees"));
+            return Err(coded!(BoardScan, "enumerate linked worktrees")
+                .caused_by(error)
+                .into());
         }
     };
     let mut count = 0;
     for entry in worktrees.into_iter().flatten() {
         remaining(deadline)?;
         count += 1;
-        ensure!(
-            count <= TIP_LIMIT,
-            coded!(BoardScan, "linked worktrees exceed resource limit")
-        );
+        if count > TIP_LIMIT {
+            return Err(coded!(BoardScan, "linked worktrees exceed resource limit").into());
+        }
         let entry = entry?;
         if !entry.file_type()?.is_dir() || !entry.path().join("HEAD").is_file() {
             continue;
@@ -78,10 +77,9 @@ pub(super) fn collect_tips(registration: &RepoRegistration, deadline: Instant) -
         add_detached(&entry.path(), &mut detached, deadline)?;
     }
     all.extend(detached.iter().cloned());
-    ensure!(
-        all.len() <= TIP_LIMIT,
-        coded!(BoardScan, "repository tips exceed resource limit")
-    );
+    if all.len() > TIP_LIMIT {
+        return Err(coded!(BoardScan, "repository tips exceed resource limit").into());
+    }
     let mut hasher = blake3::Hasher::new();
     for oid in &all {
         hasher.update(oid.to_hex().as_bytes());
@@ -130,11 +128,14 @@ pub(super) fn read_commit(
         "--",
     ];
     let bytes = run_bounded(&registration.common_dir, &args, remaining(deadline)?)?;
-    let mut parsed = parse_log(&bytes, &registration.repo_key)?;
-    ensure!(
-        parsed.record_count == 1 && parsed.records.len() == 1,
-        coded!(BoardLink, "commit metadata is unavailable")
-    );
+    let parsed = parse_log(&bytes, &registration.repo_key)?;
+    let mut records = parsed.records.into_iter();
+    let (Some(mut record), None) = (records.next(), records.next()) else {
+        return Err(coded!(BoardLink, "commit metadata is unavailable").into());
+    };
+    if parsed.record_count != 1 {
+        return Err(coded!(BoardLink, "commit metadata is unavailable").into());
+    }
     let stats_budget = remaining(deadline)?.min(Duration::from_secs(1));
     if !stats_budget.is_zero() {
         let stats_args = [
@@ -150,16 +151,15 @@ pub(super) fn read_commit(
             "--",
         ];
         if let Ok(stats) = run_bounded(&registration.common_dir, &stats_args, stats_budget)
+            .map_err(BoardStoreError::from)
             .and_then(|bytes| parse_stats(&bytes))
             && let Some(&(files, insertions, deletions)) = stats.get(oid)
         {
-            let record = &mut parsed.records[0].commit;
-            record.files = files;
-            record.insertions = insertions;
-            record.deletions = deletions;
+            record.commit.files = files;
+            record.commit.insertions = insertions;
+            record.commit.deletions = deletions;
         }
     }
-    let mut record = parsed.records.into_iter().next().expect("one record");
     record.commit.plans = Vec::new();
     Ok(record.commit)
 }
@@ -224,6 +224,7 @@ pub(super) fn scan_log(
             ),
             grep_budget,
         )
+        .map_err(BoardStoreError::from)
         .and_then(|bytes| parse_grep_log(&bytes))
         {
             Ok(misplaced) => warnings.extend(
@@ -232,7 +233,8 @@ pub(super) fn scan_log(
                     .map(|oid| format!("board_scan: {oid}: misplaced_trailers")),
             ),
             Err(error) => warnings.push(format!(
-                "board_scan: trailer_check_skipped: misplaced-trailer scan unavailable: {error:#}"
+                "board_scan: trailer_check_skipped: misplaced-trailer scan unavailable: {}",
+                ErrorChain(&error)
             )),
         }
     }
@@ -241,28 +243,15 @@ pub(super) fn scan_log(
         .saturating_sub(FINAL_SCAN_RESERVE)
         .min(AUXILIARY_BUDGET);
     if !records.is_empty() && !stats_budget.is_zero() {
-        let mut stats_filter = filter.clone();
-        stats_filter.insert(0, "--shortstat");
-        match run_bounded(
+        filter.insert(0, "--shortstat");
+        let args = log_args(&tips.detached, &since, &cap, STATS_FORMAT, &filter);
+        attach_commit_stats(
             &registration.common_dir,
-            &log_args(&tips.detached, &since, &cap, STATS_FORMAT, &stats_filter),
+            &args,
             stats_budget,
-        )
-        .and_then(|bytes| parse_stats(&bytes))
-        {
-            Ok(stats) => {
-                for record in &mut records {
-                    if let Some(&(files, insertions, deletions)) = stats.get(&record.commit.oid) {
-                        record.commit.files = files;
-                        record.commit.insertions = insertions;
-                        record.commit.deletions = deletions;
-                    }
-                }
-            }
-            Err(error) => warnings.push(format!(
-                "board_scan: commit statistics unavailable: {error:#}"
-            )),
-        }
+            &mut records,
+            &mut warnings,
+        );
     }
     let mut seen = std::collections::HashSet::with_capacity(warnings.len());
     warnings.retain(|warning| seen.insert(warning.clone()));
@@ -271,4 +260,31 @@ pub(super) fn scan_log(
         complete,
         warnings,
     })
+}
+
+fn attach_commit_stats(
+    common_dir: &std::path::Path,
+    args: &[&str],
+    budget: Duration,
+    records: &mut [ParsedCommit],
+    warnings: &mut Vec<String>,
+) {
+    match run_bounded(common_dir, args, budget)
+        .map_err(BoardStoreError::from)
+        .and_then(|bytes| parse_stats(&bytes))
+    {
+        Ok(stats) => {
+            for record in records {
+                if let Some(&(files, insertions, deletions)) = stats.get(&record.commit.oid) {
+                    record.commit.files = files;
+                    record.commit.insertions = insertions;
+                    record.commit.deletions = deletions;
+                }
+            }
+        }
+        Err(error) => warnings.push(format!(
+            "board_scan: commit statistics unavailable: {}",
+            ErrorChain(&error)
+        )),
+    }
 }

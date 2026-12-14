@@ -1,6 +1,5 @@
 //! Endpoint identity shared between the serve bind and the signal waiter.
-use super::web_endpoint;
-use anyhow::Result;
+use super::{board_web_error::Result, web_endpoint};
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},

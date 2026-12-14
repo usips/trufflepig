@@ -1,9 +1,10 @@
 use crate::{
+    BoardTransportError,
     board_grammar::{self, BoardCommand},
     domain_answer, domain_error, prepare_client,
 };
 use tp_board_domain::board_protocol::{self, BoardOp};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedFailure;
 
 #[test]
 fn captured_body_survives_file_changes_between_retries() {
@@ -71,16 +72,18 @@ fn body_preflight_precedes_file_reads_and_byte_limits_precede_utf8() {
 
 #[test]
 fn typed_transient_cause_wins_over_domain_looking_context() {
-    let error = anyhow::Error::new(board_protocol::BoardError::new(
-        board_protocol::BoardErrorCode::BoardUnavailable,
-        "temporarily offline",
-    ))
-    .with_coded_context(|| coded!(InvalidBody, "context is diagnostic prose"));
+    let error = BoardTransportError::from(
+        BoardTransportError::from(board_protocol::BoardError::new(
+            board_protocol::BoardErrorCode::BoardUnavailable,
+            "temporarily offline",
+        ))
+        .wrap_coded(|| coded!(InvalidBody, "context is diagnostic prose")),
+    );
     assert!(!domain_error(&error));
-    assert!(!domain_error(
-        &anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
-            .with_coded_context(|| coded!(BudgetTooSmall, "diagnostic context"))
-    ));
+    assert!(!domain_error(&BoardTransportError::from(
+        BoardTransportError::from(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            .wrap_coded(|| coded!(BudgetTooSmall, "diagnostic context")),
+    )));
 }
 
 #[test]
@@ -120,13 +123,14 @@ fn oversized_write_reports_size_code_instead_of_invalid_state() {
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG),
         Some("String or BLOB exceeds size limit".into()),
     );
-    let error = anyhow::Error::new(sqlite).context("store entry");
+    let store_error = tp_board_store::BoardStoreError::from(sqlite).context("store entry");
     assert_eq!(
-        tp_board_store::local_board::classify_store_error(&error),
+        tp_board_store::local_board::classify_store_error(&store_error),
         Some(board_protocol::BoardErrorCode::InvalidBody)
     );
+    let error = BoardTransportError::from(store_error);
     assert!(domain_error(&error));
-    let rendered = tp_board_store::local_board::store_error_from_anyhow(error).to_string();
+    let rendered = error.to_board_error().to_string();
     assert!(
         rendered.starts_with("invalid_body:"),
         "CLI shows the size error, got: {rendered}"
@@ -141,7 +145,7 @@ fn newer_schema_refusal_advises_upgrade() {
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = board_grammar::parse(&options, None).unwrap();
     let context = tp_kernel::request_context::RequestContext::new(None, None);
-    let error = anyhow::Error::new(board_protocol::BoardError::new(
+    let error = BoardTransportError::from(board_protocol::BoardError::new(
         board_protocol::BoardErrorCode::SchemaNewer,
         format!(
             "schema version 99 is newer than supported {}",
@@ -174,7 +178,7 @@ fn schema_words_in_transport_prose_do_not_advise_upgrade() {
     let args: Vec<String> = ["board", "inbox"].map(str::to_owned).into();
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = board_grammar::parse(&options, None).unwrap();
-    let error = anyhow::anyhow!(coded!(
+    let error = BoardTransportError::from(coded!(
         BoardUnavailable,
         "transport note quotes schema version 99 is newer than supported 8"
     ));

@@ -8,12 +8,11 @@ use tp_board_domain::board_protocol::{
 use tp_board_domain::board_vocabulary::TaskColumn;
 
 pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
-    writeln!(
+    let _ = writeln!(
         text,
         "permissions: edit={} manage_grants={}",
         view.can_edit, view.can_manage_grants
-    )
-    .unwrap();
+    );
     if !view.grants.is_empty() {
         text.push_str("--- grants ---\n");
         for grant in &view.grants {
@@ -23,23 +22,28 @@ pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
                 .map(|role| role.as_str())
                 .collect::<Vec<_>>()
                 .join(",");
-            writeln!(
+            let _ = writeln!(
                 text,
                 "grant {} plan={} owner={} grantee={} roles={} granted_at={} expires_at={} revoked_by={} source={}",
                 grant.entry,
-                grant.plan.map_or_else(|| "board".into(), |plan| plan.to_string()),
+                grant
+                    .plan
+                    .map_or_else(|| "board".into(), |plan| plan.to_string()),
                 cell(&grant.owner_user),
                 cell(grant.grantee.as_str()),
                 roles,
                 grant.granted_at,
-                grant.expires_at.map_or_else(|| "never".into(), |at| at.to_string()),
-                grant.revoked_by.map_or_else(|| "-".into(), |entry| entry.to_string()),
+                grant
+                    .expires_at
+                    .map_or_else(|| "never".into(), |at| at.to_string()),
+                grant
+                    .revoked_by
+                    .map_or_else(|| "-".into(), |entry| entry.to_string()),
                 match grant.source {
                     GrantSource::Owner => "owner",
                     GrantSource::Migration => "migration",
                 }
-            )
-            .unwrap();
+            );
         }
     }
     text.push_str("--- working now ---\n");
@@ -58,7 +62,7 @@ pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
         if matches!(task.column, TaskColumn::Done | TaskColumn::Review) {
             continue;
         }
-        writeln!(
+        let _ = writeln!(
             text,
             "{}\t{}\t{}{}",
             task.id,
@@ -67,20 +71,18 @@ pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
             task.section
                 .as_ref()
                 .map_or_else(String::new, |section| format!("\t§ {}", cell(section)))
-        )
-        .unwrap();
+        );
     }
     text.push_str("--- plan sections without tasks ---\n");
     for section in &view.sections_without_tasks {
-        writeln!(text, "§ {}", cell(section)).unwrap();
+        let _ = writeln!(text, "§ {}", cell(section));
     }
-    writeln!(
+    let _ = writeln!(
         text,
         "--- {} {} ---",
         view.revision.id,
         cell(view.plan.title.as_str())
-    )
-    .unwrap();
+    );
     revision_lines(text, &view.revision);
     text.push_str("--- recent evidence ---\n");
     for entry in &view.entries {
@@ -89,15 +91,14 @@ pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
 }
 
 pub(super) fn revision_lines(text: &mut String, revision: &RevisionRecord) {
-    writeln!(
+    let _ = writeln!(
         text,
         "revision {} source={:?} seq={}",
         revision.id, revision.source, revision.seq
-    )
-    .unwrap();
+    );
     // A fixed prefix keeps SSOT lines distinct from controlled grammar/footer lines.
     for line in revision.body.as_str().split_inclusive('\n') {
-        writeln!(text, "| {}", cell(line.strip_suffix('\n').unwrap_or(line))).unwrap();
+        let _ = writeln!(text, "| {}", cell(line.strip_suffix('\n').unwrap_or(line)));
     }
 }
 
@@ -107,7 +108,7 @@ pub(in crate::board_render) fn entry_line(text: &mut String, entry: &EntryRecord
     let verdict = entry
         .verdict
         .map_or_else(String::new, |verdict| format!("\tverdict={verdict}"));
-    writeln!(
+    let _ = writeln!(
         text,
         "{}\t{}\t{}\t{}{}{}{}{}{}",
         entry.id,
@@ -126,8 +127,7 @@ pub(in crate::board_render) fn entry_line(text: &mut String, entry: &EntryRecord
         verdict,
         vendor,
         source
-    )
-    .unwrap();
+    );
 }
 
 pub(in crate::board_render) fn claim_line(text: &mut String, claim: &ClaimRecord) {
@@ -140,7 +140,7 @@ pub(in crate::board_render) fn claim_line(text: &mut String, claim: &ClaimRecord
         Some(delegator) => format!("{holder} (via {})", cell(&delegator.identity())),
         None => holder,
     };
-    writeln!(
+    let _ = writeln!(
         text,
         "{}\t{}\t{} since={} active={}\t{}\t{}{}",
         claim.task,
@@ -157,6 +157,5 @@ pub(in crate::board_render) fn claim_line(text: &mut String, claim: &ClaimRecord
         },
         cell(claim.scope.as_str()),
         vendor_suffix(claim.vendor)
-    )
-    .unwrap();
+    );
 }

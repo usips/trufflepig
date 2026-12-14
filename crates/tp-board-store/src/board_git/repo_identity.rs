@@ -1,5 +1,5 @@
 //! Portable root-commit identity and host-local repository registration.
-use anyhow::{Result, ensure};
+use crate::board_store_error::Result;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -30,25 +30,25 @@ pub fn repository_root(directory: &Path, timeout: Duration) -> Result<Option<Pat
         Ok(inside) if inside == b"true\n" => {}
         Ok(_) => return Ok(None),
         Err(error) if found_no_repository(&error) => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     }
     let bytes = run_bounded(
         directory,
         &["rev-parse", "--show-toplevel"],
         remaining(deadline)?,
     )?;
-    output_path(bytes)
+    Ok(output_path(bytes)
         .canonicalize()
         .map(Some)
-        .with_coded_context(|| coded!(BoardScan, "canonicalize working root"))
+        .with_coded_context(|| coded!(BoardScan, "canonicalize working root"))?)
 }
 
-fn found_no_repository(error: &anyhow::Error) -> bool {
+fn found_no_repository(error: &(dyn std::error::Error + 'static)) -> bool {
     GitCommandFailed::from_error(error).is_some_and(GitCommandFailed::found_no_repository)
 }
 
 /// `symbolic-ref -q` exits 1, silently, when HEAD is detached.
-fn head_is_detached(error: &anyhow::Error) -> bool {
+fn head_is_detached(error: &(dyn std::error::Error + 'static)) -> bool {
     GitCommandFailed::from_error(error).is_some_and(|failure| failure.exit_code() == Some(1))
 }
 
@@ -76,7 +76,7 @@ fn register_repository_with_overrides(
     let common_dir = match common_dir_bounded(&directory, remaining(deadline)?) {
         Ok(path) => path,
         Err(error) if found_no_repository(&error) => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     let Some(head) = resolve_head(&directory, deadline)? else {
         return Ok(None);
@@ -95,13 +95,13 @@ fn register_repository_with_overrides(
         &["rev-parse", "--is-shallow-repository"],
         remaining(deadline)?,
     )? == b"true\n";
-    ensure!(
-        !shallow || override_key.is_some(),
-        coded!(
+    if shallow && override_key.is_none() {
+        return Err(coded!(
             BoardScan,
             "shallow repository requires a [repos] origin override for portable identity"
         )
-    );
+        .into());
+    }
     let root_commits = if shallow {
         Vec::new()
     } else {
@@ -120,7 +120,7 @@ fn register_repository_with_overrides(
         std::str::from_utf8(&roots)?
             .lines()
             .map(GitOid::parse)
-            .collect::<Result<Vec<_>>>()?
+            .collect::<std::result::Result<Vec<_>, _>>()?
     };
     let repo_key = match override_key {
         Some(key) => key.clone(),
@@ -153,10 +153,9 @@ fn resolve_head(directory: &Path, deadline: Instant) -> Result<Option<GitOid>> {
     ) {
         Ok(reference) => {
             let reference = std::str::from_utf8(&reference)?.trim();
-            ensure!(
-                reference.starts_with("refs/") && !reference.chars().any(char::is_whitespace),
-                coded!(BoardScan, "invalid symbolic HEAD")
-            );
+            if !(reference.starts_with("refs/") && !reference.chars().any(char::is_whitespace)) {
+                return Err(coded!(BoardScan, "invalid symbolic HEAD").into());
+            }
             let refs = run_bounded(
                 directory,
                 &[
@@ -174,7 +173,7 @@ fn resolve_head(directory: &Path, deadline: Instant) -> Result<Option<GitOid>> {
                     .split_once_byte(0)
                     .with_coded_context(|| coded!(BoardScan, "invalid Git reference record"))?;
                 if name == reference.as_bytes() {
-                    return GitOid::parse(std::str::from_utf8(oid)?).map(Some);
+                    return Ok(Some(GitOid::parse(std::str::from_utf8(oid)?)?));
                 }
             }
             Ok(None)
@@ -185,9 +184,9 @@ fn resolve_head(directory: &Path, deadline: Instant) -> Result<Option<GitOid>> {
                 &["rev-parse", "--verify", "HEAD^{commit}"],
                 remaining(deadline)?,
             )?;
-            GitOid::parse(std::str::from_utf8(&head)?.trim()).map(Some)
+            Ok(Some(GitOid::parse(std::str::from_utf8(&head)?.trim())?))
         }
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -204,9 +203,9 @@ pub(super) fn detached_head(git_dir: &Path, deadline: Instant) -> Result<Option<
                 &["--git-dir=.", "rev-parse", "--verify", "HEAD^{commit}"],
                 remaining(deadline)?,
             )?;
-            GitOid::parse(std::str::from_utf8(&head)?.trim()).map(Some)
+            Ok(Some(GitOid::parse(std::str::from_utf8(&head)?.trim())?))
         }
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -232,10 +231,9 @@ fn origin_from_config(bytes: &[u8]) -> Result<Option<String>> {
 
 pub fn normalize_origin_label(value: &str) -> Result<String> {
     let value = value.trim();
-    ensure!(
-        !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control),
-        coded!(InvalidOptions, "invalid repository origin label")
-    );
+    if value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err(coded!(InvalidOptions, "invalid repository origin label").into());
+    }
     Ok(strip_origin_userinfo(value))
 }
 
@@ -257,10 +255,9 @@ fn strip_origin_userinfo(value: &str) -> String {
 
 pub(super) fn remaining(deadline: Instant) -> Result<Duration> {
     let remaining = deadline.saturating_duration_since(Instant::now());
-    ensure!(
-        !remaining.is_zero(),
-        coded!(BoardScan, "Git scan timed out")
-    );
+    if remaining.is_zero() {
+        return Err(coded!(BoardScan, "Git scan timed out").into());
+    }
     Ok(remaining)
 }
 

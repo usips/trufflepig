@@ -1,12 +1,12 @@
 //! Per-file regex matching and walker setup for live `re:` searches.
 use super::LiveRegexCheckpoint;
 use crate::{
+    index_error::Result,
     results::{Hit, MAX_HITS},
     search::{Query, snippets},
     source,
     store::Store,
 };
-use anyhow::Result;
 use std::path::Path;
 
 #[derive(Default)]

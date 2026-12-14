@@ -1,6 +1,6 @@
 use super::MAX_METADATA_SOURCE_BYTES;
 use super::ManifestRequirement;
-use anyhow::{Context, Result, bail, ensure};
+use crate::index_error::{IndexContext, IndexError, Result};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -26,10 +26,10 @@ struct JsonToken {
 }
 
 pub(super) fn parse_manifest(source: &[u8]) -> Result<Vec<ManifestRequirement>> {
-    ensure!(
+    IndexError::ensure(
         source.len() <= MAX_METADATA_SOURCE_BYTES,
-        "manifest exceeds source limit"
-    );
+        "manifest exceeds source limit",
+    )?;
     let value: Value = serde_json::from_slice(source).context("invalid add-on JSON")?;
     let root = value
         .as_object()
@@ -43,22 +43,22 @@ pub(super) fn parse_manifest(source: &[u8]) -> Result<Vec<ManifestRequirement>> 
         .into_iter()
         .filter(|(key, _, _)| tokens[*key].value.as_deref() == Some("require"))
         .collect();
-    ensure!(require_members.len() == 1, "duplicate require field");
+    IndexError::ensure(require_members.len() == 1, "duplicate require field")?;
     let (_, value_start, value_end) = require_members[0];
     if require.as_array().is_some_and(Vec::is_empty) {
-        ensure!(
+        IndexError::ensure(
             tokens[value_start].kind == JsonTokenKind::ArrayStart
                 && tokens[value_end].kind == JsonTokenKind::ArrayEnd,
-            "unsupported empty add-on require shape"
-        );
+            "unsupported empty add-on require shape",
+        )?;
         return Ok(Vec::new());
     }
-    ensure!(require.is_object(), "add-on require field is not an object");
-    ensure!(
+    IndexError::ensure(require.is_object(), "add-on require field is not an object")?;
+    IndexError::ensure(
         tokens[value_start].kind == JsonTokenKind::ObjectStart
             && tokens[value_end].kind == JsonTokenKind::ObjectEnd,
-        "unsupported add-on require shape"
-    );
+        "unsupported add-on require shape",
+    )?;
     let members = object_members(&tokens, value_start)?;
     let mut counts = HashMap::<String, usize>::with_capacity(members.len());
     for (key, _, _) in &members {
@@ -107,17 +107,17 @@ fn tokenize_json(source: &[u8]) -> Result<Vec<JsonToken>> {
                         _ => cursor += 1,
                     }
                 }
-                ensure!(
+                IndexError::ensure(
                     source.get(cursor.saturating_sub(1)) == Some(&b'"'),
-                    "unterminated JSON string"
-                );
+                    "unterminated JSON string",
+                )?;
                 let value: String = serde_json::from_slice(&source[start..cursor])?;
                 tokens.push(JsonToken {
                     kind: JsonTokenKind::String,
                     span: start..cursor,
                     value: Some(value),
                 });
-                ensure!(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded");
+                IndexError::ensure(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded")?;
                 continue;
             }
             _ => {
@@ -127,13 +127,13 @@ fn tokenize_json(source: &[u8]) -> Result<Vec<JsonToken>> {
                 {
                     cursor += 1;
                 }
-                ensure!(cursor > start, "invalid JSON token");
+                IndexError::ensure(cursor > start, "invalid JSON token")?;
                 tokens.push(JsonToken {
                     kind: JsonTokenKind::Scalar,
                     span: start..cursor,
                     value: None,
                 });
-                ensure!(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded");
+                IndexError::ensure(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded")?;
                 continue;
             }
         };
@@ -143,33 +143,33 @@ fn tokenize_json(source: &[u8]) -> Result<Vec<JsonToken>> {
             span: start..cursor,
             value: None,
         });
-        ensure!(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded");
+        IndexError::ensure(tokens.len() <= MAX_JSON_TOKENS, "JSON token limit exceeded")?;
     }
     Ok(tokens)
 }
 
 fn object_members(tokens: &[JsonToken], object_start: usize) -> Result<Vec<(usize, usize, usize)>> {
-    ensure!(
+    IndexError::ensure(
         tokens
             .get(object_start)
             .is_some_and(|token| token.kind == JsonTokenKind::ObjectStart),
-        "expected JSON object"
-    );
+        "expected JSON object",
+    )?;
     let mut members = Vec::new();
     let mut cursor = object_start + 1;
     while cursor < tokens.len() && tokens[cursor].kind != JsonTokenKind::ObjectEnd {
         let key = cursor;
-        ensure!(
+        IndexError::ensure(
             tokens[key].kind == JsonTokenKind::String,
-            "expected JSON object key"
-        );
+            "expected JSON object key",
+        )?;
         cursor += 1;
-        ensure!(
+        IndexError::ensure(
             tokens
                 .get(cursor)
                 .is_some_and(|token| token.kind == JsonTokenKind::Colon),
-            "expected JSON colon"
-        );
+            "expected JSON colon",
+        )?;
         let value_start = cursor + 1;
         let value_end = value_end(tokens, value_start)?;
         members.push((key, value_start, value_end));
@@ -180,21 +180,21 @@ fn object_members(tokens: &[JsonToken], object_start: usize) -> Result<Vec<(usiz
         {
             cursor += 1;
         } else {
-            ensure!(
+            IndexError::ensure(
                 tokens
                     .get(cursor)
                     .is_some_and(|token| token.kind == JsonTokenKind::ObjectEnd),
-                "expected JSON object end"
-            );
+                "expected JSON object end",
+            )?;
             break;
         }
     }
-    ensure!(
+    IndexError::ensure(
         tokens
             .get(cursor)
             .is_some_and(|token| token.kind == JsonTokenKind::ObjectEnd),
-        "unterminated JSON object"
-    );
+        "unterminated JSON object",
+    )?;
     Ok(members)
 }
 
@@ -208,19 +208,19 @@ fn value_end(tokens: &[JsonToken], start: usize) -> Result<usize> {
                 match next.kind {
                     JsonTokenKind::ObjectStart | JsonTokenKind::ArrayStart => stack.push(next.kind),
                     JsonTokenKind::ObjectEnd => {
-                        ensure!(
+                        IndexError::ensure(
                             stack.pop() == Some(JsonTokenKind::ObjectStart),
-                            "mismatched JSON object"
-                        );
+                            "mismatched JSON object",
+                        )?;
                         if stack.is_empty() {
                             return Ok(index);
                         }
                     }
                     JsonTokenKind::ArrayEnd => {
-                        ensure!(
+                        IndexError::ensure(
                             stack.pop() == Some(JsonTokenKind::ArrayStart),
-                            "mismatched JSON array"
-                        );
+                            "mismatched JSON array",
+                        )?;
                         if stack.is_empty() {
                             return Ok(index);
                         }
@@ -228,14 +228,12 @@ fn value_end(tokens: &[JsonToken], start: usize) -> Result<usize> {
                     _ => {}
                 }
             }
-            bail!("unterminated JSON value")
+            Err(IndexError::msg("unterminated JSON value"))
         }
         JsonTokenKind::ObjectEnd
         | JsonTokenKind::ArrayEnd
         | JsonTokenKind::Colon
-        | JsonTokenKind::Comma => {
-            bail!("invalid JSON value")
-        }
+        | JsonTokenKind::Comma => Err(IndexError::msg("invalid JSON value")),
         _ => Ok(start),
     }
 }

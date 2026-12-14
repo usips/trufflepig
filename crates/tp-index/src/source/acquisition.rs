@@ -1,11 +1,11 @@
 //! Acquire and verify one immutable identity before rendering its remaining byte range.
 use super::{MAX_READ_BYTES, read_contained};
 use crate::{
+    index_error::Result,
     results::{self, HistoricalSource, ResultEntry},
     search::InvocationDirectory,
     store::Store,
 };
-use anyhow::{Result, bail, ensure};
 use std::path::Component;
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::{ByteSpan, ContentRevision, ResultHandle, ResultSetId};
@@ -36,7 +36,7 @@ impl SourceSide {
         match value {
             "before" => Ok(Self::Before),
             "after" => Ok(Self::After),
-            _ => bail!(coded!(InvalidSide, "expected before or after")),
+            _ => Err(coded!(InvalidSide, "expected before or after").into()),
         }
     }
 }
@@ -69,13 +69,13 @@ pub fn acquire(
             .rsplit_once('@')
             .with_coded_context(|| coded!(InvalidCursor, "expected read:HANDLE@BYTE_OFFSET"))?;
         if identity.starts_with("path:") {
-            ensure!(
-                side.is_none(),
-                coded!(
+            if side.is_some() {
+                return Err(coded!(
                     InvalidSide,
                     "current path continuations have no historical side"
                 )
-            );
+                .into());
+            }
             let offset = offset
                 .parse::<usize>()
                 .with_coded_context(|| coded!(InvalidCursor, "invalid byte offset"))?;
@@ -87,28 +87,25 @@ pub fn acquire(
             }
             _ => (identity, None),
         };
-        ensure!(
-            side.is_none() || side == recorded_side,
-            coded!(InvalidSide, "continuation side cannot change")
-        );
+        if side.is_some() && side != recorded_side {
+            return Err(coded!(InvalidSide, "continuation side cannot change").into());
+        }
         let mut source = acquire_handle(store, handle, recorded_side)?;
         let offset = offset
             .parse::<usize>()
             .with_coded_context(|| coded!(InvalidCursor, "invalid byte offset"))?;
-        ensure!(
-            offset >= source.span.start_usize() && offset <= source.span.end_usize(),
-            coded!(InvalidCursor, "offset outside original source range")
-        );
+        if offset < source.span.start_usize() || offset > source.span.end_usize() {
+            return Err(coded!(InvalidCursor, "offset outside original source range").into());
+        }
         source.span = ByteSpan::new(offset, source.span.end_usize())?;
         return Ok(source);
     }
     if is_result_handle_target(target) {
         return acquire_handle(store, target, side);
     }
-    ensure!(
-        side.is_none(),
-        coded!(InvalidSide, "side requires a historical change handle")
-    );
+    if side.is_some() {
+        return Err(coded!(InvalidSide, "side requires a historical change handle").into());
+    }
     if target.starts_with("sym:") {
         return symbol::acquire_symbol(store, target, origin);
     }
@@ -133,17 +130,16 @@ pub fn acquire_current_path_without_cache(
     side: Option<SourceSide>,
     origin: &InvocationDirectory,
 ) -> Result<AcquiredSource> {
-    ensure!(
-        is_current_path_target(target),
-        coded!(
+    if !is_current_path_target(target) {
+        return Err(coded!(
             InvalidTarget,
             "cache-independent reads require a current path target"
         )
-    );
-    ensure!(
-        side.is_none(),
-        coded!(InvalidSide, "current path reads have no historical side")
-    );
+        .into());
+    }
+    if side.is_some() {
+        return Err(coded!(InvalidSide, "current path reads have no historical side").into());
+    }
     if target.starts_with("read:path:") {
         return acquire(store, target, side, origin);
     }
@@ -170,10 +166,9 @@ pub fn acquire_entry(
 ) -> Result<AcquiredSource> {
     match entry {
         ResultEntry::LiveSource(hit) => {
-            ensure!(
-                side.is_none(),
-                coded!(InvalidSide, "live sources have no historical side")
-            );
+            if side.is_some() {
+                return Err(coded!(InvalidSide, "live sources have no historical side").into());
+            }
             let expected =
                 ContentRevision::parse(hit.revision().with_coded_context(|| {
                     coded!(SourceExcluded, "no indexed source revision")
@@ -184,13 +179,13 @@ pub fn acquire_entry(
                 MAX_READ_BYTES,
             )?;
             let revision = ContentRevision::of(&bytes);
-            ensure!(
-                revision == expected,
-                coded!(
+            if revision != expected {
+                return Err(coded!(
                     StaleSource,
                     "source revision changed; search again or use explicit current path coordinates"
                 )
-            );
+                .into());
+            }
             let span = if hit.kind.as_ref() == "file" {
                 ByteSpan::new(0, bytes.len())?
             } else {
@@ -226,12 +221,11 @@ pub fn acquire_entry(
             })?;
             acquire_historical(store, handle, side, identity)
         }
-        ResultEntry::Commit(_) => {
-            bail!(coded!(
-                SourceUnavailable,
-                "commit entries contain metadata; select a change source"
-            ))
-        }
+        ResultEntry::Commit(_) => Err(coded!(
+            SourceUnavailable,
+            "commit entries contain metadata; select a change source"
+        )
+        .into()),
     }
 }
 
@@ -242,51 +236,51 @@ fn acquire_historical(
     identity: HistoricalSource,
 ) -> Result<AcquiredSource> {
     let repository = tp_runtime::git_runner::GitRepository::discover(&store.root)?;
-    ensure!(
-        repository.common_dir == tp_kernel::path_codec::decode_path(&identity.repository)?,
-        coded!(
+    if repository.common_dir != tp_kernel::path_codec::decode_path(&identity.repository)? {
+        return Err(coded!(
             ScopeBoundary,
             "historical source belongs to another repository"
         )
-    );
+        .into());
+    }
     let decoded = tp_kernel::path_codec::decode_path(&identity.path)?;
-    ensure!(
-        !decoded.as_os_str().is_empty()
-            && decoded
-                .components()
-                .all(|part| matches!(part, Component::Normal(_))),
-        coded!(ScopeBoundary, "historical path is outside configured root")
-    );
+    if decoded.as_os_str().is_empty()
+        || !decoded
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(coded!(ScopeBoundary, "historical path is outside configured root").into());
+    }
     let tree = repository.tree_entry(&identity.commit, &decoded)?;
     let header = tree.split(|b| *b == b'\t').next().unwrap_or_default();
     let header = std::str::from_utf8(header)?;
     let mut fields = header.split_whitespace();
     let mode = fields.next();
-    ensure!(
-        matches!(mode, Some("100644" | "100755")),
-        coded!(
+    if !matches!(mode, Some("100644" | "100755")) {
+        return Err(coded!(
             SourceUnavailable,
             "historical path missing or not a regular file"
         )
-    );
-    ensure!(
-        fields.next() == Some("blob") && fields.next() == Some(identity.blob.to_hex().as_str()),
-        coded!(
+        .into());
+    }
+    if fields.next() != Some("blob") || fields.next() != Some(identity.blob.to_hex().as_str()) {
+        return Err(coded!(
             SourceUnavailable,
             "historical path does not identify recorded blob"
         )
-    );
+        .into());
+    }
     let bytes = repository
         .blob(&identity.blob)
         .with_coded_context(|| coded!(SourceUnavailable, "historical blob is unavailable"))?;
     let revision = ContentRevision::of(&bytes);
-    ensure!(
-        revision == identity.revision,
-        coded!(
+    if revision != identity.revision {
+        return Err(coded!(
             SourceUnavailable,
             "historical content revision does not match recorded identity"
         )
-    );
+        .into());
+    }
     let span = identity.span.validate(bytes.len())?;
     Ok(AcquiredSource {
         bytes,

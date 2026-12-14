@@ -12,7 +12,7 @@ mod preparation_worker;
 pub use preparation_worker::ClosureWorker;
 pub use preparation_worker::{EmbeddingWorker, ForegroundWorker, SharedWorker};
 
-use anyhow::{Context, Result, bail};
+use crate::index_error::{IndexContext, IndexError, Result};
 use preparation_snapshot::{
     current_counts, open_index, read_generation, read_published_generation, snapshot_content_keys,
     snapshot_size, snapshot_units,
@@ -168,10 +168,7 @@ pub fn wait_timeout(
     timeout: Duration,
 ) -> Result<PreparationWait> {
     if captured_generation <= 0 {
-        bail!(coded!(
-            PreparationUnavailable,
-            "invalid captured source generation"
-        ));
+        return Err(coded!(PreparationUnavailable, "invalid captured source generation").into());
     }
     let started = Instant::now();
     loop {
@@ -192,10 +189,11 @@ pub fn wait_timeout(
             return Ok(wait_from_run(captured_generation, run));
         }
         if current_generation < captured_generation {
-            bail!(coded!(
+            return Err(coded!(
                 PreparationUnavailable,
                 "captured generation {captured_generation} is ahead of index generation {current_generation}"
-            ));
+            )
+            .into());
         }
         if started.elapsed() >= timeout {
             return Ok(timeout_wait(captured_generation));
@@ -213,16 +211,14 @@ pub fn run_foreground<W: EmbeddingWorker>(
     let mut index = open_index(root, cache)?;
     let published = read_published_generation(&index)?;
     if published.generation <= 0 {
-        bail!(coded!(
-            PreparationUnavailable,
-            "no published source generation"
-        ));
+        return Err(coded!(PreparationUnavailable, "no published source generation").into());
     }
     let Some(_lease) = preparation_cache::PreparationLease::try_acquire(cache)? else {
-        bail!(coded!(
+        return Err(coded!(
             PreparationBusy,
             "another process owns the preparation sweep"
-        ));
+        )
+        .into());
     };
     let mut preparation = preparation_cache::PreparationCache::open(cache)?;
     preparation.bind_epoch(&published)?;
@@ -291,7 +287,7 @@ impl PreparationManager {
             .unwrap_or_else(|poison| poison.into_inner());
         if let WorkerSlot::Lazy(worker) = &mut *slot {
             let Some(worker) = worker.take() else {
-                bail!("preparation worker is stopped");
+                return Err(IndexError::msg("preparation worker is stopped"));
             };
             let (sender, receiver) = mpsc::sync_channel(1);
             let worker_wake = Arc::clone(&self.wake);
@@ -306,12 +302,12 @@ impl PreparationManager {
             };
         }
         let WorkerSlot::Running { commands, .. } = &*slot else {
-            bail!("preparation worker is stopped");
+            return Err(IndexError::msg("preparation worker is stopped"));
         };
         match commands.try_send(command) {
             Ok(()) | Err(mpsc::TrySendError::Full(_)) => Ok(()),
             Err(mpsc::TrySendError::Disconnected(_)) => {
-                bail!("preparation worker is stopped")
+                Err(IndexError::msg("preparation worker is stopped"))
             }
         }
     }
@@ -494,10 +490,7 @@ fn request_schedule_with_reset_inner(
     let published = read_published_generation(&index)?;
     let generation = published.generation;
     if generation <= 0 {
-        bail!(coded!(
-            PreparationUnavailable,
-            "no published source generation"
-        ));
+        return Err(coded!(PreparationUnavailable, "no published source generation").into());
     }
     let mut preparation = preparation_cache::PreparationCache::open(cache)?;
     preparation.bind_epoch(&published)?;

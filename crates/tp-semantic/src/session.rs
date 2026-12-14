@@ -1,6 +1,6 @@
 //! Query preparation precedes source snapshots; root processes never own a model.
 use super::Embedding;
-use anyhow::Result;
+use crate::semantic_error::Result;
 use std::path::Path;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -52,22 +52,24 @@ impl SemanticSession {
             Ok(cache) => match cache.get(&key) {
                 Ok(Some(vector)) => return Ok(vector),
                 Ok(None) => {}
-                Err(error) if is_cache_lock(&error) => cache_locked = true,
+                Err(error) if error.is_sqlite_busy() => cache_locked = true,
                 Err(_) => {}
             },
-            Err(error) => cache_locked = is_cache_lock(&error),
+            Err(error) => cache_locked = error.is_sqlite_busy(),
         }
         if self.no_daemon {
             if cache_locked {
-                anyhow::bail!(coded!(
+                return Err(coded!(
                     SemanticCacheLocked,
                     "cached query is temporarily unavailable"
-                ));
+                )
+                .into());
             }
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 SemanticPending,
                 "query vector is not cached in --no-daemon mode"
-            ));
+            )
+            .into());
         }
         let vector = super::worker::embed_query(directory, text)?;
         // Inference has already met the query deadline. Persistence is an
@@ -93,10 +95,11 @@ impl SemanticSession {
         budget: std::time::Duration,
     ) -> Result<Vec<f32>> {
         if self.no_daemon {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 RerankUnavailable,
                 "--no-daemon never contacts the inference worker"
-            ));
+            )
+            .into());
         }
         #[cfg(feature = "semantic")]
         {
@@ -108,25 +111,6 @@ impl SemanticSession {
             Err(super::unavailable())
         }
     }
-}
-
-#[cfg(feature = "semantic")]
-fn is_cache_lock(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<rusqlite::Error>()
-            .is_some_and(|error| {
-                matches!(
-                    error,
-                    rusqlite::Error::SqliteFailure(code, _)
-                        if matches!(
-                            code.code,
-                            rusqlite::ErrorCode::DatabaseBusy
-                                | rusqlite::ErrorCode::DatabaseLocked
-                        )
-                )
-            })
-    })
 }
 
 #[cfg(test)]

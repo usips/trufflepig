@@ -1,7 +1,7 @@
 //! Task detail rendering keeps the task and current claim ahead of nested history.
 
 use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fits};
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use tp_board_domain::board_protocol::{
     BoardReply, BoardResult, ClaimRecord, LinkedCommit, TaskView,
 };

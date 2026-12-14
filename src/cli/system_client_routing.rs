@@ -37,7 +37,8 @@ pub(super) fn system_command(
     context: &tp_kernel::request_context::RequestContext,
 ) -> Result<String> {
     let render = |json: &str| -> Result<String> {
-        OutputBudget::new(options.budget)?.render(&serde_json::from_str::<serde_json::Value>(json)?)
+        Ok(OutputBudget::new(options.budget)?
+            .render(&serde_json::from_str::<serde_json::Value>(json)?)?)
     };
     match options.words.get(1).map(String::as_str) {
         Some("ensure") => {

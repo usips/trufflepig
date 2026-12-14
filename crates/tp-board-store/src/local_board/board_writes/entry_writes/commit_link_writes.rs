@@ -92,9 +92,12 @@ fn link_one_commit(
         }
     }
 
-    if changed {
-        let entry = first_entry.expect("valid commit links have a plan entry");
-        let plan = (event_plans.len() == 1).then(|| *event_plans.first().expect("one plan"));
+    if changed && let Some(entry) = first_entry {
+        let mut plan_iter = event_plans.iter().copied();
+        let plan = match (plan_iter.next(), plan_iter.next()) {
+            (Some(plan), None) => Some(plan),
+            _ => None,
+        };
         let summary = linked_commit_summary(tx, commit)?;
         insert_event(
             tx,

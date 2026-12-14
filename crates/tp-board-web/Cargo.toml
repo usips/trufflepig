@@ -9,7 +9,6 @@ publish = false
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
 fs2.workspace = true
 libc.workspace = true
 pulldown-cmark.workspace = true
@@ -17,6 +16,7 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 tp-board-domain.workspace = true
 tp-board-store.workspace = true
 tp-kernel.workspace = true

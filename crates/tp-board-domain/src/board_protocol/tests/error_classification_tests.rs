@@ -1,9 +1,11 @@
 use super::*;
-use tp_kernel::coded_error::CodedError;
+use crate::board_domain_error::{BoardDomainError, Result};
+use tp_kernel::coded_error::{CodedError, CodedFailureContext};
 
 /// Types relayed text as the daemon client boundary does.
-fn relayed(text: &str) -> anyhow::Error {
-    CodedError::from_relayed(text.to_owned()).map_or_else(anyhow::Error::msg, anyhow::Error::from)
+fn relayed(text: &str) -> BoardDomainError {
+    CodedError::from_relayed(text.to_owned())
+        .map_or_else(BoardDomainError::msg, BoardDomainError::from)
 }
 
 #[test]
@@ -14,7 +16,11 @@ fn leading_error_codes_ignore_untrusted_diagnostic_segments() {
     ] {
         let error = relayed(message).context("route request");
         assert_eq!(
-            BoardErrorCode::from_error(&error),
+            BoardErrorCode::from_failure(&error),
+            Some(BoardErrorCode::InvalidBody)
+        );
+        assert_eq!(
+            BoardErrorCode::from_error_chain(&error),
             Some(BoardErrorCode::InvalidBody)
         );
     }
@@ -23,22 +29,36 @@ fn leading_error_codes_ignore_untrusted_diagnostic_segments() {
         "board_unavailable_note: invalid_actor: nope",
         "daemon: failure mentions database is locked",
     ] {
-        assert_eq!(BoardErrorCode::from_error(&relayed(message)), None);
+        let error = relayed(message);
+        assert_eq!(BoardErrorCode::from_failure(&error), None);
+        assert_eq!(BoardErrorCode::from_error_chain(&error), None);
     }
     let typed = BoardError::new(BoardErrorCode::ClaimConflict, "invalid_body: quoted text");
-    let error = anyhow::Error::new(typed).context("dispatch board");
     assert_eq!(
-        BoardErrorCode::from_error(&error),
+        BoardErrorCode::from_error_chain(&typed),
+        Some(BoardErrorCode::ClaimConflict)
+    );
+    let wrapped = BoardDomainError::from(typed).context("dispatch board");
+    assert_eq!(
+        BoardErrorCode::from_failure(&wrapped),
+        Some(BoardErrorCode::ClaimConflict)
+    );
+    assert_eq!(
+        BoardErrorCode::from_error_chain(&wrapped),
         Some(BoardErrorCode::ClaimConflict)
     );
 }
 
 #[test]
 fn typed_errors_win_over_conflicting_textual_contexts() {
-    let error = anyhow::Error::new(BoardError::new(BoardErrorCode::ClaimConflict, "claimed"))
+    let error = BoardDomainError::from(BoardError::new(BoardErrorCode::ClaimConflict, "claimed"))
         .context("database is locked: while dispatching");
     assert_eq!(
-        BoardErrorCode::from_error(&error),
+        BoardErrorCode::from_failure(&error),
+        Some(BoardErrorCode::ClaimConflict)
+    );
+    assert_eq!(
+        BoardErrorCode::from_error_chain(&error),
         Some(BoardErrorCode::ClaimConflict)
     );
     assert_eq!(BoardError::from(error).code, BoardErrorCode::ClaimConflict);
@@ -48,7 +68,7 @@ fn typed_errors_win_over_conflicting_textual_contexts() {
         "daemon: daemon: database is locked",
     ] {
         assert_eq!(
-            BoardErrorCode::from_error(&relayed(message)),
+            BoardErrorCode::from_failure(&relayed(message)),
             Some(BoardErrorCode::DatabaseLocked)
         );
     }
@@ -56,27 +76,25 @@ fn typed_errors_win_over_conflicting_textual_contexts() {
 
 #[test]
 fn typed_errors_preserve_domain_prefixes_and_database_lock_classification() {
-    let stale = BoardError::from(anyhow::anyhow!(coded!(StaleRevision, "expected P1@2")));
+    let stale = BoardError::from(coded!(StaleRevision, "expected P1@2"));
     assert_eq!(stale.code, BoardErrorCode::StaleRevision);
     assert_eq!(stale.to_string(), "stale_revision: expected P1@2");
     let contextual = BoardError::from(
-        anyhow::anyhow!(coded!(InvalidActor, "not steward")).context("accept proposal"),
+        BoardDomainError::from(coded!(InvalidActor, "not steward")).context("accept proposal"),
     );
     assert_eq!(contextual.code, BoardErrorCode::InvalidActor);
     let locked = BoardError::from(relayed("database is locked"));
     assert_eq!(locked.code, BoardErrorCode::DatabaseLocked);
-    let unavailable = BoardError::from(anyhow::anyhow!("unable to open database file"));
+    let unavailable = BoardError::from(BoardDomainError::msg("unable to open database file"));
     assert_eq!(unavailable.code, BoardErrorCode::BoardUnavailable);
 }
 
 #[test]
 fn coded_context_keeps_its_source_chain_in_the_board_message() {
-    use tp_kernel::coded_error::CodedContext;
-    let inner: anyhow::Result<()> =
-        Err(anyhow::anyhow!("permission denied").context("open marker"));
+    let inner: Result<()> = Err(BoardDomainError::msg("permission denied").context("open marker"));
     let error = BoardError::from(
         inner
-            .with_coded_context(|| coded!(BoardUnavailable, "board marker unreadable"))
+            .with_coded_cause(|| coded!(BoardUnavailable, "board marker unreadable"))
             .unwrap_err(),
     );
     assert_eq!(error.code, BoardErrorCode::BoardUnavailable);
@@ -88,10 +106,10 @@ fn coded_context_keeps_its_source_chain_in_the_board_message() {
 
 #[test]
 fn invalid_worker_is_a_domain_error() {
-    let error = BoardError::from(anyhow::anyhow!(coded!(
+    let error = BoardError::from(coded!(
         InvalidWorker,
         "worker handle helper was already used"
-    )));
+    ));
     assert_eq!(error.code, BoardErrorCode::InvalidWorker);
     assert_eq!(
         error.to_string(),
@@ -111,10 +129,7 @@ fn unregistered_invalid_prefixes_are_domain_options() {
     );
     assert!(error.code.is_domain_answer());
     assert_eq!(
-        BoardErrorCode::from_error(&anyhow::anyhow!(coded!(
-            InvalidProgress,
-            "step must be positive"
-        ))),
+        BoardErrorCode::from_failure(&coded!(InvalidProgress, "step must be positive")),
         Some(BoardErrorCode::InvalidOptions)
     );
     let unknown = BoardError::from(relayed("unclassified_failure: detail"));

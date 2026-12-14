@@ -56,7 +56,7 @@ fn display_bytes(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 4);
     for &byte in bytes {
         use std::fmt::Write;
-        write!(text, "\\x{byte:02x}").expect("string write");
+        let _ = write!(text, "\\x{byte:02x}");
     }
     text
 }

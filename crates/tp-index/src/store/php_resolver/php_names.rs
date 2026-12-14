@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 

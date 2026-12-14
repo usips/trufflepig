@@ -8,11 +8,11 @@ use historical_symbols::{symbol_correspondence, symbol_entries};
 use super::{
     GitOid, History, OutputBudget, Result, Store, Value,
     comparison::{self, FileChange},
+    history_error::HistoryContext,
     source_diff, staging,
     targets::{self, Selection, Target},
     working_tree,
 };
-use anyhow::Context;
 use serde_json::json;
 use tp_index::results::{self, ResultEntry};
 use tp_kernel::identity::ByteSpan;
@@ -107,10 +107,40 @@ pub(super) fn diff(
     historical_render::scoped_hunks(history, response, budget)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.10 first-parent history traversal and result-set persistence"
-)]
+fn advance_hist_target(
+    history: &History,
+    before: Option<&GitOid>,
+    after: &GitOid,
+    changes: &[FileChange],
+    target: &mut Target,
+) -> Result<bool> {
+    let mut reached_addition = false;
+    if target.symbol.is_some() {
+        for change in changes {
+            if !selected(change, Some(target)) {
+                continue;
+            }
+            let entry = comparison::entry(history, before, after, change)?;
+            let (_, span, revision) = symbol_correspondence(history, entry, target)?;
+            if let Some(span) = span {
+                target.span = Some(span);
+                target.revision = revision;
+            } else {
+                reached_addition = true;
+            }
+        }
+    }
+    for change in changes {
+        if change.status == "renamed_exact_blob"
+            && change.after.as_ref().is_some_and(|f| f.path == target.path)
+            && let Some(before_file) = change.before.as_ref()
+        {
+            target.path = before_file.path.clone();
+        }
+    }
+    Ok(reached_addition)
+}
+
 pub(super) fn hist(
     history: &History,
     store: &mut Store,
@@ -142,7 +172,7 @@ pub(super) fn hist(
     } else {
         0
     };
-    let mut statement=history.conn.prepare("SELECT c.oid,c.parent,t.eligible FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth>=?2 ORDER BY t.depth")?;
+    let mut statement = history.conn.prepare("SELECT c.oid,c.parent,t.eligible FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth>=?2 ORDER BY t.depth")?;
     let commits = statement
         .query_map(rusqlite::params![tip.as_str(), start_depth], |r| {
             Ok((
@@ -167,34 +197,8 @@ pub(super) fn hist(
             entries(history, before.as_ref(), &after, &changes, Some(&target))?;
         excluded += failed;
         entry_truncated |= batch_truncated;
-        let mut reached_addition = false;
-        if target.symbol.is_some() {
-            for change in &changes {
-                if !selected(change, Some(&target)) {
-                    continue;
-                }
-                let entry = comparison::entry(history, before.as_ref(), &after, change)?;
-                let (_, span, revision) = symbol_correspondence(history, entry, &target)?;
-                if let Some(span) = span {
-                    target.span = Some(span);
-                    target.revision = revision;
-                } else {
-                    reached_addition = true;
-                }
-            }
-        }
-        for change in &changes {
-            if change.status == "renamed_exact_blob"
-                && change.after.as_ref().is_some_and(|f| f.path == target.path)
-            {
-                target.path = change
-                    .before
-                    .as_ref()
-                    .expect("rename preimage")
-                    .path
-                    .clone();
-            }
-        }
+        let reached_addition =
+            advance_hist_target(history, before.as_ref(), &after, &changes, &mut target)?;
         scope_boundary |= changes
             .iter()
             .any(|c| selected(c, Some(&target)) && c.status.starts_with("scope_boundary"));
@@ -259,18 +263,19 @@ fn emit(
     budget: &OutputBudget,
 ) -> Result<String> {
     let id = results::save_entries(store, store.generation()?, coverage, entries, truncated)?;
-    results::page(store, &id, 0, 20, budget)
+    Ok(results::page(store, &id, 0, 20, budget)?)
 }
 
 fn ensure_diff_capacity(before: &[u8], after: &[u8]) -> Result<()> {
-    anyhow::ensure!(
-        before.iter().filter(|&&b| b == b'\n').count()
-            + after.iter().filter(|&&b| b == b'\n').count()
-            <= 100_000,
-        coded!(
+    if before.iter().filter(|&&b| b == b'\n').count()
+        + after.iter().filter(|&&b| b == b'\n').count()
+        > 100_000
+    {
+        return Err(coded!(
             HistoryResourceLimited,
             "diff line-token staging capacity reached"
         )
-    );
+        .into());
+    }
     Ok(())
 }

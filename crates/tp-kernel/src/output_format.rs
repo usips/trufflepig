@@ -1,7 +1,7 @@
 //! Pure output format selection, response budget ceiling, and lines grammar.
 pub mod lines_format;
 
-use anyhow::{Result, bail};
+use crate::kernel_error::Result;
 
 /// Largest serialized response budget in `o200k_base` tokens.
 pub const MAX_BUDGET: usize = 1_000_000;
@@ -19,7 +19,7 @@ impl OutputFormat {
         match value {
             "json" => Ok(Self::Json),
             "lines" => Ok(Self::Lines),
-            other => bail!(coded!(InvalidOptions, "unknown output format {other}")),
+            other => Err(coded!(InvalidOptions, "unknown output format {other}").into()),
         }
     }
 }

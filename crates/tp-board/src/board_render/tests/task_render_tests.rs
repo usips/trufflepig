@@ -385,7 +385,7 @@ fn render_pending_json(
     after: Option<u64>,
     omitted: usize,
     budget: &OutputBudget,
-) -> Result<serde_json::Value, anyhow::Error> {
+) -> crate::board_transport_error::Result<serde_json::Value> {
     let reply = BoardReply::new(
         "local",
         BoardResult::Pending(Box::new(PendingReply {

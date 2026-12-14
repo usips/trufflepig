@@ -175,7 +175,7 @@ fn semantic_cache_failure_preserves_lexical_hits() {
 
 #[cfg(feature = "semantic")]
 #[test]
-fn semantic_region_limit_is_per_file() -> anyhow::Result<()> {
+fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
     const MANY_REGIONS: usize = 10_001;
     let source = vec![b'x'; MANY_REGIONS];
     let (root, cache, mut store) = fixture(&[("many.txt", &source)]);
@@ -251,7 +251,8 @@ fn semantic_region_limit_is_per_file() -> anyhow::Result<()> {
 
 #[cfg(feature = "semantic")]
 #[test]
-fn no_daemon_search_uses_cached_query_and_source_vectors_without_model() -> anyhow::Result<()> {
+fn no_daemon_search_uses_cached_query_and_source_vectors_without_model()
+-> crate::index_error::Result<()> {
     let (_root, cache, store) = fixture(&[("source.rs", b"fn cached_source() {}")]);
     let query = "semantic intent";
     let vector = unit_vector(0);

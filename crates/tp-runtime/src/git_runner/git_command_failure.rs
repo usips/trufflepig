@@ -19,8 +19,21 @@ impl GitCommandFailed {
     }
 
     /// The failure in `error`'s chain, if a Git subprocess exited unsuccessfully.
-    pub fn from_error(error: &anyhow::Error) -> Option<&Self> {
-        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    pub fn from_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a Self> {
+        let mut current: Option<&'a (dyn Error + 'static)> = Some(error);
+        while let Some(cause) = current {
+            if let Some(failed) = cause.downcast_ref::<Self>() {
+                return Some(failed);
+            }
+            if let Some(failed) = cause
+                .downcast_ref::<crate::runtime_error::RuntimeError>()
+                .and_then(crate::runtime_error::RuntimeError::git_command_failed)
+            {
+                return Some(failed);
+            }
+            current = cause.source();
+        }
+        None
     }
 
     /// The process exit code; `None` when a signal ended it.

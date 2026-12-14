@@ -1,6 +1,6 @@
 //! Harness labels and the client origin a request carries; board actors and
 //! diagnostics share these validated identity components.
-use anyhow::{Result, bail};
+use crate::kernel_error::{KernelError, Result};
 use serde::{Deserialize, Serialize};
 use std::{fmt, net::IpAddr, str::FromStr};
 
@@ -13,10 +13,11 @@ pub fn validate_actor_component(value: &str, component: &str) -> Result<()> {
             character.is_whitespace() || character.is_control() || matches!(character, '/' | '@')
         })
     {
-        bail!(coded!(
+        return Err(coded!(
             InvalidActor,
             "{component} must contain 1..256 bytes without whitespace, controls, '/' or '@'"
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -33,7 +34,7 @@ impl HarnessLabel {
                     character.is_whitespace() || character.is_control() || character == '/'
                 })
             {
-                bail!(coded!(InvalidActor, "invalid git co-author label"));
+                return Err(coded!(InvalidActor, "invalid git co-author label").into());
             }
             return Ok(Self(value.to_owned()));
         }
@@ -43,10 +44,7 @@ impl HarnessLabel {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
             })
         {
-            bail!(coded!(
-                InvalidActor,
-                "harness must be a lowercase identifier"
-            ));
+            return Err(coded!(InvalidActor, "harness must be a lowercase identifier").into());
         }
         Ok(Self(value.to_owned()))
     }
@@ -74,13 +72,13 @@ impl fmt::Display for HarnessLabel {
     }
 }
 impl FromStr for HarnessLabel {
-    type Err = anyhow::Error;
+    type Err = KernelError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
 }
 impl TryFrom<String> for HarnessLabel {
-    type Error = anyhow::Error;
+    type Error = KernelError;
     fn try_from(value: String) -> Result<Self> {
         Self::parse(&value)
     }
@@ -118,10 +116,9 @@ impl ActorOrigin {
     pub fn validate_for_request(&self, trusted_internal: bool) -> Result<()> {
         HarnessLabel::parse(self.harness.as_str())?;
         if self.harness.is_system() && !trusted_internal {
-            bail!(coded!(
-                InvalidActor,
-                "system cannot be supplied as a client origin"
-            ));
+            return Err(
+                coded!(InvalidActor, "system cannot be supplied as a client origin").into(),
+            );
         }
         validate_actor_component(&self.session, "session")
     }

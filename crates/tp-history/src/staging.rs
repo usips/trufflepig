@@ -1,5 +1,5 @@
 //! Conservative retained-payload budgets reserve room for simultaneous pipeline stages.
-use anyhow::{Result, ensure};
+use crate::Result;
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -33,10 +33,9 @@ impl StagingBudget {
         Self { used: 0, limit }
     }
     pub fn reserve(&mut self, bytes: usize) -> Result<()> {
-        ensure!(
-            bytes <= self.limit.saturating_sub(self.used),
-            coded!(HistoryResourceLimited, "retained staging capacity reached")
-        );
+        if bytes > self.limit.saturating_sub(self.used) {
+            return Err(coded!(HistoryResourceLimited, "retained staging capacity reached").into());
+        }
         self.used += bytes;
         Ok(())
     }
@@ -88,14 +87,14 @@ pub(super) fn bounded_json(value: &impl Serialize, limit: usize) -> Result<Strin
         exceeded: false,
     };
     if let Err(error) = serde_json::to_writer(&mut buffer, value) {
-        ensure!(
-            !buffer.exceeded,
-            coded!(
+        if buffer.exceeded {
+            return Err(coded!(
                 HistoryResourceLimited,
                 "serialized staging capacity reached"
             )
-        );
+            .into());
+        }
         return Err(error.into());
     }
-    Ok(String::from_utf8(buffer.bytes).expect("JSON UTF-8"))
+    Ok(String::from_utf8(buffer.bytes)?)
 }

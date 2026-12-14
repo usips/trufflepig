@@ -1,5 +1,6 @@
 use super::super::super::{MemberCommand, WorkspaceQuery, search_with_policy_using};
 use super::{PreparedWorkspace, direct_source_fallback, indexed_fixture, replaced_member};
+use crate::cli_errors::ErrorCodeExt;
 use std::time::Duration;
 use tp_index::semantic_runtime::SemanticSession;
 use tp_kernel::coded_error::ErrorCode;

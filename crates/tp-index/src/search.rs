@@ -47,15 +47,16 @@ use file_ranking::FusionPolicy;
 use path_prior::PathPrior;
 
 use crate::{
+    index_error::Result,
     results::{Hit, MAX_HITS, ResultSet},
     store::Store,
 };
-use anyhow::{Result, bail};
 use rusqlite::params;
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashSet},
 };
+use tp_kernel::coded_error::{ErrorCode, format_chain};
 
 /// How [`Query::text`] is interpreted across retrieval lanes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -152,7 +153,7 @@ impl Query {
             query.text = text.to_owned();
         }
         if query.text.is_empty() && query.mode != QueryMode::FreeText {
-            bail!(coded!(InvalidQuery, "empty prefixed query"));
+            return Err(coded!(InvalidQuery, "empty prefixed query").into());
         }
         Ok(query)
     }
@@ -215,8 +216,8 @@ pub fn search_with_session(
     let (prepared, semantic_status) = match session.prepare(semantic_enabled, cache, &query.text) {
         Ok(prepared) => (prepared, None),
         Err(error) => {
-            let locked = tp_kernel::coded_error::ErrorCode::SemanticCacheLocked.is_code_of(&error);
-            (None, Some((format!("{error:#}"), locked)))
+            let locked = ErrorCode::SemanticCacheLocked.matches(&error);
+            (None, Some((format_chain(&error), locked)))
         }
     };
     if semantic_enabled {

@@ -1,10 +1,10 @@
 //! One capability probe precedes board dispatch; local fallback requires the database pin.
 use crate::board_grammar::BoardArguments;
+use crate::board_transport_error::{BoardTransportError, Result};
 use crate::{
     BoardHost,
     board_grammar::{self, BoardCommand},
 };
-use anyhow::{Result, bail, ensure};
 use std::{
     error::Error as StdError,
     fmt,
@@ -16,7 +16,7 @@ use tp_board_domain::{
     board_protocol::{AgentClaims, BoardOp},
 };
 use tp_board_store::BoardConfig;
-use tp_kernel::coded_error::{CodedContext, CodedError, ErrorCode};
+use tp_kernel::coded_error::{CodedContext, CodedError, CodedFailure, ErrorCode};
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -35,7 +35,7 @@ trait BoardGateway {
         context: &RequestContext,
         deadline: &QueryDeadline,
     ) -> Result<Option<String>>;
-    fn ensure(&mut self, deadline: &QueryDeadline) -> Result<()>;
+    fn ensure(&mut self, deadline: &QueryDeadline);
 
     /// Checks whether the known router socket is denied after normal routing
     /// has already tried both the socket and sandbox spool.
@@ -45,10 +45,10 @@ trait BoardGateway {
 }
 
 /// Routes through the system router; `ensure_router` starts it when absent.
-struct SystemGateway {
-    ensure_router: fn(&QueryDeadline) -> Result<()>,
+struct SystemGateway<E> {
+    ensure_router: fn(&QueryDeadline) -> std::result::Result<(), E>,
 }
-impl BoardGateway for SystemGateway {
+impl<E> BoardGateway for SystemGateway<E> {
     fn request(
         &mut self,
         args: &[String],
@@ -56,9 +56,10 @@ impl BoardGateway for SystemGateway {
         deadline: &QueryDeadline,
     ) -> Result<Option<String>> {
         tp_runtime::daemon_transport::router_request_by(args, context, deadline.clone())
+            .map_err(Into::into)
     }
-    fn ensure(&mut self, deadline: &QueryDeadline) -> Result<()> {
-        (self.ensure_router)(deadline)
+    fn ensure(&mut self, deadline: &QueryDeadline) {
+        let _ = (self.ensure_router)(deadline);
     }
 }
 
@@ -91,24 +92,24 @@ enum ProbeOutcome {
 impl BoardClientTransport {
     /// Sends a prepared request: `forwarded` is the router argv for `options`,
     /// and `ensure_router` starts the system router when none answers.
-    pub fn run(
+    pub fn run<E>(
         &mut self,
         forwarded: &[String],
         options: &BoardArguments,
         context: &RequestContext,
-        ensure_router: fn(&QueryDeadline) -> Result<()>,
+        ensure_router: fn(&QueryDeadline) -> std::result::Result<(), E>,
         deadline: &QueryDeadline,
     ) -> Result<String> {
         let command = board_grammar::parse(options, None)?;
         let encoded = tp_runtime::daemon_transport::request_encoded_size(forwarded, context)?;
-        ensure!(
-            encoded <= tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES,
-            coded!(
+        if encoded > tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES {
+            return Err(coded!(
                 InvalidBody,
                 "encoded board request is {encoded} bytes; maximum is {} bytes; split the plan",
                 tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES
             )
-        );
+            .into());
+        }
         let runtime = tp_runtime::runtime_paths::system_dir();
         let spool = tp_runtime::runtime_paths::spool_dir();
         let request = PreparedRequest {
@@ -118,7 +119,7 @@ impl BoardClientTransport {
             context,
         };
         let mut gateway = SystemGateway { ensure_router };
-        let mut load = BoardConfig::load;
+        let mut load = || BoardConfig::load().map_err(BoardTransportError::from);
         let mut transport = PreparedTransport {
             gateway: &mut gateway,
             load: &mut load,
@@ -136,10 +137,7 @@ impl BoardClientTransport {
     ) -> Result<String> {
         match self.run_prepared_inner(request, transport) {
             Err(error)
-                if is_feedback_command(request.command)
-                    && error
-                        .chain()
-                        .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
+                if is_feedback_command(request.command) && is_request_deadline_expired(&error) =>
             {
                 failed_request(request, transport, RequestDispatch::Preflight, error)
             }
@@ -162,15 +160,23 @@ impl BoardClientTransport {
         {
             return Ok(reply);
         }
-        ensure!(
-            self.probed_api == Some(BOARD_API),
-            coded!(
-                BoardApiMismatch,
-                "router board API is {}; client expects {BOARD_API}; restart trufflepig-system.service",
-                self.probed_api
-                    .expect("successful probe retains the router API")
-            )
-        );
+        match self.probed_api {
+            Some(BOARD_API) => {}
+            Some(reported) => {
+                return Err(coded!(
+                    BoardApiMismatch,
+                    "router board API is {reported}; client expects {BOARD_API}; restart trufflepig-system.service"
+                )
+                .into());
+            }
+            None => {
+                return Err(coded!(
+                    BoardApiMismatch,
+                    "router board API is unknown; client expects {BOARD_API}; restart trufflepig-system.service"
+                )
+                .into());
+            }
+        }
         check_deadline(transport.deadline)?;
         self.dispatch_via_router(request, transport)
     }
@@ -212,7 +218,7 @@ impl BoardClientTransport {
             });
             if !recent {
                 check_deadline(transport.deadline)?;
-                let _ = transport.gateway.ensure(transport.deadline);
+                transport.gateway.ensure(transport.deadline);
                 check_deadline(transport.deadline)?;
                 status = match transport
                     .gateway
@@ -243,9 +249,8 @@ impl BoardClientTransport {
         };
         let (reported, database) = parse_probe(&status)?;
         self.probed_api = Some(reported);
-        ensure!(
-            reported == BOARD_API,
-            coded!(
+        if reported != BOARD_API {
+            return Err(coded!(
                 BoardApiMismatch,
                 concat!(
                     "router board API is {reported}; client expects {BOARD_API}; ",
@@ -254,7 +259,8 @@ impl BoardClientTransport {
                 reported = reported,
                 BOARD_API = BOARD_API
             )
-        );
+            .into());
+        }
         check_deadline(transport.deadline)?;
         if let Some(runtime) = transport.runtime {
             let _ =
@@ -316,20 +322,32 @@ impl std::error::Error for BoardRequestDeadlineExpired {}
 
 fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
-        return Err(anyhow::Error::new(BoardRequestDeadlineExpired)
-            .with_coded_context(|| coded!(TimedOut, "board request deadline expired")));
+        return Err(coded!(TimedOut, "board request deadline expired")
+            .caused_by(BoardRequestDeadlineExpired)
+            .into());
     }
     Ok(())
+}
+
+fn is_request_deadline_expired(error: &BoardTransportError) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(cause) = current {
+        if cause.is::<BoardRequestDeadlineExpired>() {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
 }
 
 fn failed_request(
     request: &PreparedRequest<'_>,
     transport: &mut PreparedTransport<'_>,
     dispatch: RequestDispatch,
-    error: anyhow::Error,
+    error: BoardTransportError,
 ) -> Result<String> {
     let board_request_attempted = dispatch == RequestDispatch::Dispatched;
-    if let Some(timeout) = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(&error)
+    if let Some(timeout) = error.reply_timeout()
         && matches!(request.command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op.as_ref(), BoardOp::Feedback { .. }))
     {
         if !board_request_attempted {
@@ -356,7 +374,7 @@ fn failed_request(
         && let Some(retry_after_ms) = board_admission_retry_after_ms(request.command, &error)
     {
         return Err(BoardAdmissionBusyAdvice {
-            error,
+            source: error.into_error_source(),
             retry_after_ms,
         }
         .into());
@@ -378,7 +396,10 @@ fn failed_request(
 }
 
 /// Returns a retry hint only for a typed refusal from the router Board queue.
-fn board_admission_retry_after_ms(command: &BoardCommand, error: &anyhow::Error) -> Option<u64> {
+fn board_admission_retry_after_ms(
+    command: &BoardCommand,
+    error: &BoardTransportError,
+) -> Option<u64> {
     let BoardCommand::Op(op) = command else {
         return None;
     };
@@ -386,11 +407,23 @@ fn board_admission_retry_after_ms(command: &BoardCommand, error: &anyhow::Error)
         return None;
     }
 
-    error
-        .chain()
-        .filter_map(|cause| cause.downcast_ref::<CodedError>())
-        .filter(|coded| coded.code() == ErrorCode::DaemonBusy)
-        .find_map(|coded| router_board_queue_full_retry_after_ms(coded.message()))
+    if let Some(coded) = error.coded_error()
+        && coded.code() == ErrorCode::DaemonBusy
+        && let Some(retry) = router_board_queue_full_retry_after_ms(coded.message())
+    {
+        return Some(retry);
+    }
+    let mut current = StdError::source(error);
+    while let Some(cause) = current {
+        if let Some(coded) = cause.downcast_ref::<CodedError>()
+            && coded.code() == ErrorCode::DaemonBusy
+            && let Some(retry) = router_board_queue_full_retry_after_ms(coded.message())
+        {
+            return Some(retry);
+        }
+        current = cause.source();
+    }
+    None
 }
 
 /// Admission refusals cross the daemon boundary as coded text. Require every
@@ -425,9 +458,9 @@ fn unique_admission_field<'a>(message: &'a str, name: &str) -> Option<&'a str> {
 }
 
 #[derive(Debug)]
-struct BoardAdmissionBusyAdvice {
-    error: anyhow::Error,
-    retry_after_ms: u64,
+pub struct BoardAdmissionBusyAdvice {
+    pub(crate) source: Box<dyn StdError + Send + Sync + 'static>,
+    pub(crate) retry_after_ms: u64,
 }
 
 impl fmt::Display for BoardAdmissionBusyAdvice {
@@ -442,14 +475,14 @@ impl fmt::Display for BoardAdmissionBusyAdvice {
                 "parent-directory, SQLite WAL/SHM write access within the filesystem sandbox; ",
                 "no direct fallback occurs automatically"
             ),
-            self.error, self.retry_after_ms
+            self.source, self.retry_after_ms
         )
     }
 }
 
 impl StdError for BoardAdmissionBusyAdvice {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(self.error.as_ref())
+        Some(self.source.as_ref())
     }
 }
 
@@ -457,8 +490,8 @@ impl StdError for BoardAdmissionBusyAdvice {
 const PREFLIGHT_RETRY_AFTER_MS: u32 = 2000;
 
 #[derive(Debug)]
-struct BoardPreflightTimeout {
-    timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
+pub struct BoardPreflightTimeout {
+    pub(crate) timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
 }
 
 impl fmt::Display for BoardPreflightTimeout {
@@ -485,9 +518,9 @@ impl StdError for BoardPreflightTimeout {
 }
 
 #[derive(Debug)]
-struct AmbiguousBoardWriteTimeout {
-    timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
-    receipt_key: Option<BoardRequestKey>,
+pub struct AmbiguousBoardWriteTimeout {
+    pub(crate) timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
+    pub(crate) receipt_key: Option<BoardRequestKey>,
 }
 
 impl fmt::Display for AmbiguousBoardWriteTimeout {
@@ -558,18 +591,18 @@ fn parse_probe(status: &str) -> Result<(u32, PathBuf)> {
             .get("board_error")
             .and_then(serde_json::Value::as_str)
         {
-            bail!(coded!(BoardUnavailable, "router board error: {detail}"));
+            return Err(coded!(BoardUnavailable, "router board error: {detail}").into());
         }
-        bail!(coded!(
+        return Err(coded!(
             BoardApiMismatch,
             "router omitted its database path; restart trufflepig-system.service"
-        ));
+        )
+        .into());
     };
     let database = PathBuf::from(path);
-    ensure!(
-        database.is_absolute(),
-        coded!(BoardApiMismatch, "router database path is not absolute")
-    );
+    if !database.is_absolute() {
+        return Err(coded!(BoardApiMismatch, "router database path is not absolute").into());
+    }
     Ok((api, database))
 }
 
@@ -595,7 +628,7 @@ fn local_reply(
                 &config,
                 transport.spool,
                 transport.deadline,
-                anyhow::anyhow!(coded!(BoardUnavailable, "router owns migration")),
+                coded!(BoardUnavailable, "router owns migration").into(),
             );
         }
         check_deadline(transport.deadline)?;
@@ -638,10 +671,10 @@ fn refuse_stale_storage_beside_router(
         Err(error)
             if !config.db_path.exists() || LocalBoard::needs_writable_initialization(&error) =>
         {
-            bail!(coded!(BoardUnavailable, "router owns migration"))
+            Err(coded!(BoardUnavailable, "router owns migration").into())
         }
         Err(error) => {
-            let error = anyhow::Error::from(error);
+            let error = BoardTransportError::from(error);
             if local_access::is_storage_access_failure(&error) {
                 return Err(local_access::storage_access_advice(
                     &error,

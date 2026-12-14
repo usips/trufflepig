@@ -4,6 +4,7 @@
 mod tests;
 
 use super::{BoardBackend, LocalBoard, sql_error};
+use crate::board_store_error::{BoardStoreError, Result as StoreResult};
 use rusqlite::Connection;
 use tp_board_domain::board_protocol::{BoardError, BoardErrorCode, BoardReply, BoardRequest};
 use tp_runtime::query_deadline::QueryDeadline;
@@ -16,7 +17,7 @@ impl LocalBoard {
         &mut self,
         request: &BoardRequest,
         deadline: &QueryDeadline,
-    ) -> anyhow::Result<BoardReply> {
+    ) -> StoreResult<BoardReply> {
         if !request.op.is_read_only() {
             return Err(BoardError::new(
                 BoardErrorCode::InvalidOptions,
@@ -32,7 +33,7 @@ fn with_query_deadline<T>(
     board: &mut LocalBoard,
     deadline: &QueryDeadline,
     operation: impl FnOnce(&mut LocalBoard) -> Result<T, BoardError>,
-) -> anyhow::Result<T> {
+) -> StoreResult<T> {
     let mut guard = QueryDeadlineGuard::install(board, deadline)?;
     let result = operation(&mut *guard.board);
     let expired = deadline.expired();
@@ -51,7 +52,7 @@ struct QueryDeadlineGuard<'board> {
 }
 
 impl<'board> QueryDeadlineGuard<'board> {
-    fn install(board: &'board mut LocalBoard, deadline: &QueryDeadline) -> anyhow::Result<Self> {
+    fn install(board: &'board mut LocalBoard, deadline: &QueryDeadline) -> StoreResult<Self> {
         if deadline.expired() {
             return Err(query_timeout());
         }
@@ -61,12 +62,12 @@ impl<'board> QueryDeadlineGuard<'board> {
             Some(move || progress_deadline.expired()),
         ) {
             let _ = progress_connection(board).progress_handler(0, None::<fn() -> bool>);
-            return Err(anyhow::Error::new(sql_error(error)));
+            return Err(sql_error(error).into());
         }
         Ok(Self { board, armed: true })
     }
 
-    fn clear(&mut self) -> anyhow::Result<()> {
+    fn clear(&mut self) -> StoreResult<()> {
         if !self.armed {
             return Ok(());
         }
@@ -88,6 +89,6 @@ fn progress_connection(board: &LocalBoard) -> &Connection {
     board.reader.as_ref().unwrap_or(&board.conn)
 }
 
-fn query_timeout() -> anyhow::Error {
-    anyhow::anyhow!(coded!(TimedOut, "board read deadline expired"))
+fn query_timeout() -> BoardStoreError {
+    coded!(TimedOut, "board read deadline expired").into()
 }

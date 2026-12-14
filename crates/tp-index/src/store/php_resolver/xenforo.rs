@@ -7,10 +7,10 @@ mod manifest;
 
 use super::hierarchy_index::{PhpHierarchyIndex, PhpParentCandidate};
 use super::php_names::{PhpClassCandidate, PhpClassIndex};
+use crate::index_error::{IndexError, Result};
 use crate::store::inheritance::DerivedBudget;
 pub(super) use alias_names::canonicalize_class_name;
 pub(super) use alias_source::AliasSource;
-use anyhow::{Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -70,10 +70,10 @@ pub(super) fn resolve(
 ) -> Result<()> {
     let transaction = conn.transaction()?;
     let baseline = transaction.total_changes();
-    ensure!(
+    IndexError::ensure(
         metadata_file_count(&transaction)? <= MAX_METADATA_FILES,
-        "XenForo metadata file limit exceeded"
-    );
+        "XenForo metadata file limit exceeded",
+    )?;
     let mut manifests = load_manifests(&transaction)?;
     let (extensions, extension_issues) = load_extension_files(&transaction)?;
     let parsed_facts = manifests
@@ -86,10 +86,10 @@ pub(super) fn resolve(
                 .map(|file| file.extensions.len())
                 .sum::<usize>(),
         );
-    ensure!(
+    IndexError::ensure(
         parsed_facts <= MAX_METADATA_FACTS,
-        "XenForo metadata fact limit exceeded"
-    );
+        "XenForo metadata fact limit exceeded",
+    )?;
 
     let mut addon_ids = HashMap::<String, Vec<i64>>::with_capacity(manifests.len());
     let mut addon_directories = HashMap::<String, AddonOwner>::with_capacity(manifests.len());
@@ -190,7 +190,7 @@ fn load_manifests(transaction: &Transaction<'_>) -> Result<Vec<AddonManifest>> {
     while let Some(row) = rows.next()? {
         scanned_files += 1;
         if scanned_files > MAX_METADATA_FILES {
-            bail!("XenForo metadata file limit exceeded");
+            return Err(IndexError::msg("XenForo metadata file limit exceeded"));
         }
         let file_id = row.get(0)?;
         let path: String = row.get(1)?;
@@ -206,10 +206,10 @@ fn load_manifests(transaction: &Transaction<'_>) -> Result<Vec<AddonManifest>> {
             continue;
         };
         total_requirements = total_requirements.saturating_add(requirements.len());
-        ensure!(
+        IndexError::ensure(
             total_requirements <= MAX_METADATA_FACTS,
-            "XenForo manifest fact limit exceeded"
-        );
+            "XenForo manifest fact limit exceeded",
+        )?;
         manifests.push(AddonManifest {
             file_id,
             directory,
@@ -236,7 +236,7 @@ fn load_extension_files(
     while let Some(row) = rows.next()? {
         scanned_files += 1;
         if scanned_files > MAX_METADATA_FILES {
-            bail!("XenForo metadata file limit exceeded");
+            return Err(IndexError::msg("XenForo metadata file limit exceeded"));
         }
         let file_id = row.get(0)?;
         let path: String = row.get(1)?;
@@ -266,10 +266,10 @@ fn load_extension_files(
             continue;
         };
         total_extensions = total_extensions.saturating_add(extensions.len());
-        ensure!(
+        IndexError::ensure(
             total_extensions <= MAX_METADATA_FACTS,
-            "XenForo extension fact limit exceeded"
-        );
+            "XenForo extension fact limit exceeded",
+        )?;
         files.push(ExtensionFile {
             file_id,
             addon_id,
@@ -748,9 +748,8 @@ fn insert_relationship(
 }
 
 fn ensure_fact_budget(transaction: &Transaction<'_>, baseline: u64) -> Result<()> {
-    ensure!(
+    IndexError::ensure(
         transaction.total_changes().saturating_sub(baseline) <= MAX_METADATA_FACTS as u64,
-        "XenForo metadata fact limit exceeded"
-    );
-    Ok(())
+        "XenForo metadata fact limit exceeded",
+    )
 }

@@ -86,14 +86,11 @@ fn missing_worker_executable_preserves_io_cause_and_history_context() -> Result<
         Ok(_) => panic!("missing history worker executable unexpectedly started"),
         Err(error) => error,
     };
+    let message = tp_kernel::coded_error::format_chain(&error);
     assert!(
-        error
-            .chain()
-            .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
-            .any(|cause| cause.kind() == std::io::ErrorKind::NotFound),
-        "{error:#}"
+        error.has_io_error_kind(|kind| kind == std::io::ErrorKind::NotFound),
+        "{message}"
     );
-    let message = format!("{error:#}");
     assert!(message.contains("background_spawn_failed:"), "{message}");
     assert!(message.contains("history worker"), "{message}");
     assert!(message.contains("missing-history-worker"), "{message}");
@@ -179,7 +176,7 @@ fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
         };
         fs::write(path, serde_json::to_vec(&stale)?)?;
     }
-    receive.recv_timeout(Duration::from_secs(5))??;
+    receive.recv_timeout(Duration::from_secs(5)).unwrap()?;
     thread.join().unwrap();
     assert!(active_roots(&cache, clock_ms()?)?.is_empty());
     Ok(())
@@ -248,11 +245,12 @@ fn worker_fixture_git(root: &Path, arguments: &[&std::ffi::OsStr]) -> Result<()>
         ])
         .args(arguments)
         .output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "fixture Git failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    if !output.status.success() {
+        return Err(HistoryError::msg(format!(
+            "fixture Git failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
     Ok(())
 }
 
@@ -304,7 +302,7 @@ fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
             fs::remove_file(entry?.path())?;
         }
     }
-    receive.recv_timeout(Duration::from_secs(5))??;
+    receive.recv_timeout(Duration::from_secs(5)).unwrap()?;
     thread.join().unwrap();
     assert_eq!(captured.status()?["visited"], 1);
     Ok(())

@@ -1,8 +1,8 @@
 use super::super::hierarchy_index::{
     PhpClassRole, PhpHierarchyIndex, PhpParentKind, PhpParentStatus,
 };
+use crate::index_error::Result;
 use crate::store::inheritance::DerivedBudget;
-use anyhow::Result;
 use rusqlite::{Connection, params};
 
 const MAX_PHP_PARENT_CANDIDATES: usize = 64;

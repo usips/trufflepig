@@ -3,21 +3,23 @@
 //! token-keyed HMAC, so callers never send the token itself.
 
 use super::http_wire;
-use crate::web_guard::{ChallengeNonce, WebGuard};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    board_web_error::{BoardWebContext, BoardWebError, Result},
+    web_guard::{ChallengeNonce, WebGuard},
+};
 use std::{
     io::{self, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     time::{Duration, Instant},
 };
 use tp_board_domain::board_protocol::BOARD_API;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailureContext};
 
 /// Verify the listener holds our token without ever sending it: POST a random
 /// nonce to the unauthenticated challenge route and check the HMAC proof.
 pub(super) fn probe(address: SocketAddr, guard: &WebGuard, expires: Instant) -> Result<()> {
     let nonce = ChallengeNonce::generate()
-        .with_coded_context(|| coded!(BoardUnavailable, "web challenge failed"))?;
+        .with_coded_cause(|| coded!(BoardUnavailable, "web challenge failed"))?;
     let mut socket = TcpStream::connect_timeout(&probe_address(address), remaining(expires)?)?;
     let body = serde_json::to_vec(&serde_json::json!({
         "api": BOARD_API,
@@ -42,26 +44,26 @@ pub(super) fn probe(address: SocketAddr, guard: &WebGuard, expires: Instant) -> 
         socket.set_read_timeout(Some(timeout))
     })?;
     let value: serde_json::Value = serde_json::from_slice(&reply)?;
-    ensure!(
-        value["api"].as_u64() == Some(u64::from(BOARD_API)),
-        coded!(
+    if value["api"].as_u64() != Some(u64::from(BOARD_API)) {
+        return Err(coded!(
             BoardUnavailable,
             "web listener answered with an incompatible api version"
         )
-    );
+        .into());
+    }
     let proof = value["proof"].as_str().with_coded_context(|| {
         coded!(
             BoardUnavailable,
             "web listener answered without an ownership proof"
         )
     })?;
-    ensure!(
-        guard.challenge_matches(&nonce, proof),
-        coded!(
+    if !guard.challenge_matches(&nonce, proof) {
+        return Err(coded!(
             BoardUnavailable,
             "web listener failed the ownership challenge"
         )
-    );
+        .into());
+    }
     Ok(())
 }
 
@@ -109,56 +111,54 @@ pub(super) fn read_response<R: io::Read>(
         if let Some(start) = buffered.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
             break start + 4;
         }
-        ensure!(
-            buffered.len() < http_wire::HEADER_LIMIT,
-            "web response headers too large"
-        );
+        if buffered.len() >= http_wire::HEADER_LIMIT {
+            return Err(BoardWebError::msg("web response headers too large"));
+        }
         read_chunk(reader, &mut buffered, expires, &mut set_read_timeout)?;
     };
-    ensure!(
-        header_end <= http_wire::HEADER_LIMIT,
-        "web response headers too large"
-    );
+    if header_end > http_wire::HEADER_LIMIT {
+        return Err(BoardWebError::msg("web response headers too large"));
+    }
     let headers = std::str::from_utf8(&buffered[..header_end])?;
     let mut lines = headers.split("\r\n");
-    ensure!(
-        lines
-            .next()
-            .is_some_and(|line| line.starts_with("HTTP/1.1 200 ")),
-        "web listener rejected the ownership challenge"
-    );
+    if !lines
+        .next()
+        .is_some_and(|line| line.starts_with("HTTP/1.1 200 "))
+    {
+        return Err(BoardWebError::msg(
+            "web listener rejected the ownership challenge",
+        ));
+    }
     let mut length = None;
     for line in lines.filter(|line| !line.is_empty()) {
         let (name, value) = line
             .split_once(':')
             .context("invalid web response header")?;
-        ensure!(
-            !name.eq_ignore_ascii_case("transfer-encoding"),
-            "unexpected streaming web response"
-        );
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(BoardWebError::msg("unexpected streaming web response"));
+        }
         if name.eq_ignore_ascii_case("content-length") {
-            ensure!(length.is_none(), "duplicate web response length");
+            if length.is_some() {
+                return Err(BoardWebError::msg("duplicate web response length"));
+            }
             let value = value.trim();
-            ensure!(
-                !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()),
-                "invalid web response length"
-            );
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(BoardWebError::msg("invalid web response length"));
+            }
             length = Some(value.parse::<usize>()?);
         }
     }
     let length = length.context("web response length required")?;
-    ensure!(
-        length <= http_wire::BODY_LIMIT,
-        "web response body too large"
-    );
+    if length > http_wire::BODY_LIMIT {
+        return Err(BoardWebError::msg("web response body too large"));
+    }
     let end = header_end + length;
     while buffered.len() < end {
         read_chunk(reader, &mut buffered, expires, &mut set_read_timeout)?;
     }
-    ensure!(
-        buffered.len() == end,
-        "unexpected trailing web response bytes"
-    );
+    if buffered.len() != end {
+        return Err(BoardWebError::msg("unexpected trailing web response bytes"));
+    }
     Ok(buffered[header_end..].to_vec())
 }
 
@@ -171,7 +171,11 @@ fn read_chunk<R: io::Read>(
     set_read_timeout(reader, remaining(expires)?)?;
     let mut chunk = [0; 4096];
     let count = http_wire::read_ignoring_interrupts(reader, &mut chunk)?;
-    ensure!(count > 0, "web listener closed before readiness reply");
+    if count == 0 {
+        return Err(BoardWebError::msg(
+            "web listener closed before readiness reply",
+        ));
+    }
     buffered.extend_from_slice(&chunk[..count]);
     Ok(())
 }

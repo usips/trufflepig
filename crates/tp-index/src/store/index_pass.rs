@@ -7,9 +7,9 @@ use super::{
     Coverage, Publication, Store, index_checkpoint, index_deadline, live_index, php_resolver,
     publish, regions, scan, schema,
 };
-use anyhow::{Context, Result};
+use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension};
-use tp_kernel::path_codec::encode_path;
+use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// The staged build is discarded on failure, so it keeps no journal and never syncs.
@@ -176,13 +176,7 @@ impl Store {
         if let Err(error) = live_index::reclaim_after_publish(&self.conn, deadline)
             && !index_deadline::is_deadline_interruption(&error)
         {
-            #[expect(
-                clippy::print_stderr,
-                reason = "best-effort diagnostic warning when post-publish space reclamation fails"
-            )]
-            {
-                eprintln!("trufflepig: index space reclamation skipped: {error:#}");
-            }
+            warn_stderr("index space reclamation skipped", &error);
         }
         checkpoint
             .mark_complete()
@@ -278,18 +272,20 @@ fn check_slice(checkpoint: &mut IndexCheckpoint, deadline: Option<&QueryDeadline
 fn interrupted(
     checkpoint: &mut IndexCheckpoint,
     deadline: Option<&QueryDeadline>,
-    error: anyhow::Error,
-) -> anyhow::Error {
+    error: IndexError,
+) -> IndexError {
     if let Some(deadline) = deadline.filter(|deadline| deadline.expired())
         && let Err(record) = checkpoint.note_interruption(deadline, &error)
     {
-        #[expect(
-            clippy::print_stderr,
-            reason = "best-effort diagnostic warning when checkpoint progress cannot be recorded"
-        )]
-        {
-            eprintln!("trufflepig: index checkpoint progress not recorded: {record:#}");
-        }
+        warn_stderr("index checkpoint progress not recorded", &record);
     }
     error
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "best-effort diagnostic warning when optional index housekeeping fails"
+)]
+fn warn_stderr(message: &str, error: &IndexError) {
+    eprintln!("trufflepig: {message}: {}", ErrorChain(error));
 }

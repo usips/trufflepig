@@ -4,7 +4,7 @@
 //! freed pages to the filesystem.
 
 use super::{commit, execute_sql};
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tp_runtime::query_deadline::QueryDeadline;
 

@@ -1,6 +1,6 @@
 //! Runtime markers pin the board database and track recent router failures.
 
-use anyhow::{Result, ensure};
+use crate::board_store_error::{BoardStoreError, Result};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -16,10 +16,9 @@ pub(super) struct BoardDatabaseMarker {
 
 pub fn record_board_database(runtime: &Path, database: &Path) -> Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    ensure!(
-        database.is_absolute(),
-        coded!(InvalidOptions, "board database path must be absolute")
-    );
+    if !database.is_absolute() {
+        return Err(coded!(InvalidOptions, "board database path must be absolute").into());
+    }
     fs::create_dir_all(runtime)?;
     let marker = runtime.join("board-backend.json");
     let bytes = serde_json::to_vec(&BoardDatabaseMarker {
@@ -33,7 +32,7 @@ pub fn record_board_database(runtime: &Path, database: &Path) -> Result<()> {
         return Ok(());
     }
     let temporary = runtime.join(format!("board-backend-{}.pending", uuid::Uuid::new_v4()));
-    let result = (|| {
+    let result = (|| -> Result<()> {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -67,19 +66,22 @@ pub(super) fn board_database_marker_matches(
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
-            return Err(error).with_coded_context(|| coded!(BoardUnavailable, "open database pin"));
+            return Err(coded!(BoardUnavailable, "open database pin")
+                .caused_by(error)
+                .into());
         }
     };
     let metadata = file.metadata()?;
-    ensure!(
-        metadata.file_type().is_file()
-            && metadata.uid() == owner
-            && metadata.permissions().mode() & 0o7777 == 0o600,
-        coded!(
+    if !(metadata.file_type().is_file()
+        && metadata.uid() == owner
+        && metadata.permissions().mode() & 0o7777 == 0o600)
+    {
+        return Err(coded!(
             BoardUnavailable,
             "database pin must be a private regular file owned by the current user"
         )
-    );
+        .into());
+    }
     if metadata.len() != expected.len() as u64 {
         return Ok(false);
     }
@@ -94,7 +96,9 @@ pub fn validate_board_database(runtime: &Path, database: &Path) -> Result<()> {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
-            return Err(error).with_coded_context(|| coded!(BoardUnavailable, "read database pin"));
+            return Err(coded!(BoardUnavailable, "read database pin")
+                .caused_by(error)
+                .into());
         }
     };
     let marker: BoardDatabaseMarker = serde_json::from_slice(&bytes)
@@ -106,15 +110,15 @@ pub fn validate_board_database(runtime: &Path, database: &Path) -> Result<()> {
             .ok()
             .zip(database.canonicalize().ok())
             .is_some_and(|(router, local)| router == local);
-    ensure!(
-        marker.database.is_absolute() && equal,
-        coded!(
+    if !(marker.database.is_absolute() && equal) {
+        return Err(coded!(
             BoardUnavailable,
             "local database {} differs from router database {}; restore the router database configuration",
             database.display(),
             marker.database.display()
         )
-    );
+        .into());
+    }
     Ok(())
 }
 
@@ -141,14 +145,17 @@ pub fn board_router_recently_unavailable(runtime: &Path, now: SystemTime) -> boo
 pub fn mark_board_router_unavailable(runtime: &Path, now: SystemTime) -> Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let marker = BoardUnavailableMarker {
-        unavailable_at: now.duration_since(SystemTime::UNIX_EPOCH)?.as_secs(),
+        unavailable_at: now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|error| BoardStoreError::msg(error.to_string()))?
+            .as_secs(),
     };
     fs::create_dir_all(runtime)?;
     let temporary = runtime.join(format!(
         "board-unavailable-{}.pending",
         uuid::Uuid::new_v4()
     ));
-    let result = (|| {
+    let result = (|| -> Result<()> {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)

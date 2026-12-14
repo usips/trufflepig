@@ -1,10 +1,11 @@
 //! Root daemon leases renew independently of foreground request duration.
 
-use anyhow::Result;
+use crate::Result;
 use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tp_kernel::coded_error::ErrorChain;
 
 /// Keeps a root's worker lease alive until daemon shutdown.
 pub struct Heartbeat {
@@ -23,7 +24,10 @@ impl Heartbeat {
         let cache = cache.canonicalize()?;
         Self::spawn(super::POLL_INTERVAL, move || {
             if let Err(error) = super::start(&root, &cache) {
-                eprintln!("trufflepig: history heartbeat failed: {error:#}");
+                eprintln!(
+                    "trufflepig: history heartbeat failed: {}",
+                    ErrorChain(&error)
+                );
             }
         })
     }
@@ -85,7 +89,7 @@ mod tests {
             background_calls.fetch_add(1, Ordering::SeqCst);
             let _ = tick.send(());
         })?;
-        receive.recv_timeout(Duration::from_secs(1))?;
+        receive.recv_timeout(Duration::from_secs(1)).unwrap();
         drop(heartbeat);
         let stopped = calls.load(Ordering::SeqCst);
         assert!(stopped > 0);
@@ -103,7 +107,7 @@ mod tests {
                 std::thread::sleep(Duration::from_secs(60));
             }
         })?;
-        wait_started.recv_timeout(Duration::from_secs(1))?;
+        wait_started.recv_timeout(Duration::from_secs(1)).unwrap();
         let start = std::time::Instant::now();
         drop(heartbeat);
         let elapsed = start.elapsed();

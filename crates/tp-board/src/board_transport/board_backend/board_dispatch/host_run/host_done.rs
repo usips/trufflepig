@@ -1,5 +1,5 @@
 //! Explicit-plan Done validates project membership before the unchanged Tasks read.
-use super::{BoardHost, BoardOp, Duration, QueryDeadline, Result, bail, check_deadline};
+use super::{BoardHost, BoardOp, Duration, QueryDeadline, Result, check_deadline};
 use tp_board_domain::{board_protocol::TaskOrder, board_vocabulary::TaskColumn};
 use tp_board_store::{
     board_projects::project_read_helpers::select_project, local_board::LocalBoard,
@@ -28,10 +28,11 @@ impl BoardHost {
             let projects = self.projects(host, deadline)?;
             let project = select_project(selector, &projects)?;
             if project.project.repo_keys.is_empty() {
-                bail!(coded!(
+                return Err(coded!(
                     InvalidOptions,
                     "project {selector:?} has no usable repository identities"
-                ));
+                )
+                .into());
             }
             Some(project.project.repo_keys.clone())
         };
@@ -46,10 +47,11 @@ impl BoardHost {
         );
         check_deadline(deadline)?;
         if !matches {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "plan {plan} is outside project {selector:?}"
-            ));
+            )
+            .into());
         }
         Ok(true)
     }

@@ -1,6 +1,8 @@
 //! Project selection and counted wire replies at the serving-host boundary.
 use super::ResolvedProject;
-use crate::{board_config::BoardConfig, local_board::LocalBoard};
+use crate::{
+    board_config::BoardConfig, board_store_error::BoardStoreError, local_board::LocalBoard,
+};
 use std::time::Duration;
 use tp_board_domain::{
     board_ids::EventSeq,
@@ -16,14 +18,18 @@ pub fn select_scope(
     selector: &str,
     projects: &[ResolvedProject],
 ) -> Result<(), BoardError> {
-    validate_scope_selection(op)?;
+    let scope = validated_scope_mut(op)?;
     let selected = select_project(selector, projects)?;
-    *op.read_scope_mut().expect("scope was validated") =
-        ReadScope::Keys(selected.project.repo_keys.clone());
+    *scope = ReadScope::Keys(selected.project.repo_keys.clone());
     Ok(())
 }
 
 pub fn validate_scope_selection(op: &mut BoardOp) -> Result<(), BoardError> {
+    validated_scope_mut(op)?;
+    Ok(())
+}
+
+fn validated_scope_mut(op: &mut BoardOp) -> Result<&mut ReadScope, BoardError> {
     let scope = op
         .read_scope_mut()
         .ok_or_else(|| invalid("project requires a scoped read"))?;
@@ -32,7 +38,7 @@ pub fn validate_scope_selection(op: &mut BoardOp) -> Result<(), BoardError> {
             "project cannot be combined with an explicit repository scope",
         ));
     }
-    Ok(())
+    Ok(scope)
 }
 
 pub fn select_project<'a>(
@@ -71,7 +77,7 @@ pub fn project_reply(
     let present = match std::fs::symlink_metadata(&config.db_path) {
         Ok(_) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(BoardError::from(anyhow::Error::new(error))),
+        Err(error) => return Err(BoardError::from(BoardStoreError::from(error))),
     };
     let (snapshot, counts) = if present {
         let mut reader =

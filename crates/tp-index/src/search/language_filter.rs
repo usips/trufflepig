@@ -1,6 +1,6 @@
 //! `lang:` values: the recorded language names of [`tp_extract::language`]
 //! and their aliases. Unknown names fail instead of silently matching nothing.
-use anyhow::{Result, bail};
+use crate::index_error::Result;
 
 /// Every language name the index records, in help order.
 pub const INDEXED_LANGUAGES: [&str; 8] = [
@@ -33,11 +33,14 @@ pub fn canonical_language(value: &str) -> Result<&'static str> {
         "lua" => "luau",
         "dm" => "dreammaker",
         "md" | "markdown" | "toml" | "json" | "txt" => "text",
-        _ => bail!(coded!(
-            UnknownLanguage,
-            "{value}; known: {} (other files, including md/markdown/toml/json, are text)",
-            INDEXED_LANGUAGES.join(", ")
-        )),
+        _ => {
+            return Err(coded!(
+                UnknownLanguage,
+                "{value}; known: {} (other files, including md/markdown/toml/json, are text)",
+                INDEXED_LANGUAGES.join(", ")
+            )
+            .into());
+        }
     })
 }
 

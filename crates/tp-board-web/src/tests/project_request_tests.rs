@@ -108,7 +108,11 @@ impl WebProjectFixture {
         }
     }
 
-    fn execute(&self, project: Option<&str>, op: &Value) -> Result<BoardReply, BoardError> {
+    fn execute(
+        &self,
+        project: Option<&str>,
+        op: &Value,
+    ) -> std::result::Result<BoardReply, BoardError> {
         let request =
             serde_json::from_value(json!({"api":BOARD_API, "project":project, "op":op})).unwrap();
         web_ops::execute(

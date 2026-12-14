@@ -1,27 +1,12 @@
+mod storage_bounds;
+pub(super) use storage_bounds::{capacity, write_lease};
+
 use super::{
-    Connection, GitOid, GitRepository, History, MAX_COMMITS, MAX_DATABASE_BYTES, MAX_WAL_BYTES,
-    Path, Result, Value, commands, history_worker,
+    Connection, GitOid, GitRepository, History, MAX_COMMITS, Result, Value, commands,
+    history_worker,
 };
-use anyhow::ensure;
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
-
-pub(super) struct WriteLease(std::fs::File);
-impl Drop for WriteLease {
-    fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.0);
-    }
-}
-pub(super) fn write_lease(cache: &Path) -> Result<WriteLease> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(cache.join("publication.lock"))?;
-    fs2::FileExt::lock_exclusive(&file)?;
-    Ok(WriteLease(file))
-}
 
 pub(super) fn schedule(history: &History) -> Result<()> {
     capacity(history)?;
@@ -51,13 +36,13 @@ pub(super) fn initialize(conn: &Connection, repository: &GitRepository) -> Resul
     let previous: Option<String> = conn
         .query_row("SELECT common_dir FROM identity", [], |r| r.get(0))
         .optional()?;
-    ensure!(
-        previous.as_ref().is_none_or(|p| p == &identity),
-        coded!(
+    if !previous.as_ref().is_none_or(|p| p == &identity) {
+        return Err(coded!(
             HistoryCacheMismatch,
             "cache belongs to another Git common directory"
         )
-    );
+        .into());
+    }
     if previous.is_none() {
         conn.execute("INSERT INTO identity VALUES(?1)", [identity])?;
     }
@@ -108,7 +93,7 @@ pub(super) fn index(history: &mut History) -> Result<Value> {
     )?;
     let result = index_batch(history);
     if let Err(error) = result {
-        let category = if tp_runtime::git_runner::is_resource_limited(&error) {
+        let category = if error.is_resource_limited() {
             "resource_limited"
         } else {
             "unavailable"
@@ -121,10 +106,72 @@ pub(super) fn index(history: &mut History) -> Result<Value> {
     status(history)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.10 transactional history commit batch indexer"
-)]
+struct BatchCommitPlan<'a> {
+    tip: &'a str,
+    cutoff: i64,
+    visited: usize,
+    end: usize,
+    total: usize,
+    finished: bool,
+    boundary: &'static str,
+    last_parent_hex: Option<&'a str>,
+}
+
+fn persist_batch(
+    conn: &mut Connection,
+    fields: &[&[u8]],
+    plan: &BatchCommitPlan<'_>,
+) -> Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for depth in plan.visited..plan.end {
+        let index = depth - plan.visited;
+        let row = &fields[index * 4..index * 4 + 4];
+        let oid = std::str::from_utf8(row[0])?;
+        GitOid::parse(oid)?;
+        let parent = std::str::from_utf8(row[1])?
+            .split_whitespace()
+            .next()
+            .or_else(|| {
+                (index + 1 == plan.total)
+                    .then_some(plan.last_parent_hex)
+                    .flatten()
+            });
+        let timestamp: i64 = std::str::from_utf8(row[2])?.parse()?;
+        let summary = String::from_utf8_lossy(row[3]);
+        tx.execute(
+            "INSERT OR IGNORE INTO commits VALUES(?1,?2,?3,?4)",
+            params![oid, parent, timestamp, summary],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO traversal VALUES(?1,?2,?3,?4)",
+            params![plan.tip, depth as i64, oid, timestamp >= plan.cutoff],
+        )?;
+    }
+    tx.execute(
+        "UPDATE views SET visited=?2,complete=?3,boundary=?4,updated=?5,failure=NULL WHERE tip=?1",
+        params![
+            plan.tip,
+            plan.end as i64,
+            plan.finished,
+            plan.boundary,
+            tp_index::results::now()
+        ],
+    )?;
+    let obsolete: Option<String> = tx
+        .query_row(
+            "SELECT tip FROM views WHERE updated<?1 ORDER BY updated LIMIT 1",
+            [tp_index::results::now() - 30 * 86400],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(tip) = obsolete {
+        tx.execute("DELETE FROM traversal WHERE tip=?1", [&tip])?;
+        tx.execute("DELETE FROM views WHERE tip=?1", [&tip])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn index_batch(history: &mut History) -> Result<()> {
     let tip = history.tip.to_hex();
     let (cutoff, visited, complete): (i64, usize, bool) = history.conn.query_row(
@@ -161,10 +208,9 @@ fn index_batch(history: &mut History) -> Result<()> {
         "--",
     ])?;
     let fields = bytes.split(|b| *b == 0).collect::<Vec<_>>();
-    ensure!(
-        fields.len() % 4 == 1 && fields.last() == Some(&&b""[..]),
-        coded!(HistoryUnavailable, "malformed commit traversal")
-    );
+    if !(fields.len() % 4 == 1 && fields.last() == Some(&&b""[..])) {
+        return Err(coded!(HistoryUnavailable, "malformed commit traversal").into());
+    }
     let total = fields.len() / 4;
     let count = 128usize.min(total).min(MAX_COMMITS.saturating_sub(visited));
     let end = visited + count;
@@ -191,98 +237,18 @@ fn index_batch(history: &mut History) -> Result<()> {
         "root"
     };
     let last_parent_hex = last_parent.as_ref().map(GitOid::to_hex);
-    let tx = history
-        .conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    for depth in visited..end {
-        let index = depth - visited;
-        let row = &fields[index * 4..index * 4 + 4];
-        let oid = std::str::from_utf8(row[0])?;
-        GitOid::parse(oid)?;
-        let parent = std::str::from_utf8(row[1])?
-            .split_whitespace()
-            .next()
-            .or_else(|| {
-                (index + 1 == total)
-                    .then_some(last_parent_hex.as_deref())
-                    .flatten()
-            });
-        let timestamp: i64 = std::str::from_utf8(row[2])?.parse()?;
-        let summary = String::from_utf8_lossy(row[3]);
-        tx.execute(
-            "INSERT OR IGNORE INTO commits VALUES(?1,?2,?3,?4)",
-            params![oid, parent, timestamp, summary],
-        )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO traversal VALUES(?1,?2,?3,?4)",
-            params![tip.as_str(), depth as i64, oid, timestamp >= cutoff],
-        )?;
-    }
-    tx.execute(
-        "UPDATE views SET visited=?2,complete=?3,boundary=?4,updated=?5,failure=NULL WHERE tip=?1",
-        params![
-            tip.as_str(),
-            end as i64,
+    persist_batch(
+        &mut history.conn,
+        &fields,
+        &BatchCommitPlan {
+            tip: tip.as_str(),
+            cutoff,
+            visited,
+            end,
+            total,
             finished,
             boundary,
-            tp_index::results::now()
-        ],
-    )?;
-    let obsolete: Option<String> = tx
-        .query_row(
-            "SELECT tip FROM views WHERE updated<?1 ORDER BY updated LIMIT 1",
-            [tp_index::results::now() - 30 * 86400],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(tip) = obsolete {
-        tx.execute("DELETE FROM traversal WHERE tip=?1", [&tip])?;
-        tx.execute("DELETE FROM views WHERE tip=?1", [&tip])?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
-pub(super) fn capacity(history: &History) -> Result<()> {
-    checkpoint(history)?;
-    let pages: u64 = history
-        .conn
-        .query_row("PRAGMA page_count", [], |r| r.get::<_, i64>(0))
-        .map(|n| n as u64)?;
-    loop {
-        let free: u64 = history
-            .conn
-            .query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0))
-            .map(|n| n as u64)?;
-        if pages.saturating_sub(free) * 4096 < MAX_DATABASE_BYTES - 8 * 1024 * 1024 {
-            break;
-        }
-        let deleted = history.conn.execute(
-            "DELETE FROM changes WHERE rowid=(SELECT rowid FROM changes LIMIT 1)",
-            [],
-        )?;
-        ensure!(
-            deleted > 0,
-            coded!(HistoryResourceLimited, "database capacity reached")
-        );
-        checkpoint(history)?;
-    }
-    Ok(())
-}
-
-fn checkpoint(history: &History) -> Result<()> {
-    let wal = history.cache.join("history.sqlite3-wal");
-    if std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0) >= MAX_WAL_BYTES - 32 * 1024 * 1024 {
-        let (busy, _, _): (i64, i64, i64) =
-            history
-                .conn
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?;
-        ensure!(
-            busy == 0,
-            coded!(HistoryResourceLimited, "WAL checkpoint is blocked")
-        );
-    }
-    Ok(())
+            last_parent_hex: last_parent_hex.as_deref(),
+        },
+    )
 }

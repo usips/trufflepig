@@ -3,8 +3,7 @@ use super::{
     BoardTextPayload,
     board_syntax_validation::{check_flags, fixed_words, optional_text, recipient, word},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail};
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 use tp_board_domain::{
     board_ids::{BoardRef, EntryId},
     board_protocol::{BoardOp, ClaimDelegate, ClaimResume},
@@ -38,7 +37,7 @@ pub(super) fn parse_task(options: &BoardArguments, payload: &BoardTextPayload) -
                 to: recipient(options)?,
             })
         }
-        _ => bail!(coded!(InvalidReference, "task requires a plan or task")),
+        _ => Err(coded!(InvalidReference, "task requires a plan or task").into()),
     }
 }
 
@@ -70,20 +69,20 @@ pub(super) fn parse_claim(options: &BoardArguments, payload: &BoardTextPayload) 
                 Some(Some(target)) => ClaimResume::Entry(target.parse::<EntryId>()?),
             };
             if scope.is_none() && !resume.is_resuming() {
-                bail!(coded!(
-                    InvalidOptions,
-                    "claiming a task requires scope or --resume"
-                ));
+                return Err(
+                    coded!(InvalidOptions, "claiming a task requires scope or --resume").into(),
+                );
             }
             if resume == ClaimResume::Idle
                 && let Some(scope) = &scope
             {
                 let token = scope.as_str().trim();
                 if token.parse::<EntryId>().is_ok() {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "--resume {token} passes scope text, not a resume target; use --resume={token}"
-                    ));
+                    )
+                    .into());
                 }
             }
             let delegate = options
@@ -100,6 +99,6 @@ pub(super) fn parse_claim(options: &BoardArguments, payload: &BoardTextPayload) 
                 delegate,
             })
         }
-        _ => bail!(coded!(InvalidReference, "claim requires a plan or task")),
+        _ => Err(coded!(InvalidReference, "claim requires a plan or task").into()),
     }
 }

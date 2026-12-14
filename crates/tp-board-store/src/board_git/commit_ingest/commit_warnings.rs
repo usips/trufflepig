@@ -1,5 +1,5 @@
 //! Exact per-commit warning identities and current board-wide link suppression.
-use anyhow::Result;
+use crate::board_store_error::Result;
 use tp_board_domain::{BoardBackend, board_ids::RepoKey};
 use tp_kernel::identity::GitOid;
 

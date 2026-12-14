@@ -73,7 +73,7 @@ pub(super) fn inline_member_index(
                     "inline index preparation remains; run `trufflepig index`",
                 );
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
     let attempt = if own_view.is_some() || parent_view.is_some() {
         writer.index_available_until(maintenance.clone())
@@ -103,7 +103,7 @@ pub(super) fn inline_member_index(
             parent_view,
             "inline index writer is busy; run `trufflepig index`",
         ),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -126,7 +126,7 @@ fn available_home_or_warming(
 fn maintenance_slice_ended(
     maintenance: &QueryDeadline,
     original: &QueryDeadline,
-    error: &anyhow::Error,
+    error: &tp_index::IndexError,
 ) -> bool {
-    ErrorCode::TimedOut.is_code_of(error) && !original.expired() && maintenance.expired()
+    ErrorCode::TimedOut.matches(error) && !original.expired() && maintenance.expired()
 }

@@ -89,10 +89,10 @@ impl search::RerankScorer for RecordingScorer {
         _: &str,
         documents: &[String],
         _: std::time::Duration,
-    ) -> anyhow::Result<Vec<f32>> {
+    ) -> crate::index_error::Result<Vec<f32>> {
         self.documents.borrow_mut().extend_from_slice(documents);
         if let Some(failure) = self.failure {
-            anyhow::bail!("{failure}");
+            return Err(crate::IndexError::msg(failure));
         }
         Ok(documents
             .iter()
@@ -255,15 +255,16 @@ fn current_search_timeout_propagates_but_ordinary_failure_keeps_unverified_candi
             assert_eq!(path, "lib.rs");
             assert_eq!(bytes, current);
             Err(
-                anyhow::anyhow!(coded!(TimedOut, "current file search interrupted"))
+                crate::IndexError::from(coded!(TimedOut, "current file search interrupted"))
                     .context("search_current_file"),
             )
         },
     )
     .unwrap_err();
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&timeout),
-        "{timeout:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&timeout),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&timeout)
     );
     assert!(timeout.to_string().starts_with("timed_out:"));
 
@@ -280,7 +281,9 @@ fn current_search_timeout_propagates_but_ordinary_failure_keeps_unverified_candi
         |_, _, path, bytes, _, _| {
             assert_eq!(path, "lib.rs");
             assert_eq!(bytes, current);
-            Err(anyhow::anyhow!("ordinary current extraction failure"))
+            Err(crate::IndexError::msg(
+                "ordinary current extraction failure",
+            ))
         },
     )
     .unwrap();
@@ -293,7 +296,7 @@ fn current_search_timeout_propagates_but_ordinary_failure_keeps_unverified_candi
 
 #[test]
 fn current_search_timeout_under_another_coded_layer_still_propagates() {
-    use tp_kernel::coded_error::CodedContext;
+    use tp_kernel::coded_error::CodedFailure;
     let (root, cache, store) = search::tests::fixture(&[("lib.rs", b"pub struct OldName;")]);
     let query = Query::parse("OldName file:lib.rs").unwrap();
     let mut hits = search::search(&store, &query, false, cache.path())
@@ -310,15 +313,17 @@ fn current_search_timeout_under_another_coded_layer_still_propagates() {
         &QueryDeadline::start(),
         |_, _, _, _, _, _| {
             Err(
-                anyhow::anyhow!(coded!(TimedOut, "current file search interrupted"))
-                    .with_coded_context(|| coded!(SourceUnavailable, "current snapshot")),
+                crate::IndexError::from(coded!(TimedOut, "current file search interrupted"))
+                    .wrap_coded(|| coded!(SourceUnavailable, "current snapshot"))
+                    .into(),
             )
         },
     )
     .unwrap_err();
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
 }
 
@@ -344,8 +349,9 @@ fn expired_query_deadline_aborts_candidate_recheck() {
     .unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
     assert!(error.to_string().starts_with("timed_out:"));
     assert!(!hits.is_empty());

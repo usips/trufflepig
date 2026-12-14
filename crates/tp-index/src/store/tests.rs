@@ -476,7 +476,7 @@ fn linked_worktree_git_file_is_not_indexed() {
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
-        .collect::<Result<_, _>>()
+        .collect::<std::result::Result<_, _>>()
         .unwrap();
     assert_eq!(paths, ["lib.rs"]);
     assert_eq!(store.coverage().unwrap().total_files, 1);

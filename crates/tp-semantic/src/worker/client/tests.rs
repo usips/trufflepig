@@ -44,7 +44,7 @@ fn nonresponding_peer_is_bounded_by_absolute_deadline() -> Result<()> {
     configure_io(&stream, deadline)?;
     let error = protocol::read_reply_with_deadline(&mut stream, deadline)
         .expect_err("silent peer must hit deadline");
-    let message = format!("{error:#}");
+    let message = tp_kernel::coded_error::format_chain(&error);
     assert!(message.contains("deadline") || message.contains("timed out"));
     acceptor.join().expect("acceptor thread");
     Ok(())

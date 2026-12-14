@@ -1,8 +1,8 @@
 use crate::{
+    index_error::Result,
     results::{DefinitionTarget, Hit},
     store::Store,
 };
-use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};

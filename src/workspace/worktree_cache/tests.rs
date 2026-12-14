@@ -1,4 +1,5 @@
 use super::super::{hashed_member_cache, member_cache_until, member_root::MemberRoot};
+use crate::cli_errors::ErrorCodeExt;
 use crate::{system::sweep::CACHE_ROOT_MARKER, workspace::test_fixture::Fixture};
 use std::{os::unix::net::UnixStream, path::PathBuf, sync::Arc, time::Duration};
 use tp_runtime::query_deadline::QueryDeadline;

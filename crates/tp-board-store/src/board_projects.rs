@@ -7,7 +7,10 @@ mod tests;
 
 pub use project_read_helpers::{project_reply, select_scope, validate_scope_selection};
 
-use crate::{board_config::BoardConfig, local_board::LocalBoard, repo_identity::RepoIdentityCache};
+use crate::{
+    board_config::BoardConfig, board_store_error::BoardStoreError, local_board::LocalBoard,
+    repo_identity::RepoIdentityCache,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -94,7 +97,7 @@ impl ProjectResolver {
         let database_present = match fs::symlink_metadata(&config.db_path) {
             Ok(_) => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(BoardError::from(anyhow::Error::new(error))),
+            Err(error) => return Err(BoardError::from(BoardStoreError::from(error))),
         };
         if let Some(cached) = &self.cached
             && cached.expires > Instant::now()
@@ -115,7 +118,7 @@ impl ProjectResolver {
             .as_deref()
             .map(registered_workspaces_from)
             .transpose()
-            .map_err(BoardError::from)?
+            .map_err(|error| BoardError::from_failure(&error))?
             .unwrap_or_default();
         check_deadline(deadline)?;
         let configs = workspaces
@@ -261,10 +264,10 @@ fn file_stamp(path: &Path) -> FileStamp {
 
 fn check_deadline(deadline: &QueryDeadline) -> Result<(), BoardError> {
     if deadline.expired() {
-        return Err(BoardError::from(anyhow::anyhow!(coded!(
+        return Err(BoardError::from(coded!(
             TimedOut,
             "project resolution deadline expired"
-        ))));
+        )));
     }
     Ok(())
 }

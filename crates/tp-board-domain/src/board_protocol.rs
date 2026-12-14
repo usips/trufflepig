@@ -37,27 +37,29 @@ pub use board_requests::{
 };
 pub use board_verdict::ReviewVerdict;
 
-use anyhow::{Result, bail};
+use crate::board_domain_error::Result;
 
 pub const BOARD_API: u32 = 16;
 pub const BOARD_WRITE_RECEIPT_RETENTION_SECS: i64 = 600;
 
 fn validate_claim(value: &str, field: &str) -> Result<()> {
     if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
-        bail!(coded!(
+        return Err(coded!(
             InvalidOptions,
             "{field} must contain 1..256 bytes without control characters"
-        ));
+        )
+        .into());
     }
     Ok(())
 }
 
 fn bounded_metadata(value: &str, limit: usize, field: &str) -> Result<()> {
     if value.len() > limit || value.contains('\0') {
-        bail!(coded!(
+        return Err(coded!(
             InvalidOptions,
             "{field} exceeds {limit} bytes or contains NUL"
-        ));
+        )
+        .into());
     }
     Ok(())
 }

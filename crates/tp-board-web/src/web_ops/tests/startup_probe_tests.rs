@@ -338,7 +338,7 @@ fn startup_keeps_other_router_failures_fatal_on_the_first_probe() {
     drop(connection);
     for error in [
         unavailable("router socket permission denied"),
-        BoardError::from(anyhow::anyhow!(coded!(TimedOut, "phase=connecting"))),
+        BoardError::from(coded!(TimedOut, "phase=connecting")),
     ] {
         let mut polls = 0;
         let failure = startup_probe(&database, Duration::from_millis(700), &mut |_, _| {
@@ -352,7 +352,7 @@ fn startup_keeps_other_router_failures_fatal_on_the_first_probe() {
 }
 
 fn router_reply_timeout() -> BoardError {
-    BoardError::from(anyhow::Error::new(
+    BoardError::from_failure(&tp_runtime::runtime_error::RuntimeError::from(
         tp_runtime::daemon_transport::DaemonReplyTimeout::new(
             Duration::from_millis(500),
             Duration::from_millis(500),

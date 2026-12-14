@@ -1,7 +1,17 @@
 //! Local/LAN board HTTP service, with bounded workers and independent query readers.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout
+)]
+
 #[macro_use]
 extern crate tp_kernel;
 
+pub mod board_web_error;
 mod board_web_secrets;
 pub(crate) mod event_stream;
 mod http_audit;
@@ -19,7 +29,8 @@ mod web_ops;
 mod web_routes;
 mod web_serve;
 
-use anyhow::Result;
+pub use board_web_error::BoardWebError;
+use board_web_error::Result;
 use event_stream::{EventStreams, ReplayBatch, SequencePoller};
 use reader_pool::ReaderPool;
 use std::{
@@ -104,7 +115,7 @@ impl WebStore {
         })
     }
 
-    fn config(&self, expires: Instant) -> Result<BoardConfig, BoardError> {
+    fn config(&self, expires: Instant) -> std::result::Result<BoardConfig, BoardError> {
         let config = lock_until(&self.config, expires)?.get(Instant::now())?;
         tp_board_store::board_runtime_markers::validate_board_database(
             &self.runtime,
@@ -118,7 +129,7 @@ impl WebStore {
         &self,
         host: &str,
         expires: Instant,
-    ) -> Result<Vec<ResolvedProject>, BoardError> {
+    ) -> std::result::Result<Vec<ResolvedProject>, BoardError> {
         let config = self.config(expires)?;
         let mut projects = lock_until(&self.projects, expires)?;
         let deadline = tp_runtime::query_deadline::QueryDeadline::after(
@@ -131,24 +142,24 @@ impl WebStore {
         &self,
         config: &BoardConfig,
         expires: Instant,
-        work: impl FnOnce(&mut LocalBoard) -> Result<T, BoardError>,
-    ) -> Result<T, BoardError> {
+        work: impl FnOnce(&mut LocalBoard) -> std::result::Result<T, BoardError>,
+    ) -> std::result::Result<T, BoardError> {
         let mut slot = lock_until(&self.writer, expires)?;
         if self.writer.is_poisoned() {
             // A panicked transaction must never lend its connection to another request.
             slot.take();
             self.writer.clear_poison();
         }
-        if slot.is_none() {
-            *slot = Some(LocalBoard::open_with_timeout(
+        let writer = match slot.as_mut() {
+            Some(writer) => writer,
+            None => slot.insert(LocalBoard::open_with_timeout(
                 config,
                 expires.saturating_duration_since(Instant::now()),
-            )?);
-        }
+            )?),
+        };
         if Instant::now() >= expires {
             return Err(deadline_error());
         }
-        let writer = slot.as_mut().expect("writer slot was opened");
         writer.set_busy_timeout(expires.saturating_duration_since(Instant::now()))?;
         writer.set_claim_ttl(Duration::from_secs(
             config.claim_ttl_seconds().cast_unsigned(),
@@ -176,7 +187,7 @@ struct StreamFeed {
 }
 
 impl StreamFeed {
-    fn open(store: &Arc<WebStore>) -> Result<Self, BoardError> {
+    fn open(store: &Arc<WebStore>) -> std::result::Result<Self, BoardError> {
         let config = store.config(Instant::now() + http_wire::REQUEST_TIMEOUT)?;
         let board = LocalBoard::open_read_with_timeout(&config, Duration::from_secs(5))?;
         Ok(Self {
@@ -187,8 +198,8 @@ impl StreamFeed {
 
     fn read<T>(
         &self,
-        work: impl FnOnce(&mut LocalBoard) -> Result<T, BoardError>,
-    ) -> Result<T, BoardError> {
+        work: impl FnOnce(&mut LocalBoard) -> std::result::Result<T, BoardError>,
+    ) -> std::result::Result<T, BoardError> {
         let expires = Instant::now() + http_wire::REQUEST_TIMEOUT;
         let config = self.store.config(expires)?;
         let mut board = self
@@ -245,7 +256,7 @@ pub(crate) fn deadline_error() -> BoardError {
 pub(crate) fn lock_until<T>(
     mutex: &Mutex<T>,
     expires: Instant,
-) -> Result<MutexGuard<'_, T>, BoardError> {
+) -> std::result::Result<MutexGuard<'_, T>, BoardError> {
     loop {
         if Instant::now() >= expires {
             return Err(deadline_error());

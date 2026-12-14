@@ -1,7 +1,7 @@
 //! Typed progress input and field-level evidence facts.
 use super::WorkerAddress;
+use crate::board_domain_error::Result;
 use crate::board_ids::EntryId;
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use tp_kernel::identity::GitOid;
 
@@ -25,10 +25,11 @@ pub struct ProgressHead {
 impl ProgressStep {
     pub fn validate(self) -> Result<()> {
         if self.total == 0 || self.current > self.total {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidProgress,
                 "step must satisfy 0 <= current <= total and total > 0"
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -63,10 +64,11 @@ impl ProgressGateInput {
             || self.name.chars().any(char::is_control)
             || self.name.contains('=')
         {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidProgress,
                 "gate name must be nonblank, at most 64 bytes, and contain no control characters or '='"
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -95,22 +97,18 @@ impl ProgressInput {
         if let Some(eta_secs) = self.eta_secs
             && (eta_secs == 0 || eta_secs > PROGRESS_ETA_LIMIT_SECS)
         {
-            bail!(coded!(InvalidProgress, "ETA must be 1..=31536000 seconds"));
+            return Err(coded!(InvalidProgress, "ETA must be 1..=31536000 seconds").into());
         }
         if self.gates.len() > PROGRESS_GATE_LIMIT {
-            bail!(coded!(
-                InvalidProgress,
-                "at most 64 gate updates are allowed"
-            ));
+            return Err(coded!(InvalidProgress, "at most 64 gate updates are allowed").into());
         }
         let mut names = std::collections::HashSet::with_capacity(self.gates.len());
         for gate in &self.gates {
             gate.validate()?;
             if !names.insert(&gate.name) {
-                bail!(coded!(
-                    InvalidProgress,
-                    "a gate may be updated only once per entry"
-                ));
+                return Err(
+                    coded!(InvalidProgress, "a gate may be updated only once per entry").into(),
+                );
             }
         }
         Ok(())

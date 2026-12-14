@@ -1,17 +1,18 @@
 use super::{EmbeddingInput, MAX_BATCH, MAX_MODEL_TOKENS, MAX_PADDED_TOKENS};
-use anyhow::Result;
+use crate::index_error::{IndexError, Result};
 use std::path::{Path, PathBuf};
+use tp_kernel::coded_error::format_chain;
 use tp_semantic::Embedding;
 
 /// A caller-owned inference worker. Calls are serialized by the preparation thread.
 pub trait EmbeddingWorker: Send {
     fn embed_batch(&mut self, inputs: &[EmbeddingInput]) -> Result<Vec<Result<Embedding>>>;
 
-    fn is_retryable_batch_error(&self, _: &anyhow::Error) -> bool {
+    fn is_retryable_batch_error(&self, _: &IndexError) -> bool {
         false
     }
 
-    fn batch_error_is_unit_failure(&self, _: &anyhow::Error) -> bool {
+    fn batch_error_is_unit_failure(&self, _: &IndexError) -> bool {
         true
     }
 }
@@ -28,7 +29,7 @@ where
         (self.0)(inputs)
     }
 
-    fn is_retryable_batch_error(&self, error: &anyhow::Error) -> bool {
+    fn is_retryable_batch_error(&self, error: &IndexError) -> bool {
         is_runtime_batch_error(error)
     }
 }
@@ -61,21 +62,22 @@ impl EmbeddingWorker for ForegroundWorker {
             Ok(vectors) if vectors.len() == inputs.len() => {
                 Ok(vectors.into_iter().map(Ok).collect())
             }
-            Ok(vectors) => Err(anyhow::anyhow!(coded!(
+            Ok(vectors) => Err(coded!(
                 PreparationWorkerFailed,
                 "foreground returned {} vectors for {} inputs",
                 vectors.len(),
                 inputs.len()
-            ))),
-            Err(error) => Err(error),
+            )
+            .into()),
+            Err(error) => Err(error.into()),
         }
     }
 
-    fn batch_error_is_unit_failure(&self, _: &anyhow::Error) -> bool {
+    fn batch_error_is_unit_failure(&self, _: &IndexError) -> bool {
         false
     }
 
-    fn is_retryable_batch_error(&self, error: &anyhow::Error) -> bool {
+    fn is_retryable_batch_error(&self, error: &IndexError) -> bool {
         is_runtime_batch_error(error)
     }
 }
@@ -102,21 +104,22 @@ impl EmbeddingWorker for SharedWorker {
             Ok(vectors) if vectors.len() == inputs.len() => {
                 Ok(vectors.into_iter().map(Ok).collect())
             }
-            Ok(vectors) => Err(anyhow::anyhow!(coded!(
+            Ok(vectors) => Err(coded!(
                 PreparationWorkerFailed,
                 "worker returned {} vectors for {} inputs",
                 vectors.len(),
                 inputs.len()
-            ))),
-            Err(error) => Err(error),
+            )
+            .into()),
+            Err(error) => Err(error.into()),
         }
     }
 
-    fn is_retryable_batch_error(&self, error: &anyhow::Error) -> bool {
+    fn is_retryable_batch_error(&self, error: &IndexError) -> bool {
         is_runtime_batch_error(error)
     }
 
-    fn batch_error_is_unit_failure(&self, _: &anyhow::Error) -> bool {
+    fn batch_error_is_unit_failure(&self, _: &IndexError) -> bool {
         false
     }
 }
@@ -158,7 +161,7 @@ fn run_one_batch<W: EmbeddingWorker + ?Sized>(
     let results = match worker.embed_batch(batch) {
         Ok(results) if results.len() == batch.len() => results,
         Ok(results) => {
-            let error = anyhow::anyhow!(coded!(
+            let error = IndexError::from(coded!(
                 PreparationWorkerFailed,
                 "worker returned {} results for {} inputs",
                 results.len(),
@@ -174,7 +177,7 @@ fn run_one_batch<W: EmbeddingWorker + ?Sized>(
 fn handle_batch_error<W: EmbeddingWorker + ?Sized>(
     worker: &mut W,
     batch: &[EmbeddingInput],
-    error: anyhow::Error,
+    error: IndexError,
     complete: &mut impl FnMut(&[EmbeddingInput], Vec<Result<Embedding>>) -> Result<()>,
 ) -> Result<()> {
     if worker.is_retryable_batch_error(&error) {
@@ -185,7 +188,7 @@ fn handle_batch_error<W: EmbeddingWorker + ?Sized>(
         return complete(
             batch,
             (0..batch.len())
-                .map(|_| Err(anyhow::anyhow!(message.clone())))
+                .map(|_| Err(IndexError::msg(message.clone())))
                 .collect(),
         );
     }
@@ -198,11 +201,11 @@ fn handle_batch_error<W: EmbeddingWorker + ?Sized>(
     run_one_batch(worker, &batch[middle..], complete)
 }
 
-fn is_runtime_batch_error(error: &anyhow::Error) -> bool {
-    if error.chain().any(|cause| cause.is::<std::io::Error>()) {
+fn is_runtime_batch_error(error: &IndexError) -> bool {
+    if error.has_io_error_kind(|_| true) {
         return true;
     }
-    let message = format!("{error:#}").to_ascii_lowercase();
+    let message = format_chain(error).to_ascii_lowercase();
     // These errors describe a worker, provider, or runtime that is unavailable
     // for the whole request. Input/model errors below are deliberately allowed
     // to recurse and become durable per-input outcomes.
@@ -273,17 +276,17 @@ pub(super) fn next_batch_end(inputs: &[EmbeddingInput], start: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::Result;
+    use crate::index_error::Result;
 
     #[test]
     fn transport_causes_remain_retryable_through_context() {
-        let timeout = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut))
+        let timeout = IndexError::from(std::io::Error::from(std::io::ErrorKind::TimedOut))
             .context("read worker frame length");
         assert!(is_runtime_batch_error(&timeout));
         let eof =
-            anyhow::anyhow!("unexpected end of worker frame").context("read worker frame length");
+            IndexError::msg("unexpected end of worker frame").context("read worker frame length");
         assert!(is_runtime_batch_error(&eof));
-        let input = anyhow::anyhow!("input at batch index 0 exceeds model tokens")
+        let input = IndexError::msg("input at batch index 0 exceeds model tokens")
             .context("semantic_unavailable");
         assert!(!is_runtime_batch_error(&input));
     }

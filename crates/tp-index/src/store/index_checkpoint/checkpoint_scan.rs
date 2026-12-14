@@ -1,6 +1,6 @@
 use super::IndexCheckpoint;
+use crate::index_error::Result;
 use crate::store::{Coverage, index_deadline, scan};
-use anyhow::Result;
 use rusqlite::Connection;
 use tp_runtime::query_deadline::QueryDeadline;
 

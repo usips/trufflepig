@@ -28,11 +28,12 @@ pub fn model_initializations() -> u64 {
 }
 
 #[cfg(not(feature = "semantic"))]
-pub fn unavailable() -> anyhow::Error {
-    anyhow::anyhow!(coded!(
+pub fn unavailable() -> crate::IndexError {
+    coded!(
         SemanticUnavailable,
         "semantic feature is not enabled in this build"
-    ))
+    )
+    .into()
 }
 
 #[cfg(not(feature = "semantic"))]
@@ -78,7 +79,7 @@ impl SemanticSession {
         enabled: bool,
         _cache: &std::path::Path,
         _text: &str,
-    ) -> anyhow::Result<Option<Embedding>> {
+    ) -> crate::index_error::Result<Option<Embedding>> {
         if !enabled {
             return Ok(None);
         }
@@ -91,12 +92,13 @@ impl SemanticSession {
         _query: &str,
         _documents: &[String],
         _budget: Duration,
-    ) -> anyhow::Result<Vec<f32>> {
+    ) -> crate::index_error::Result<Vec<f32>> {
         if self.no_daemon {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 RerankUnavailable,
                 "--no-daemon never contacts the inference worker"
-            ));
+            )
+            .into());
         }
         Err(unavailable())
     }
@@ -105,7 +107,7 @@ impl SemanticSession {
 #[cfg(all(test, not(feature = "semantic")))]
 mod tests {
     #[test]
-    fn semantic_disabled_falls_back_to_lexical_search() -> anyhow::Result<()> {
+    fn semantic_disabled_falls_back_to_lexical_search() -> crate::index_error::Result<()> {
         let root = tp_test_support::try_scratch_dir()?;
         let cache = tp_test_support::try_scratch_dir()?;
         std::fs::write(

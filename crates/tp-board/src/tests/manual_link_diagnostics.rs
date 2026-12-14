@@ -1,5 +1,5 @@
 use super::*;
-use tp_board_domain::board_protocol::{BoardError, BoardErrorCode};
+use tp_board_domain::board_protocol::BoardErrorCode;
 
 fn link_diagnostics_fixture() -> (EdgeFixture, String) {
     let fixture = EdgeFixture::new();
@@ -33,7 +33,7 @@ fn manual_link_reports_a_missing_repository_on_the_actor_host() {
         )
         .unwrap_err();
     assert_eq!(
-        error.downcast_ref::<BoardError>().unwrap().code,
+        error.board_error().unwrap().code,
         BoardErrorCode::InvalidReference,
     );
     assert_eq!(
@@ -65,9 +65,9 @@ fn manual_link_checks_authority_before_git_resolution() {
         )
         .unwrap_err();
     assert_eq!(
-        error.downcast_ref::<BoardError>().unwrap().code,
+        error.board_error().unwrap().code,
         BoardErrorCode::InvalidActor,
-        "{error:#}",
+        "{error}",
     );
     assert_eq!(fixture.scalar("SELECT COUNT(*) FROM events"), events_before);
 }
@@ -121,7 +121,7 @@ fn manual_link_cli_rejection_explains_missing_link_authority() {
         )
         .unwrap_err();
     assert_eq!(
-        error.downcast_ref::<BoardError>().unwrap().code,
+        error.board_error().unwrap().code,
         BoardErrorCode::InvalidActor,
     );
     assert!(

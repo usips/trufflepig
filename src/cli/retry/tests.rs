@@ -1,5 +1,6 @@
 use super::*;
-use tp_kernel::coded_error::{CodedContext, CodedError};
+use crate::cli_errors::{CodedContext, relayed_error};
+use tp_kernel::coded_error::CodedError;
 
 mod retry_loop_tests;
 
@@ -20,7 +21,7 @@ fn terminal_io_timeout(kind: ErrorKind, phase: &str) -> anyhow::Error {
 
 /// Types reply text as the daemon client boundary does.
 fn relayed(text: &str) -> anyhow::Error {
-    tp_kernel::coded_error::relayed_error(text.to_owned())
+    relayed_error(text.to_owned())
 }
 
 fn busy() -> anyhow::Error {

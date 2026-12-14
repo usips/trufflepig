@@ -4,9 +4,9 @@ use super::{
     file_ranking::FusionPolicy,
     telemetry::{Lane, LaneOutcome, RetrievalTrace},
 };
-use crate::{results::Hit, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, results::Hit, store::Store};
 use std::path::Path;
+use tp_kernel::coded_error::format_chain;
 use tp_semantic::Embedding;
 
 #[cfg(test)]
@@ -65,7 +65,7 @@ pub(super) fn append(
         }
         Err(error) => {
             coverage["semantic_status"] = "partial".into();
-            coverage["semantic_reason"] = format!("{error:#}").into();
+            coverage["semantic_reason"] = format_chain(&error).into();
             let failures = coverage["semantic_failures"].as_u64().unwrap_or(0);
             coverage["semantic_failures"] = failures.saturating_add(1).into();
             trace.record(Lane::Semantic, started, &[], LaneOutcome::Failed, false);

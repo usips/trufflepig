@@ -1,4 +1,12 @@
 //! First-parent history uses captured tips and immutable local Git objects.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout
+)]
 
 #[macro_use]
 extern crate tp_kernel;
@@ -6,6 +14,7 @@ extern crate tp_kernel;
 mod blame;
 mod commands;
 mod comparison;
+pub mod history_error;
 pub mod history_worker;
 pub mod source_diff;
 mod staging;
@@ -15,7 +24,7 @@ mod targets;
 mod tests;
 mod working_tree;
 
-use anyhow::Result;
+pub use history_error::{HistoryError, Result};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

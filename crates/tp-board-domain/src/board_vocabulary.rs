@@ -1,5 +1,5 @@
 //! Closed board vocabulary and byte-bounded text accepted at the boundary.
-use anyhow::{Result, bail};
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -18,16 +18,17 @@ impl FeedbackImportKey {
     }
     pub fn parse(value: &str) -> Result<Self> {
         let id = uuid::Uuid::parse_str(value).map_err(|_| {
-            anyhow::anyhow!(coded!(
+            coded!(
                 InvalidOptions,
                 "feedback import key must be a canonical UUID"
-            ))
+            )
         })?;
         if id.to_string() != value {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "feedback import key must be a canonical UUID"
-            ));
+            )
+            .into());
         }
         Ok(Self(id))
     }
@@ -43,7 +44,7 @@ impl fmt::Display for FeedbackImportKey {
     }
 }
 impl TryFrom<String> for FeedbackImportKey {
-    type Error = anyhow::Error;
+    type Error = BoardDomainError;
     fn try_from(value: String) -> Result<Self> {
         Self::parse(&value)
     }
@@ -62,7 +63,11 @@ macro_rules! vocabulary {
             pub fn parse(value: &str) -> Result<Self> {
                 match value {
                     $($label => Ok(Self::$variant),)+
-                    _ => bail!(coded!($error, "unknown {} '{}'", stringify!($name), value)),
+                    _ => {
+                        return Err(
+                            coded!($error, "unknown {} '{}'", stringify!($name), value).into()
+                        );
+                    }
                 }
             }
             pub fn as_str(self) -> &'static str { match self { $(Self::$variant => $label),+ } }
@@ -73,7 +78,7 @@ macro_rules! vocabulary {
             }
         }
         impl FromStr for $name {
-            type Err = anyhow::Error;
+            type Err = BoardDomainError;
             fn from_str(value: &str) -> Result<Self> {
                 Self::parse(value)
             }
@@ -145,23 +150,22 @@ macro_rules! bounded_text {
             pub fn new(value: impl Into<String>) -> Result<Self> {
                 let value = value.into();
                 if value.len() > $limit {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidBody,
                         "{} exceeds {} bytes (received {})",
                         stringify!($name),
                         $limit,
                         value.len()
-                    ));
+                    )
+                    .into());
                 }
                 if value.contains('\0') {
-                    bail!(coded!(InvalidBody, "text contains a NUL byte"));
+                    return Err(coded!(InvalidBody, "text contains a NUL byte").into());
                 }
                 if !$blank && value.trim().is_empty() {
-                    bail!(coded!(
-                        InvalidBody,
-                        "{} must not be blank",
-                        stringify!($name)
-                    ));
+                    return Err(
+                        coded!(InvalidBody, "{} must not be blank", stringify!($name)).into(),
+                    );
                 }
                 Ok(Self(value))
             }
@@ -176,7 +180,7 @@ macro_rules! bounded_text {
             }
         }
         impl TryFrom<String> for $name {
-            type Error = anyhow::Error;
+            type Error = BoardDomainError;
             fn try_from(value: String) -> Result<Self> {
                 Self::new(value)
             }

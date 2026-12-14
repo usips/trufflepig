@@ -29,7 +29,7 @@ pub enum LaneOutcome {
 }
 
 impl LaneOutcome {
-    pub(super) fn from_result<T>(result: &anyhow::Result<T>, partial: bool) -> Self {
+    pub(super) fn from_result<T>(result: &crate::index_error::Result<T>, partial: bool) -> Self {
         if result.is_err() {
             Self::Failed
         } else if partial {

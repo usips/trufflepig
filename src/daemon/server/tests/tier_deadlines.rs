@@ -76,7 +76,7 @@ fn query_words(cache: &Path, words: &[&str]) -> Result<DaemonReply> {
             args: words.iter().map(|word| (*word).to_owned()).collect(),
         },
     )?;
-    daemon_wire_protocol::read_reply(&mut stream)
+    Ok(daemon_wire_protocol::read_reply(&mut stream)?)
 }
 
 /// A root-tier server whose handler only succeeds after its deadline has passed.
@@ -271,7 +271,7 @@ fn owned_timeout_normalization_requires_expired_bounded_work_and_typed_cause() {
         super::super::normalize_owned_query_timeout(class, Err(downstream_timeout), &expired)
             .unwrap_err();
     assert!(normalized.to_string().starts_with("timed_out:"));
-    assert!(tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(&normalized).is_some());
+    assert!(crate::cli_errors::reply_timeout(&normalized).is_some());
 
     let live = QueryDeadline::after(Duration::from_secs(1));
     let downstream_timeout =

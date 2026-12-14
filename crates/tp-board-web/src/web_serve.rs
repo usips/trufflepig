@@ -1,7 +1,9 @@
 //! Listener bind and the bounded connection-accept loop.
 use super::event_stream::SequencePoller;
 use super::{
-    BoardWebState, WebStore, bootstrap_line,
+    BoardWebState, WebStore,
+    board_web_error::Result,
+    bootstrap_line,
     http_audit::record_unparsed,
     http_wire, open_stream_feed,
     published_endpoint::PublishedEndpoint,
@@ -11,7 +13,6 @@ use super::{
     web_guard::{WebGuard, allowed_peer_ip, normalize_peer_ip},
     web_ops, web_routes,
 };
-use anyhow::Result;
 use std::{
     io::{self, IsTerminal, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -95,9 +96,11 @@ pub fn serve(address: SocketAddr) -> Result<()> {
     let waiter_published = Arc::clone(&published);
     signal_shutdown::spawn_exit_waiter(waiter_published)?;
     let server = BoardWebServer::bind(address, &published)?;
-    println!(
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(
+        stdout,
         "{}",
-        bootstrap_line(&server.state.guard, std::io::stdout().is_terminal())
+        bootstrap_line(&server.state.guard, stdout.is_terminal())
     );
     server.run()
 }
@@ -226,10 +229,7 @@ pub(super) fn serve_connections(
         // A stopped ring never recovers in-process; fail so systemd
         // restarts instead of answering 503 Retry-After forever.
         if state.streams.ring_stopped() {
-            return Err(anyhow::anyhow!(coded!(
-                BoardUnavailable,
-                "event ring stopped"
-            )));
+            return Err(coded!(BoardUnavailable, "event ring stopped").into());
         }
         let Some(accepted) = incoming.next() else {
             return Ok(());

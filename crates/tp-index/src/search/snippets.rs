@@ -3,10 +3,10 @@
 //! with one more term; earliest on ties), then fall back to a naming line or
 //! the first non-blank scanned line. `show` remains the verified read.
 use crate::{
+    index_error::Result,
     results::{Hit, Snippet},
     store::Store,
 };
-use anyhow::Result;
 use std::cmp::Reverse;
 
 /// Hits beyond this rank keep coordinates only; pages rarely reach them.

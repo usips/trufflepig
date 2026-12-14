@@ -1,3 +1,4 @@
+use crate::cli_errors::CodedContext;
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use crate::{
     cli::{Arguments, parse},
@@ -6,7 +7,6 @@ use crate::{
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
 use tp_index::search::Query;
-use tp_kernel::coded_error::CodedContext;
 use tp_runtime::{
     request_pool::{RequestClass, RequestLane},
     workspace_config::WorkspaceConfig,

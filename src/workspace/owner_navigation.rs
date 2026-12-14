@@ -7,6 +7,7 @@ use super::{
     selected_member,
 };
 use crate::cli::Arguments;
+use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tp_index::{
@@ -14,9 +15,8 @@ use tp_index::{
     source::{self, SourceSide, acquisition},
     store::{Store, is_index_warming},
 };
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::{
-    coded_error::{CodeDetail, ErrorCode, coded_error, error_detail},
+    coded_error::{CodeDetail, CodedFailure, ErrorCode},
     identity::{ResultHandle, ResultSetId},
 };
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
@@ -61,7 +61,7 @@ pub(super) fn read(
 ) -> Result<String> {
     let deadline = results.deadline();
     read_within(config, results, options, budget, deadline)
-        .map_err(|error| deadline.classify(error))
+        .map_err(|error| classify_deadline(deadline, error))
         .or_else(|error| {
             super::stateless_symbol::read_after_refusal(config, options, deadline, error)
         })
@@ -110,13 +110,13 @@ fn read_within(
                     "historical entries are invalid for live context"
                 ));
             };
-            return tp_index::search::context_entry(
+            return Ok(tp_index::search::context_entry(
                 &store,
                 owner.generation,
                 hit,
                 budget,
                 &metadata,
-            );
+            )?);
         }
         let mut metadata = metadata;
         let side = side.or(recorded_side);
@@ -132,7 +132,7 @@ fn read_within(
         {
             // A parent-index definition whose worktree file changed re-reads current bytes.
             Err(error)
-                if owner.parent_index.is_some() && ErrorCode::StaleSource.is_code_of(&error) =>
+                if owner.parent_index.is_some() && ErrorCode::StaleSource.matches(&error) =>
             {
                 let (current, read) =
                     reextracted_entry(&store, &handle, &hit.entry)?.ok_or(error)?;
@@ -141,12 +141,14 @@ fn read_within(
             }
             Err(error)
                 if owner.parent_index.is_some()
-                    && error_detail(&error) == Some(CodeDetail::PathMissingOrUnsafe) =>
+                    && error.error_detail() == Some(CodeDetail::PathMissingOrUnsafe) =>
             {
-                let missing = coded_error(&error).expect("detail implies a coded error");
-                anyhow::bail!(
-                    missing.appended("; path absent in this worktree; present in parent index")
-                );
+                if let Some(missing) = error.coded_error() {
+                    anyhow::bail!(
+                        missing.appended("; path absent in this worktree; present in parent index")
+                    );
+                }
+                return Err(error.into());
             }
             acquired => acquired?,
         };
@@ -157,7 +159,7 @@ fn read_within(
             );
             source.span = tp_kernel::identity::ByteSpan::new(offset, source.span.end_usize())?;
         }
-        return source::render_owned(source, budget, &metadata);
+        return Ok(source::render_owned(source, budget, &metadata)?);
     }
     ensure!(
         !is_context,
@@ -219,7 +221,7 @@ fn read_within(
         scope: None,
     })?;
     source.handle = format!("{id}:1");
-    source::render_owned(source, budget, &metadata)
+    Ok(source::render_owned(source, budget, &metadata)?)
 }
 pub(super) fn history(
     config: &WorkspaceConfig,
@@ -242,7 +244,7 @@ pub(super) fn history(
         verify_selection(owner, options)?;
         owner
             .open(config, deadline)
-            .map_err(|error| deadline.classify(error))?;
+            .map_err(|error| classify_deadline(deadline, error))?;
         owner.member_root(config)?
     } else {
         selected_member(config, options)?
@@ -256,7 +258,7 @@ pub(super) fn history(
         Err(error) if is_index_warming(&error) => {
             Store::unpublished(&member.root, &cache)?.with_query_deadline(deadline.clone())
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     let mut local = member_options(options, &member, deadline)?;
     local.budget = 1_000_000;
@@ -356,8 +358,8 @@ fn render_owned_value(mut value: Value, budget: &OutputBudget) -> Result<String>
         }
         if let Some(hits) = value["hits"].as_array_mut()
             && hits.len() > 1
+            && let Some(removed) = hits.pop()
         {
-            let removed = hits.pop().expect("nonempty");
             if let Some(handle) = removed["handle"].as_str() {
                 let parsed: ResultHandle = handle.parse()?;
                 value["next"] = format!("{}@{}", parsed.set, parsed.ordinal_usize() - 1).into();

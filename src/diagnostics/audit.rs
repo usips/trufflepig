@@ -65,7 +65,7 @@ impl DiagnosticStore {
                 .and_then(|sessions| sessions.pop())
                 .is_none()
             {
-                return budget.render(&value);
+                return Ok(budget.render(&value)?);
             }
             omitted += 1;
             value["session_summaries_omitted"] = omitted.into();
@@ -177,10 +177,11 @@ impl DiagnosticStore {
                 .delivery
                 .as_ref()
                 .map_or(0, |event| event.stderr_accepted_bytes);
-            let receipt = evidence
-                .delivery
-                .as_ref()
-                .and_then(|event| event.receipt.as_ref());
+            let Some(delivery) = evidence.delivery.as_ref() else {
+                report.incomplete_deliveries += 1;
+                continue;
+            };
+            let receipt = delivery.receipt.as_ref();
             if let Some(receipt) = receipt {
                 report.prepared_tokens += receipt.prepared_tokens;
                 report.stdout_accepted_bytes += receipt.accepted_bytes;
@@ -192,10 +193,6 @@ impl DiagnosticStore {
                 continue;
             }
             report.complete_deliveries += 1;
-            let delivery = evidence
-                .delivery
-                .as_ref()
-                .expect("complete receipt has event");
             complete_events.push(delivery);
             for identity in &delivery.emitted {
                 if identity.source_body {

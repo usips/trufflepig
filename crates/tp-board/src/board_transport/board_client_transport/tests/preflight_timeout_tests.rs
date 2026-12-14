@@ -1,6 +1,6 @@
 use super::*;
 
-fn daemon_timeout() -> anyhow::Error {
+fn daemon_timeout() -> BoardTransportError {
     tp_runtime::daemon_transport::DaemonReplyTimeout::new(
         Duration::from_secs(30),
         Duration::from_secs(30),
@@ -53,7 +53,7 @@ fn invoke_args_counted(
     BoardClientTransport::default().run_prepared(&request, &mut env)
 }
 
-fn assert_preflight_timeout(error: &anyhow::Error) {
+fn assert_preflight_timeout(error: &BoardTransportError) {
     let message = error.to_string();
     assert!(
         message.starts_with("daemon_reply_timeout: phase=awaiting_reply"),
@@ -167,7 +167,9 @@ fn read_timeout_and_unrelated_write_error_keep_their_original_classification() {
 
     let database = directory.path().join("unrelated.sqlite3");
     let mut gateway = FakeGateway {
-        replies: VecDeque::from([Err(anyhow::anyhow!("injected non-timeout failure"))]),
+        replies: VecDeque::from([Err(BoardTransportError::msg(
+            "injected non-timeout failure",
+        ))]),
         ..Default::default()
     };
     let error = invoke(

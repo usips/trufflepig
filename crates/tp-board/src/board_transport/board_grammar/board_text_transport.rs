@@ -1,7 +1,6 @@
 //! Normalized command text and body preflight for client transport.
 use super::{BoardCommand, parse};
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail};
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 use serde::{Deserialize, Serialize};
 use tp_board_domain::{
     board_protocol::BoardOp,
@@ -105,7 +104,7 @@ pub(super) fn command_text(
         .unwrap_or_default();
     if let Some(encoded) = &options.board.board_payload {
         if !positional.is_empty() || options.board.board_text.is_some() {
-            bail!(coded!(InvalidOptions, "text supplied twice"));
+            return Err(coded!(InvalidOptions, "text supplied twice").into());
         }
         let mut payload: BoardTextPayload =
             serde_json::from_str(encoded).with_coded_context(|| {
@@ -115,17 +114,18 @@ pub(super) fn command_text(
                 )
             })?;
         if body.is_some() && payload.body.is_some() {
-            bail!(coded!(InvalidOptions, "body supplied twice"));
+            return Err(coded!(InvalidOptions, "body supplied twice").into());
         }
         payload.body = payload.body.or_else(|| body.map(str::to_owned));
         return Ok(payload);
     }
     if let Some(raw) = &options.board.board_text {
         if !positional.is_empty() {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "positional text conflicts with --board-text"
-            ));
+            )
+            .into());
         }
         return Ok(BoardTextPayload {
             text: raw.clone(),

@@ -11,6 +11,7 @@ mod worktree_divergence;
 mod worktree_reads;
 
 use super::member_root::{GIT_PROBE_TIMEOUT, MemberRoot, linked_root_of_member};
+use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use anyhow::{Result, bail, ensure};
 pub(super) use hit_verification::DifferingFiles;
 pub(crate) use hit_verification::WorktreeHashes;
@@ -21,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{os::unix::fs::MetadataExt, path::Path, time::Duration};
 use tp_index::store::{Store, is_index_cache_unavailable, is_index_cannot_open, is_index_warming};
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::coded_error::ErrorCode;
 use tp_runtime::query_deadline::QueryDeadline;
 pub(super) use worktree_divergence::WorktreeDivergence;
@@ -165,7 +165,7 @@ pub(super) fn resolve_home_index(
         Ok(source) => source,
         // A deadline interrupt stays recognizable however much context wraps it.
         Err(error) => HomeIndexSource::Unavailable {
-            error: match deadline.classify(error) {
+            error: match classify_deadline(deadline, error) {
                 error if ErrorCode::TimedOut.is_anywhere_in(&error) => {
                     coded!(TimedOut, "query deadline expired").into()
                 }
@@ -217,7 +217,7 @@ fn resolve(
         if std::time::Instant::now() >= until {
             if let Some(error) = cannot_open {
                 return Ok(HomeIndexSource::Unavailable {
-                    error: error.with_coded_context(|| {
+                    error: anyhow::Error::from(error).with_coded_context(|| {
                         coded!(
                             IndexCacheUnavailable,
                             "could not open the linked worktree index; check cache permissions or run `trufflepig index`"

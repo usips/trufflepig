@@ -2,9 +2,10 @@
 
 use super::{CONFIG_NAME, Member, RegistryDocument, WorkspaceConfig, config_id, read_document};
 use super::{Path, PathBuf, resolve_path};
-use anyhow::{Context, Result};
+use crate::runtime_error::{Result, RuntimeContext, RuntimeError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use tp_kernel::coded_error::format_chain;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RegisteredWorkspaceMember {
@@ -51,7 +52,7 @@ impl RegisteredWorkspace {
         }
     }
 
-    fn unavailable(config_path: PathBuf, error: &anyhow::Error) -> Self {
+    fn unavailable(config_path: PathBuf, error: &RuntimeError) -> Self {
         let name = if config_path
             .file_name()
             .is_some_and(|name| name == CONFIG_NAME)
@@ -67,7 +68,7 @@ impl RegisteredWorkspace {
             id: config_id(&config_path),
             config_path,
             members: Vec::new(),
-            error: Some(format!("{error:#}")),
+            error: Some(format_chain(error)),
         }
     }
 }

@@ -1,8 +1,11 @@
 use super::{Fixture, coverage_line, search_without_waiting};
-use crate::workspace::{
-    WorkspaceConfig, hashed_member_cache,
-    home_index::{ParentRead, acquire_home_read},
-    member_root::MemberRoot,
+use crate::{
+    cli_errors::ErrorCodeExt,
+    workspace::{
+        WorkspaceConfig, hashed_member_cache,
+        home_index::{ParentRead, acquire_home_read},
+        member_root::MemberRoot,
+    },
 };
 use fs2::FileExt;
 use std::{
@@ -16,18 +19,22 @@ use tp_index::{
     search::InvocationDirectory,
     store::{Store, read_seed_outcome},
 };
-use tp_kernel::path_codec::encode_path;
+use tp_kernel::{coded_error::ErrorCode, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
-#[test]
-fn fresh_worktree_read_seeds_parent_facts_and_marks_cache_root() {
-    let fixture = Fixture::git_backed();
+fn index_engine(fixture: &Fixture) {
     let parent = fixture.root.path().join("engine");
     let parent_cache = fixture.member_cache("engine");
     Store::open(&parent, &parent_cache)
         .unwrap()
         .index()
         .unwrap();
+}
+
+#[test]
+fn fresh_worktree_read_seeds_parent_facts_and_marks_cache_root() {
+    let fixture = Fixture::git_backed();
+    index_engine(&fixture);
 
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-seed"));
@@ -70,12 +77,7 @@ fn fresh_worktree_read_seeds_parent_facts_and_marks_cache_root() {
 #[test]
 fn skipped_seed_still_marks_cache_used_for_parent_index_reads() {
     let fixture = Fixture::git_backed();
-    let parent = fixture.root.path().join("engine");
-    let parent_cache = fixture.member_cache("engine");
-    Store::open(&parent, &parent_cache)
-        .unwrap()
-        .index()
-        .unwrap();
+    index_engine(&fixture);
 
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-seed-skip"));
@@ -115,12 +117,7 @@ fn skipped_seed_still_marks_cache_used_for_parent_index_reads() {
 #[test]
 fn first_parent_show_publishes_own_index_but_keeps_parent_provenance() {
     let fixture = Fixture::git_backed();
-    let parent = fixture.root.path().join("engine");
-    let parent_cache = fixture.member_cache("engine");
-    Store::open(&parent, &parent_cache)
-        .unwrap()
-        .index()
-        .unwrap();
+    index_engine(&fixture);
 
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-publish"));
@@ -171,12 +168,7 @@ fn first_parent_show_publishes_own_index_but_keeps_parent_provenance() {
 #[test]
 fn held_worktree_writer_does_not_hide_a_usable_parent_show() {
     let fixture = Fixture::git_backed();
-    let parent = fixture.root.path().join("engine");
-    let parent_cache = fixture.member_cache("engine");
-    Store::open(&parent, &parent_cache)
-        .unwrap()
-        .index()
-        .unwrap();
+    index_engine(&fixture);
 
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-held"));
@@ -211,12 +203,7 @@ fn held_worktree_writer_does_not_hide_a_usable_parent_show() {
 #[test]
 fn exhausted_shared_slice_keeps_parent_show_answer_without_own_index() {
     let fixture = Fixture::git_backed();
-    let parent = fixture.root.path().join("engine");
-    let parent_cache = fixture.member_cache("engine");
-    Store::open(&parent, &parent_cache)
-        .unwrap()
-        .index()
-        .unwrap();
+    index_engine(&fixture);
 
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-shared-slice"));
@@ -249,7 +236,16 @@ fn exhausted_shared_slice_keeps_parent_show_answer_without_own_index() {
         &exhausted_slice,
     )
     .unwrap();
-    assert_eq!(store.index_root(), parent.canonicalize().unwrap().as_path());
+    assert_eq!(
+        store.index_root(),
+        fixture
+            .root
+            .path()
+            .join("engine")
+            .canonicalize()
+            .unwrap()
+            .as_path()
+    );
     assert_eq!(store.root, worktree);
     assert_eq!(store.results_cache(), cache.as_path());
     assert_eq!(source.path, "lib.rs");
@@ -276,7 +272,7 @@ fn exhausted_shared_slice_keeps_parent_show_answer_without_own_index() {
     let cancelled_deadline =
         QueryDeadline::after(Duration::from_secs(30)).with_peer(Arc::new(daemon));
     drop(client);
-    let error = match acquire_home_read(
+    let error = acquire_home_read(
         &member,
         &cache,
         Some(fixture.cache.path()),
@@ -284,14 +280,10 @@ fn exhausted_shared_slice_keeps_parent_show_answer_without_own_index() {
         true,
         &cancelled_deadline,
         &exhausted_slice,
-    ) {
-        Ok(_) => panic!("an original peer cancellation must fail the read"),
-        Err(error) => error,
-    };
-    assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
-    );
+    )
+    .err()
+    .expect("an original peer cancellation must fail the read");
+    assert!(ErrorCode::TimedOut.is_code_of(&error), "{error:#}");
     assert!(!cache.join("index.sqlite3").exists());
     assert!(!cache.join("index.lock").exists());
 }

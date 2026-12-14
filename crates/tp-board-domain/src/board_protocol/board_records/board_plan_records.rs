@@ -1,13 +1,13 @@
 //! Plan revisions, tasks, claims, and review evidence.
 use super::{EntryRecord, FeedbackRecord, LinkedCommit};
 use crate::board_collections::{ClaimCursor, EntryCursor, TaskCeiling};
+use crate::board_domain_error::Result;
 use crate::{
     board_actor::{AgentVendor, BoardActor, BoardRecipient},
     board_ids::{EntryId, EventSeq, PlanId, PlanRevision, RepoKey, TaskId},
     board_protocol::{GrantRecord, ProgressEvidence, WorkerRecord},
     board_vocabulary::{EntryText, PlanText, PlanTitle, ProposalState, TaskColumn},
 };
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::HarnessLabel;
@@ -34,7 +34,7 @@ impl PlanLifecycleState {
         match value {
             "open" => Ok(Self::Open),
             "closed" => Ok(Self::Closed),
-            _ => bail!(coded!(InvalidState, "unknown plan lifecycle '{value}'")),
+            _ => Err(coded!(InvalidState, "unknown plan lifecycle '{value}'").into()),
         }
     }
 
@@ -60,7 +60,7 @@ impl RevisionSource {
             "create" => Ok(Self::Create),
             "accept" => Ok(Self::Accept),
             "direct" => Ok(Self::Direct),
-            _ => bail!(coded!(InvalidState, "unknown revision source '{value}'")),
+            _ => Err(coded!(InvalidState, "unknown revision source '{value}'").into()),
         }
     }
     pub fn as_str(self) -> &'static str {
@@ -116,7 +116,7 @@ impl ClaimEndReason {
             "reassigned" => Ok(Self::Reassigned),
             "resumed" => Ok(Self::Resumed),
             "session_ended" => Ok(Self::SessionEnded),
-            _ => bail!(coded!(InvalidState, "unknown claim end reason '{value}'")),
+            _ => Err(coded!(InvalidState, "unknown claim end reason '{value}'").into()),
         }
     }
 

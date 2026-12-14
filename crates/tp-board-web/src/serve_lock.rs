@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 
-use anyhow::Result;
+use super::board_web_error::{BoardWebError, Result};
 use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::OpenOptionsExt,
@@ -35,13 +35,13 @@ pub(super) fn acquire_at(runtime: &Path) -> Result<ServeLock> {
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
             Err(already_running(runtime))
         }
-        Err(error) => Err(error).with_coded_context(|| coded!(BoardServeLock, "take lock")),
+        Err(error) => Err(coded!(BoardServeLock, "take lock").caused_by(error).into()),
     }
 }
 
-fn already_running(runtime: &Path) -> anyhow::Error {
+fn already_running(runtime: &Path) -> BoardWebError {
     match super::web_endpoint::published_origin(runtime) {
-        Some(origin) => anyhow::anyhow!("board-serve already running at {origin}"),
-        None => anyhow::anyhow!("board-serve already running"),
+        Some(origin) => BoardWebError::msg(format!("board-serve already running at {origin}")),
+        None => BoardWebError::msg("board-serve already running"),
     }
 }

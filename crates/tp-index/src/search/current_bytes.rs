@@ -1,11 +1,11 @@
 //! Re-run ordinary search lanes against bounded current-file snapshots.
 use super::{Query, search_prepared, telemetry::RetrievalTrace};
 use crate::{
+    index_error::Result,
     results::Hit,
     source,
     store::{Store, current_source},
 };
-use anyhow::Result;
 use tp_extract::Extraction;
 use tp_kernel::identity::ContentRevision;
 use tp_runtime::query_deadline::QueryDeadline;

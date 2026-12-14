@@ -77,16 +77,19 @@ struct HeadingAnchors(HashMap<String, usize>);
 impl HeadingAnchors {
     fn next(&mut self, title: &str) -> String {
         let base = heading_slug(title);
-        if let Entry::Vacant(entry) = self.0.entry(base.clone()) {
-            entry.insert(2);
-            return base;
-        }
+        let mut duplicate = match self.0.entry(base.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(2);
+                return base;
+            }
+            Entry::Occupied(entry) => *entry.get(),
+        };
         loop {
-            let duplicate = self.0.get_mut(&base).expect("existing heading anchor");
             let anchor = format!("{base}-{duplicate}");
-            *duplicate += 1;
+            duplicate += 1;
             if let Entry::Vacant(entry) = self.0.entry(anchor.clone()) {
                 entry.insert(2);
+                self.0.insert(base, duplicate);
                 return anchor;
             }
         }

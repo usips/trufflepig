@@ -1,5 +1,5 @@
 use super::{BoardConfig, BoardGateway};
-use anyhow::Result;
+use crate::board_transport_error::{BoardTransportError, Result};
 use std::{
     io,
     os::{
@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tp_board_domain::board_protocol::BoardErrorCode;
+use tp_kernel::coded_error::format_chain;
 
 /// Uses a nonblocking Unix connect so the diagnostic cannot stall on a full backlog.
 #[expect(
@@ -67,7 +68,7 @@ pub(super) fn denied_router_socket(
     gateway: &mut dyn BoardGateway,
     runtime: Option<&Path>,
     load: &mut dyn FnMut() -> Result<BoardConfig>,
-) -> Result<Option<anyhow::Error>> {
+) -> Result<Option<BoardTransportError>> {
     let Some(runtime) = runtime else {
         return Ok(None);
     };
@@ -79,30 +80,34 @@ pub(super) fn denied_router_socket(
         return Ok(None);
     }
     let config = load()?;
-    Ok(Some(anyhow::anyhow!(coded!(
-        BoardUnavailable,
-        concat!(
-            "permission denied creating a client AF_UNIX socket or ",
-            "connecting to router socket {} ({}); allow the sandbox to create AF_UNIX ",
-            "client sockets and connect to that path; connection also needs parent-directory ",
-            "traversal and socket access for the current Unix user; local database fallback ",
-            "is {} and needs file read access plus parent-directory traversal for queries, ",
-            "and write access to the file and parent directory for mutations; the client ",
-            "keeps its current Unix identity and configured board actor"
-        ),
-        path.display(),
-        error,
-        config.db_path.display()
-    ))))
+    Ok(Some(
+        coded!(
+            BoardUnavailable,
+            concat!(
+                "permission denied creating a client AF_UNIX socket or ",
+                "connecting to router socket {} ({}); allow the sandbox to create AF_UNIX ",
+                "client sockets and connect to that path; connection also needs parent-directory ",
+                "traversal and socket access for the current Unix user; local database fallback ",
+                "is {} and needs file read access plus parent-directory traversal for queries, ",
+                "and write access to the file and parent directory for mutations; the client ",
+                "keeps its current Unix identity and configured board actor"
+            ),
+            path.display(),
+            error,
+            config.db_path.display()
+        )
+        .into(),
+    ))
 }
 
-pub(super) fn is_storage_access_failure(error: &anyhow::Error) -> bool {
-    if BoardErrorCode::from_error(error) != Some(BoardErrorCode::BoardUnavailable) {
+pub(super) fn is_storage_access_failure(error: &BoardTransportError) -> bool {
+    if error.classify_board_error() != Some(BoardErrorCode::BoardUnavailable) {
         return false;
     }
-    error.chain().any(|cause| {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
         let detail = cause.to_string().to_ascii_lowercase();
-        [
+        if [
             "readonly database",
             "read-only database",
             "unable to open database",
@@ -113,20 +118,26 @@ pub(super) fn is_storage_access_failure(error: &anyhow::Error) -> bool {
         ]
         .iter()
         .any(|marker| detail.contains(marker))
-    })
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
 }
 
 pub(super) fn storage_access_advice(
-    error: &anyhow::Error,
+    error: &BoardTransportError,
     config: &BoardConfig,
     runtime: Option<&Path>,
-) -> anyhow::Error {
+) -> BoardTransportError {
     let socket = router_socket_path(runtime)
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "unavailable (no system runtime directory)".to_owned());
-    anyhow::anyhow!(
+    let detail = format_chain(error);
+    BoardTransportError::msg(format!(
         concat!(
-            "{error:#}; local SQLite database {} could not be opened or written; check the ",
+            "{detail}; local SQLite database {} could not be opened or written; check the ",
             "configured path and file type, parent-directory traversal, and permissions; ",
             "queries need database read access, while mutations also need database and ",
             "parent-directory write access; using router socket {} requires sandbox ",
@@ -136,8 +147,8 @@ pub(super) fn storage_access_advice(
         ),
         config.db_path.display(),
         socket,
-        error = error
-    )
+        detail = detail
+    ))
 }
 
 fn router_socket_path(runtime: Option<&Path>) -> Option<PathBuf> {

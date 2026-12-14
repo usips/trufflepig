@@ -4,8 +4,8 @@ use super::{
     Arguments, PathBuf, Result, board_api_probe, normalized_args, parse, semantic_commands,
     system_command, system_reply, system_routes, validate,
 };
+use crate::cli_errors::{CodedContext, ErrorCodeExt, is_local_spool_timeout, reply_timeout};
 use tp_board::board_transport::board_client_transport::BoardClientTransport;
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::coded_error::ErrorCode;
 
 pub(super) fn request_pending(
@@ -71,7 +71,7 @@ impl ClientCommand {
         }
         if verb == "board-serve" {
             let address = options.board_listen_address();
-            return tp_board_web::serve(address).map(|()| String::new());
+            return Ok(tp_board_web::serve(address).map(|()| String::new())?);
         }
         if verb == "system-serve" {
             return crate::system::serve().map(|()| String::new());
@@ -85,7 +85,7 @@ impl ClientCommand {
             else {
                 unreachable!("web grammar produces a web command");
             };
-            return tp_board_web::link(target.as_ref());
+            return Ok(tp_board_web::link(target.as_ref())?);
         }
         if verb == "board" && options.words.get(1).is_some_and(|word| word == "pending") {
             let tp_board::board_grammar::BoardCommand::Op(_) =
@@ -104,13 +104,13 @@ impl ClientCommand {
         if matches!(verb, "board" | "feedback") {
             let forwarded = super::board_request_bridge::board_forwarded_args(&options)?;
             let replay = parse(&forwarded)?;
-            return self.board.run(
+            return Ok(self.board.run(
                 &forwarded,
                 &replay.board_arguments(),
                 context,
                 crate::system::ensure_by,
                 &deadline,
-            );
+            )?);
         }
         if options.no_cache {
             return super::direct_with_deadline(&options, context, &deadline);
@@ -152,6 +152,7 @@ impl ClientCommand {
                     return system_reply(&applied, &root, verb, config.as_ref(), reply);
                 }
                 Err(error) => {
+                    let error: anyhow::Error = error.into();
                     if let Some(fallback_options) = index_cache_fallback_options(args, &error) {
                         return super::direct_with_deadline(&fallback_options, context, &deadline);
                     }
@@ -203,8 +204,7 @@ fn local_path_show_fallback_options(args: &[String]) -> Option<Arguments> {
 /// expired spool wait leaves the router for direct execution; other router
 /// errors remain answers.
 fn leaves_router_for_direct_execution(error: &anyhow::Error) -> bool {
-    tp_runtime::daemon_transport::spool::is_local_spool_timeout(error)
-        || ErrorCode::DaemonUnavailable.is_named_in(error)
+    is_local_spool_timeout(error) || ErrorCode::DaemonUnavailable.is_named_in(error)
 }
 
 /// Indexed retrievals retry without cache access; other reads run locally with
@@ -231,7 +231,7 @@ fn replaced_binary_read_options(options: &Arguments, error: &anyhow::Error) -> O
 /// A cache refusal admits current-path reads or cache-free symbol lookup, unless
 /// any layer reports a timeout.
 fn index_cache_fallback_options(args: &[String], error: &anyhow::Error) -> Option<Arguments> {
-    let timed_out = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
+    let timed_out = reply_timeout(error).is_some()
         || ErrorCode::TimedOut.is_anywhere_in(error)
         || ErrorCode::DaemonReplyTimeout.is_anywhere_in(error);
     if timed_out || !ErrorCode::IndexCacheUnavailable.is_anywhere_in(error) {

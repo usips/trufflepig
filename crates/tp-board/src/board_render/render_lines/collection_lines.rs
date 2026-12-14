@@ -10,14 +10,13 @@ use tp_board_domain::board_protocol::{BoardResult, FeedbackVia};
 pub(super) fn lines(text: &mut String, result: &BoardResult) {
     match result {
         BoardResult::Overview(page) => {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "overview through={} omitted={}",
                 page.through, page.omitted
-            )
-            .unwrap();
+            );
             for item in &page.plans {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\tquestions={} proposals={} feedback={} tasks_omitted={} claims_omitted={}",
                     item.plan.id,
@@ -27,24 +26,22 @@ pub(super) fn lines(text: &mut String, result: &BoardResult) {
                     item.open_feedback,
                     item.tasks_omitted,
                     item.claims_omitted
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::Attention(page) => {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "attention {} through={} entries_omitted={} claims_omitted={}",
                 cell(&page.actor.identity()),
                 page.through,
                 page.entries_omitted,
                 page.claims_omitted
-            )
-            .unwrap();
+            );
             for entry in &page.entries {
                 entry_line(text, entry);
                 if page.rebase_needed.contains(&entry.id) {
-                    writeln!(text, "rebase needed: {}", entry.id).unwrap();
+                    let _ = writeln!(text, "rebase needed: {}", entry.id);
                 }
             }
             for item in &page.stale_claims {
@@ -52,11 +49,11 @@ pub(super) fn lines(text: &mut String, result: &BoardResult) {
             }
         }
         BoardResult::Feed(page) => {
-            writeln!(text, "feed after={} through={}", page.after, page.through).unwrap();
+            let _ = writeln!(text, "feed after={} through={}", page.after, page.through);
             for event in &page.events {
                 let source = source_suffix(event.origin.as_ref(), event.authority.as_ref());
                 let vendor = vendor_suffix(event.vendor);
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\t{}\t{}\t{}{}{}{}",
                     event.seq,
@@ -74,19 +71,17 @@ pub(super) fn lines(text: &mut String, result: &BoardResult) {
                     },
                     vendor,
                     source
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::History(page) => {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "history {} after={} through={}",
                 page.plan, page.after, page.through
-            )
-            .unwrap();
+            );
             for revision in &page.revisions {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{:?}\t{}\t{}\t{}",
                     revision.id,
@@ -94,55 +89,50 @@ pub(super) fn lines(text: &mut String, result: &BoardResult) {
                     cell(&revision.actor.identity()),
                     revision.seq,
                     cell(revision.summary.as_str())
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::Entries(page) => {
-            writeln!(text, "entries through={}", page.through).unwrap();
+            let _ = writeln!(text, "entries through={}", page.through);
             for entry in &page.entries {
                 entry_line(text, entry);
             }
         }
         BoardResult::Tasks(page) => {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "tasks {} through={} omitted={}",
                 page.plan, page.through, page.omitted
-            )
-            .unwrap();
+            );
             for task in &page.tasks {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\t{}",
                     task.id,
                     task.column,
                     cell(task.title.as_str())
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::DoneTasks(page) => {
-            writeln!(text, "done omitted={}", page.omitted).unwrap();
+            let _ = writeln!(text, "done omitted={}", page.omitted);
             for task in &page.tasks {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{}\t{}\tcompleted={}",
                     task.id,
                     cell(task.title.as_str()),
                     task.done_at
                         .map_or_else(|| "unknown".into(), |time| time.to_string())
-                )
-                .unwrap();
+                );
             }
         }
         BoardResult::Claims(page) => {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "claims through={} omitted={}",
                 page.through, page.omitted
-            )
-            .unwrap();
+            );
             for item in &page.claims {
                 claim_line(text, &item.claim);
             }

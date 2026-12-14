@@ -210,6 +210,46 @@ pub struct Arguments {
     pub words: Vec<String>,
 }
 
+impl Default for Arguments {
+    fn default() -> Self {
+        Self {
+            board_api_version: false,
+            root: PathBuf::from("."),
+            workspace: None,
+            no_workspace: false,
+            member: None,
+            explicit_root: false,
+            explicit_budget: false,
+            implicit_root: false,
+            listen: None,
+            cache: None,
+            no_cache: false,
+            budget: 600,
+            limit: 20,
+            sem: false,
+            no_sem: false,
+            rerank: false,
+            no_rerank: false,
+            json: false,
+            format: "json".to_owned(),
+            no_daemon: false,
+            history_cache: None,
+            resolved_history_cache: None,
+            wait: false,
+            uncommitted: false,
+            target: None,
+            side: None,
+            raw: false,
+            ignore_revs_file: None,
+            diagnostics: "metadata".to_owned(),
+            session: None,
+            client: None,
+            board: BoardOptions::default(),
+            words: Vec::new(),
+        }
+    }
+}
+
 impl Arguments {
     /// The page format selected by `--format`; validation rejects other values.
     pub fn output_format(&self) -> OutputFormat {

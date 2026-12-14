@@ -21,8 +21,9 @@ fn request_publication_does_not_rename_after_temp_write_expires_deadline() {
 
     assert!(wrote_temporary, "test did not reach the temporary write");
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        tp_kernel::coded_error::ErrorChain(&error)
     );
     assert!(!request_path.exists(), "expired request was published");
     assert!(

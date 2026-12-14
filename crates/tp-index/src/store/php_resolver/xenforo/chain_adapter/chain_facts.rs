@@ -5,6 +5,7 @@ use super::{
     PreparedChainIssue, PreparedChainProjection, PreparedParentEdge, PreparedPlaceholderUpdate,
     RegistrationEvidence,
 };
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::inheritance::DerivedBudget;
 use crate::store::inheritance::ordered_chains::{
     ChainIssue, PredecessorCandidate, Registration, RegistrationIndex,
@@ -12,7 +13,6 @@ use crate::store::inheritance::ordered_chains::{
 use crate::store::php_resolver::hierarchy_index::{
     PhpClassKind, PhpClassRole, PhpParentCandidate, PhpParentKind, PhpParentStatus,
 };
-use anyhow::{Context, Result, ensure};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn project_base_graph(
@@ -671,10 +671,10 @@ pub(super) fn coalesce_placeholder_updates(prepared: &mut PreparedChainProjectio
             continue;
         };
         let previous = &mut unique[position];
-        ensure!(
+        IndexError::ensure(
             previous.file_id == update.file_id && previous.span == update.span,
-            "one XenForo placeholder occurrence maps to conflicting source evidence"
-        );
+            "one XenForo placeholder occurrence maps to conflicting source evidence",
+        )?;
         let mut previous_candidates = previous.target_class_ids.clone();
         previous_candidates.sort_unstable();
         previous_candidates.dedup();

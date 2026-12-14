@@ -1,12 +1,13 @@
 use super::*;
 use crate::daemon_transport::{connect, exchange};
+use crate::runtime_error::{Result, RuntimeError};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedFailure, ErrorChain};
 
 mod legacy_wire_tests;
 
@@ -37,7 +38,7 @@ fn socket_exchange(
     response: Vec<u8>,
     keep_open: bool,
     deadline: QueryDeadline,
-) -> (anyhow::Result<Option<String>>, DaemonRequest, usize) {
+) -> (Result<Option<String>>, DaemonRequest, usize) {
     let scratch = scratch();
     let listener = UnixListener::bind(scratch.path().join(SOCKET_NAME)).unwrap();
     let (observed_tx, observed_rx) = mpsc::channel();
@@ -70,7 +71,7 @@ fn socket_exchange_fragmented(
     response: Vec<u8>,
     delay: Duration,
     deadline: &QueryDeadline,
-) -> anyhow::Result<Option<String>> {
+) -> Result<Option<String>> {
     let scratch = scratch();
     let listener = UnixListener::bind(scratch.path().join(SOCKET_NAME)).unwrap();
     let peer = std::thread::spawn(move || {
@@ -85,7 +86,7 @@ fn socket_exchange_fragmented(
     result
 }
 
-fn exchange_cancelled(deadline: QueryDeadline, cancel: impl FnOnce()) -> anyhow::Error {
+fn exchange_cancelled(deadline: QueryDeadline, cancel: impl FnOnce()) -> RuntimeError {
     let scratch = scratch();
     let listener = UnixListener::bind(scratch.path().join(SOCKET_NAME)).unwrap();
     let (accepted_tx, accepted_rx) = mpsc::channel();
@@ -132,9 +133,9 @@ fn exchange_cancelled(deadline: QueryDeadline, cancel: impl FnOnce()) -> anyhow:
     error
 }
 
-fn assert_timeout(error: &anyhow::Error, maximum_budget: Duration) -> &DaemonReplyTimeout {
+fn assert_timeout(error: &RuntimeError, maximum_budget: Duration) -> &DaemonReplyTimeout {
     let timeout = DaemonReplyTimeout::from_error(error)
-        .unwrap_or_else(|| panic!("expected typed reply timeout, got {error:#}"));
+        .unwrap_or_else(|| panic!("expected typed reply timeout, got {}", ErrorChain(error)));
     assert_eq!(timeout.retry_after(), Duration::from_millis(250));
     assert!(timeout.wait_budget() > Duration::ZERO);
     assert!(timeout.wait_budget() <= maximum_budget);
@@ -237,7 +238,7 @@ fn daemon_reply_timeout_keeps_truncated_and_decode_errors_distinct() {
 #[test]
 fn daemon_reply_timeout_round_trips_through_socket_and_spool() {
     let expected = DaemonReplyTimeout::new(Duration::from_millis(37), CLIENT_REPLY_WAIT);
-    let forwarded = anyhow::Error::new(expected.clone()).context("forwarded reply timeout");
+    let forwarded = RuntimeError::from(expected.clone()).context("forwarded reply timeout");
     let reply = DaemonReply::from_result(Err(forwarded));
     let DaemonReply::Failure { message } = &reply else {
         panic!("typed timeout should use the failure wire variant");
@@ -279,8 +280,8 @@ fn daemon_reply_timeout_round_trips_through_socket_and_spool() {
 fn terminal_timed_out_context_round_trips_without_timeout_replay() {
     let expected = DaemonReplyTimeout::new(Duration::from_millis(37), CLIENT_REPLY_WAIT);
     let outer_context = "timed_out: daemon query budget expired";
-    let error = anyhow::Error::new(expected.clone())
-        .with_coded_context(|| coded!(TimedOut, "daemon query budget expired"));
+    let error = RuntimeError::from(expected.clone())
+        .wrap_coded(|| coded!(TimedOut, "daemon query budget expired"));
     let expected_message = format!("{outer_context}: {expected}");
     let reply = DaemonReply::from_result(Err(error));
     let DaemonReply::Failure { message } = &reply else {
@@ -354,7 +355,8 @@ fn malformed_reply_timeout_failure_prefix_stays_an_ordinary_failure() {
 
 #[test]
 fn ordinary_failure_message_keeps_its_existing_display() {
-    let reply = DaemonReply::from_result(Err(anyhow::anyhow!("handler failed").context("request")));
+    let reply =
+        DaemonReply::from_result(Err(RuntimeError::msg("handler failed").context("request")));
     let DaemonReply::Failure { message } = reply else {
         panic!("ordinary failure should use failure status");
     };

@@ -1,7 +1,7 @@
 //! Deadline-bound writer access and imported-feedback dispatch.
 
 use super::{BoardBackend, BoardHost};
-use anyhow::{Result, bail};
+use crate::board_transport_error::Result;
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::{
@@ -121,13 +121,13 @@ impl BoardHost {
         }
         let (reply, seq) = {
             let mut backend = lock_before(&self.inner.backend, deadline, "writer")?;
-            if backend.is_none() {
-                *backend = Some(LocalBoard::open_with_timeout(
+            let backend = match backend.as_mut() {
+                Some(backend) => backend,
+                None => backend.insert(LocalBoard::open_with_timeout(
                     &config,
                     deadline.cap(Duration::from_secs(5)),
-                )?);
-            }
-            let backend = backend.as_mut().expect("backend just initialized");
+                )?),
+            };
             check_deadline(deadline)?;
             backend.set_busy_timeout(deadline.cap(Duration::from_secs(5)))?;
             backend.set_claim_ttl(Duration::from_secs(config.claim_ttl_minutes * 60))?;
@@ -231,7 +231,7 @@ pub(crate) fn ensure_feedback_import(
 
 pub(super) fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
-        bail!(coded!(TimedOut, "board query deadline expired"));
+        return Err(coded!(TimedOut, "board query deadline expired").into());
     }
     Ok(())
 }

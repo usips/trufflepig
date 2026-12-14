@@ -72,8 +72,7 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
             let help = Arguments::command().render_long_help().to_string();
             (help, Outcome::Success, 0)
         }
-        Ok(_) if context_error.is_some() => {
-            let message = context_error.expect("checked client identity error");
+        Ok(_) if let Some(message) = context_error => {
             let stderr_message = message.replace(['\n', '\r'], " ");
             let _ = writeln!(stderr, "{stderr_message}");
             (
@@ -271,6 +270,7 @@ pub(super) fn warming_read_hint(
     options: &Arguments,
     error: &anyhow::Error,
 ) -> Option<&'static str> {
+    use crate::cli_errors::ErrorCodeExt as _;
     let verb = options.words.first().map(String::as_str);
     (!options.no_cache
         && matches!(verb, Some("search" | "refs" | "map" | "show"))
@@ -298,7 +298,7 @@ fn render(limit: usize, value: &Value) -> String {
 }
 
 fn fallback_options(args: &[String]) -> Arguments {
-    let mut options = Arguments::try_parse_from(["trufflepig"]).expect("default arguments");
+    let mut options = Arguments::default();
     for (index, arg) in args.iter().enumerate() {
         let (flag, inline) = arg
             .split_once('=')

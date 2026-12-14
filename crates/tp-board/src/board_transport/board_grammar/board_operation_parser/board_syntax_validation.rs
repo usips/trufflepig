@@ -1,6 +1,5 @@
 //! Shared flag, word-count, recipient, and optional-text validation.
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail};
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 use tp_board_domain::{board_actor::BoardRecipient, board_vocabulary::EntryText};
 use tp_kernel::coded_error::CodedContext;
 
@@ -41,10 +40,11 @@ pub(super) fn check_flags(options: &BoardArguments, allowed: &[&str]) -> Result<
     ] {
         if present && !allowed.contains(&name) {
             let flag = if name == "text" { "board-text" } else { name };
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "--{flag} is not valid for this board command"
-            ));
+            )
+            .into());
         }
     }
     Ok(())
@@ -57,13 +57,16 @@ pub(super) fn recipient(options: &BoardArguments) -> Result<Option<BoardRecipien
         .as_deref()
         .map(BoardRecipient::parse)
         .transpose()
+        .map_err(Into::into)
 }
 
 pub(super) fn optional_text(value: &str) -> Result<Option<EntryText>> {
     if value.trim().is_empty() {
         Ok(None)
     } else {
-        EntryText::new(value.to_owned()).map(Some)
+        EntryText::new(value.to_owned())
+            .map(Some)
+            .map_err(Into::into)
     }
 }
 
@@ -73,6 +76,7 @@ pub(super) fn word<'a>(options: &'a BoardArguments, index: usize, usage: &str) -
         .get(index)
         .map(String::as_str)
         .with_coded_context(|| coded!(Usage, "{usage}"))
+        .map_err(Into::into)
 }
 
 pub(super) fn fixed_words(
@@ -82,7 +86,7 @@ pub(super) fn fixed_words(
     usage: &str,
 ) -> Result<()> {
     if !(minimum..=maximum).contains(&options.words.len()) {
-        bail!(coded!(Usage, "{usage}"));
+        return Err(coded!(Usage, "{usage}").into());
     }
     Ok(())
 }

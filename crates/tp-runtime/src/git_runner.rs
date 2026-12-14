@@ -6,11 +6,10 @@ mod git_resource_limits;
 use crate::{
     process_capture::{self, CaptureError},
     query_deadline::QueryDeadline,
+    runtime_error::{Result, RuntimeContext, RuntimeError},
 };
-use anyhow::{Context, Result, anyhow, bail, ensure};
 pub use git_command_failure::GitCommandFailed;
-use git_resource_limits::ResourceLimitExceeded;
-pub use git_resource_limits::is_resource_limited;
+pub use git_resource_limits::{ResourceLimitExceeded, is_resource_limited};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
@@ -76,10 +75,9 @@ impl GitRepository {
         let mut parts = version.split('.');
         let major: u32 = parts.next().unwrap_or("").parse()?;
         let minor: u32 = parts.next().unwrap_or("").parse()?;
-        ensure!(
-            (major, minor) >= (2, 55),
-            "history requires Git 2.55 or newer"
-        );
+        if (major, minor) < (2, 55) {
+            return Err(RuntimeError::msg("history requires Git 2.55 or newer"));
+        }
         let top = output_path(execute(&root, &["rev-parse", "--show-toplevel"], None)?)?;
         let common_dir = output_path(execute(
             &root,
@@ -102,16 +100,17 @@ impl GitRepository {
             common_dir,
             root_prefix,
         };
-        ensure!(
-            !repository.common_dir.join("info/grafts").exists(),
-            "history does not support grafts"
-        );
-        ensure!(
-            repository
-                .run(&["for-each-ref", "--format=%(refname)", "refs/replace/"])?
-                .is_empty(),
-            "history does not support replacement refs"
-        );
+        if repository.common_dir.join("info/grafts").exists() {
+            return Err(RuntimeError::msg("history does not support grafts"));
+        }
+        if !repository
+            .run(&["for-each-ref", "--format=%(refname)", "refs/replace/"])?
+            .is_empty()
+        {
+            return Err(RuntimeError::msg(
+                "history does not support replacement refs",
+            ));
+        }
         Ok(repository)
     }
 
@@ -120,13 +119,13 @@ impl GitRepository {
     }
 
     pub fn tree_entry(&self, commit: &GitOid, root_relative: &Path) -> Result<Vec<u8>> {
-        ensure!(
-            !root_relative.as_os_str().is_empty()
-                && root_relative
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_))),
-            "target must be a confined relative path"
-        );
+        if root_relative.as_os_str().is_empty()
+            || !root_relative
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(RuntimeError::msg("target must be a confined relative path"));
+        }
         let path = Path::new(&self.root_prefix).join(root_relative);
         let commit_hex = commit.to_hex();
         execute_os(
@@ -143,21 +142,19 @@ impl GitRepository {
     }
 
     pub fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
-        ensure!(
-            input.len() <= MAX_BLOB_BYTES,
-            ResourceLimitExceeded("Git input exceeds blob resource limit")
-        );
+        if input.len() > MAX_BLOB_BYTES {
+            return Err(ResourceLimitExceeded("Git input exceeds blob resource limit").into());
+        }
         execute(&self.root, args, Some(input))
     }
 
     pub fn resolve(&self, revision: &str) -> Result<GitOid> {
-        ensure!(
-            !revision.is_empty() && !revision.starts_with('-'),
-            "invalid revision"
-        );
+        if revision.is_empty() || revision.starts_with('-') {
+            return Err(RuntimeError::msg("invalid revision"));
+        }
         let expression = format!("{revision}^{{commit}}");
         let output = self.run(&["rev-parse", "--verify", "--end-of-options", &expression])?;
-        GitOid::parse(std::str::from_utf8(&output)?.trim_end())
+        Ok(GitOid::parse(std::str::from_utf8(&output)?.trim_end())?)
     }
 
     pub fn blob(&self, oid: &GitOid) -> Result<Vec<u8>> {
@@ -165,13 +162,15 @@ impl GitRepository {
     }
 
     pub fn repository_path(&self, path: &str) -> Result<String> {
-        ensure!(
-            !path.is_empty()
-                && Path::new(path)
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_))),
-            "target must be a relative path without traversal"
-        );
+        if path.is_empty()
+            || !Path::new(path)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(RuntimeError::msg(
+                "target must be a relative path without traversal",
+            ));
+        }
         Ok(format!("{}{path}", self.root_prefix))
     }
 
@@ -188,25 +187,26 @@ pub fn read_blob(repository: &Path, blob: &str) -> Result<Vec<u8>> {
     let size = execute(repository, &["cat-file", "-s", oid_hex.as_str()], None)
         .context("historical blob unavailable")?;
     let size: usize = std::str::from_utf8(&size)?.trim_end().parse()?;
-    ensure!(
-        size <= MAX_BLOB_BYTES,
-        ResourceLimitExceeded("historical blob exceeds 2 MiB resource limit")
-    );
+    if size > MAX_BLOB_BYTES {
+        return Err(ResourceLimitExceeded("historical blob exceeds 2 MiB resource limit").into());
+    }
     let contents = execute(repository, &["cat-file", "blob", oid_hex.as_str()], None)
         .context("historical blob unavailable")?;
-    ensure!(
-        contents.len() == size,
-        "historical blob size changed during read"
-    );
+    if contents.len() != size {
+        return Err(RuntimeError::msg(
+            "historical blob size changed during read",
+        ));
+    }
     let actual = execute(
         repository,
         &["hash-object", "--stdin", "--no-filters"],
         Some(&contents),
     )?;
-    ensure!(
-        std::str::from_utf8(&actual)?.trim_end() == oid_hex.as_str(),
-        "historical blob identity verification failed"
-    );
+    if std::str::from_utf8(&actual)?.trim_end() != oid_hex.as_str() {
+        return Err(RuntimeError::msg(
+            "historical blob identity verification failed",
+        ));
+    }
     Ok(contents)
 }
 
@@ -259,61 +259,63 @@ fn execute_with_program(
     let explicit_git_dir = args.first() == Some(&OsStr::new("--git-dir=."));
     let args = if explicit_git_dir { &args[1..] } else { args };
     let name = args.first().and_then(|name| name.to_str()).unwrap_or("");
-    ensure!(
-        matches!(
-            name,
-            "version"
-                | "rev-parse"
-                | "symbolic-ref"
-                | "rev-list"
-                | "for-each-ref"
-                | "cat-file"
-                | "hash-object"
-                | "ls-tree"
-                | "diff-tree"
-                | "diff"
-                | "show"
-                | "log"
-                | "blame"
-                | "ls-files"
-                | "status"
-                | "check-ignore"
-                | "config"
-        ),
-        "unsupported Git plumbing command"
-    );
-    ensure!(
-        name != "hash-object" || !args.contains(&OsStr::new("-w")),
-        "Git object writes are forbidden"
-    );
-    ensure!(
-        name != "config"
-            || args
-                == [
-                    OsStr::new("config"),
-                    OsStr::new("--null"),
-                    OsStr::new("--name-only"),
-                    OsStr::new("--list")
-                ]
-            || args
-                == [
-                    OsStr::new("config"),
-                    OsStr::new("--null"),
-                    OsStr::new("--get-regexp"),
-                    OsStr::new("^(remote\\.origin\\.url|core\\.repositoryformatversion)$"),
-                ],
-        "only read-only Git configuration enumeration is permitted"
-    );
-    ensure!(
-        name != "symbolic-ref"
-            || args
-                == [
-                    OsStr::new("symbolic-ref"),
-                    OsStr::new("-q"),
-                    OsStr::new("HEAD")
-                ],
-        "only read-only symbolic HEAD resolution is permitted"
-    );
+    if !matches!(
+        name,
+        "version"
+            | "rev-parse"
+            | "symbolic-ref"
+            | "rev-list"
+            | "for-each-ref"
+            | "cat-file"
+            | "hash-object"
+            | "ls-tree"
+            | "diff-tree"
+            | "diff"
+            | "show"
+            | "log"
+            | "blame"
+            | "ls-files"
+            | "status"
+            | "check-ignore"
+            | "config"
+    ) {
+        return Err(RuntimeError::msg("unsupported Git plumbing command"));
+    }
+    if name == "hash-object" && args.contains(&OsStr::new("-w")) {
+        return Err(RuntimeError::msg("Git object writes are forbidden"));
+    }
+    if name == "config"
+        && args
+            != [
+                OsStr::new("config"),
+                OsStr::new("--null"),
+                OsStr::new("--name-only"),
+                OsStr::new("--list"),
+            ]
+        && args
+            != [
+                OsStr::new("config"),
+                OsStr::new("--null"),
+                OsStr::new("--get-regexp"),
+                OsStr::new("^(remote\\.origin\\.url|core\\.repositoryformatversion)$"),
+            ]
+    {
+        return Err(RuntimeError::msg(
+            "only read-only Git configuration enumeration is permitted",
+        ));
+    }
+    if name == "symbolic-ref"
+        && args
+            != [
+                OsStr::new("symbolic-ref"),
+                OsStr::new("-q"),
+                OsStr::new("HEAD"),
+            ]
+    {
+        return Err(RuntimeError::msg(
+            "only read-only symbolic HEAD resolution is permitted",
+        ));
+    }
     let filter_overrides = if name == "blame" {
         filter_overrides(directory)?
     } else {
@@ -408,10 +410,11 @@ fn filter_overrides(directory: &Path) -> Result<Vec<(OsString, &'static str)>> {
                 .and_then(|name| name.rsplitn(2, |&byte| byte == b'.').nth(1))
         })
         .collect();
-    ensure!(
-        filters.len() <= 1024 && filters.iter().all(|name| name.len() <= 4096),
-        ResourceLimitExceeded("Git filter configuration exceeds resource limit")
-    );
+    if filters.len() > 1024 || filters.iter().any(|name| name.len() > 4096) {
+        return Err(
+            ResourceLimitExceeded("Git filter configuration exceeds resource limit").into(),
+        );
+    }
     let mut overrides = Vec::with_capacity(filters.len() * 3);
     for name in filters {
         for (suffix, value) in [
@@ -438,31 +441,35 @@ fn collect_process(
     let captured =
         process_capture::capture(&mut command, input, &QueryDeadline::after(timeout), limit)
             .map_err(|error| match error {
-                CaptureError::Spawn(source) => anyhow!(source).context("start Git plumbing"),
-                CaptureError::MissingPipe("stdout") => anyhow!("Git stdout unavailable"),
-                CaptureError::MissingPipe("stderr") => anyhow!("Git stderr unavailable"),
-                CaptureError::MissingPipe(_) => anyhow!("Git stdin unavailable"),
-                CaptureError::ConfigurePipe(source) => {
-                    anyhow!(source).context("configure Git pipe")
+                CaptureError::Spawn(source) => {
+                    RuntimeError::from(source).context("start Git plumbing")
                 }
-                CaptureError::Io(source) => anyhow!(source),
-                CaptureError::TimedOut => anyhow!("Git plumbing timed out"),
+                CaptureError::MissingPipe("stdout") => RuntimeError::msg("Git stdout unavailable"),
+                CaptureError::MissingPipe("stderr") => RuntimeError::msg("Git stderr unavailable"),
+                CaptureError::MissingPipe(_) => RuntimeError::msg("Git stdin unavailable"),
+                CaptureError::ConfigurePipe(source) => {
+                    RuntimeError::from(source).context("configure Git pipe")
+                }
+                CaptureError::Io(source) => RuntimeError::from(source),
+                CaptureError::TimedOut => RuntimeError::msg("Git plumbing timed out"),
                 CaptureError::OutputLimit => {
-                    anyhow!(ResourceLimitExceeded("Git output exceeds resource limit"))
+                    ResourceLimitExceeded("Git output exceeds resource limit").into()
                 }
             })?;
     if !captured.status.success() {
-        bail!(GitCommandFailed::new(
+        return Err(GitCommandFailed::new(
             captured.status.code(),
             String::from_utf8_lossy(&captured.stderr[..captured.stderr.len().min(2048)])
                 .into_owned(),
-        ));
+        )
+        .into());
     }
-    ensure!(
-        !strict || captured.stderr.is_empty(),
-        "Git plumbing warning prevents a complete scan: {}",
-        String::from_utf8_lossy(&captured.stderr[..captured.stderr.len().min(2048)])
-    );
+    if strict && !captured.stderr.is_empty() {
+        return Err(RuntimeError::msg(format!(
+            "Git plumbing warning prevents a complete scan: {}",
+            String::from_utf8_lossy(&captured.stderr[..captured.stderr.len().min(2048)])
+        )));
+    }
     Ok(captured.stdout)
 }
 

@@ -1,11 +1,10 @@
 mod live_scan;
 
 use super::{BoundPathFilter, Query};
-use crate::{results::Hit, source, store::Store};
-use anyhow::{Result, bail};
+use crate::{index_error::Result, results::Hit, source, store::Store};
 use live_scan::{LiveScanStats, live_regex_walker, scan_file_matches};
 use std::path::Path;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedFailure, ErrorCode};
 use tp_runtime::query_deadline::QueryDeadline;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,10 +59,11 @@ fn check_live_deadline(deadline: &QueryDeadline, checkpoint: LiveRegexCheckpoint
         _ => deadline.time_expired(),
     };
     if expired {
-        bail!(coded!(
+        return Err(coded!(
             TimedOut,
             "live regex deadline expired or client disconnected"
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -86,14 +86,15 @@ fn live_regex_with_checkpoint(
         store, query, paths, cache, hits, coverage, truncated, checkpoint,
     );
     match result {
-        Err(error) if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) => Err(error
-            .with_coded_context(|| {
+        Err(error) if ErrorCode::TimedOut.matches(&error) => Err(error
+            .wrap_coded(|| {
                 coded!(
                     TimedOut,
                     "live regex scan incomplete; discarded {} partial hits",
                     hits.len()
                 )
-            })),
+            })
+            .into()),
         result => result,
     }
 }
@@ -157,7 +158,7 @@ fn live_regex_scan(
         checkpoint(entry.path(), LiveRegexCheckpoint::AfterRead)?;
         let source = match read {
             Ok(bytes) => bytes,
-            Err(error) if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) => {
+            Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
                 stats.excluded += 1;
                 continue;
             }

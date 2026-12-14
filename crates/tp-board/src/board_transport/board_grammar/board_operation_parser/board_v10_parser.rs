@@ -3,8 +3,10 @@ use super::{
     BoardTextPayload,
     board_syntax_validation::{check_flags, fixed_words, optional_text, recipient, word},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail, ensure};
+use crate::{
+    board_grammar::BoardArguments,
+    board_transport_error::{BoardTransportError, Result},
+};
 use tp_board_domain::{
     board_ids::{BoardRef, EntryId},
     board_protocol::{
@@ -114,11 +116,10 @@ fn progress_input(options: &BoardArguments) -> Result<Option<ProgressInput>> {
             let (current, total) = value
                 .split_once('/')
                 .with_coded_context(|| coded!(InvalidProgress, "--step must be K/N"))?;
-            ensure!(
-                !total.contains('/'),
-                coded!(InvalidProgress, "--step must be K/N")
-            );
-            Ok::<_, anyhow::Error>(ProgressStep {
+            if total.contains('/') {
+                return Err(coded!(InvalidProgress, "--step must be K/N").into());
+            }
+            Ok::<_, BoardTransportError>(ProgressStep {
                 current: current.parse()?,
                 total: total.parse()?,
             })
@@ -131,11 +132,10 @@ fn progress_input(options: &BoardArguments) -> Result<Option<ProgressInput>> {
             let (passed, failed) = value
                 .split_once('/')
                 .with_coded_context(|| coded!(InvalidProgress, "--tests must be PASSED/FAILED"))?;
-            ensure!(
-                !failed.contains('/'),
-                coded!(InvalidProgress, "--tests must be PASSED/FAILED")
-            );
-            Ok::<_, anyhow::Error>(ProgressTests {
+            if failed.contains('/') {
+                return Err(coded!(InvalidProgress, "--tests must be PASSED/FAILED").into());
+            }
+            Ok::<_, BoardTransportError>(ProgressTests {
                 passed: passed.parse()?,
                 failed: failed.parse()?,
             })
@@ -148,17 +148,18 @@ fn progress_input(options: &BoardArguments) -> Result<Option<ProgressInput>> {
             let (name, status) = value.split_once('=').with_coded_context(|| {
                 coded!(InvalidProgress, "--gate must be NAME=pass|fail|running")
             })?;
-            ensure!(
-                !status.contains('='),
-                coded!(InvalidProgress, "--gate must be NAME=pass|fail|running")
-            );
+            if status.contains('=') {
+                return Err(
+                    coded!(InvalidProgress, "--gate must be NAME=pass|fail|running").into(),
+                );
+            }
             let status = match status {
                 "pass" => GateStatus::Pass,
                 "fail" => GateStatus::Fail,
                 "running" => GateStatus::Running,
-                _ => bail!(coded!(InvalidProgress, "unknown gate status '{status}'")),
+                _ => return Err(coded!(InvalidProgress, "unknown gate status '{status}'").into()),
             };
-            Ok::<_, anyhow::Error>(ProgressGateInput {
+            Ok::<_, BoardTransportError>(ProgressGateInput {
                 name: name.to_owned(),
                 status,
             })
@@ -187,10 +188,9 @@ fn parse_grant(options: &BoardArguments, payload: &BoardTextPayload) -> Result<B
         .transpose()?;
     if let Some(scope) = &options.board.board_scope {
         fixed_words(options, 2, 2, "board grant --board triage --to WHO")?;
-        ensure!(
-            scope == "triage",
-            coded!(InvalidOptions, "--board supports only triage")
-        );
+        if scope != "triage" {
+            return Err(coded!(InvalidOptions, "--board supports only triage").into());
+        }
         return Ok(BoardOp::Grant {
             plan: None,
             roles: vec![AuthorityRole::Triage],
@@ -208,12 +208,12 @@ fn parse_grant(options: &BoardArguments, payload: &BoardTextPayload) -> Result<B
     let plan =
         match word(options, 2, "board grant P7 ROLE[,ROLE...] --to WHO")?.parse::<BoardRef>()? {
             BoardRef::Plan(plan) => plan,
-            _ => bail!(coded!(InvalidReference, "grant requires a plan P#")),
+            _ => return Err(coded!(InvalidReference, "grant requires a plan P#").into()),
         };
     let roles = word(options, 3, "board grant P7 ROLE[,ROLE...] --to WHO")?
         .split(',')
         .map(AuthorityRole::parse)
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(BoardOp::Grant {
         plan: Some(plan),
         roles,
@@ -234,7 +234,7 @@ fn parse_revoke(options: &BoardArguments) -> Result<BoardOp> {
 fn parse_worker(options: &BoardArguments, payload: &BoardTextPayload) -> Result<BoardOp> {
     let task = match word(options, 2, "board worker P7.3 add|end ...")?.parse::<BoardRef>()? {
         BoardRef::Task(task) => task,
-        _ => bail!(coded!(InvalidReference, "worker requires a task P#.N")),
+        _ => return Err(coded!(InvalidReference, "worker requires a task P#.N").into()),
     };
     match options.words.get(3).map(String::as_str) {
         Some("add") => {
@@ -295,10 +295,13 @@ fn parse_worker(options: &BoardArguments, payload: &BoardTextPayload) -> Result<
                 "done" => WorkerEndReason::Done,
                 "failed" => WorkerEndReason::Failed,
                 "stopped" => WorkerEndReason::Stopped,
-                other => bail!(coded!(
-                    InvalidState,
-                    "worker end expects done, failed, or stopped, received '{other}'"
-                )),
+                other => {
+                    return Err(coded!(
+                        InvalidState,
+                        "worker end expects done, failed, or stopped, received '{other}'"
+                    )
+                    .into());
+                }
             };
             Ok(BoardOp::WorkerEnd {
                 worker: WorkerAddress::new(task, handle)?,
@@ -306,10 +309,11 @@ fn parse_worker(options: &BoardArguments, payload: &BoardTextPayload) -> Result<
                 note: optional_text(&payload.text)?,
             })
         }
-        _ => bail!(coded!(
+        _ => Err(coded!(
             Usage,
             "board worker P7.3 add HANDLE ... | end HANDLE STATE [NOTE...]"
-        )),
+        )
+        .into()),
     }
 }
 
@@ -321,17 +325,15 @@ fn parse_duration(value: &str) -> Result<u64> {
         Some('d') => (&value[..value.len() - 1], 86_400),
         _ => (value, 1),
     };
-    ensure!(
-        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()),
-        coded!(InvalidDuration, "use positive seconds or Ns, Nm, Nh, or Nd")
-    );
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(coded!(InvalidDuration, "use positive seconds or Ns, Nm, Nh, or Nd").into());
+    }
     let seconds = digits
         .parse::<u64>()?
         .checked_mul(multiplier)
         .with_coded_context(|| coded!(InvalidDuration, "duration is too large"))?;
-    ensure!(
-        (1..=tp_board_domain::board_protocol::PROGRESS_ETA_LIMIT_SECS).contains(&seconds),
-        coded!(InvalidDuration, "duration must be 1..=365 days")
-    );
+    if !(1..=tp_board_domain::board_protocol::PROGRESS_ETA_LIMIT_SECS).contains(&seconds) {
+        return Err(coded!(InvalidDuration, "duration must be 1..=365 days").into());
+    }
     Ok(seconds)
 }

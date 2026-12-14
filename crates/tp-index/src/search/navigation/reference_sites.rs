@@ -3,6 +3,7 @@
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
 use super::definition_target;
 use crate::{
+    index_error::Result,
     results::{self, MAX_HITS, ResultSet},
     search::{
         BoundPathFilter, HitRowReader, Query, path_class::is_test_path,
@@ -10,7 +11,6 @@ use crate::{
     },
     store::Store,
 };
-use anyhow::{Result, ensure};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
@@ -90,7 +90,9 @@ pub fn references(store: &Store, query: &Query) -> Result<ResultSet> {
 /// ownership and priority before the result cap.
 fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Result<ResultSet> {
     let name = QualifiedName::parse(&query.text);
-    ensure!(!name.name.is_empty(), coded!(Usage, "refs NAME"));
+    if name.name.is_empty() {
+        return Err(coded!(Usage, "refs NAME").into());
+    }
     let snapshot = store.conn.unchecked_transaction()?;
     let generation = store.generation()?;
     let mut coverage = serde_json::to_value(store.coverage()?)?;
@@ -201,10 +203,12 @@ fn collect_priority_sites(
             retained += 1;
         } else {
             truncated = true;
-            let worst = (0..priority_sites.len())
+            let Some(worst) = (0..priority_sites.len())
                 .rev()
                 .find(|tier| !priority_sites[*tier].is_empty())
-                .expect("full reference site buffer has a worst tier");
+            else {
+                break;
+            };
             if priority < worst {
                 priority_sites[worst].pop();
                 priority_sites[priority].push(site);

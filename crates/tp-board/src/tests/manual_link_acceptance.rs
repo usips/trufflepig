@@ -206,7 +206,7 @@ fn tag_oid_is_refused() {
             None,
         )
         .unwrap_err();
-    let text = format!("{error:#}");
+    let text = tp_kernel::coded_error::format_chain(&error);
     assert!(text.starts_with("invalid_reference:"), "{text}");
     assert!(text.contains("names a tag; pass the commit id"), "{text}");
     assert_eq!(fixture.scalar("SELECT COUNT(*) FROM commit_plans"), 0);

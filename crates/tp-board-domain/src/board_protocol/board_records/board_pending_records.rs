@@ -1,6 +1,6 @@
 //! Bounded notices returned by the read-only pending operation.
 use super::{EntryRecord, EventRecord};
-use crate::board_ids::EventSeq;
+use crate::{board_domain_error::Result, board_ids::EventSeq};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -30,34 +30,34 @@ pub struct PendingNotice {
 }
 
 impl PendingNotice {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> Result<()> {
         if self.entry.is_some() == self.event.is_some() {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 InvalidState,
                 "pending notice must contain exactly one entry or event"
-            ));
+            )
+            .into());
         }
         if (self.kind == PendingNoticeKind::Entry) != self.entry.is_some() {
-            anyhow::bail!(coded!(
+            return Err(coded!(
                 InvalidState,
                 "pending notice payload does not match its kind"
-            ));
+            )
+            .into());
         }
         if let Some(entry) = &self.entry
             && entry.seq != self.seq
         {
-            anyhow::bail!(coded!(
-                InvalidState,
-                "pending entry sequence does not match notice"
-            ));
+            return Err(
+                coded!(InvalidState, "pending entry sequence does not match notice").into(),
+            );
         }
         if let Some(event) = &self.event
             && event.seq != self.seq
         {
-            anyhow::bail!(coded!(
-                InvalidState,
-                "pending event sequence does not match notice"
-            ));
+            return Err(
+                coded!(InvalidState, "pending event sequence does not match notice").into(),
+            );
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 //! User-wide inference runtime configuration.
 
-use anyhow::{Context, Result, bail};
+use crate::semantic_error::{Result, SemanticContext};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -71,10 +71,11 @@ impl InferenceConfig {
         if let Some(path) = env::var_os("TRUFFLEPIG_INFERENCE_CONFIG") {
             let path = PathBuf::from(path);
             if !path.is_absolute() {
-                bail!(coded!(
+                return Err(coded!(
                     InferenceConfigInvalid,
                     "TRUFFLEPIG_INFERENCE_CONFIG must be absolute"
-                ));
+                )
+                .into());
             }
             return Ok(path);
         }
@@ -121,33 +122,33 @@ impl InferenceConfig {
 
     pub fn validate(&self) -> Result<()> {
         if self.arena_bytes == 0 {
-            bail!(coded!(
-                InferenceConfigInvalid,
-                "arena_bytes must be positive"
-            ));
+            return Err(coded!(InferenceConfigInvalid, "arena_bytes must be positive").into());
         }
         if self.provider == InferenceProvider::Cuda
             && self.gpu_uuid.as_deref().is_none_or(str::is_empty)
         {
-            bail!(coded!(InferenceConfigInvalid, "cuda requires gpu_uuid"));
+            return Err(coded!(InferenceConfigInvalid, "cuda requires gpu_uuid").into());
         }
         if self.rerank_gpu_uuid.is_some() && self.provider != InferenceProvider::Cuda {
-            bail!(coded!(
+            return Err(coded!(
                 InferenceConfigInvalid,
                 "rerank_gpu_uuid requires the cuda provider"
-            ));
+            )
+            .into());
         }
         if self.rerank_gpu_uuid.is_some() && self.rerank_model_dir.is_none() {
-            bail!(coded!(
+            return Err(coded!(
                 InferenceConfigInvalid,
                 "rerank_gpu_uuid requires rerank_model_dir"
-            ));
+            )
+            .into());
         }
         if self.idle_unload_seconds == Some(0) {
-            bail!(coded!(
+            return Err(coded!(
                 InferenceConfigInvalid,
                 "idle_unload_seconds must be positive"
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -160,22 +161,22 @@ impl InferenceConfig {
 
     #[cfg(feature = "semantic")]
     pub fn model_dir(&self) -> Result<&Path> {
-        self.model_dir.as_deref().with_coded_context(|| {
+        Ok(self.model_dir.as_deref().with_coded_context(|| {
             coded!(
                 SemanticUnavailable,
                 "set model_dir in inference.toml or TRUFFLEPIG_MODEL_DIR"
             )
-        })
+        })?)
     }
 
     #[cfg(feature = "semantic")]
     pub fn runtime_library(&self) -> Result<&Path> {
-        self.runtime_library.as_deref().with_coded_context(|| {
+        Ok(self.runtime_library.as_deref().with_coded_context(|| {
             coded!(
                 SemanticUnavailable,
                 "set runtime_library in inference.toml or ORT_DYLIB_PATH"
             )
-        })
+        })?)
     }
 
     #[cfg(feature = "semantic")]
@@ -195,12 +196,12 @@ impl InferenceConfig {
 
     #[cfg(any(test, feature = "semantic"))]
     pub fn rerank_model_dir(&self) -> Result<&Path> {
-        self.rerank_model_dir.as_deref().with_coded_context(|| {
+        Ok(self.rerank_model_dir.as_deref().with_coded_context(|| {
             coded!(
                 RerankUnavailable,
                 "set rerank_model_dir in inference.toml or TRUFFLEPIG_RERANK_MODEL_DIR"
             )
-        })
+        })?)
     }
 
     #[cfg(feature = "semantic")]
@@ -233,9 +234,46 @@ impl InferenceConfig {
     }
 
     pub fn fingerprint(&self) -> String {
-        let bytes = serde_json::to_vec(self).expect("inference config is serializable");
-        blake3::hash(&bytes).to_hex().to_string()
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"trufflepig-inference-config-v1");
+        hash_bytes(&mut hasher, self.provider.to_string().as_bytes());
+        hash_opt_bytes(&mut hasher, self.gpu_uuid.as_deref().map(str::as_bytes));
+        hash_opt_path(&mut hasher, self.model_dir.as_deref());
+        hash_opt_path(&mut hasher, self.runtime_library.as_deref());
+        hash_opt_path(&mut hasher, self.cuda_preload_library.as_deref());
+        hasher.update(&self.arena_bytes.to_le_bytes());
+        hash_opt_path(&mut hasher, self.rerank_model_dir.as_deref());
+        hash_opt_bytes(
+            &mut hasher,
+            self.rerank_gpu_uuid.as_deref().map(str::as_bytes),
+        );
+        if let Some(seconds) = self.idle_unload_seconds {
+            hasher.update(&[1]);
+            hasher.update(&seconds.to_le_bytes());
+        }
+        hasher.finalize().to_hex().to_string()
     }
+}
+
+fn hash_bytes(hasher: &mut blake3::Hasher, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
+fn hash_opt_bytes(hasher: &mut blake3::Hasher, bytes: Option<&[u8]>) {
+    match bytes {
+        None => {
+            hasher.update(&[0]);
+        }
+        Some(bytes) => {
+            hasher.update(&[1]);
+            hash_bytes(hasher, bytes);
+        }
+    }
+}
+
+fn hash_opt_path(hasher: &mut blake3::Hasher, path: Option<&Path>) {
+    hash_opt_bytes(hasher, path.map(|path| path.as_os_str().as_encoded_bytes()));
 }
 
 #[cfg(feature = "semantic")]
@@ -388,5 +426,26 @@ mod tests {
         let error = config.rerank_model_dir().unwrap_err().to_string();
         assert!(error.contains("rerank_unavailable"));
         assert!(error.contains("TRUFFLEPIG_RERANK_MODEL_DIR"));
+    }
+
+    #[test]
+    fn fingerprint_is_deterministic_and_accepts_non_utf8_paths() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let base = InferenceConfig::default();
+        assert_eq!(base.fingerprint(), InferenceConfig::default().fingerprint());
+
+        let with_idle = InferenceConfig {
+            idle_unload_seconds: Some(600),
+            ..InferenceConfig::default()
+        };
+        assert_ne!(base.fingerprint(), with_idle.fingerprint());
+
+        let non_utf8 = InferenceConfig {
+            model_dir: Some(PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'a']))),
+            ..InferenceConfig::default()
+        };
+        assert_ne!(base.fingerprint(), non_utf8.fingerprint());
     }
 }

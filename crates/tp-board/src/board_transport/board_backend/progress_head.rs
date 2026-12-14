@@ -1,6 +1,6 @@
 //! Local Git verification of progress evidence before acquiring the writer.
 use super::{BoardHost, board_writer::check_deadline};
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use std::time::Duration;
 use tp_board_domain::{
     board_ids::BoardRef,

@@ -78,16 +78,16 @@ impl ReaderPool {
         self.checkouts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut lease = ReaderLease { pool: self, reader };
-        if lease.reader.is_none() {
-            lease.reader = Some(LocalBoard::open_read_with_timeout(
+        let reader = match lease.reader.as_mut() {
+            Some(reader) => reader,
+            None => lease.reader.insert(LocalBoard::open_read_with_timeout(
                 config,
                 expires.saturating_duration_since(Instant::now()),
-            )?);
-        }
+            )?),
+        };
         if Instant::now() >= expires {
             return Err(deadline_error());
         }
-        let reader = lease.reader.as_mut().expect("lease owns its reader");
         reader.set_busy_timeout(expires.saturating_duration_since(Instant::now()))?;
         reader.set_claim_ttl(Duration::from_secs(
             config.claim_ttl_seconds().cast_unsigned(),

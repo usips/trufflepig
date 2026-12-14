@@ -23,8 +23,21 @@ impl DaemonReplyTimeout {
         }
     }
 
-    pub fn from_error(error: &anyhow::Error) -> Option<&Self> {
-        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    pub fn from_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a Self> {
+        let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
+        while let Some(cause) = current {
+            if let Some(timeout) = cause.downcast_ref::<Self>() {
+                return Some(timeout);
+            }
+            if let Some(timeout) = cause
+                .downcast_ref::<crate::runtime_error::RuntimeError>()
+                .and_then(crate::runtime_error::RuntimeError::reply_timeout)
+            {
+                return Some(timeout);
+            }
+            current = cause.source();
+        }
+        None
     }
 
     pub fn from_message(message: &str) -> Option<Self> {

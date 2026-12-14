@@ -1,7 +1,7 @@
 //! Delegated-holder and resume-intent fields carried by claim requests.
 use crate::board_actor::BoardActor;
+use crate::board_domain_error::{BoardDomainError, Result};
 use crate::board_ids::EntryId;
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
@@ -17,20 +17,22 @@ pub struct ClaimDelegate {
 impl ClaimDelegate {
     /// Parses a `--for` value; every malformed shape is `invalid_options`.
     pub fn parse(value: &str) -> Result<Self> {
-        let malformed = || anyhow::anyhow!(coded!(InvalidOptions, "--for must be HARNESS/SESSION"));
+        let malformed =
+            || BoardDomainError::from(coded!(InvalidOptions, "--for must be HARNESS/SESSION"));
         let (harness, session) = value.split_once('/').ok_or_else(malformed)?;
         if harness.is_empty() || session.is_empty() || session.contains('/') {
-            bail!(coded!(InvalidOptions, "--for must be HARNESS/SESSION"));
+            return Err(malformed());
         }
         if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            bail!(coded!(InvalidOptions, "--for must be HARNESS/SESSION"));
+            return Err(malformed());
         }
         let harness = HarnessLabel::parse(harness).map_err(|_| malformed())?;
         if harness.is_reserved() {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "--for cannot delegate to a reserved harness"
-            ));
+            )
+            .into());
         }
         validate_actor_component(session, "session").map_err(|_| malformed())?;
         Ok(Self {
@@ -70,7 +72,10 @@ impl ClaimResume {
 }
 
 impl Serialize for ClaimResume {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         match self {
             Self::No => serializer.serialize_bool(false),
             Self::Idle => serializer.serialize_bool(true),
@@ -80,7 +85,9 @@ impl Serialize for ClaimResume {
 }
 
 impl<'de> Deserialize<'de> for ClaimResume {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
         struct ClaimResumeVisitor;
         impl serde::de::Visitor<'_> for ClaimResumeVisitor {
             type Value = ClaimResume;
@@ -89,7 +96,10 @@ impl<'de> Deserialize<'de> for ClaimResume {
                 formatter.write_str("false, true, or a claim entry reference")
             }
 
-            fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+            fn visit_bool<E: serde::de::Error>(
+                self,
+                value: bool,
+            ) -> std::result::Result<Self::Value, E> {
                 Ok(if value {
                     ClaimResume::Idle
                 } else {
@@ -97,7 +107,10 @@ impl<'de> Deserialize<'de> for ClaimResume {
                 })
             }
 
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
                 EntryId::parse(value)
                     .map(ClaimResume::Entry)
                     .map_err(serde::de::Error::custom)

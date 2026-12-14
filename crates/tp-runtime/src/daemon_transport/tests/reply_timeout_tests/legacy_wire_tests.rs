@@ -26,7 +26,9 @@ fn assert_failure(reply: LegacyDaemonReply, expected_message: &str) {
 fn new_timeout_replies_decode_as_failures_for_legacy_socket_and_spool_clients() {
     let timeout = DaemonReplyTimeout::new(std::time::Duration::from_millis(37), CLIENT_REPLY_WAIT);
     let message = timeout.to_string();
-    let reply = DaemonReply::from_result(Err(anyhow::Error::new(timeout).context("forwarded")));
+    let reply = DaemonReply::from_result(Err(
+        crate::runtime_error::RuntimeError::from(timeout).context("forwarded")
+    ));
     let DaemonReply::Failure {
         message: wire_message,
     } = &reply

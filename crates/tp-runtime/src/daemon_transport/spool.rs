@@ -9,12 +9,13 @@
 
 use super::daemon_wire_protocol::{DaemonReply, DaemonRequest};
 use crate::query_deadline::QueryDeadline;
-use anyhow::{Context, Result, bail};
+use crate::runtime_error::{Result, RuntimeContext, RuntimeError};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use tp_kernel::coded_error::{CodedFailure, ErrorChain};
 
 const HEARTBEAT: &str = "heartbeat";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -72,7 +73,7 @@ impl SpoolServer {
     )]
     pub fn claim(&mut self) -> Vec<ClaimedSpoolRequest> {
         if let Err(error) = self.beat() {
-            eprintln!("trufflepig: spool heartbeat failed: {error:#}");
+            eprintln!("trufflepig: spool heartbeat failed: {}", ErrorChain(&error));
         }
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return Vec::new();
@@ -136,7 +137,7 @@ impl ClaimedSpoolRequest {
         request.validate()?;
         match request {
             DaemonRequest::Arguments { context, args } => Ok((*context, args)),
-            DaemonRequest::Stop => bail!("spooled requests cannot stop a daemon"),
+            DaemonRequest::Stop => Err(RuntimeError::msg("spooled requests cannot stop a daemon")),
         }
     }
 
@@ -178,8 +179,13 @@ impl ClaimedSpoolRequest {
     }
 
     /// Publishes a completed or pre-dispatch failure result.
-    pub fn answer_result(self, result: Result<String>) {
+    pub fn answer_result<E: CodedFailure + 'static>(self, result: std::result::Result<String, E>) {
         self.publish(&DaemonReply::from_result(result));
+    }
+
+    /// Publishes a pre-constructed wire reply.
+    pub fn answer_reply(self, reply: &DaemonReply) {
+        self.publish(reply);
     }
 
     /// Decodes and validates the request, runs `handler`, and publishes its reply.
@@ -209,10 +215,10 @@ impl ClaimedSpoolRequest {
     fn publish(self, reply: &DaemonReply) {
         let _ = fs::remove_file(&self.claim);
         let written = serde_json::to_vec(reply)
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| write_atomic(&self.reply, &bytes).map_err(Into::into));
+            .map_err(RuntimeError::from)
+            .and_then(|bytes| write_atomic(&self.reply, &bytes).map_err(RuntimeError::from));
         if let Err(error) = written {
-            eprintln!("trufflepig: spooled reply failed: {error:#}");
+            eprintln!("trufflepig: spooled reply failed: {}", ErrorChain(&error));
         }
     }
 }

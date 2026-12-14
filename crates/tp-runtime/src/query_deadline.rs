@@ -1,11 +1,12 @@
 //! One wall-clock budget per read request, shared by every stage that can wait:
 //! SQLite progress handlers, busy timeouts, publication waits, and member loops.
+use crate::runtime_error::RuntimeError;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedError, CodedFailure};
 
 /// Local execution budget for a bounded query.
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(20);
@@ -85,18 +86,39 @@ impl QueryDeadline {
         }
     }
 
-    /// Relabels a SQLite interrupt raised by this deadline's progress handler as
-    /// `timed_out:`; other errors pass through unchanged.
-    pub fn classify(&self, error: anyhow::Error) -> anyhow::Error {
-        let interrupted = error.chain().any(|cause| {
-            matches!(
+    /// Whether any layer of `error`'s chain is a SQLite interrupt raised by a
+    /// progress handler.
+    pub fn is_sqlite_interrupted(error: &(dyn std::error::Error + 'static)) -> bool {
+        let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+        while let Some(cause) = current {
+            if matches!(
                 cause.downcast_ref::<rusqlite::Error>(),
                 Some(rusqlite::Error::SqliteFailure(failure, _))
                     if failure.code == rusqlite::ErrorCode::OperationInterrupted
-            )
-        });
-        if interrupted {
-            error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
+            ) {
+                return true;
+            }
+            if cause
+                .downcast_ref::<RuntimeError>()
+                .is_some_and(RuntimeError::is_sqlite_interrupted)
+            {
+                return true;
+            }
+            current = cause.source();
+        }
+        false
+    }
+
+    /// Relabels a SQLite interrupt raised by this deadline's progress handler as
+    /// `timed_out:`; other errors pass through unchanged.
+    pub fn classify<E>(&self, error: E) -> E
+    where
+        E: CodedFailure + From<CodedError> + Send + Sync + 'static,
+    {
+        if Self::is_sqlite_interrupted(&error) {
+            error
+                .wrap_coded(|| coded!(TimedOut, "query deadline expired"))
+                .into()
         } else {
             error
         }
@@ -265,6 +287,7 @@ mod tests {
 
     #[test]
     fn classify_relabels_only_sqlite_interrupts() {
+        use tp_kernel::coded_error::format_chain;
         let deadline = QueryDeadline::start();
         let interrupt = || {
             rusqlite::Error::SqliteFailure(
@@ -272,16 +295,20 @@ mod tests {
                 None,
             )
         };
-        let rendered_before = format!(
-            "{:#}",
-            anyhow::Error::new(interrupt())
-                .context("search")
-                .context("timed_out: query deadline expired")
+        let error = deadline.classify(RuntimeError::from(interrupt()).context("search"));
+        assert!(
+            ErrorCode::TimedOut.matches(&error),
+            "{}",
+            format_chain(&error)
         );
-        let error = deadline.classify(anyhow::Error::new(interrupt()).context("search"));
-        assert!(ErrorCode::TimedOut.is_code_of(&error), "{error:#}");
-        assert_eq!(format!("{error:#}"), rendered_before);
-        let other = deadline.classify(anyhow::anyhow!(coded!(StaleSource, "changed")));
-        assert!(!ErrorCode::TimedOut.is_code_of(&other));
+        assert_eq!(
+            format_chain(&error),
+            format!(
+                "timed_out: query deadline expired: search: {}",
+                format_chain(&interrupt())
+            )
+        );
+        let other = deadline.classify(RuntimeError::from(coded!(StaleSource, "changed")));
+        assert!(!ErrorCode::TimedOut.matches(&other));
     }
 }

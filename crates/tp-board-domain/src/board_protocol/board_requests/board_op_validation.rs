@@ -1,6 +1,7 @@
 //! Validates operation semantics and bounded request metadata.
 use super::BoardOp;
 use crate::{
+    board_domain_error::Result,
     board_ids::{BoardRef, MAX_BOARD_NUMBER, TaskId},
     board_protocol::{
         COAUTHOR_LIMIT, LINK_LIMIT, PROGRESS_ETA_LIMIT_SECS, TaskOrder, WORKER_FILE_LIMIT,
@@ -10,7 +11,6 @@ use crate::{
         AuthorityRole, ENTRY_TEXT_LIMIT, EntryKind, FEEDBACK_TEXT_LIMIT, TaskColumn,
     },
 };
-use anyhow::{Result, bail};
 use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
 impl BoardOp {
@@ -21,10 +21,9 @@ impl BoardOp {
             Self::TaskMove { task, column, .. } => {
                 task.validate()?;
                 if *column == TaskColumn::Transferred {
-                    bail!(coded!(
-                        InvalidState,
-                        "transferred is a read-only task column"
-                    ));
+                    return Err(
+                        coded!(InvalidState, "transferred is a read-only task column").into(),
+                    );
                 }
             }
             Self::TaskTransfer {
@@ -32,10 +31,11 @@ impl BoardOp {
             } => {
                 task.validate()?;
                 if task.plan == *destination {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidReference,
                         "task transfer requires a different destination plan"
-                    ));
+                    )
+                    .into());
                 }
             }
             Self::ClaimTask { task, .. } | Self::UnlinkCommit { task, .. } => task.validate()?,
@@ -53,7 +53,7 @@ impl BoardOp {
             } => {
                 after.validate()?;
                 if through.is_some_and(|through| after.seq > through) {
-                    bail!(coded!(InvalidReference, "overview cursor exceeds through"));
+                    return Err(coded!(InvalidReference, "overview cursor exceeds through").into());
                 }
             }
             Self::DoneTasks { before, period, .. } => {
@@ -72,10 +72,9 @@ impl BoardOp {
                 resume,
                 ..
             } if !resume.is_resuming() => {
-                bail!(coded!(
-                    InvalidOptions,
-                    "claiming a task requires scope or resume"
-                ));
+                return Err(
+                    coded!(InvalidOptions, "claiming a task requires scope or resume").into(),
+                );
             }
             Self::ClaimTask {
                 delegate: Some(delegate),
@@ -105,29 +104,29 @@ impl BoardOp {
                 note: _,
             } => {
                 if roles.is_empty() {
-                    bail!(coded!(InvalidOptions, "grant requires at least one role"));
+                    return Err(coded!(InvalidOptions, "grant requires at least one role").into());
                 }
                 let mut unique = std::collections::HashSet::with_capacity(roles.len());
                 if roles.iter().any(|role| !unique.insert(*role)) {
-                    bail!(coded!(InvalidOptions, "grant roles cannot repeat"));
+                    return Err(coded!(InvalidOptions, "grant roles cannot repeat").into());
                 }
                 if plan.is_none() && roles.as_slice() != [AuthorityRole::Triage] {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "board-wide grants support only triage"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "board-wide grants support only triage").into(),
+                    );
                 }
                 if expires_in
                     .is_some_and(|seconds| seconds == 0 || seconds > PROGRESS_ETA_LIMIT_SECS)
                 {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "grant duration must be 1..=31536000 seconds"
-                    ));
+                    )
+                    .into());
                 }
             }
             Self::Pending { limit, .. } if !(1..=200).contains(limit) => {
-                bail!(coded!(InvalidOptions, "pending limit must be 1..200"));
+                return Err(coded!(InvalidOptions, "pending limit must be 1..200").into());
             }
             Self::WorkerAdd(worker) => {
                 validate_claim(&worker.model, "model")?;
@@ -136,10 +135,11 @@ impl BoardOp {
                 }
                 crate::board_protocol::WorkerHandle::parse(worker.handle.as_str())?;
                 if worker.files.is_empty() || worker.files.len() > WORKER_FILE_LIMIT {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "worker requires 1..{WORKER_FILE_LIMIT} file paths"
-                    ));
+                    )
+                    .into());
                 }
                 let mut unique = std::collections::HashSet::with_capacity(worker.files.len());
                 for file in &worker.files {
@@ -147,19 +147,22 @@ impl BoardOp {
                         || file.len() > WORKER_FILE_PATH_LIMIT
                         || file.chars().any(char::is_control)
                     {
-                        bail!(coded!(
+                        return Err(coded!(
                             InvalidOptions,
                             "worker file paths must be nonblank, at most {WORKER_FILE_PATH_LIMIT} bytes, and contain no control characters"
-                        ));
+                        )
+                        .into());
                     }
                     if !unique.insert(file) {
-                        bail!(coded!(InvalidOptions, "worker file paths cannot repeat"));
+                        return Err(
+                            coded!(InvalidOptions, "worker file paths cannot repeat").into()
+                        );
                     }
                 }
             }
             Self::WorkerEnd { worker, .. } => worker.validate()?,
             Self::Inbox { limit, .. } if *limit == 0 || *limit > 2000 => {
-                bail!(coded!(InvalidOptions, "inbox limit must be 1..2000"))
+                return Err(coded!(InvalidOptions, "inbox limit must be 1..2000").into());
             }
             Self::Search { query, limit, .. }
                 if query.trim().is_empty()
@@ -167,14 +170,15 @@ impl BoardOp {
                     || query.contains('\0')
                     || !(1..=50).contains(limit) =>
             {
-                bail!(coded!(
+                return Err(coded!(
                     InvalidOptions,
                     "search requires a nonblank query of at most {} bytes and a limit of 1..50",
                     ENTRY_TEXT_LIMIT
-                ))
+                )
+                .into());
             }
             Self::Feed { limit, .. } if !(1..=500).contains(limit) => {
-                bail!(coded!(InvalidOptions, "feed limit must be 1..500"))
+                return Err(coded!(InvalidOptions, "feed limit must be 1..500").into());
             }
             Self::Overview { limit, .. }
             | Self::Attention { limit, .. }
@@ -185,16 +189,17 @@ impl BoardOp {
             | Self::FeedbackList { limit, .. }
                 if !(1..=200).contains(limit) =>
             {
-                bail!(coded!(InvalidOptions, "collection limit must be 1..200"))
+                return Err(coded!(InvalidOptions, "collection limit must be 1..200").into());
             }
             Self::Entries(query) if !(1..=200).contains(&query.limit) => {
-                bail!(coded!(InvalidOptions, "collection limit must be 1..200"))
+                return Err(coded!(InvalidOptions, "collection limit must be 1..200").into());
             }
             Self::Entries(query) if query.after.is_some() && query.before.is_some() => {
-                bail!(coded!(
+                return Err(coded!(
                     InvalidOptions,
                     "entries accepts at most one of after and before"
-                ));
+                )
+                .into());
             }
             Self::Entries(query) => {
                 if let Some(user) = &query.user {
@@ -218,47 +223,52 @@ impl BoardOp {
             } => {
                 if *order == TaskOrder::RecentFirst {
                     if after.is_some() || ceiling.is_some() || through.is_some() {
-                        bail!(coded!(
+                        return Err(coded!(
                             InvalidOptions,
                             "recent-first tasks use before, without after, ceiling, or through"
-                        ));
+                        )
+                        .into());
                     }
                     if let Some(before) = before {
                         before.validate()?;
                         if before.id.plan != *plan {
-                            bail!(coded!(
+                            return Err(coded!(
                                 InvalidReference,
                                 "task cursor belongs to another plan"
-                            ));
+                            )
+                            .into());
                         }
                     }
                     return Ok(());
                 }
                 if before.is_some() {
-                    bail!(coded!(InvalidOptions, "ordinal tasks do not accept before"));
+                    return Err(coded!(InvalidOptions, "ordinal tasks do not accept before").into());
                 }
                 if let Some(after) = after {
                     after.validate()?;
                     if after.plan != *plan {
-                        bail!(coded!(
+                        return Err(coded!(
                             InvalidReference,
                             "task cursor belongs to another plan"
-                        ));
+                        )
+                        .into());
                     }
                 }
                 if let Some(ceiling) = ceiling {
                     ceiling.validate()?;
                     if ceiling.plan != *plan {
-                        bail!(coded!(
+                        return Err(coded!(
                             InvalidReference,
                             "task ceiling belongs to another plan"
-                        ));
+                        )
+                        .into());
                     }
                 } else if after.is_some() || through.is_some() {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "task continuation requires its captured ceiling"
-                    ));
+                    )
+                    .into());
                 }
             }
             Self::Claims {
@@ -266,10 +276,7 @@ impl BoardOp {
                 own_stale: false,
                 ..
             } => {
-                bail!(coded!(
-                    InvalidOptions,
-                    "claims requires a plan or own_stale"
-                ));
+                return Err(coded!(InvalidOptions, "claims requires a plan or own_stale").into());
             }
             Self::Post {
                 target,
@@ -279,43 +286,45 @@ impl BoardOp {
                 ..
             } => {
                 if !matches!(target, BoardRef::Plan(_) | BoardRef::Task(_)) {
-                    bail!(coded!(InvalidReference, "post requires a plan or task"));
+                    return Err(coded!(InvalidReference, "post requires a plan or task").into());
                 }
                 if !kind.is_post_kind() {
-                    bail!(coded!(InvalidKind, "this entry kind cannot be posted"));
+                    return Err(coded!(InvalidKind, "this entry kind cannot be posted").into());
                 }
                 if progress.is_some() && *kind != EntryKind::Progress {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidOptions,
                         "progress evidence requires a progress entry"
-                    ));
+                    )
+                    .into());
                 }
                 if let Some(progress) = progress {
                     progress.validate()?;
                 }
                 if verdict.is_some() && *kind != EntryKind::Review {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "a review verdict requires a review entry"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "a review verdict requires a review entry").into(),
+                    );
                 }
             }
             Self::Show {
                 target: BoardRef::Commit(_),
-            } => bail!(coded!(
-                InvalidReference,
-                "show requires a plan, task, entry, revision, or revision span"
-            )),
+            } => {
+                return Err(coded!(
+                    InvalidReference,
+                    "show requires a plan, task, entry, revision, or revision span"
+                )
+                .into());
+            }
             Self::TaskCreate { section, .. } | Self::CarveClaim { section, .. } => {
                 if let Some(section) = section {
                     validate_claim(section, "section")?;
                 }
             }
             Self::FeedbackClose { state, .. } if !state.is_closed() => {
-                bail!(coded!(
-                    InvalidState,
-                    "close requires fixed, wontfix, or duplicate"
-                ))
+                return Err(
+                    coded!(InvalidState, "close requires fixed, wontfix, or duplicate").into(),
+                );
             }
             Self::Feedback {
                 summary,
@@ -326,16 +335,17 @@ impl BoardOp {
                 let length = summary.as_str().len()
                     + body.as_ref().map_or(0, |text| text.as_str().len() + 2);
                 if length > FEEDBACK_TEXT_LIMIT {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidBody,
                         "feedback text exceeds {FEEDBACK_TEXT_LIMIT} bytes"
-                    ));
+                    )
+                    .into());
                 }
                 metadata.validate()?;
             }
             Self::LinkCommits { commits } => {
                 if commits.len() > 2000 {
-                    bail!(coded!(InvalidOptions, "commit batch exceeds 2000 records"));
+                    return Err(coded!(InvalidOptions, "commit batch exceeds 2000 records").into());
                 }
                 for commit in commits {
                     validate_commit_metadata(commit)?;
@@ -351,20 +361,18 @@ impl BoardOp {
             }
             Self::RegisterRepo { registration } => {
                 if registration.root_commits.len() > 4096 {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "repository roots exceed resource limit"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "repository roots exceed resource limit").into(),
+                    );
                 }
                 if let Some(error) = &registration.registration_error {
                     bounded_metadata(error, 4096, "registration error")?;
                 }
                 validate_actor_component(&registration.host, "repository host")?;
                 if !registration.common_dir.is_absolute() {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "repository common_dir must be absolute"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "repository common_dir must be absolute").into(),
+                    );
                 }
                 if let Some(origin) = &registration.origin_label {
                     bounded_metadata(origin, 4096, "origin label")?;
@@ -375,10 +383,9 @@ impl BoardOp {
             } => {
                 validate_actor_component(host, "repository host")?;
                 if !common_dir.is_absolute() {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "repository common_dir must be absolute"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "repository common_dir must be absolute").into(),
+                    );
                 }
             }
             Self::RecordScan {
@@ -389,10 +396,9 @@ impl BoardOp {
             } => {
                 validate_actor_component(host, "repository host")?;
                 if !common_dir.is_absolute() {
-                    bail!(coded!(
-                        InvalidOptions,
-                        "repository common_dir must be absolute"
-                    ));
+                    return Err(
+                        coded!(InvalidOptions, "repository common_dir must be absolute").into(),
+                    );
                 }
                 if let Some(error) = error {
                     bounded_metadata(error, 4096, "scan error")?;
@@ -412,17 +418,15 @@ fn validate_commit_metadata(commit: &crate::board_protocol::LinkedCommit) -> Res
         || commit.plans.len() > LINK_LIMIT
         || commit.worker_refs.len() > WORKER_REF_LIMIT
     {
-        bail!(coded!(
-            InvalidOptions,
-            "commit metadata exceeds collection limits"
-        ));
+        return Err(coded!(InvalidOptions, "commit metadata exceeds collection limits").into());
     }
     for number in [commit.files, commit.insertions, commit.deletions] {
         if number > MAX_BOARD_NUMBER {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "commit statistics exceed SQLite integer range"
-            ));
+            )
+            .into());
         }
     }
     for author in &commit.coauthors {
@@ -438,20 +442,18 @@ fn validate_commit_metadata(commit: &crate::board_protocol::LinkedCommit) -> Res
     for worker in &commit.worker_refs {
         worker.validate()?;
         if !worker_refs.insert(worker) {
-            bail!(coded!(
+            return Err(coded!(
                 InvalidOptions,
                 "worker references cannot repeat on a commit"
-            ));
+            )
+            .into());
         }
     }
     let mut claim_links = std::collections::HashSet::with_capacity(commit.claim_links.len());
     for link in &commit.claim_links {
         link.task.validate()?;
         if !claim_links.insert((link.task, link.claim)) {
-            bail!(coded!(
-                InvalidOptions,
-                "claim links cannot repeat on a commit"
-            ));
+            return Err(coded!(InvalidOptions, "claim links cannot repeat on a commit").into());
         }
         if let Some(actor) = &link.actor {
             actor.validate()?;

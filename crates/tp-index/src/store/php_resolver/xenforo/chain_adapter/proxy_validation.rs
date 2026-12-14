@@ -1,6 +1,6 @@
 use super::ImplementationClass;
+use crate::index_error::{IndexError, Result};
 use crate::store::php_resolver::hierarchy_index::{PhpClassKind, PhpClassRole, PhpParentStatus};
-use anyhow::{Result, ensure};
 
 pub(super) fn expected_proxy_name(raw_to_class: &str) -> Result<String> {
     let raw_to_class = raw_to_class.trim_start_matches('\\');
@@ -9,7 +9,7 @@ pub(super) fn expected_proxy_name(raw_to_class: &str) -> Result<String> {
         .map_or((None, raw_to_class), |(namespace, leaf)| {
             (Some(namespace), leaf)
         });
-    ensure!(!leaf.is_empty(), "empty XFCP implementation class leaf");
+    IndexError::ensure(!leaf.is_empty(), "empty XFCP implementation class leaf")?;
     Ok(match namespace {
         Some(namespace) if !namespace.is_empty() => format!("{namespace}\\XFCP_{leaf}"),
         _ => format!("XFCP_{leaf}"),

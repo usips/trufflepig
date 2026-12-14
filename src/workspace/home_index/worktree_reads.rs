@@ -106,12 +106,13 @@ pub(super) fn read_worktree_bytes(
         return WorktreeBytes::Text(bytes);
     }
     let read = decode_path(path)
+        .map_err(tp_index::IndexError::from)
         .and_then(|relative| source::read_contained(root, &relative, source::MAX_READ_BYTES));
     match read {
         Ok(bytes) if bytes.contains(&0) => WorktreeBytes::Binary,
         Ok(bytes) => WorktreeBytes::Text(bytes),
         Err(error) if path_missing(&error) => WorktreeBytes::Missing,
-        Err(error) if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) => {
+        Err(error) if tp_kernel::coded_error::ErrorCode::SourceExcluded.matches(&error) => {
             WorktreeBytes::Oversized
         }
         Err(_) => WorktreeBytes::ReadError,
@@ -165,9 +166,13 @@ impl ParentRerank<'_> {
 
 /// Worktree bytes exist but their definitions cannot be known.
 pub(super) fn unextractable(error: &anyhow::Error) -> bool {
-    use tp_kernel::coded_error::{ErrorCode, error_code};
+    is_unextractable_code(crate::cli_errors::error_code(error))
+}
+
+pub(super) fn is_unextractable_code(code: Option<tp_kernel::coded_error::ErrorCode>) -> bool {
+    use tp_kernel::coded_error::ErrorCode;
     matches!(
-        error_code(error),
+        code,
         Some(ErrorCode::SourceExcluded | ErrorCode::ExtractionUnavailable)
     )
 }
@@ -435,9 +440,11 @@ impl ParentFallback {
                     }
                     break;
                 }
-                let read = decode_path(path).and_then(|relative| {
-                    source::read_contained(root, &relative, source::MAX_READ_BYTES)
-                });
+                let read = decode_path(path)
+                    .map_err(tp_index::IndexError::from)
+                    .and_then(|relative| {
+                        source::read_contained(root, &relative, source::MAX_READ_BYTES)
+                    });
                 let bytes = match read {
                     Ok(bytes) => bytes,
                     Err(error) if path_missing(&error) => {
@@ -445,7 +452,7 @@ impl ParentFallback {
                         continue;
                     }
                     Err(error)
-                        if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) =>
+                        if tp_kernel::coded_error::ErrorCode::SourceExcluded.matches(&error) =>
                     {
                         unextractable_paths.insert(path.to_owned());
                         unsearched.record(path, "oversized");
@@ -608,12 +615,8 @@ impl ParentFallback {
 }
 
 /// Whether a failed read means that the path no longer exists.
-fn path_missing(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    })
+fn path_missing(error: &tp_index::IndexError) -> bool {
+    error.has_io_error_kind(|kind| kind == std::io::ErrorKind::NotFound)
 }
 
 /// Re-runs normal search lanes against one changed file's worktree bytes.

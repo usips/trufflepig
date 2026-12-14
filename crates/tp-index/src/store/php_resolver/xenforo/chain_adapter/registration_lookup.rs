@@ -12,12 +12,12 @@ use super::{
     ClassTarget, ImplementationCacheKey, ImplementationClass, ImplementationLookup, PendingRow,
     PreparedChainProjection, PreparedClassOccurrenceUpdate, RegistrationEvidence,
 };
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::inheritance::DerivedBudget;
 use crate::store::inheritance::ordered_chains::{
     Registration, RegistrationIndex, build_chain_for_base,
 };
 use crate::store::php_resolver::hierarchy_index::{PhpHierarchyIndex, PhpParentKind};
-use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -425,11 +425,14 @@ fn register_or_block_pending(
     }
     let implementation_key =
         implementation_key.context("validated XenForo implementation key disappeared")?;
+    let (base_name, base_key) = base
+        .zip(base_key)
+        .context("validated XenForo canonical base disappeared")?;
     let evidence = RegistrationEvidence {
         file_id: pending.file.file_id,
         row_index: pending.row_index,
         tag_span: pending.extension.tag_span.clone(),
-        base_name: base.expect("checked above").to_owned(),
+        base_name: base_name.to_owned(),
         implementation_name: pending.extension.to_class.clone(),
         implementation_raw_lookup: class_key(&pending.extension.to_class),
         implementation_lookup: class_key(implementation_key),
@@ -442,7 +445,7 @@ fn register_or_block_pending(
             "{}:{}:{}",
             pending.file.file_id, pending.row_index, implementation_key
         ),
-        base: base_key.expect("canonical base key exists"),
+        base: base_key,
         implementation: class_key(implementation_key),
         numeric_priority: priority,
         evidence,
@@ -559,10 +562,10 @@ fn find_type_occurrence(
     };
     let occurrence_id: i64 = row.get(0)?;
     let provenance: String = row.get(1)?;
-    ensure!(
+    IndexError::ensure(
         rows.next()?.is_none(),
-        "XFCP parent token matches multiple PHP type occurrences"
-    );
+        "XFCP parent token matches multiple PHP type occurrences",
+    )?;
     Ok(
         (provenance == "xenforo_generated_placeholder" || provenance.starts_with("php_fqcn"))
             .then_some(occurrence_id),
@@ -596,7 +599,9 @@ fn push_class_occurrence_update(
         role,
     };
     if !seen.insert(identity) {
-        bail!("duplicate XenForo class metadata occurrence update");
+        return Err(IndexError::msg(
+            "duplicate XenForo class metadata occurrence update",
+        ));
     }
     let mut candidates = class_ids.to_vec();
     candidates.sort_unstable();
@@ -629,9 +634,8 @@ fn push_class_occurrence_update(
 
 fn charge_source_candidates(total: &mut usize, count: usize) -> Result<()> {
     *total = total.saturating_add(count);
-    ensure!(
+    IndexError::ensure(
         *total <= MAX_METADATA_FACTS,
-        "XenForo class candidate fact limit exceeded"
-    );
-    Ok(())
+        "XenForo class candidate fact limit exceeded",
+    )
 }

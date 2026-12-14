@@ -6,7 +6,7 @@
 //! recorded in `<worktree cache>/seed-outcome.json` ([`read_seed_outcome`]).
 
 use super::live_index;
-use anyhow::{Context, Result};
+use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ use std::{
     path::Path,
     time::Duration,
 };
-use tp_kernel::path_codec::encode_path;
+use tp_kernel::{coded_error::format_chain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// Source indexes above this size are not worth copying at request time.
@@ -216,7 +216,7 @@ fn ensure_seeded_recorded(
     ) {
         Ok(outcome) => outcome,
         Err(error) => {
-            record["error"] = format!("{error:#}").into();
+            record["error"] = format_chain(&error).into();
             SeedOutcome::Skipped("seed failed")
         }
     };
@@ -453,7 +453,7 @@ fn seed(
                     return Err(error);
                 }
                 remove_seed_pair(&seed_path(worktree_cache, EMBEDDINGS_NAME));
-                record["embeddings_error"] = format!("{error:#}").into();
+                record["embeddings_error"] = format_chain(&error).into();
                 false
             }
         };
@@ -473,7 +473,7 @@ fn seed(
             embeddings,
         })
     })()
-    .map_err(|error| deadline.classify(error));
+    .map_err(|error| error.classify_deadline(deadline));
     if result.is_err() {
         if index_published {
             let _ = fs::remove_file(&destination);
@@ -604,8 +604,7 @@ fn copy_embeddings(
 }
 
 fn ensure_seed_deadline(deadline: &QueryDeadline) -> Result<()> {
-    anyhow::ensure!(!deadline.expired(), "seed deadline expired");
-    Ok(())
+    IndexError::ensure(!deadline.expired(), "seed deadline expired")
 }
 
 fn seed_path(worktree_cache: &Path, name: &str) -> std::path::PathBuf {

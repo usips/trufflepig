@@ -6,9 +6,9 @@ mod semantic_probe;
 #[cfg(test)]
 mod tests;
 
+use crate::index_error::Result;
 use crate::semantic_runtime::{SemanticSession, model_initializations};
 use crate::store::{Coverage, Store};
-use anyhow::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -177,16 +177,7 @@ fn outcome(result: Result<bool>) -> ProbeOutcome {
     match result {
         Ok(true) => ProbeOutcome::Passed,
         Ok(false) => ProbeOutcome::Failed,
-        Err(error) => match error.downcast_ref::<rusqlite::Error>() {
-            Some(rusqlite::Error::SqliteFailure(code, _))
-                if matches!(
-                    code.code,
-                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
-                ) =>
-            {
-                ProbeOutcome::Failed
-            }
-            _ => ProbeOutcome::Incomplete,
-        },
+        Err(error) if error.is_sqlite_corrupt() => ProbeOutcome::Failed,
+        Err(_) => ProbeOutcome::Incomplete,
     }
 }

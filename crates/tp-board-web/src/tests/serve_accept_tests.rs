@@ -224,7 +224,7 @@ fn transient_accept_errors_do_not_stop_the_server() {
     .unwrap();
     let error = worker.join().unwrap().unwrap_err();
     assert_eq!(
-        error.downcast_ref::<io::Error>().map(io::Error::kind),
+        error.io_error().map(io::Error::kind),
         Some(io::ErrorKind::PermissionDenied)
     );
 }

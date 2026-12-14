@@ -4,7 +4,7 @@
 use super::{
     EmbeddingInput, PublishedGeneration, SNAPSHOT_WINDOW, classify_units, preparation_cache,
 };
-use anyhow::{Context, Result, bail};
+use crate::index_error::{IndexContext, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, path::Path, time::Duration};
 use tp_semantic::content_key;
@@ -111,20 +111,18 @@ pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Connection> {
         .canonicalize()
         .context("canonicalize preparation repository root")?;
     if !root.is_dir() {
-        bail!(coded!(
-            PreparationUnavailable,
-            "repository root is not a directory"
-        ));
+        return Err(coded!(PreparationUnavailable, "repository root is not a directory").into());
     }
     let cache = cache.canonicalize().or_else(|_| {
         std::fs::create_dir_all(cache)?;
         cache.canonicalize()
     })?;
     if root.starts_with(&cache) {
-        bail!(coded!(
+        return Err(coded!(
             PreparationUnavailable,
             "cache must not contain repository root"
-        ));
+        )
+        .into());
     }
     let connection = Connection::open(cache.join("index.sqlite3"))?;
     connection.busy_timeout(Duration::from_secs(10))?;
@@ -135,10 +133,11 @@ pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Connection> {
         .optional()?;
     let expected_root = tp_kernel::path_codec::encode_path(&root);
     if stored_root.as_deref() != Some(expected_root.as_str()) {
-        bail!(coded!(
+        return Err(coded!(
             PreparationCacheMismatch,
             "cache belongs to another repository root"
-        ));
+        )
+        .into());
     }
     Ok(connection)
 }

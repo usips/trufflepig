@@ -41,11 +41,7 @@ impl BoardBackend for TestBackend {
                 self.request_origins.push(request.origin.clone());
                 if self.fail_next_link {
                     self.fail_next_link = false;
-                    return Err(anyhow::anyhow!(coded!(
-                        BoardUnavailable,
-                        "injected linking failure"
-                    ))
-                    .into());
+                    return Err(coded!(BoardUnavailable, "injected linking failure").into());
                 }
                 if let Some(commit) = commits
                     .iter()
@@ -66,7 +62,10 @@ impl BoardBackend for TestBackend {
             }
             BoardOp::ForgetRepoPath { .. } => {
                 if self.fail_forget {
-                    return Err(anyhow::anyhow!("database is locked: cleanup fixture").into());
+                    return Err(BoardError::new(
+                        BoardErrorCode::BoardUnavailable,
+                        "database is locked: cleanup fixture",
+                    ));
                 }
                 self.forgotten += 1;
                 BoardResult::RepoPathForgotten

@@ -11,7 +11,7 @@ mod publication_diff;
 pub(super) use observation_journal::{create_journal, observations_since};
 
 use super::{Coverage, Publication, regions};
-use anyhow::Result;
+use crate::index_error::{IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
@@ -31,7 +31,7 @@ pub(super) fn publish(
         "ATTACH DATABASE ?1 AS staged",
         [staged
             .to_str()
-            .ok_or_else(|| anyhow::anyhow!("non-UTF8 cache directory"))?],
+            .ok_or_else(|| IndexError::msg("non-UTF8 cache directory"))?],
     )?;
     // The diff deletes children before parents; per-row foreign key probes of
     // unindexed relationship columns would make each deletion scan the table.
@@ -144,7 +144,8 @@ fn set_meta(tx: &Connection, key: &str, value: &str) -> Result<()> {
 
 pub(super) fn timestamp_ms() -> Result<u64> {
     Ok(std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| IndexError::msg(error.to_string()))?
         .as_millis()
         .try_into()?)
 }

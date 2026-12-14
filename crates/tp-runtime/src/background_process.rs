@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::runtime_error::Result;
 use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
@@ -178,12 +178,14 @@ pub fn spawn_background_for(
     role: &str,
     cache: &Path,
 ) -> Result<BackgroundChild> {
-    spawn_background(command).with_coded_context(|| {
-        coded!(
-            BackgroundSpawnFailed,
-            "cannot start {role} executable {} for cache {}",
-            executable.display(),
-            cache.display()
-        )
-    })
+    spawn_background(command)
+        .with_coded_context(|| {
+            coded!(
+                BackgroundSpawnFailed,
+                "cannot start {role} executable {} for cache {}",
+                executable.display(),
+                cache.display()
+            )
+        })
+        .map_err(Into::into)
 }

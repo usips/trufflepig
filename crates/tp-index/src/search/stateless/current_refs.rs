@@ -12,11 +12,11 @@ use super::{
     stateless_scan::{check_entry, validate_cache_exclusion},
 };
 use crate::{
+    index_error::{IndexError, Result},
     results::ResultSet,
     search::{self, InvocationDirectory},
     store::{self, Store},
 };
-use anyhow::{Result, ensure};
 use serde_json::json;
 use std::path::Path;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -32,7 +32,7 @@ pub(super) fn refs_root(
     check_entry(deadline)?;
     let query = search::reference_query(text)?;
     let mut prefilter = LiteralPrefilter::for_name(&query.text)
-        .ok_or_else(|| anyhow::anyhow!(coded!(Usage, "refs NAME")))?;
+        .ok_or_else(|| IndexError::from(coded!(Usage, "refs NAME")))?;
     let mut store =
         Store::unpublished(root, cache_exclusion)?.with_query_deadline(deadline.clone());
     validate_cache_exclusion(&store.root, cache_exclusion)?;
@@ -69,10 +69,9 @@ pub(super) fn refs_root(
         }
         current.unsearched_files = current.unsearched_files.max(1);
     }
-    ensure!(
-        !deadline.cancelled(),
-        coded!(TimedOut, "stateless current-source refs were cancelled")
-    );
+    if deadline.cancelled() {
+        return Err(coded!(TimedOut, "stateless current-source refs were cancelled").into());
+    }
     store::current_source::resolve_name_candidates(&mut store)?;
     let mut set = if refused {
         ResultSet {

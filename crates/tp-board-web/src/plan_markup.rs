@@ -34,15 +34,14 @@ pub(crate) fn render(body: &str) -> RenderedPlan {
         }
         match event {
             Event::Html(text) | Event::InlineHtml(text) => Some(Event::Text(text)),
-            Event::Start(Tag::Heading { level, .. }) => {
-                let heading = heading_iter.next().expect("shared heading traversal");
-                Some(Event::Start(Tag::Heading {
-                    level,
-                    id: Some(CowStr::Borrowed(&heading.anchor)),
-                    classes: Vec::new(),
-                    attrs: Vec::new(),
-                }))
-            }
+            Event::Start(Tag::Heading { level, .. }) => Some(Event::Start(Tag::Heading {
+                level,
+                id: heading_iter
+                    .next()
+                    .map(|heading| CowStr::Borrowed(heading.anchor.as_str())),
+                classes: Vec::new(),
+                attrs: Vec::new(),
+            })),
             Event::Start(Tag::Link {
                 link_type,
                 dest_url,

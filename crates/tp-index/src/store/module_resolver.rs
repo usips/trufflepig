@@ -1,5 +1,5 @@
 use super::module_config as config;
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use tp_kernel::path_codec::{decode_path, encode_path};

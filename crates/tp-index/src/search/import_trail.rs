@@ -7,8 +7,7 @@ use super::{
     declarations::{InvocationDirectory, qualified_hits, rank_declarations, rank_key},
     qualified_name::{QualifiedName, crate_root_segments, import_spelling, module_segments},
 };
-use crate::{results::Hit, store::Store};
-use anyhow::Result;
+use crate::{index_error::Result, results::Hit, store::Store};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 

@@ -3,7 +3,7 @@
 //! any planted entry; reads never create files or mint secrets.
 
 use super::super::board_web_secrets::{constant_time_equal, fill_random, hex_encode};
-use anyhow::{Result, ensure};
+use crate::board_web_error::Result;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -15,7 +15,7 @@ use tp_kernel::coded_error::CodedContext;
 const TOKEN_BYTES: usize = 64;
 
 #[derive(Clone)]
-pub(crate) struct BoardWebToken([u8; TOKEN_BYTES]);
+pub(crate) struct BoardWebToken(Box<str>);
 
 impl BoardWebToken {
     /// Rotate to a fresh token; board-serve calls this on every start so a
@@ -49,7 +49,7 @@ impl BoardWebToken {
         validate_file(&pending.file, false)?;
         pending
             .file
-            .write_all(&token.0)
+            .write_all(token.expose().as_bytes())
             .with_coded_context(|| coded!(BoardWebToken, "write token"))?;
         pending
             .file
@@ -64,11 +64,11 @@ impl BoardWebToken {
     }
 
     pub(crate) fn expose(&self) -> &str {
-        std::str::from_utf8(&self.0).expect("token is ASCII hexadecimal")
+        &self.0
     }
 
     pub(crate) fn matches(&self, candidate: &str) -> bool {
-        constant_time_equal(&self.0, candidate.as_bytes())
+        constant_time_equal(self.0.as_bytes(), candidate.as_bytes())
     }
 }
 
@@ -112,42 +112,36 @@ fn read_token(mut file: File) -> Result<BoardWebToken> {
     file.read_exact(&mut bytes)
         .with_coded_context(|| coded!(BoardWebToken, "read token"))?;
     let mut extra = [0];
-    ensure!(
-        file.read(&mut extra)? == 0,
-        coded!(BoardWebToken, "token length changed")
-    );
-    ensure!(
-        bytes.iter().all(u8::is_ascii_hexdigit),
-        coded!(BoardWebToken, "invalid token bytes")
-    );
-    Ok(BoardWebToken(bytes))
+    if file.read(&mut extra)? != 0 {
+        return Err(coded!(BoardWebToken, "token length changed").into());
+    }
+    let text = std::str::from_utf8(&bytes)
+        .with_coded_context(|| coded!(BoardWebToken, "invalid token bytes"))?;
+    if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(coded!(BoardWebToken, "invalid token bytes").into());
+    }
+    Ok(BoardWebToken(text.into()))
 }
 
 fn validate_file(file: &File, existing: bool) -> Result<()> {
     let metadata = file
         .metadata()
         .with_coded_context(|| coded!(BoardWebToken, "inspect token"))?;
-    ensure!(
-        metadata.file_type().is_file(),
-        coded!(BoardWebToken, "token is not a regular file")
-    );
+    if !metadata.file_type().is_file() {
+        return Err(coded!(BoardWebToken, "token is not a regular file").into());
+    }
     #[expect(unsafe_code, reason = "query effective uid via POSIX geteuid")]
     let euid =
         // SAFETY: geteuid has no preconditions and cannot fail.
         unsafe { libc::geteuid() };
-    ensure!(
-        metadata.uid() == euid,
-        coded!(BoardWebToken, "wrong token owner")
-    );
-    ensure!(
-        metadata.mode() & 0o7777 == 0o600,
-        coded!(BoardWebToken, "token mode must be 0600")
-    );
-    if existing {
-        ensure!(
-            metadata.len() == TOKEN_BYTES as u64,
-            coded!(BoardWebToken, "invalid token length")
-        );
+    if metadata.uid() != euid {
+        return Err(coded!(BoardWebToken, "wrong token owner").into());
+    }
+    if metadata.mode() & 0o7777 != 0o600 {
+        return Err(coded!(BoardWebToken, "token mode must be 0600").into());
+    }
+    if existing && metadata.len() != TOKEN_BYTES as u64 {
+        return Err(coded!(BoardWebToken, "invalid token length").into());
     }
     Ok(())
 }
@@ -156,7 +150,5 @@ fn random_token() -> Result<BoardWebToken> {
     let mut random = [0; TOKEN_BYTES / 2];
     fill_random(&mut random)
         .with_coded_context(|| coded!(BoardWebToken, "read operating-system random source"))?;
-    let mut bytes = [0; TOKEN_BYTES];
-    bytes.copy_from_slice(hex_encode(&random).as_bytes());
-    Ok(BoardWebToken(bytes))
+    Ok(BoardWebToken(hex_encode(&random).into_boxed_str()))
 }

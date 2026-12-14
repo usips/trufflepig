@@ -1,6 +1,6 @@
 use super::*;
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::Store;
-use anyhow::{Context, Result};
 use std::{
     fs,
     sync::{Arc, Mutex},
@@ -52,7 +52,7 @@ fn failed_units_are_terminal_and_recorded_by_content_key() -> Result<()> {
     let worker = ClosureWorker(|batch: &[EmbeddingInput]| {
         Ok(batch
             .iter()
-            .map(|_| Err(anyhow::anyhow!("fake inference failure")))
+            .map(|_| Err(IndexError::msg("fake inference failure")))
             .collect())
     });
     let status = run_foreground(_root.path(), _cache.path(), worker)?;
@@ -100,12 +100,12 @@ impl EmbeddingWorker for ColdWorker {
                 "semantic_busy: fake cold worker"
             };
             self.failures_left -= 1;
-            return Err(anyhow::anyhow!(error));
+            return Err(IndexError::msg(error));
         }
         Ok(batch.iter().map(|_| Ok(fake_embedding())).collect())
     }
 
-    fn is_retryable_batch_error(&self, error: &anyhow::Error) -> bool {
+    fn is_retryable_batch_error(&self, error: &IndexError) -> bool {
         let message = error.to_string();
         message.contains("semantic_loading") || message.contains("semantic_busy")
     }
@@ -132,15 +132,12 @@ struct SplittingWorker;
 impl EmbeddingWorker for SplittingWorker {
     fn embed_batch(&mut self, batch: &[EmbeddingInput]) -> Result<Vec<Result<Embedding>>> {
         if batch.iter().any(|input| input.content_key == "bad") {
-            return Err(anyhow::anyhow!(coded!(
-                SemanticUnavailable,
-                "invalid model output"
-            )));
+            return Err(coded!(SemanticUnavailable, "invalid model output").into());
         }
         Ok(batch.iter().map(|_| Ok(fake_embedding())).collect())
     }
 
-    fn batch_error_is_unit_failure(&self, _: &anyhow::Error) -> bool {
+    fn batch_error_is_unit_failure(&self, _: &IndexError) -> bool {
         false
     }
 }
@@ -263,7 +260,7 @@ fn only_explicit_retry_reopens_a_failed_generation() -> Result<()> {
     let worker = ClosureWorker(|batch: &[EmbeddingInput]| {
         Ok(batch
             .iter()
-            .map(|_| Err(anyhow::anyhow!("permanent input failure")))
+            .map(|_| Err(IndexError::msg("permanent input failure")))
             .collect())
     });
     assert_eq!(
@@ -465,7 +462,7 @@ fn foreground_prepare_retries_failed_content_directly() -> Result<()> {
     let failed = ClosureWorker(|batch: &[EmbeddingInput]| {
         Ok(batch
             .iter()
-            .map(|_| Err(anyhow::anyhow!("bad input")))
+            .map(|_| Err(IndexError::msg("bad input")))
             .collect())
     });
     assert_eq!(
@@ -489,20 +486,20 @@ fn retry_during_running_preparation_coalesces_after_completion() -> Result<()> {
     let (release, released) = std::sync::mpsc::channel();
     let worker = ClosureWorker(move |batch: &[EmbeddingInput]| {
         if observed.fetch_add(1, Ordering::SeqCst) == 0 {
-            started.send(())?;
-            released.recv_timeout(Duration::from_secs(5))?;
+            started.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(5)).unwrap();
         }
         Ok(batch
             .iter()
-            .map(|_| Err(anyhow::anyhow!("permanent input failure")))
+            .map(|_| Err(IndexError::msg("permanent input failure")))
             .collect())
     });
     let mut manager = PreparationManager::new(worker);
     let initial = manager.schedule(root.path(), cache.path())?;
-    start.recv_timeout(Duration::from_secs(5))?;
+    start.recv_timeout(Duration::from_secs(5)).unwrap();
     let retry = manager.retry(root.path(), cache.path())?;
     assert!(retry.coalesced);
-    release.send(())?;
+    release.send(()).unwrap();
     manager.wait_timeout(
         root.path(),
         cache.path(),

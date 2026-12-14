@@ -128,8 +128,8 @@ impl BoardBackend for SqliteRejectedImport {
             rusqlite::ffi::Error::new(self.raw_code),
             Some("simulated storage failure".into()),
         );
-        Err(tp_board_store::local_board::store_error_from_anyhow(
-            anyhow::Error::new(sqlite).context("import feedback"),
+        Err(tp_board_store::local_board::store_error_from_failure(
+            &tp_board_store::BoardStoreError::from(sqlite).context("import feedback"),
         ))
     }
     fn import_feedback(&mut self, request: &BoardRequest) -> Result<BoardReply, BoardError> {
@@ -158,7 +158,9 @@ impl BoardBackend for CorruptDbImport {
         self.conn
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(|error| {
-                tp_board_store::local_board::store_error_from_anyhow(anyhow::Error::new(error))
+                tp_board_store::local_board::store_error_from_failure(
+                    &tp_board_store::BoardStoreError::from(error),
+                )
             })?;
         unreachable!("garbage database unexpectedly answered");
     }

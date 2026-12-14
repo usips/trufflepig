@@ -1,11 +1,11 @@
 //! Feedback audit metadata and classified entry records.
 use super::EntryRecord;
 use crate::{
+    board_domain_error::Result,
     board_ids::RepoKey,
     board_protocol::bounded_metadata,
     board_vocabulary::{FeedbackKind, FeedbackState},
 };
-use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,16 +41,12 @@ impl FeedbackMetadata {
             bounded_metadata(steer, 256, "feedback steering mode")?;
         }
         if self.recent_calls.len() > 5 {
-            bail!(coded!(
-                InvalidOptions,
-                "feedback accepts at most five recent calls"
-            ));
+            return Err(
+                coded!(InvalidOptions, "feedback accepts at most five recent calls").into(),
+            );
         }
         if serde_json::to_vec(&self.recent_calls)?.len() > 2048 {
-            bail!(coded!(
-                InvalidOptions,
-                "recent calls exceed 2048 encoded bytes"
-            ));
+            return Err(coded!(InvalidOptions, "recent calls exceed 2048 encoded bytes").into());
         }
         Ok(())
     }

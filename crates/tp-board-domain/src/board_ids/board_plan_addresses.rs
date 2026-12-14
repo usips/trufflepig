@@ -1,6 +1,6 @@
 //! Canonical revision, revision-span, and task addresses within a plan.
 use super::{PlanId, check_positive, positive_number};
-use anyhow::{Result, bail};
+use crate::board_domain_error::{BoardDomainError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{fmt, num::NonZeroU64, str::FromStr};
 
@@ -30,7 +30,7 @@ impl PlanRevision {
     pub fn parse(value: &str) -> Result<Self> {
         let (plan, revision) = value
             .split_once('@')
-            .ok_or_else(|| anyhow::anyhow!(coded!(InvalidReference, "expected P#@#")))?;
+            .ok_or_else(|| coded!(InvalidReference, "expected P#@#"))?;
         Self::new(PlanId::parse(plan)?, positive_number(revision)?)
     }
 }
@@ -40,7 +40,7 @@ impl fmt::Display for PlanRevision {
     }
 }
 impl FromStr for PlanRevision {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
@@ -70,7 +70,7 @@ impl RevisionSpan {
         if let Some(end) = self.end {
             check_positive(end.get())?;
             if end < self.start {
-                bail!(coded!(InvalidReference, "revision span is reversed"));
+                return Err(coded!(InvalidReference, "revision span is reversed").into());
             }
         }
         Ok(())
@@ -78,7 +78,7 @@ impl RevisionSpan {
     pub fn parse(value: &str) -> Result<Self> {
         let (base, end) = value
             .split_once("..")
-            .ok_or_else(|| anyhow::anyhow!(coded!(InvalidReference, "expected P#@#..[#]")))?;
+            .ok_or_else(|| coded!(InvalidReference, "expected P#@#..[#]"))?;
         let base = PlanRevision::parse(base)?;
         Self::new(
             base.plan,
@@ -101,7 +101,7 @@ impl fmt::Display for RevisionSpan {
     }
 }
 impl FromStr for RevisionSpan {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
@@ -134,7 +134,7 @@ impl TaskId {
     pub fn parse(value: &str) -> Result<Self> {
         let (plan, ordinal) = value
             .split_once('.')
-            .ok_or_else(|| anyhow::anyhow!(coded!(InvalidReference, "expected P#.#")))?;
+            .ok_or_else(|| coded!(InvalidReference, "expected P#.#"))?;
         Self::new(PlanId::parse(plan)?, positive_number(ordinal)?)
     }
 }
@@ -144,7 +144,7 @@ impl fmt::Display for TaskId {
     }
 }
 impl FromStr for TaskId {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }

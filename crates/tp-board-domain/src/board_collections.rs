@@ -3,6 +3,7 @@
 //! Mutable fields reflect the current transaction snapshot, rather than historical state.
 //! Task pages freeze membership with an ordinal ceiling, independent of task moves.
 use super::board_actor::BoardActor;
+use super::board_domain_error::Result;
 use super::board_ids::{
     EntryId, EventSeq, MAX_BOARD_NUMBER, PlanId, PlanRevision, RepoKey, TaskId,
 };
@@ -35,14 +36,14 @@ pub struct OverviewCursor {
 }
 
 impl OverviewCursor {
-    pub fn validate(self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.seq.get() > 0,
-            coded!(
+    pub fn validate(self) -> Result<()> {
+        if self.seq.get() == 0 {
+            return Err(coded!(
                 InvalidReference,
                 "overview cursor sequence must be positive"
             )
-        );
+            .into());
+        }
         Ok(())
     }
 }
@@ -170,15 +171,15 @@ pub struct TaskCursor {
 }
 
 impl TaskCursor {
-    pub fn validate(self) -> anyhow::Result<()> {
+    pub fn validate(self) -> Result<()> {
         self.id.validate()?;
-        anyhow::ensure!(
-            (1..=MAX_BOARD_NUMBER).contains(&self.seq.get()),
-            coded!(
+        if !(1..=MAX_BOARD_NUMBER).contains(&self.seq.get()) {
+            return Err(coded!(
                 InvalidReference,
                 "task cursor must contain a positive SQLite sequence"
             )
-        );
+            .into());
+        }
         Ok(())
     }
 }
@@ -202,14 +203,14 @@ pub struct TaskCeiling {
 }
 
 impl TaskCeiling {
-    pub fn validate(self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.ordinal <= MAX_BOARD_NUMBER,
-            coded!(
+    pub fn validate(self) -> Result<()> {
+        if self.ordinal > MAX_BOARD_NUMBER {
+            return Err(coded!(
                 InvalidReference,
                 "task ceiling exceeds the SQLite ordinal range"
             )
-        );
+            .into());
+        }
         Ok(())
     }
 }
@@ -237,14 +238,14 @@ pub struct ClaimCursor {
 }
 
 impl ClaimCursor {
-    pub fn validate(self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            (1..=MAX_BOARD_NUMBER).contains(&self.claim),
-            coded!(
+    pub fn validate(self) -> Result<()> {
+        if !(1..=MAX_BOARD_NUMBER).contains(&self.claim) {
+            return Err(coded!(
                 InvalidReference,
                 "claim cursor must contain a positive SQLite id"
             )
-        );
+            .into());
+        }
         Ok(())
     }
 }

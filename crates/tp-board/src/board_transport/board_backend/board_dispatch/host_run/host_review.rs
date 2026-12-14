@@ -2,12 +2,12 @@
 
 use super::{
     BoardHost, BoardHostBackendAccess, BoardRequest, BoardResult, Duration, OutputBudget,
-    QueryDeadline, Result, bail,
+    QueryDeadline, Result,
 };
 use std::time::Instant;
 use tp_board_domain::board_ids::PlanRevision;
 use tp_board_store::commit_ingest::IngestReport;
-use tp_kernel::request_context::HarnessLabel;
+use tp_kernel::{coded_error::ErrorChain, request_context::HarnessLabel};
 
 impl BoardHost {
     pub(super) fn run_review(
@@ -39,7 +39,10 @@ impl BoardHost {
                 Err(error) => (
                     self.repositories(&request.actor, Some(base.plan), deadline)?,
                     IngestReport {
-                        errors: vec![format!("review git scan unavailable: {error:#}")],
+                        errors: vec![format!(
+                            "review git scan unavailable: {}",
+                            ErrorChain(&error)
+                        )],
                         ..Default::default()
                     },
                 ),
@@ -60,10 +63,11 @@ impl BoardHost {
         );
         let reply = self.handle_by(request, deadline)?;
         let BoardResult::Review(evidence) = &reply.result else {
-            bail!(coded!(
+            return Err(coded!(
                 BoardApiMismatch,
                 "review backend returned an unexpected result"
-            ));
+            )
+            .into());
         };
         let mut unlinked = Vec::new();
         if let Some(agent) = agent {
@@ -86,14 +90,14 @@ impl BoardHost {
                             &target.registration.repo_key,
                             &mut scan.warnings,
                         ) {
-                            warnings.push(format!("linked commit lookup: {error:#}"));
+                            warnings.push(format!("linked commit lookup: {}", ErrorChain(&error)));
                         }
                         warnings.extend(scan.warnings);
                         if let Some(error) = scan.scan_error {
                             warnings.push(error);
                         }
                     }
-                    Err(error) => warnings.push(format!("unlinked scan: {error:#}")),
+                    Err(error) => warnings.push(format!("unlinked scan: {}", ErrorChain(&error))),
                 }
             }
         }

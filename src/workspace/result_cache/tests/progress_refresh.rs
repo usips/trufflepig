@@ -58,7 +58,7 @@ fn retain_real_progress(
     assert!(watcher.join().expect("progress watcher did not panic"));
     assert!(
         tp_kernel::coded_error::ErrorCode::TimedOut
-            .is_code_of(&result.expect_err("claim cancellation interrupts the pass"))
+            .matches(&result.expect_err("claim cancellation interrupts the pass"))
     );
     assert!(read_index_progress(root, cache).is_some_and(|progress| progress.completed_files > 0));
     Ok(())

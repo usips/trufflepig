@@ -1,10 +1,10 @@
 //! Request routing from the system daemon to workspace, root, and board owners.
 
 use crate::cli::normalized_args;
+use crate::cli_errors::CodedContext;
 use anyhow::{Result, bail, ensure};
 use std::{fs, path::Path, process::Command};
 use tp_board_store::board_runtime_markers::record_board_database;
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::runtime_paths::system_dir;
 use tp_runtime::{
@@ -72,13 +72,13 @@ pub(super) fn route(
         return Ok(serde_json::to_string(&status)?);
     }
     if matches!(verb, Some("board" | "feedback")) {
-        return board.run(&options.board_arguments(), context, deadline);
+        return Ok(board.run(&options.board_arguments(), context, deadline)?);
     }
     if let Some(config) = crate::workspace::resolve(&options)? {
         let cache = crate::workspace::cache_path(&config, options.cache.as_deref())?;
         if verb == Some("stop") {
             refuse_router_stop(&cache)?;
-            return tp_runtime::daemon_transport::stop(&cache);
+            return Ok(tp_runtime::daemon_transport::stop(&cache)?);
         }
         if let Some(reply) = tp_runtime::daemon_transport::request_index_owner_by(
             &cache,
@@ -99,7 +99,7 @@ pub(super) fn route(
                     cache.display()
                 )
             });
-            tp_index::store::index_cache_unavailable(&cache, context)
+            crate::cli_errors::index_cache_unavailable(&cache, context)
         })?;
         let executable = current_background_executable(&cache, BackgroundOwner::SystemRouter)?;
         let mut command = Command::new(&executable);
@@ -127,7 +127,7 @@ pub(super) fn route(
     let cache = crate::cli::cache_path(&root, options.cache.as_deref())?;
     if verb == Some("stop") {
         refuse_router_stop(&cache)?;
-        return tp_runtime::daemon_transport::stop(&cache);
+        return Ok(tp_runtime::daemon_transport::stop(&cache)?);
     }
     if let Some(reply) = tp_runtime::daemon_transport::request_index_owner_by(
         &cache,
@@ -145,7 +145,7 @@ pub(super) fn route(
                 cache.display()
             )
         });
-        tp_index::store::index_cache_unavailable(&cache, context)
+        crate::cli_errors::index_cache_unavailable(&cache, context)
     })?;
     let history_cache = options.resolved_history_cache.clone().or_else(|| {
         tp_history::history_worker::resolve_cache(

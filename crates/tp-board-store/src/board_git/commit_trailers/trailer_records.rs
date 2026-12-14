@@ -1,15 +1,16 @@
 //! One NUL-framed log record parsed into a linked commit with warnings.
 use super::{ParsedCommit, parse_coauthor};
-use anyhow::{Result, ensure};
+use crate::board_store_error::{BoardStoreError, Result};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
+use tp_board_domain::board_domain_error::BoardDomainError;
 use tp_board_domain::board_ids::{PlanId, RepoKey, TaskId};
 use tp_board_domain::board_protocol::{
     COAUTHOR_LIMIT, CommitCoauthor, CommitPlanLink, LINK_LIMIT, LinkedCommit, WORKER_REF_LIMIT,
     WorkerAddress,
 };
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, ErrorChain};
 use tp_kernel::identity::GitOid;
 
 pub(super) struct ParsedLogRecord {
@@ -63,7 +64,7 @@ pub(super) fn parse_record(fields: &[&[u8]], repo_key: &RepoKey) -> Result<Parse
     }
     let mut coauthors: Vec<CommitCoauthor> = Vec::new();
     let mut malformed = 0usize;
-    let mut first_malformed: Option<anyhow::Error> = None;
+    let mut first_malformed: Option<BoardStoreError> = None;
     let mut overflow = 0usize;
     for value in trailer_values(&coauthor_field, "Co-authored-by")? {
         match parse_coauthor(value) {
@@ -78,7 +79,8 @@ pub(super) fn parse_record(fields: &[&[u8]], repo_key: &RepoKey) -> Result<Parse
     }
     if let Some(error) = first_malformed {
         warnings.push(format!(
-            "skipped {malformed} malformed co-author trailer(s): {error:#}"
+            "skipped {malformed} malformed co-author trailer(s): {}",
+            ErrorChain(&error)
         ));
     }
     if overflow > 0 {
@@ -121,7 +123,7 @@ fn worker_addresses(
 ) -> Vec<WorkerAddress> {
     let mut addresses = Vec::with_capacity(values.len().min(WORKER_REF_LIMIT));
     let mut malformed = 0usize;
-    let mut first_malformed: Option<anyhow::Error> = None;
+    let mut first_malformed: Option<BoardDomainError> = None;
     let mut overflow = 0usize;
     for value in values {
         let task_value = value.split_once('/').map_or(value, |(task, _)| task);
@@ -141,7 +143,8 @@ fn worker_addresses(
     }
     if let Some(error) = first_malformed {
         warnings.push(format!(
-            "skipped {malformed} malformed Plan-Worker trailer(s): {error:#}"
+            "skipped {malformed} malformed Plan-Worker trailer(s): {}",
+            ErrorChain(&error)
         ));
     }
     if overflow > 0 {
@@ -166,11 +169,11 @@ fn lossy_field<'a>(field: &'a [u8], name: &str, warnings: &mut Vec<String>) -> C
 /// Trailer ids degrade per value: bad values warn, good ones still link.
 fn trailer_ids<T>(values: Vec<&str>, key: &str, warnings: &mut Vec<String>) -> BTreeSet<T>
 where
-    T: FromStr<Err = anyhow::Error> + Ord,
+    T: FromStr<Err = BoardDomainError> + Ord,
 {
     let mut ids = BTreeSet::new();
     let mut malformed = 0usize;
-    let mut first_malformed: Option<anyhow::Error> = None;
+    let mut first_malformed: Option<BoardDomainError> = None;
     for value in values {
         match value.parse::<T>() {
             Ok(id) => {
@@ -184,7 +187,8 @@ where
     }
     if let Some(error) = first_malformed {
         warnings.push(format!(
-            "skipped {malformed} malformed {key}: value(s): {error:#}"
+            "skipped {malformed} malformed {key}: value(s): {}",
+            ErrorChain(&error)
         ));
     }
     ids
@@ -208,10 +212,9 @@ fn trailer_values<'a>(field: &'a str, key: &str) -> Result<Vec<&'a str>> {
             let (actual, value) = trailer
                 .split_once(':')
                 .with_coded_context(|| coded!(BoardScan, "malformed Git trailer field"))?;
-            ensure!(
-                actual.eq_ignore_ascii_case(key),
-                coded!(BoardScan, "unexpected Git trailer key")
-            );
+            if !actual.eq_ignore_ascii_case(key) {
+                return Err(coded!(BoardScan, "unexpected Git trailer key").into());
+            }
             Ok(value.trim())
         })
         .collect()
@@ -233,15 +236,14 @@ pub(crate) fn shortstat(value: &str) -> Result<(u64, u64, u64)> {
         let count = count
             .parse()
             .with_coded_context(|| coded!(BoardScan, "invalid shortstat count"))?;
-        ensure!(
-            count <= tp_board_domain::board_ids::MAX_BOARD_NUMBER,
-            coded!(BoardScan, "shortstat count exceeds storage limit")
-        );
+        if count > tp_board_domain::board_ids::MAX_BOARD_NUMBER {
+            return Err(coded!(BoardScan, "shortstat count exceeds storage limit").into());
+        }
         match label {
             "file changed" | "files changed" => files = count,
             "insertion(+)" | "insertions(+)" => insertions = count,
             "deletion(-)" | "deletions(-)" => deletions = count,
-            _ => anyhow::bail!(coded!(BoardScan, "unknown shortstat field")),
+            _ => return Err(coded!(BoardScan, "unknown shortstat field").into()),
         }
     }
     Ok((files, insertions, deletions))

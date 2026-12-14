@@ -1,6 +1,6 @@
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::index_deadline;
-use anyhow::{Context, Result};
-use rusqlite::{Connection, Error as SqliteError, ErrorCode, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tp_extract::Extraction;
@@ -218,7 +218,7 @@ impl CheckpointStorage {
     pub(super) fn mark_seen(&mut self, path: &str) -> Result<()> {
         #[cfg(test)]
         if self.fail_next_mark_seen.replace(false) {
-            anyhow::bail!("injected checkpoint mark_seen failure");
+            return Err(IndexError::msg("injected checkpoint mark_seen failure"));
         }
         self.begin()?;
         self.conn
@@ -251,22 +251,23 @@ impl CheckpointStorage {
     }
 }
 
-pub(super) fn is_disposable_stage_error(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        let sqlite_corrupt = cause
-            .downcast_ref::<SqliteError>()
-            .is_some_and(|error| match error {
-                SqliteError::SqliteFailure(failure, _) => matches!(
-                    failure.code,
-                    ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
-                ),
-                _ => false,
-            });
+pub(super) fn is_disposable_stage_error(error: &IndexError) -> bool {
+    if error
+        .is_sqlite_code(|code| matches!(code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
+    {
+        return true;
+    }
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
         let message = cause.to_string().to_ascii_lowercase();
-        sqlite_corrupt
-            || message.contains("no such table: checkpoint_meta")
+        if message.contains("no such table: checkpoint_meta")
             || message.contains("no such table: completed_files")
             || message.contains("no such column")
             || message.contains("malformed database schema")
-    })
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
 }

@@ -96,7 +96,7 @@ fn request_async(cache: PathBuf, args: Vec<String>, label: &'static str) -> Pend
             &RequestContext::new(None, None),
             QueryDeadline::after(CLIENT_BUDGET),
         );
-        let _ = sender.send(result);
+        let _ = sender.send(result.map_err(Into::into));
     });
     PendingRequest {
         label,

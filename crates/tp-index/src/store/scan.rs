@@ -16,7 +16,7 @@ pub(super) use file_stat::TEST_PASS_START_SKEW_NS;
 pub(super) use tree_observation::{StatRefresh, TreeObservation};
 
 use super::{Coverage, index_checkpoint::IndexCheckpoint, index_deadline, regions};
-use anyhow::{Context, Result};
+use crate::index_error::{IndexContext, Result};
 use extraction_reuse::{cached_extraction, insert_extraction_cache, published_extraction};
 use file_stat::FileStat;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -299,7 +299,7 @@ fn read_source(
         Err(error) => {
             return (
                 None,
-                if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) {
+                if tp_kernel::coded_error::ErrorCode::SourceExcluded.matches(&error) {
                     "resource_excluded"
                 } else {
                     "read_error"

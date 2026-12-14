@@ -2,7 +2,7 @@
 //! zero-copy BLAKE3 content revisions (32 B).
 
 use crate::coded_error::CodedContext;
-use anyhow::{Result, bail};
+use crate::kernel_error::{KernelError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{cmp::Ordering, fmt, ops::Deref, str::FromStr};
 
@@ -27,7 +27,7 @@ pub struct GitOidHex {
 
 impl GitOidHex {
     pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len as usize]).expect("ASCII hex bytes")
+        std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("")
     }
 }
 
@@ -64,10 +64,7 @@ impl GitOid {
                 decode_hex_into(value.as_bytes(), &mut bytes)?;
                 Ok(Self::Sha256(bytes))
             }
-            _ => bail!(coded!(
-                InvalidOid,
-                "expected full SHA-1 or SHA-256 object ID"
-            )),
+            _ => Err(coded!(InvalidOid, "expected full SHA-1 or SHA-256 object ID").into()),
         }
     }
 
@@ -117,7 +114,7 @@ impl fmt::Display for GitOid {
 }
 
 impl FromStr for GitOid {
-    type Err = anyhow::Error;
+    type Err = KernelError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
@@ -163,10 +160,7 @@ fn hex_nibble(byte: u8) -> Result<u8> {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => bail!(coded!(
-            InvalidOid,
-            "expected full SHA-1 or SHA-256 object ID"
-        )),
+        _ => Err(coded!(InvalidOid, "expected full SHA-1 or SHA-256 object ID").into()),
     }
 }
 
@@ -189,7 +183,7 @@ impl ContentRevision {
 }
 
 impl TryFrom<String> for ContentRevision {
-    type Error = anyhow::Error;
+    type Error = KernelError;
 
     fn try_from(value: String) -> Result<Self> {
         Self::parse(&value)

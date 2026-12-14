@@ -1,6 +1,7 @@
 //! Semantic preparation and inference worker handlers compiled only with `feature = "semantic"`.
 
 use super::super::Arguments;
+use crate::cli_errors::CodedContext;
 use crate::workspace;
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::{Context, Result, bail, ensure};
@@ -8,7 +9,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 use tp_index::semantic_preparation;
-use tp_kernel::coded_error::CodedContext;
 use tp_runtime::{
     output::OutputBudget, query_deadline::QueryDeadline, workspace_config::WorkspaceConfig,
 };
@@ -87,7 +87,7 @@ pub(crate) fn worker_command(options: &Arguments) -> Result<String> {
             "semantic worker status | semantic worker stop (got {other})"
         )),
     };
-    OutputBudget::new(options.budget)?.render(&value)
+    Ok(OutputBudget::new(options.budget)?.render(&value)?)
 }
 
 /// Serves the hidden worker process without resolving a repository or workspace.
@@ -105,9 +105,9 @@ fn prepare(
 ) -> Result<String> {
     if options.no_daemon {
         let worker = semantic_preparation::ForegroundWorker::open(root)?;
-        return budget.render(&serde_json::to_value(
+        return Ok(budget.render(&serde_json::to_value(
             semantic_preparation::run_foreground(root, cache, worker)?,
-        )?);
+        )?)?);
     }
 
     // Start the shared worker before waking a manager so its first background
@@ -119,18 +119,18 @@ fn prepare(
     };
     // Model admission remains asynchronous; only socket/process creation is
     // requested by this command.
-    budget.render(&json!({
+    Ok(budget.render(&json!({
         "status": "scheduled",
         "captured_generation": receipt.captured_generation,
         "coalesced": receipt.coalesced,
         "worker": worker,
         "wait": options.wait,
-    }))
+    }))?)
 }
 
 fn status(root: &Path, cache: &Path, budget: &OutputBudget) -> Result<String> {
     let preparation = semantic_preparation::status(root, cache)?;
-    budget.render(&serde_json::to_value(preparation)?)
+    Ok(budget.render(&serde_json::to_value(preparation)?)?)
 }
 
 /// Captures a prepared generation from a schedule response and waits outside a daemon request.
@@ -148,7 +148,7 @@ pub(crate) fn wait_for_schedule(
         .as_i64()
         .context("semantic prepare response omitted captured_generation")?;
     let waited = wait_until_terminal(root, cache, generation)?;
-    OutputBudget::new(options.budget)?.render(&serde_json::to_value(waited)?)
+    Ok(OutputBudget::new(options.budget)?.render(&serde_json::to_value(waited)?)?)
 }
 
 /// Waits for each member after a workspace coordinator has returned schedules.
@@ -190,7 +190,7 @@ pub(crate) fn wait_for_workspace(
         }
     }
     value["waited"] = Value::Array(waited);
-    OutputBudget::new(options.budget)?.render(&value)
+    Ok(OutputBudget::new(options.budget)?.render(&value)?)
 }
 
 pub(super) fn wait_until_terminal(
@@ -273,7 +273,7 @@ pub(crate) fn workspace(
         values.push(value);
     }
     let rendered = json!({"workspace": config.name, "command": command, "members": values});
-    OutputBudget::new(options.budget)?.render(&rendered)
+    Ok(OutputBudget::new(options.budget)?.render(&rendered)?)
 }
 
 fn selected_members(

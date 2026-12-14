@@ -78,7 +78,7 @@ impl MemberRoot {
     /// Verifies the effective root still exists with its captured identity.
     pub fn verify_identity(&self) -> Result<()> {
         if self.worktree.is_none() {
-            return self.member.verify_identity();
+            return Ok(self.member.verify_identity()?);
         }
         let metadata = fs::metadata(&self.root)
             .with_context(|| format!("workspace member {} unavailable", self.display_name()))?;

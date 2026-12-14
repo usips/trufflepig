@@ -1,4 +1,5 @@
 use super::{Value, args, cli, fs};
+use crate::cli_errors::ErrorCodeExt;
 use tp_kernel::coded_error::ErrorCode;
 use tp_runtime::query_deadline::QueryDeadline;
 

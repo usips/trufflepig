@@ -2,9 +2,9 @@
 use super::MAX_BATCH_ENTRIES;
 use super::cache_format;
 use crate::Embedding;
-use anyhow::Result;
+use crate::semantic_error::Result;
 #[cfg(test)]
-use anyhow::bail;
+use crate::semantic_error::SemanticError;
 #[cfg(test)]
 use rusqlite::params_from_iter;
 use rusqlite::{Connection, OpenFlags};
@@ -144,7 +144,9 @@ where
     let mut collected = Vec::new();
     for key in keys {
         if collected.len() == MAX_BATCH_ENTRIES {
-            bail!("embedding cache batch exceeds {MAX_BATCH_ENTRIES} entries");
+            return Err(SemanticError::msg(format!(
+                "embedding cache batch exceeds {MAX_BATCH_ENTRIES} entries"
+            )));
         }
         collected.push(key.as_ref().to_owned());
     }

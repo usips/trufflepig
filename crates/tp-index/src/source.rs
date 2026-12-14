@@ -1,7 +1,6 @@
 //! Reads are confined to the root and use one buffer for revision verification and output.
-use crate::store::Store;
-use anyhow::{Result, bail, ensure};
-use serde_json::json;
+use crate::{index_error::Result, store::Store};
+use serde_json::{Map, Value, json};
 use std::{
     ffi::CString,
     fs::File,
@@ -10,25 +9,26 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Component, Path},
 };
-use tp_kernel::coded_error::CodeDetail;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodeDetail, CodedContext};
 use tp_runtime::output::OutputBudget;
 
 pub const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<u8>> {
     if relative.is_absolute() {
-        bail!(coded!(
+        return Err(coded!(
             InvalidPath,
             "absolute paths are unsupported; use a root-relative path for project files, or your harness file reader for external files"
-        ));
+        )
+        .into());
     }
     let parts = relative.components().collect::<Vec<_>>();
     if parts.is_empty() || parts.iter().any(|p| !matches!(p, Component::Normal(_))) {
-        bail!(coded!(
+        return Err(coded!(
             InvalidPath,
             "use a root-relative path without parent components"
-        ));
+        )
+        .into());
     }
     let mut file = File::open(root)
         .with_coded_context(|| coded!(SourceUnavailable, "cannot open repository root"))?;
@@ -52,10 +52,10 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
         // normal path component, and `O_NOFOLLOW` prevents escaping via symlinks.
         let fd = unsafe { libc::openat(file.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
-            return Err(std::io::Error::last_os_error()).with_coded_context(|| {
-                coded!(SourceUnavailable, "path missing or unsafe")
-                    .with_detail(CodeDetail::PathMissingOrUnsafe)
-            });
+            return Err(coded!(SourceUnavailable, "path missing or unsafe")
+                .with_detail(CodeDetail::PathMissingOrUnsafe)
+                .caused_by(std::io::Error::last_os_error())
+                .into());
         }
         #[expect(
             unsafe_code,
@@ -67,18 +67,17 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
     }
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        bail!(
-            coded!(SourceUnavailable, "source is not a regular file")
-                .with_detail(CodeDetail::NotRegularFile)
-        );
+        return Err(coded!(SourceUnavailable, "source is not a regular file")
+            .with_detail(CodeDetail::NotRegularFile)
+            .into());
     }
     if metadata.len() > limit as u64 {
-        bail!(coded!(SourceExcluded, "file exceeds read limit"));
+        return Err(coded!(SourceExcluded, "file exceeds read limit").into());
     }
     let mut bytes = Vec::with_capacity((metadata.len() as usize).min(limit));
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
-        bail!(coded!(SourceExcluded, "file grew beyond read limit"));
+        return Err(coded!(SourceExcluded, "file grew beyond read limit").into());
     }
     Ok(bytes)
 }
@@ -99,10 +98,7 @@ pub fn line_span(bytes: &[u8], start: usize, end: usize) -> (usize, usize) {
 
 fn current_span(bytes: &[u8], first: usize, last: usize) -> Result<(usize, usize)> {
     if first == 0 || last < first {
-        bail!(coded!(
-            InvalidRange,
-            "lines must be one-based and inclusive"
-        ));
+        return Err(coded!(InvalidRange, "lines must be one-based and inclusive").into());
     }
     let mut line = 1;
     let mut start = if first == 1 { Some(0) } else { None };
@@ -193,43 +189,54 @@ pub fn render_owned(
             .map(|side| format!(":{}", side.as_str()))
             .unwrap_or_default();
         let next = truncated.then(|| format!("read:{handle}{suffix}@{shown_end}"));
-        let mut value = json!({"path":path,"revision":revision,"verified":verified,"start":start,"end":end,"lines":rows,"truncated":truncated,"next":next,"tokenizer":"o200k_base"});
+        let mut object = Map::with_capacity(14 + metadata.len());
+        object.insert("path".into(), path.clone().into());
+        object.insert("revision".into(), serde_json::to_value(revision)?);
+        object.insert("verified".into(), verified.into());
+        object.insert("start".into(), start.into());
+        object.insert("end".into(), end.into());
+        object.insert("lines".into(), Value::Array(rows.clone()));
+        object.insert("truncated".into(), truncated.into());
+        object.insert("next".into(), next.into());
+        object.insert("tokenizer".into(), "o200k_base".into());
         if let Some(identity) = &historical {
-            value["historical"] = serde_json::to_value(identity)?;
+            object.insert("historical".into(), serde_json::to_value(identity)?);
         }
         if !verified && historical.is_none() && !metadata.contains_key("source") {
             // An explicit path read returns the current file, not an indexed revision;
             // a caller serving other unverified bytes names them in metadata.
-            value["source"] = "current_file".into();
+            object.insert("source".into(), "current_file".into());
         }
         if let Some(freshness) = freshness {
-            value["freshness"] = freshness.into();
+            object.insert("freshness".into(), freshness.into());
         }
         if let Some(selection) = &definitions {
-            value["definitions"] = selection.declarations.into();
+            object.insert("definitions".into(), selection.declarations.into());
             if selection.imports > 0 {
-                value["imports"] = selection.imports.into();
+                object.insert("imports".into(), selection.imports.into());
             }
-            value["also"] = selection.also.clone().into();
+            object.insert("also".into(), selection.also.clone().into());
             if let Some(import) = &selection.import {
                 let via: Vec<_> = import
                     .hops
                     .iter()
                     .map(|hop| json!({"site":hop.site,"path":hop.path,"reexport":hop.reexport}))
                     .collect();
-                value["import"] = json!({"via":via,"followed":import.followed,
-                    "candidates":import.candidates});
+                object.insert(
+                    "import".into(),
+                    json!({"via":via,"followed":import.followed,"candidates":import.candidates}),
+                );
             }
         }
-        let object = value.as_object_mut().expect("source response object");
-        ensure!(
-            metadata.keys().all(|key| !object.contains_key(key)),
-            coded!(
+        if !metadata.keys().all(|key| !object.contains_key(key)) {
+            return Err(coded!(
                 InvalidMetadata,
                 "source metadata collides with response identity"
             )
-        );
+            .into());
+        }
         object.extend(metadata.clone());
+        let value = Value::Object(object);
         let text = match budget.format {
             tp_kernel::output_format::OutputFormat::Json => budget.encode(&value)?,
             tp_kernel::output_format::OutputFormat::Lines => show_lines::show_text(&value),
@@ -238,15 +245,17 @@ pub fn render_owned(
             return Ok(text);
         }
         if rows.pop().is_none() {
-            bail!(coded!(
+            return Err(coded!(
                 BudgetTooSmall,
                 "source line and response envelope do not fit"
-            ));
+            )
+            .into());
         }
     }
 }
 
 fn display_bytes(bytes: &[u8]) -> (String, &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     match std::str::from_utf8(bytes) {
         Ok(text) => (text.to_owned(), "utf8"),
         Err(_) => {
@@ -255,8 +264,9 @@ fn display_bytes(bytes: &[u8]) -> (String, &str) {
                 if (0x20..=0x7e).contains(&byte) && byte != b'\\' {
                     text.push(byte as char);
                 } else {
-                    use std::fmt::Write;
-                    write!(text, "\\x{byte:02x}").expect("string write");
+                    text.push_str("\\x");
+                    text.push(HEX[(byte >> 4) as usize] as char);
+                    text.push(HEX[(byte & 0x0f) as usize] as char);
                 }
             }
             (text, "byte-escaped")

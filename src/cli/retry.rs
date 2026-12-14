@@ -1,12 +1,17 @@
 //! Bounded retries for transient failures, restricted by operation safety.
 use super::Arguments;
+use crate::cli_errors::{
+    ErrorCodeExt, board_error_code, first_board_code, has_io_error_kind, reply_timeout,
+};
 use anyhow::Result;
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};
-use tp_board_domain::board_protocol::{BoardError, BoardErrorCode};
-use tp_kernel::coded_error::{CodedError, ErrorCode};
+use tp_board_domain::board_protocol::BoardErrorCode;
+use tp_kernel::coded_error::ErrorCode;
 use tp_kernel::request_context::RequestContext;
-use tp_runtime::{daemon_transport::DaemonReplyTimeout, query_deadline::QueryDeadline};
+#[cfg(test)]
+use tp_runtime::daemon_transport::DaemonReplyTimeout;
+use tp_runtime::query_deadline::QueryDeadline;
 
 const READ_ATTEMPTS: usize = 5;
 const CONTENTION_ATTEMPTS: usize = 2;
@@ -71,25 +76,19 @@ impl RetryPolicy {
             return Self::Fail;
         }
         if is_explicit_busy(error)
-            || BoardErrorCode::from_error(error) == Some(BoardErrorCode::DatabaseLocked)
+            || board_error_code(error) == Some(BoardErrorCode::DatabaseLocked)
         {
             return Self::Retry(CONTENTION_RETRY_DELAY);
         }
         if scope == RetryScope::ContentionOnly {
             return Self::Fail;
         }
-        if let Some(timeout) = DaemonReplyTimeout::from_error(error) {
+        if let Some(timeout) = reply_timeout(error) {
             return Self::Retry(timeout.retry_after());
         }
 
         let message = format!("{error:#}");
-        let io_kind = |kinds: &[ErrorKind]| {
-            error.chain().any(|cause| {
-                cause
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| kinds.contains(&error.kind()))
-            })
-        };
+        let io_kind = |kinds: &[ErrorKind]| has_io_error_kind(error, |kind| kinds.contains(&kind));
         // Only typed transport timeouts retry; stringified timeout answers do not.
         let dropped = io_kind(&[ErrorKind::BrokenPipe, ErrorKind::ConnectionReset])
             || message.contains("(os error 32)")
@@ -196,7 +195,7 @@ fn run_retry_loop(
 /// Whether a failed attempt is a typed reply timeout or carries a `timed_out`
 /// answer in any layer.
 fn is_timeout_answer(error: &anyhow::Error) -> bool {
-    DaemonReplyTimeout::from_error(error).is_some() || ErrorCode::TimedOut.is_anywhere_in(error)
+    reply_timeout(error).is_some() || ErrorCode::TimedOut.is_anywhere_in(error)
 }
 
 /// One attempt's deadline: the shared read budget less the time held back for the fallback.
@@ -228,18 +227,6 @@ fn backoff(request_id: &str, retry_index: usize) -> Duration {
     Duration::from_millis(lower_ms + hash % span)
 }
 
-/// The first layer of `error` with a board classification, and its detail;
-/// layers whose codes have none (`timed_out`, `index_warming`) are skipped.
-fn first_board_code(error: &anyhow::Error) -> Option<(BoardErrorCode, &str)> {
-    error.chain().find_map(|cause| {
-        if let Some(board) = cause.downcast_ref::<BoardError>() {
-            return Some((board.code, board.message.as_str()));
-        }
-        let coded = cause.downcast_ref::<CodedError>()?;
-        BoardErrorCode::from_code(coded.code()).map(|code| (code, coded.message()))
-    })
-}
-
 fn is_explicit_busy(error: &anyhow::Error) -> bool {
     first_board_code(error).is_some_and(|(code, _)| code == BoardErrorCode::DaemonBusy)
 }
@@ -259,7 +246,7 @@ fn busy_retry_after(error: &anyhow::Error) -> Option<Duration> {
 fn retry_delay(request_id: &str, retry_index: usize, error: &anyhow::Error) -> Duration {
     let exponential = backoff(request_id, retry_index);
     busy_retry_after(error)
-        .or_else(|| DaemonReplyTimeout::from_error(error).map(|timeout| timeout.retry_after()))
+        .or_else(|| reply_timeout(error).map(|timeout| timeout.retry_after()))
         .map_or(exponential, |hint| {
             exponential.max(hint.min(MAX_RETRY_BACKOFF))
         })

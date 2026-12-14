@@ -1,121 +1,64 @@
 use super::{
     GitOid, History, MAX_BLOB_BYTES, OutputBudget, Path, Result, Store, Value, commands,
-    comparison, staging, targets,
+    comparison, history_error::HistoryContext, staging, targets,
 };
-use anyhow::{Context, ensure};
 use serde_json::json;
 use tp_kernel::coded_error::CodedContext;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.10 Git blame porcelain parser and span projection"
-)]
-pub(super) fn blame(
+struct BlameSource {
+    bytes: Vec<u8>,
+    blob: Option<GitOid>,
+    revision: Option<String>,
+    publication: Option<tp_index::store::Publication>,
+    endpoint: &'static str,
+}
+
+fn resolve_blame_source(
     history: &History,
-    store: &mut Store,
-    target: &str,
-    raw: bool,
-    ignore_revs_file: Option<&Path>,
-    budget: &OutputBudget,
-) -> Result<String> {
-    let target = match commands::select(store, Some(target), budget)? {
-        Ok(target) => target.context("missing target")?,
-        Err(response) => return Ok(response),
-    };
-    let decoded = tp_kernel::path_codec::decode_path(&target.path)?;
-    let path = history
-        .repository
-        .repository_path(decoded.to_str().context("blame path is not UTF-8")?)?;
-    let (bytes, blob, revision, publication, endpoint) = if let Some(commit) = &target.commit {
+    store: &Store,
+    target: &targets::Target,
+) -> Result<BlameSource> {
+    if let Some(commit) = &target.commit {
         let tree = comparison::tree(history, Some(commit))?;
         let file = tree.get(&target.path).with_coded_context(|| {
             coded!(HistoryUnavailable, "path is absent at selected commit")
         })?;
         let source = comparison::source(history, commit, file)?;
-        (
-            history.repository.blob(&source.blob)?,
-            Some(source.blob),
-            None,
-            None,
-            "historical_commit",
+        return Ok(BlameSource {
+            bytes: history.repository.blob(&source.blob)?,
+            blob: Some(source.blob),
+            revision: None,
+            publication: None,
+            endpoint: "historical_commit",
+        });
+    }
+    ensure_captured_head(history)?;
+    let tree = comparison::tree(history, Some(&history.tip))?;
+    let file = tree.get(&target.path).with_coded_context(|| {
+        coded!(
+            HistoryUnavailable,
+            "untracked path has no captured HEAD ancestry"
         )
-    } else {
-        ensure_captured_head(history)?;
-        let tree = comparison::tree(history, Some(&history.tip))?;
-        let file = tree.get(&target.path).with_coded_context(|| {
-            coded!(
-                HistoryUnavailable,
-                "untracked path has no captured HEAD ancestry"
-            )
-        })?;
-        ensure!(
-            matches!(file.mode.as_str(), "100644" | "100755"),
-            coded!(HistoryUnavailable, "blame requires a regular file")
-        );
-        let (bytes, revision, publication) = published_source(store, &target)?;
-        (
-            bytes,
-            None,
-            Some(revision),
-            Some(publication),
-            "published_working_tree",
-        )
-    };
-    let span = target
-        .span
-        .unwrap_or(tp_kernel::identity::ByteSpan::new(0, bytes.len())?)
-        .validate(bytes.len())?;
-    let (first, last) = tp_index::source::line_span(&bytes, span.start_usize(), span.end_usize());
-    let range = format!("{first},{last}");
-    let mut args = vec![
-        "blame",
-        "--first-parent",
-        "--line-porcelain",
-        "-L",
-        range.as_str(),
-    ];
-    if !raw {
-        args.extend(["-M", "-w"]);
+    })?;
+    if !matches!(file.mode.as_str(), "100644" | "100755") {
+        return Err(coded!(HistoryUnavailable, "blame requires a regular file").into());
     }
-    let ignored = ignore_revs_file.map(|p| p.canonicalize()).transpose()?;
-    if let Some(path) = &ignored {
-        ensure!(
-            path.is_file() && path.metadata()?.len() <= MAX_BLOB_BYTES as u64,
-            coded!(HistoryResourceLimited, "invalid ignore revisions file")
-        );
-        args.extend([
-            "--ignore-revs-file",
-            path.to_str()
-                .context("ignore revisions file requires UTF-8")?,
-        ]);
-    }
-    let commit_hex = target.commit.as_ref().map(GitOid::to_hex);
-    if let Some(commit) = commit_hex.as_deref() {
-        args.push(commit);
-    } else {
-        args.extend(["--contents", "-"]);
-    }
-    args.extend(["--", path.as_str()]);
-    let output = if span.start == span.end {
-        Vec::new()
-    } else if target.commit.is_some() {
-        history.repository.run(&args)?
-    } else {
-        history.repository.run_with_input(&args, &bytes)?
-    };
-    if target.commit.is_none() {
-        ensure_captured_head(history)?;
-    }
+    let (bytes, revision, publication) = published_source(store, target)?;
+    Ok(BlameSource {
+        bytes,
+        blob: None,
+        revision: Some(revision),
+        publication: Some(publication),
+        endpoint: "published_working_tree",
+    })
+}
+
+fn parse_blame_runs(output: &[u8], bytes: &[u8], first: usize, count: usize) -> Result<Vec<Value>> {
     let mut runs: Vec<Value> = Vec::with_capacity(128);
     let mut retained_runs = staging::StagingBudget::new(staging::HUNK_BYTES);
     let mut pending = None;
     let mut ignored_line = false;
     let mut unblamable = false;
-    let count = if span.start == span.end {
-        0
-    } else {
-        last - first + 1
-    };
     let mut expected_lines = bytes
         .split_inclusive(|&byte| byte == b'\n')
         .enumerate()
@@ -130,14 +73,14 @@ pub(super) fn blame(
                 coded!(HistoryUnavailable, "unexpected blame source line")
             })?;
             let expected = expected.strip_suffix(b"\n").unwrap_or(expected);
-            ensure!(
-                line[1..] == *expected && final_line == index as u64 + 1,
-                coded!(
+            if !(line[1..] == *expected && final_line == index as u64 + 1) {
+                return Err(coded!(
                     HistoryUnavailable,
                     "Git attributes transformed supplied source bytes"
                 )
-            );
-            let can_join = runs.last().is_some_and(|r| {
+                .into());
+            }
+            if let Some(last) = runs.last_mut().filter(|r| {
                 r["commit"] == json!(oid)
                     && r["original_start"].as_u64().unwrap_or(0) + r["lines"].as_u64().unwrap_or(0)
                         == original
@@ -145,9 +88,7 @@ pub(super) fn blame(
                         == final_line
                     && r["ignored"] == json!(ignored_line)
                     && r["unblamable"] == json!(unblamable)
-            });
-            if can_join {
-                let last = runs.last_mut().expect("contiguous run");
+            }) {
                 last["lines"] = json!(last["lines"].as_u64().unwrap_or(0) + 1);
             } else {
                 // Reserve the run, JSON container clone, and serialized response together.
@@ -171,31 +112,101 @@ pub(super) fn blame(
             }
         }
     }
-    ensure!(
-        expected_lines.next().is_none() && pending.is_none(),
-        coded!(HistoryUnavailable, "incomplete blame source coverage")
-    );
+    if !(expected_lines.next().is_none() && pending.is_none()) {
+        return Err(coded!(HistoryUnavailable, "incomplete blame source coverage").into());
+    }
+    Ok(runs)
+}
+
+pub(super) fn blame(
+    history: &History,
+    store: &mut Store,
+    target: &str,
+    raw: bool,
+    ignore_revs_file: Option<&Path>,
+    budget: &OutputBudget,
+) -> Result<String> {
+    let target = match commands::select(store, Some(target), budget)? {
+        Ok(target) => target.context("missing target")?,
+        Err(response) => return Ok(response),
+    };
+    let decoded = tp_kernel::path_codec::decode_path(&target.path)?;
+    let path = history
+        .repository
+        .repository_path(decoded.to_str().context("blame path is not UTF-8")?)?;
+    let source = resolve_blame_source(history, store, &target)?;
+    let span = target
+        .span
+        .unwrap_or(tp_kernel::identity::ByteSpan::new(0, source.bytes.len())?)
+        .validate(source.bytes.len())?;
+    let (first, last) =
+        tp_index::source::line_span(&source.bytes, span.start_usize(), span.end_usize());
+    let range = format!("{first},{last}");
+    let mut args = vec![
+        "blame",
+        "--first-parent",
+        "--line-porcelain",
+        "-L",
+        range.as_str(),
+    ];
+    if !raw {
+        args.extend(["-M", "-w"]);
+    }
+    let ignored = ignore_revs_file.map(|p| p.canonicalize()).transpose()?;
+    if let Some(path) = &ignored {
+        if !(path.is_file() && path.metadata()?.len() <= MAX_BLOB_BYTES as u64) {
+            return Err(coded!(HistoryResourceLimited, "invalid ignore revisions file").into());
+        }
+        args.extend([
+            "--ignore-revs-file",
+            path.to_str()
+                .context("ignore revisions file requires UTF-8")?,
+        ]);
+    }
+    let commit_hex = target.commit.as_ref().map(GitOid::to_hex);
+    if let Some(commit) = commit_hex.as_deref() {
+        args.push(commit);
+    } else {
+        args.extend(["--contents", "-"]);
+    }
+    args.extend(["--", path.as_str()]);
+    let output = if span.start == span.end {
+        Vec::new()
+    } else if target.commit.is_some() {
+        history.repository.run(&args)?
+    } else {
+        history.repository.run_with_input(&args, &source.bytes)?
+    };
+    if target.commit.is_none() {
+        ensure_captured_head(history)?;
+    }
+    let count = if span.start == span.end {
+        0
+    } else {
+        last - first + 1
+    };
+    let mut runs = parse_blame_runs(&output, &source.bytes, first, count)?;
     let total = runs.len();
     loop {
-        let value = json!({"operation":"blame","tip":history.tip,"path":target.path,"commit":target.commit,"blob":blob,"revision":revision,"publication":publication,"endpoint":endpoint,"first_parent":true,"movement":!raw,"ignore_whitespace":!raw,"runs":runs,"runs_total":total,"truncated":runs.len()<total,"tokenizer":"o200k_base"});
+        let value = json!({"operation":"blame","tip":history.tip,"path":target.path,"commit":target.commit,"blob":source.blob,"revision":source.revision,"publication":source.publication,"endpoint":source.endpoint,"first_parent":true,"movement":!raw,"ignore_whitespace":!raw,"runs":runs,"runs_total":total,"truncated":runs.len()<total,"tokenizer":"o200k_base"});
         let text = budget.encode(&value)?;
         if budget.fits(&text) && (!runs.is_empty() || total == 0) {
             return Ok(text);
         }
         if runs.pop().is_none() {
-            anyhow::bail!(coded!(BudgetTooSmall, "attribution run does not fit"))
+            return Err(coded!(BudgetTooSmall, "attribution run does not fit").into());
         }
     }
 }
 
 fn ensure_captured_head(history: &History) -> Result<()> {
-    ensure!(
-        history.repository.resolve("HEAD")? == history.tip,
-        coded!(
+    if history.repository.resolve("HEAD")? != history.tip {
+        return Err(coded!(
             HistoryChanged,
             "HEAD moved during supplied-buffer blame; retry with a new captured tip"
         )
-    );
+        .into());
+    }
     Ok(())
 }
 
@@ -213,10 +224,11 @@ fn published_source(
             .with_coded_context(|| coded!(HistoryUnavailable, "path has no published source"))?;
         let revision = revision
             .with_coded_context(|| coded!(HistoryUnavailable, "published path is excluded"))?;
-        if let Some(expected) = &target.revision {
-            ensure!(
-                expected == &revision,
-                coded!(StaleSource, "target revision differs from published source")
+        if let Some(expected) = &target.revision
+            && expected != &revision
+        {
+            return Err(
+                coded!(StaleSource, "target revision differs from published source").into(),
             );
         }
         let size: i64 = conn.query_row(
@@ -224,23 +236,23 @@ fn published_source(
             [&revision],
             |row| row.get(0),
         )?;
-        ensure!(
-            size >= 0 && size as u64 <= MAX_BLOB_BYTES as u64,
-            coded!(
+        if !(size >= 0 && size as u64 <= MAX_BLOB_BYTES as u64) {
+            return Err(coded!(
                 HistoryResourceLimited,
                 "published source exceeds blob limit"
             )
-        );
+            .into());
+        }
         let bytes: Vec<u8> = conn.query_row(
             "SELECT bytes FROM contents WHERE revision=?1",
             [&revision],
             |row| row.get(0),
         )?;
-        ensure!(
-            tp_kernel::identity::ContentRevision::of(&bytes)
-                == tp_kernel::identity::ContentRevision::parse(&revision)?,
-            coded!(HistoryUnavailable, "published source identity mismatch")
-        );
+        if tp_kernel::identity::ContentRevision::of(&bytes)
+            != tp_kernel::identity::ContentRevision::parse(&revision)?
+        {
+            return Err(coded!(HistoryUnavailable, "published source identity mismatch").into());
+        }
         Ok((bytes, revision, publication.clone()))
     })
 }

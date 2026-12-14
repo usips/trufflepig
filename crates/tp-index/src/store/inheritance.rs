@@ -1,6 +1,6 @@
 pub(super) mod ordered_chains;
 
-use anyhow::{Result, ensure};
+use crate::index_error::{IndexError, Result};
 
 const MAX_DERIVED_ITEMS: usize = 200_000;
 
@@ -17,10 +17,9 @@ impl DerivedBudget {
 
     pub(super) fn charge(&mut self, count: usize) -> Result<()> {
         self.used = self.used.saturating_add(count);
-        ensure!(
+        IndexError::ensure(
             self.used <= MAX_DERIVED_ITEMS,
-            "derived inheritance fact limit exceeded"
-        );
-        Ok(())
+            "derived inheritance fact limit exceeded",
+        )
     }
 }

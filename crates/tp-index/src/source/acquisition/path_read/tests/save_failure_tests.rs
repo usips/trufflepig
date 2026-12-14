@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tp_kernel::coded_error::{ErrorChain, format_chain};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 #[test]
@@ -21,8 +22,9 @@ fn expired_result_save_deadline_propagates_instead_of_falling_back() {
     let error = show(&store, "path:src.rs", &OutputBudget::new(20_000).unwrap()).unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
 }
 
@@ -42,8 +44,9 @@ fn dropped_result_save_peer_propagates_cancellation_instead_of_falling_back() {
     let error = show(&store, "path:src.rs", &OutputBudget::new(20_000).unwrap()).unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
 }
 
@@ -79,13 +82,13 @@ fn not_a_database_and_corrupt_result_databases_propagate() {
 
         assert!(
             !crate::store::is_index_cache_unavailable(&error),
-            "corrupt result data is not cache refusal: {error:#}"
+            "corrupt result data is not cache refusal: {}",
+            ErrorChain(&error)
         );
         assert!(
-            error.chain().any(|cause| cause
-                .downcast_ref::<rusqlite::Error>()
-                .is_some_and(|error| matches!(error, rusqlite::Error::SqliteFailure(failure, _) if failure.code == expected_code))),
-            "expected {expected_code:?}: {error:#}"
+            error.is_sqlite_code(|code| code == expected_code),
+            "expected {expected_code:?}: {}",
+            ErrorChain(&error)
         );
     }
 }
@@ -111,19 +114,20 @@ fn generation_parse_and_schema_errors_propagate_before_optional_save() {
 
         assert!(
             !crate::store::is_index_cache_unavailable(&error),
-            "generation failure is not cache refusal: {error:#}"
+            "generation failure is not cache refusal: {}",
+            ErrorChain(&error)
         );
         if parse_failure {
             assert!(
-                error
-                    .chain()
-                    .any(|cause| cause.downcast_ref::<std::num::ParseIntError>().is_some()),
-                "expected generation parse failure: {error:#}"
+                matches!(error, crate::IndexError::ParseInt(_)),
+                "expected generation parse failure: {}",
+                ErrorChain(&error)
             );
         } else {
             assert!(
-                format!("{error:#}").contains("no such table: meta"),
-                "expected generation schema failure: {error:#}"
+                format_chain(&error).contains("no such table: meta"),
+                "expected generation schema failure: {}",
+                ErrorChain(&error)
             );
         }
         assert!(

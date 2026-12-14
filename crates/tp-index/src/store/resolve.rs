@@ -1,4 +1,4 @@
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::Connection;
 
 /// Global name matches remain candidates even when only one definition matches.

@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
+use tp_semantic::semantic_error::{Result, SemanticError};
 
 const INPUT_COUNT: usize = 256;
 const MAX_REGION_BYTES: usize = 4096;
@@ -33,7 +34,7 @@ pub(crate) struct Args {
     pub(crate) include_long: bool,
 }
 
-pub(crate) fn parse_args() -> anyhow::Result<Args> {
+pub(crate) fn parse_args() -> Result<Args> {
     let mut model_dir = None;
     let mut runtime = None;
     let mut inputs = None;
@@ -47,7 +48,7 @@ pub(crate) fn parse_args() -> anyhow::Result<Args> {
         let value = |values: &mut std::iter::Skip<env::Args>, flag: &str| {
             values
                 .next()
-                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+                .ok_or_else(|| SemanticError::msg(format!("missing value for {flag}")))
         };
         match flag.as_str() {
             "--model-dir" => model_dir = Some(PathBuf::from(value(&mut values, &flag)?)),
@@ -58,17 +59,19 @@ pub(crate) fn parse_args() -> anyhow::Result<Args> {
             "--iterations" => iterations = value(&mut values, &flag)?.parse()?,
             "--arena-max-bytes" => arena_bytes = value(&mut values, &flag)?.parse()?,
             "--include-long" => include_long = true,
-            "--help" => anyhow::bail!(
-                "semantic_benchmark --model-dir DIR --runtime LIB --inputs JSON --provider cpu|cuda [--device-ordinal N]"
-            ),
-            value => anyhow::bail!("unknown argument {value}"),
+            "--help" => {
+                return Err(SemanticError::msg(
+                    "semantic_benchmark --model-dir DIR --runtime LIB --inputs JSON --provider cpu|cuda [--device-ordinal N]",
+                ));
+            }
+            value => return Err(SemanticError::msg(format!("unknown argument {value}"))),
         }
     }
     Ok(Args {
-        model_dir: model_dir.ok_or_else(|| anyhow::anyhow!("--model-dir is required"))?,
-        runtime: runtime.ok_or_else(|| anyhow::anyhow!("--runtime is required"))?,
-        inputs: inputs.ok_or_else(|| anyhow::anyhow!("--inputs is required"))?,
-        provider: provider.ok_or_else(|| anyhow::anyhow!("--provider is required"))?,
+        model_dir: model_dir.ok_or_else(|| SemanticError::msg("--model-dir is required"))?,
+        runtime: runtime.ok_or_else(|| SemanticError::msg("--runtime is required"))?,
+        inputs: inputs.ok_or_else(|| SemanticError::msg("--inputs is required"))?,
+        provider: provider.ok_or_else(|| SemanticError::msg("--provider is required"))?,
         ordinal,
         iterations: iterations.max(1),
         arena_bytes,
@@ -76,7 +79,7 @@ pub(crate) fn parse_args() -> anyhow::Result<Args> {
     })
 }
 
-pub(crate) fn load_inputs(path: &PathBuf) -> anyhow::Result<Vec<FrozenRegion>> {
+pub(crate) fn load_inputs(path: &PathBuf) -> Result<Vec<FrozenRegion>> {
     let value: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
     let parsed = if value.is_array() {
         serde_json::from_value::<Vec<FrozenRegion>>(value)?
@@ -84,32 +87,41 @@ pub(crate) fn load_inputs(path: &PathBuf) -> anyhow::Result<Vec<FrozenRegion>> {
         serde_json::from_value::<FrozenInputs>(value)?.inputs
     };
     if parsed.len() != INPUT_COUNT {
-        anyhow::bail!(
+        return Err(SemanticError::msg(format!(
             "input manifest must contain exactly {INPUT_COUNT} regions, got {}",
             parsed.len()
-        );
+        )));
     }
     let mut hashes = std::collections::HashSet::with_capacity(parsed.len());
     for input in &parsed {
         let bytes = input.text.as_bytes();
         if bytes.is_empty() || bytes.len() > MAX_REGION_BYTES {
-            anyhow::bail!(
+            return Err(SemanticError::msg(format!(
                 "{} has {} bytes; expected 1..{MAX_REGION_BYTES}",
                 input.id,
                 bytes.len()
-            );
+            )));
         }
         if input.end < input.start || input.end - input.start != bytes.len() {
-            anyhow::bail!("{} has inconsistent source offsets", input.id);
+            return Err(SemanticError::msg(format!(
+                "{} has inconsistent source offsets",
+                input.id
+            )));
         }
         let mut digest = Sha256::new();
         digest.update(bytes);
         let digest = format!("{:x}", digest.finalize());
         if digest != input.sha256 || !hashes.insert(input.sha256.clone()) {
-            anyhow::bail!("{} is not distinct or has an invalid sha256", input.id);
+            return Err(SemanticError::msg(format!(
+                "{} is not distinct or has an invalid sha256",
+                input.id
+            )));
         }
         if input.path.is_empty() {
-            anyhow::bail!("{} has no source path", input.id);
+            return Err(SemanticError::msg(format!(
+                "{} has no source path",
+                input.id
+            )));
         }
     }
     Ok(parsed)

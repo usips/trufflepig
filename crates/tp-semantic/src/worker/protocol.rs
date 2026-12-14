@@ -1,7 +1,7 @@
 use super::scheduler::RequestClass;
 use crate::runtime_config::InferenceConfig;
+use crate::semantic_error::{Result, SemanticContext, SemanticError};
 use crate::{MODEL_NAME, MODEL_REVISION, RERANKER_NAME, RERANKER_REVISION, check_rerank_bounds};
-use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{ErrorKind, Read, Write},
@@ -98,7 +98,9 @@ pub fn read_frame(reader: &mut impl Read) -> Result<Vec<u8>> {
         .read_exact(&mut header)
         .context("read worker frame length")?;
     let length = u32::from_be_bytes(header) as usize;
-    ensure!(length <= FRAME_LIMIT, "worker frame exceeds 1 MiB");
+    if length > FRAME_LIMIT {
+        return Err(SemanticError::msg("worker frame exceeds 1 MiB"));
+    }
     let mut bytes = vec![0_u8; length];
     reader.read_exact(&mut bytes).context("read worker frame")?;
     Ok(bytes)
@@ -110,7 +112,9 @@ pub fn read_frame_with_deadline(reader: &mut impl Read, deadline: Instant) -> Re
     let mut header = [0_u8; 4];
     read_exact_until(reader, &mut header, deadline).context("read worker frame length")?;
     let length = u32::from_be_bytes(header) as usize;
-    ensure!(length <= FRAME_LIMIT, "worker frame exceeds 1 MiB");
+    if length > FRAME_LIMIT {
+        return Err(SemanticError::msg("worker frame exceeds 1 MiB"));
+    }
     let mut bytes = vec![0_u8; length];
     read_exact_until(reader, &mut bytes, deadline).context("read worker frame")?;
     Ok(bytes)
@@ -121,12 +125,14 @@ pub fn write_frame_with_deadline(
     bytes: &[u8],
     deadline: Instant,
 ) -> Result<()> {
-    ensure!(bytes.len() <= FRAME_LIMIT, "worker frame exceeds 1 MiB");
+    if bytes.len() > FRAME_LIMIT {
+        return Err(SemanticError::msg("worker frame exceeds 1 MiB"));
+    }
     write_all_until(writer, &(bytes.len() as u32).to_be_bytes(), deadline)
         .context("write worker frame length")?;
     write_all_until(writer, bytes, deadline).context("write worker frame")?;
     if Instant::now() >= deadline {
-        bail!("worker frame write deadline exceeded");
+        return Err(SemanticError::msg("worker frame write deadline exceeded"));
     }
     writer.flush().context("flush worker frame")?;
     Ok(())
@@ -136,10 +142,10 @@ fn read_exact_until(reader: &mut impl Read, bytes: &mut [u8], deadline: Instant)
     let mut offset = 0;
     while offset < bytes.len() {
         if Instant::now() >= deadline {
-            bail!("worker frame read deadline exceeded");
+            return Err(SemanticError::msg("worker frame read deadline exceeded"));
         }
         match reader.read(&mut bytes[offset..]) {
-            Ok(0) => bail!("unexpected end of worker frame"),
+            Ok(0) => return Err(SemanticError::msg("unexpected end of worker frame")),
             Ok(count) => offset += count,
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 continue;
@@ -154,10 +160,10 @@ fn write_all_until(writer: &mut impl Write, bytes: &[u8], deadline: Instant) -> 
     let mut offset = 0;
     while offset < bytes.len() {
         if Instant::now() >= deadline {
-            bail!("worker frame write deadline exceeded");
+            return Err(SemanticError::msg("worker frame write deadline exceeded"));
         }
         match writer.write(&bytes[offset..]) {
-            Ok(0) => bail!("unable to write worker frame"),
+            Ok(0) => return Err(SemanticError::msg("unable to write worker frame")),
             Ok(count) => offset += count,
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 continue;
@@ -169,7 +175,9 @@ fn write_all_until(writer: &mut impl Write, bytes: &[u8], deadline: Instant) -> 
 }
 
 pub fn write_frame(writer: &mut impl Write, bytes: &[u8]) -> Result<()> {
-    ensure!(bytes.len() <= FRAME_LIMIT, "worker frame exceeds 1 MiB");
+    if bytes.len() > FRAME_LIMIT {
+        return Err(SemanticError::msg("worker frame exceeds 1 MiB"));
+    }
     writer.write_all(&(bytes.len() as u32).to_be_bytes())?;
     writer.write_all(bytes)?;
     writer.flush()?;
@@ -215,14 +223,12 @@ pub fn write_reply(writer: &mut impl Write, reply: &WorkerReply) -> Result<()> {
 }
 
 pub fn validate_inputs(texts: &[String]) -> Result<()> {
-    ensure!(
-        texts.len() <= MAX_INPUTS,
-        coded!(SemanticAdmission, "at most 8 inputs per batch")
-    );
-    ensure!(
-        raw_input_bytes(texts) <= MAX_RAW_INPUT_BYTES,
-        coded!(SemanticAdmission, "raw inputs exceed 8 MiB")
-    );
+    if texts.len() > MAX_INPUTS {
+        return Err(coded!(SemanticAdmission, "at most 8 inputs per batch").into());
+    }
+    if raw_input_bytes(texts) > MAX_RAW_INPUT_BYTES {
+        return Err(coded!(SemanticAdmission, "raw inputs exceed 8 MiB").into());
+    }
     Ok(())
 }
 
@@ -245,14 +251,12 @@ fn validate_command(command: &WorkerCommand) -> Result<()> {
             deadline_ms,
             ..
         } => {
-            ensure!(
-                !root_id.is_empty(),
-                coded!(SemanticAdmission, "root id is empty")
-            );
-            ensure!(
-                *deadline_ms != 0,
-                coded!(SemanticAdmission, "deadline is missing")
-            );
+            if root_id.is_empty() {
+                return Err(coded!(SemanticAdmission, "root id is empty").into());
+            }
+            if *deadline_ms == 0 {
+                return Err(coded!(SemanticAdmission, "deadline is missing").into());
+            }
             validate_inputs(texts)?;
         }
         WorkerCommand::Rerank {
@@ -261,14 +265,12 @@ fn validate_command(command: &WorkerCommand) -> Result<()> {
             documents,
             deadline_ms,
         } => {
-            ensure!(
-                !root_id.is_empty(),
-                coded!(RerankAdmission, "root id is empty")
-            );
-            ensure!(
-                *deadline_ms != 0,
-                coded!(RerankAdmission, "deadline is missing")
-            );
+            if root_id.is_empty() {
+                return Err(coded!(RerankAdmission, "root id is empty").into());
+            }
+            if *deadline_ms == 0 {
+                return Err(coded!(RerankAdmission, "deadline is missing").into());
+            }
             validate_rerank_inputs(query, documents)?;
         }
         WorkerCommand::Status | WorkerCommand::Stop => {}
@@ -373,7 +375,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_millis(30);
         let error = read_reply_with_deadline(&mut reader, deadline)
             .expect_err("trickled reply must hit its absolute deadline");
-        assert!(format!("{error:#}").contains("deadline"));
+        assert!(tp_kernel::coded_error::format_chain(&error).contains("deadline"));
         drop(reader);
         writer_thread.join().expect("trickle writer");
         Ok(())

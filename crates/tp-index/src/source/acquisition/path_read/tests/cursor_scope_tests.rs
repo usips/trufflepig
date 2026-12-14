@@ -5,6 +5,7 @@ use std::{
     fs,
     os::unix::{fs::PermissionsExt, fs::symlink},
 };
+use tp_kernel::coded_error::ErrorChain;
 use tp_runtime::output::OutputBudget;
 
 #[test]
@@ -36,7 +37,8 @@ fn stateless_cursor_accepts_canonical_root_alias_and_rejects_another_root() {
         error
             .to_string()
             .starts_with("invalid_cursor: cursor belongs to a different repository root"),
-        "{error:#}"
+        "{}",
+        ErrorChain(&error)
     );
 }
 
@@ -94,7 +96,8 @@ fn stateless_continuation_preserves_missing_and_over_limit_source_errors() {
     let missing = show(&store, &cursor, &OutputBudget::new(20_000).unwrap()).unwrap_err();
     assert!(
         missing.to_string().starts_with("source_unavailable:"),
-        "{missing:#}"
+        "{}",
+        ErrorChain(&missing)
     );
 
     fs::write(root.join("src.rs"), bytes).unwrap();
@@ -106,7 +109,8 @@ fn stateless_continuation_preserves_missing_and_over_limit_source_errors() {
     let oversized = show(&store, &cursor, &OutputBudget::new(20_000).unwrap()).unwrap_err();
     assert!(
         oversized.to_string().starts_with("source_excluded:"),
-        "{oversized:#}"
+        "{}",
+        ErrorChain(&oversized)
     );
 }
 
@@ -138,13 +142,13 @@ fn stateless_continuation_preserves_permission_refusal_and_io_cause() {
     fs::set_permissions(root.join("src.rs"), fs::Permissions::from_mode(0o644)).unwrap();
     assert!(
         error.to_string().starts_with("source_unavailable:"),
-        "{error:#}"
+        "{}",
+        ErrorChain(&error)
     );
     assert!(
-        error.chain().any(|cause| cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)),
-        "permission cause was not retained: {error:#}"
+        error.has_io_error_kind(|kind| kind == std::io::ErrorKind::PermissionDenied),
+        "permission cause was not retained: {}",
+        ErrorChain(&error)
     );
 }
 

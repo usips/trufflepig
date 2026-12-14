@@ -11,15 +11,15 @@ mod tests;
 mod transport_failure;
 
 use crate::query_deadline::QueryDeadline;
+use crate::runtime_error::{Result, RuntimeContext, RuntimeError};
 use crate::runtime_paths::{spool_dir, system_dir};
-use anyhow::{Context, Result, ensure};
 use daemon_wire_protocol::DaemonRequest;
 use index_owner::connect_index_owner;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailure};
 use tp_kernel::request_context::RequestContext;
 
 pub use index_owner::{
@@ -118,12 +118,8 @@ pub fn running(cache: &Path) -> bool {
     }
 }
 
-fn connect_timed_out(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == ErrorKind::TimedOut)
-    })
+fn connect_timed_out(error: &RuntimeError) -> bool {
+    error.has_io_error_kind(|kind| kind == ErrorKind::TimedOut)
 }
 
 /// Checks for a daemon without treating an expired or cancelled connect as absence.
@@ -132,9 +128,9 @@ pub fn running_by(cache: &Path, deadline: &QueryDeadline) -> Result<bool> {
     match socket_connect::connect_by(&path, deadline) {
         Ok(_stream) => Ok(true),
         Err(error) if unreachable(error.kind()) => Ok(false),
-        Err(error) if error.kind() == ErrorKind::TimedOut => {
-            Err(error).with_coded_context(|| coded!(TimedOut, "phase=connecting"))
-        }
+        Err(error) if error.kind() == ErrorKind::TimedOut => Err(error)
+            .with_coded_context(|| coded!(TimedOut, "phase=connecting"))
+            .map_err(Into::into),
         Err(error) => Err(error).context("connect to repository daemon"),
     }
 }
@@ -178,10 +174,9 @@ fn exchange(
 ) -> Result<Option<String>> {
     request.validate()?;
     let wait_budget = deadline.remaining();
-    ensure!(
-        !wait_budget.is_zero(),
-        coded!(TimedOut, "phase=connecting no time left to reach a daemon")
-    );
+    if wait_budget.is_zero() {
+        return Err(coded!(TimedOut, "phase=connecting no time left to reach a daemon").into());
+    }
     let Some(stream) = dial(cache, deadline)? else {
         return Ok(None);
     };
@@ -193,9 +188,9 @@ fn connect(cache: &Path, deadline: &QueryDeadline) -> Result<Option<UnixStream>>
     match socket_connect::connect_by(&socket_path, deadline) {
         Ok(stream) => Ok(Some(stream)),
         Err(error) if unreachable(error.kind()) => Ok(None),
-        Err(error) if error.kind() == ErrorKind::TimedOut => {
-            Err(error).with_coded_context(|| coded!(TimedOut, "phase=connecting"))
-        }
+        Err(error) if error.kind() == ErrorKind::TimedOut => Err(error)
+            .with_coded_context(|| coded!(TimedOut, "phase=connecting"))
+            .map_err(Into::into),
         Err(error) => Err(error).context("connect to repository daemon"),
     }
 }
@@ -206,24 +201,24 @@ fn exchange_connected(
     deadline: &QueryDeadline,
     wait_budget: Duration,
 ) -> Result<String> {
-    ensure!(
-        !deadline.expired(),
-        coded!(
+    if deadline.expired() {
+        return Err(coded!(
             TimedOut,
             "phase=connecting deadline expired before request write"
         )
-    );
+        .into());
+    }
     let write_deadline = deadline.capped(REQUEST_WRITE_WAIT);
     {
         let mut writer = DeadlineWrite::new(&mut stream, &write_deadline);
         if let Err(error) = daemon_wire_protocol::write_request(&mut writer, request) {
-            let timed_out = error.chain().any(|cause| {
-                cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-                })
+            let timed_out = error.has_io_error_kind(|kind| {
+                matches!(kind, ErrorKind::WouldBlock | ErrorKind::TimedOut)
             });
             if timed_out {
-                return Err(error).with_coded_context(|| coded!(TimedOut, "phase=writing_request"));
+                return Err(error
+                    .wrap_coded(|| coded!(TimedOut, "phase=writing_request"))
+                    .into());
             }
             return Err(error);
         }
@@ -233,10 +228,8 @@ fn exchange_connected(
     let reply = match daemon_wire_protocol::read_reply(&mut reader) {
         Ok(reply) => reply,
         Err(error) => {
-            let timed_out = error.chain().any(|cause| {
-                cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-                })
+            let timed_out = error.has_io_error_kind(|kind| {
+                matches!(kind, ErrorKind::WouldBlock | ErrorKind::TimedOut)
             });
             if timed_out {
                 return Err(DaemonReplyTimeout::new(reply_started.elapsed(), wait_budget).into());

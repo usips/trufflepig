@@ -146,11 +146,15 @@ impl PendingFrame {
     fn read_some(&mut self, slice: usize) -> io::Result<usize> {
         if self.header_read < self.header.len() {
             self.stream.read(&mut self.header[self.header_read..])
-        } else {
-            let expected = self.expected_payload.expect("validated frame length");
+        } else if let Some(expected) = self.expected_payload {
             let start = 4 + self.payload_read;
             let count = expected.saturating_sub(self.payload_read).min(slice);
             self.stream.read(&mut self.bytes[start..start + count])
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing validated frame length",
+            ))
         }
     }
 

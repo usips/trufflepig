@@ -7,7 +7,7 @@ use super::super::board_web_secrets::{
     PROOF_HEX_LEN, constant_time_equal, fill_random, hex_encode,
 };
 use super::BoardWebToken;
-use anyhow::{Result, ensure};
+use crate::board_web_error::Result;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use tp_kernel::coded_error::CodedContext;
@@ -27,10 +27,11 @@ impl ChallengeNonce {
     }
 
     pub(crate) fn from_hex(text: &str) -> Result<Self> {
-        ensure!(
-            text.len() == PROOF_HEX_LEN && text.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            coded!(BoardWebChallenge, "nonce must be 64 hexadecimal characters")
-        );
+        if text.len() != PROOF_HEX_LEN || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(
+                coded!(BoardWebChallenge, "nonce must be 64 hexadecimal characters").into(),
+            );
+        }
         let value = |byte: u8| match byte {
             b'0'..=b'9' => byte - b'0',
             b'a'..=b'f' => byte - b'a' + 10,

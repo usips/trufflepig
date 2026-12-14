@@ -83,8 +83,10 @@ impl BoardConfigCache {
         }
         self.next_check = Some(now + CONFIG_CHECK_INTERVAL);
         if self.source.is_none() {
-            if self.retry_at.is_some_and(|retry| now < retry) {
-                return self.cached.as_ref().expect("cached source failure").clone();
+            if self.retry_at.is_some_and(|retry| now < retry)
+                && let Some(cached) = &self.cached
+            {
+                return cached.clone();
             }
             match BoardConfigSource::from_environment() {
                 Ok(source) => {
@@ -99,7 +101,12 @@ impl BoardConfigCache {
                 }
             }
         }
-        let source = self.source.as_ref().expect("source initialized");
+        let Some(source) = &self.source else {
+            return Err(BoardError::new(
+                BoardErrorCode::BoardUnavailable,
+                "board configuration source unavailable",
+            ));
+        };
         let stamp = match fs::metadata(&source.path) {
             Ok(metadata) => match metadata.modified() {
                 Ok(modified) => ConfigStamp::File(modified, metadata.len()),
@@ -110,21 +117,25 @@ impl BoardConfigCache {
         };
         let changed = self.stamp.as_ref() != Some(&stamp);
         let retry = self.retry_at.is_some_and(|retry| now >= retry);
-        if self.cached.is_none() || changed || retry {
-            let loaded = source.load().map_err(BoardError::from).and_then(|config| {
-                if self.pinned_database.as_ref() != Some(&config.db_path) {
-                    return Err(BoardError::new(
-                        BoardErrorCode::InvalidOptions,
-                        "board database differs from the process database pin",
-                    ));
-                }
-                Ok(config)
-            });
-            self.retry_at = loaded.is_err().then_some(now + CONFIG_ERROR_RETRY);
-            self.cached = Some(loaded);
-            self.stamp = Some(stamp);
+        if !changed
+            && !retry
+            && let Some(cached) = &self.cached
+        {
+            return cached.clone();
         }
-        self.cached.as_ref().expect("configuration loaded").clone()
+        let loaded = source.load().map_err(BoardError::from).and_then(|config| {
+            if self.pinned_database.as_ref() != Some(&config.db_path) {
+                return Err(BoardError::new(
+                    BoardErrorCode::InvalidOptions,
+                    "board database differs from the process database pin",
+                ));
+            }
+            Ok(config)
+        });
+        self.retry_at = loaded.is_err().then_some(now + CONFIG_ERROR_RETRY);
+        self.cached = Some(loaded.clone());
+        self.stamp = Some(stamp);
+        loaded
     }
 }
 

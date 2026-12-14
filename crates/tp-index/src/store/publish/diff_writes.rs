@@ -3,8 +3,8 @@
 //! `file_id` and reinserted from the staged index in live id space.
 use super::fact_digest::translate_candidates;
 use super::publication_diff::PublicationDiff;
+use crate::index_error::Result;
 use crate::store::scan::{extraction_cache_version, grammar};
-use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 

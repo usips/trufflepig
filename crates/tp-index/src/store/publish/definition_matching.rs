@@ -4,7 +4,7 @@
 //! file keep pointing at the same live rows.
 use super::fact_digest::{RowEncoder, RowSequenceDigest, StagedIdMap};
 use super::publication_diff::StagedFile;
-use anyhow::Result;
+use crate::index_error::Result;
 use rusqlite::{Connection, Row};
 use std::collections::{HashMap, VecDeque};
 

@@ -4,7 +4,7 @@
 //! the source even when that attempt publishes the worktree's own index.
 use super::{
     HomeIndexPolicy, HomeIndexSource, ParentIndexView, WorktreeHashes, is_reextracted_worktree_hit,
-    resolve_home_index, worktree_reads::unextractable,
+    resolve_home_index, worktree_reads::is_unextractable_code,
 };
 use crate::workspace::member_root::MemberRoot;
 use anyhow::{Result, ensure};
@@ -18,7 +18,7 @@ use tp_index::{
     store::Store,
 };
 use tp_kernel::{
-    coded_error::{ErrorCode, error_code},
+    coded_error::{CodedFailure, ErrorCode},
     identity::{ByteSpan, ContentRevision},
 };
 use tp_runtime::query_deadline::QueryDeadline;
@@ -138,17 +138,15 @@ fn maintain_worktree_index(
     match attempt {
         Ok(coverage) => Ok(coverage),
         Err(error) => {
-            let error = maintenance_deadline.classify(error);
-            if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error)
-                && maintenance_deadline.expired()
-            {
+            let error = error.classify_deadline(maintenance_deadline);
+            if ErrorCode::TimedOut.matches(&error) && maintenance_deadline.expired() {
                 ensure!(
                     !deadline.expired(),
                     coded!(TimedOut, "query deadline expired")
                 );
                 Ok(None)
             } else {
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -190,11 +188,11 @@ pub(crate) fn acquire_through_parent(
             Err(error) => error,
         };
         let answerable_from_worktree = matches!(
-            error_code(&error),
+            error.error_code(),
             Some(ErrorCode::StaleSource | ErrorCode::NoDefinition)
         );
         if !target.starts_with("sym:") || !answerable_from_worktree {
-            return Err(error);
+            return Err(error.into());
         }
     }
     let store = &view.store;
@@ -220,14 +218,14 @@ pub(crate) fn acquire_through_parent(
         match acquisition::acquire_entry(store, handle, entry.clone(), None) {
             Ok(source) => {
                 read.set(reextracted.then_some(ParentRead::Reextracted));
-                Ok(source)
+                Ok::<_, anyhow::Error>(source)
             }
-            Err(error) if ErrorCode::StaleSource.is_code_of(&error) => {
+            Err(error) if ErrorCode::StaleSource.matches(&error) => {
                 let (source, how) = reextracted_entry(store, handle, &entry)?.ok_or(error)?;
                 read.set(Some(how));
                 Ok(source)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         }
     })?;
     Ok((source, read.get()))
@@ -273,11 +271,11 @@ pub(crate) fn reextracted_entry(
         Ok(Some(current)) => current,
         Ok(None) => return Ok(None),
         // Only a hit carrying an indexed revision has index bytes to fall back to.
-        Err(error) if unextractable(&error) => {
+        Err(error) if is_unextractable_code(error.error_code()) => {
             let indexed = indexed_source(store, handle, hit).ok();
             return Ok(indexed.map(|source| (source, ParentRead::Indexed)));
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     let source = AcquiredSource {
         bytes: current.bytes,

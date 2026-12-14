@@ -1,10 +1,10 @@
 use super::{create_root, deadline, options};
 use crate::{
+    index_error::Result,
     search::{InvocationDirectory, Query},
     source,
     store::Store,
 };
-use anyhow::Result;
 use serde_json::Value;
 use std::fs;
 use tp_runtime::output::OutputBudget;

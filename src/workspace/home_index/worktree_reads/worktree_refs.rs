@@ -91,16 +91,18 @@ impl ParentFallback {
                 }
                 continue;
             }
-            let read = decode_path(path).and_then(|relative| {
-                source::read_contained(root, &relative, source::MAX_READ_BYTES)
-            });
+            let read = decode_path(path)
+                .map_err(tp_index::IndexError::from)
+                .and_then(|relative| {
+                    source::read_contained(root, &relative, source::MAX_READ_BYTES)
+                });
             let bytes = match read {
                 Ok(bytes) => bytes,
                 Err(error) if path_missing(&error) => {
                     replaced.insert(path.to_owned());
                     continue;
                 }
-                Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+                Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
                     unextractable_paths.insert(path.to_owned());
                     unsearched.record(path, "oversized");
                     continue;
@@ -160,9 +162,11 @@ impl ParentFallback {
             match hashes.check(root, hit_path, hit.revision()) {
                 Some(true) => {}
                 Some(false) if cross_file => {
-                    let read = decode_path(hit_path).and_then(|relative| {
-                        source::read_contained(root, &relative, source::MAX_READ_BYTES)
-                    });
+                    let read = decode_path(hit_path)
+                        .map_err(tp_index::IndexError::from)
+                        .and_then(|relative| {
+                            source::read_contained(root, &relative, source::MAX_READ_BYTES)
+                        });
                     match read {
                         Err(error) if path_missing(&error) => {
                             replaced.insert(hit_path.to_owned());

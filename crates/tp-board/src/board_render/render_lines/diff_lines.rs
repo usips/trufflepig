@@ -13,12 +13,11 @@ pub(in crate::board_render) fn diff_lines(text: &mut String, diff: &SsotDiff) {
             hunk.before_start - hunk.context_before.len() - usize::from(before_count == 0);
         let after_start =
             hunk.after_start - hunk.context_before.len() - usize::from(after_count == 0);
-        writeln!(
+        let _ = writeln!(
             text,
             "@@ -{},{} +{},{} @@",
             before_start, before_count, after_start, after_count
-        )
-        .unwrap();
+        );
         for (prefix, lines) in [
             (" ", &hunk.context_before),
             ("-", &hunk.removed),
@@ -26,12 +25,11 @@ pub(in crate::board_render) fn diff_lines(text: &mut String, diff: &SsotDiff) {
             (" ", &hunk.context_after),
         ] {
             for line in lines {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "{prefix}{}",
                     cell(line.strip_suffix('\n').unwrap_or(line))
-                )
-                .unwrap();
+                );
                 if !line.ends_with('\n') {
                     text.push_str("\\ No newline at end of file\n");
                 }
@@ -39,6 +37,6 @@ pub(in crate::board_render) fn diff_lines(text: &mut String, diff: &SsotDiff) {
         }
     }
     if let Some(next) = &diff.next {
-        writeln!(text, "next: {next}").unwrap();
+        let _ = writeln!(text, "next: {next}");
     }
 }

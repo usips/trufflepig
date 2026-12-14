@@ -1,7 +1,9 @@
 //! Reversible percent encoding of Unix paths for cache keys, wire fields, and file names.
-use anyhow::{Result, bail};
+use crate::kernel_error::{KernelError, Result};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Percent encoding preserves every Unix filename byte, including literal percent signs.
 pub fn encode_path(path: &Path) -> String {
@@ -11,8 +13,9 @@ pub fn encode_path(path: &Path) -> String {
         if (0x21..=0x7e).contains(&byte) && !matches!(byte, b'%' | b':' | b'@') {
             encoded.push(char::from(byte));
         } else {
-            use std::fmt::Write;
-            write!(encoded, "%{byte:02X}").expect("writing to String cannot fail");
+            encoded.push('%');
+            encoded.push(char::from(HEX_UPPER[(byte >> 4) as usize]));
+            encoded.push(char::from(HEX_UPPER[(byte & 0x0f) as usize]));
         }
     }
     encoded
@@ -25,7 +28,7 @@ pub fn decode_path(encoded: &str) -> Result<PathBuf> {
     while cursor < input.len() {
         if input[cursor] == b'%' {
             if cursor + 2 >= input.len() {
-                bail!("invalid percent-encoded path");
+                return Err(KernelError::InvalidPercentEncoding);
             }
             let digits = std::str::from_utf8(&input[cursor + 1..cursor + 3])?;
             bytes.push(u8::from_str_radix(digits, 16)?);
@@ -35,6 +38,8 @@ pub fn decode_path(encoded: &str) -> Result<PathBuf> {
             cursor += 1;
         }
     }
-    anyhow::ensure!(!bytes.contains(&0), "NUL in path");
+    if bytes.contains(&0) {
+        return Err(KernelError::NulInPath);
+    }
     Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }

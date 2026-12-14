@@ -2,22 +2,24 @@
 //! Member roots retain filesystem identity so persisted navigation cannot retarget.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use crate::runtime_error::{Result, RuntimeContext, RuntimeError};
 use serde::{Deserialize, Serialize};
 
+mod config_io;
 mod workspace_registry;
+#[cfg(test)]
+use config_io::CONFIG_LIMIT;
+pub use config_io::{read_document, resolve_path};
 pub use workspace_registry::{
     RegisteredWorkspace, RegisteredWorkspaceMember, registered_workspaces,
     registered_workspaces_from, registry_path,
 };
 
-const CONFIG_LIMIT: u64 = 256 * 1024;
 const MEMBER_LIMIT: usize = 32;
 pub const CONFIG_NAME: &str = "trufflepig.workspace.toml";
 
@@ -39,27 +41,30 @@ impl Member {
     pub fn verify_identity(&self) -> Result<()> {
         let metadata = fs::metadata(&self.root)
             .with_context(|| format!("workspace member {} unavailable", self.name))?;
-        ensure!(
-            metadata.is_dir(),
-            "workspace member {} is not a directory",
-            self.name
-        );
-        ensure!(
-            self.root.canonicalize()? == self.root,
-            "workspace member {} canonical path changed",
-            self.name
-        );
+        if !metadata.is_dir() {
+            return Err(RuntimeError::msg(format!(
+                "workspace member {} is not a directory",
+                self.name
+            )));
+        }
+        if self.root.canonicalize()? != self.root {
+            return Err(RuntimeError::msg(format!(
+                "workspace member {} canonical path changed",
+                self.name
+            )));
+        }
         let identity = self.identity.as_ref().with_context(|| {
             format!(
                 "workspace member {} was unavailable when captured",
                 self.name
             )
         })?;
-        ensure!(
-            identity.device == metadata.dev() && identity.inode == metadata.ino(),
-            "workspace member {} checkout was replaced",
-            self.name
-        );
+        if identity.device != metadata.dev() || identity.inode != metadata.ino() {
+            return Err(RuntimeError::msg(format!(
+                "workspace member {} checkout was replaced",
+                self.name
+            )));
+        }
         Ok(())
     }
 }
@@ -138,31 +143,29 @@ impl WorkspaceConfig {
             .canonicalize()
             .with_context(|| format!("workspace configuration unavailable: {}", path.display()))?;
         let document: ConfigDocument = read_document(&path)?;
-        ensure!(
-            valid_name(&document.workspace.name),
-            "invalid workspace name"
-        );
-        ensure!(
-            !document.members.is_empty(),
-            "workspace must contain members"
-        );
-        ensure!(
-            document.members.len() <= MEMBER_LIMIT,
-            "workspace exceeds 32 members"
-        );
+        if !valid_name(&document.workspace.name) {
+            return Err(RuntimeError::msg("invalid workspace name"));
+        }
+        if document.members.is_empty() {
+            return Err(RuntimeError::msg("workspace must contain members"));
+        }
+        if document.members.len() > MEMBER_LIMIT {
+            return Err(RuntimeError::msg("workspace exceeds 32 members"));
+        }
         let names = if let Some(names) = document.workspace.members {
             let unique: BTreeSet<_> = names.iter().collect();
-            ensure!(
-                unique.len() == names.len(),
-                "duplicate workspace member selection"
-            );
-            ensure!(
-                unique.len() == document.members.len()
-                    && unique
-                        .iter()
-                        .all(|name| document.members.contains_key(*name)),
-                "workspace.members must list every declared member exactly once"
-            );
+            if unique.len() != names.len() {
+                return Err(RuntimeError::msg("duplicate workspace member selection"));
+            }
+            if unique.len() != document.members.len()
+                || !unique
+                    .iter()
+                    .all(|name| document.members.contains_key(*name))
+            {
+                return Err(RuntimeError::msg(
+                    "workspace.members must list every declared member exactly once",
+                ));
+            }
             names
         } else {
             document.members.keys().cloned().collect()
@@ -172,14 +175,19 @@ impl WorkspaceConfig {
             .context("workspace configuration has no parent")?;
         let mut members: Vec<Member> = Vec::with_capacity(names.len());
         for name in names {
-            ensure!(valid_name(&name), "invalid workspace member name: {name}");
+            if !valid_name(&name) {
+                return Err(RuntimeError::msg(format!(
+                    "invalid workspace member name: {name}"
+                )));
+            }
             let root = resolve_path(&document.members[&name].path, base)?;
             let identity = match fs::metadata(&root) {
                 Ok(metadata) => {
-                    ensure!(
-                        metadata.is_dir(),
-                        "workspace member {name} is not a directory"
-                    );
+                    if !metadata.is_dir() {
+                        return Err(RuntimeError::msg(format!(
+                            "workspace member {name} is not a directory"
+                        )));
+                    }
                     Some(MemberIdentity {
                         device: metadata.dev(),
                         inode: metadata.ino(),
@@ -189,11 +197,12 @@ impl WorkspaceConfig {
                 Err(error) => return Err(error).context("inspect workspace member"),
             };
             for other in &members {
-                ensure!(
-                    !root.starts_with(&other.root) && !other.root.starts_with(&root),
-                    "workspace members {name} and {} have duplicate or overlapping roots",
-                    other.name
-                );
+                if root.starts_with(&other.root) || other.root.starts_with(&root) {
+                    return Err(RuntimeError::msg(format!(
+                        "workspace members {name} and {} have duplicate or overlapping roots",
+                        other.name
+                    )));
+                }
             }
             members.push(Member {
                 name,
@@ -216,12 +225,13 @@ impl WorkspaceConfig {
                 .unwrap_or_default(),
             output: {
                 let budget = document.output.and_then(|output| output.budget);
-                if let Some(budget) = budget {
-                    ensure!(
-                        (1..=tp_kernel::output_format::MAX_BUDGET).contains(&budget),
+                if let Some(budget) = budget
+                    && !(1..=tp_kernel::output_format::MAX_BUDGET).contains(&budget)
+                {
+                    return Err(RuntimeError::msg(format!(
                         "invalid workspace output budget: expected 1..{}",
                         tp_kernel::output_format::MAX_BUDGET
-                    );
+                    )));
                 }
                 OutputConfig { budget }
             },
@@ -235,63 +245,6 @@ pub fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
-/// Resolve config-relative paths and existing ancestors without creating directories.
-pub fn resolve_path(path: &Path, base: &Path) -> Result<PathBuf> {
-    let mut components = path.components();
-    let expanded = if components.next() == Some(Component::Normal(std::ffi::OsStr::new("~"))) {
-        PathBuf::from(std::env::var_os("HOME").context("HOME is required to expand ~")?)
-            .join(components.as_path())
-    } else {
-        ensure!(
-            !path.as_os_str().as_bytes().starts_with(b"~"),
-            "only ~/ paths support tilde expansion"
-        );
-        path.to_path_buf()
-    };
-    let absolute = if expanded.is_absolute() {
-        expanded
-    } else {
-        base.join(expanded)
-    };
-    ensure!(
-        absolute.is_absolute(),
-        "workspace path base must be absolute"
-    );
-    let mut resolved = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            other => {
-                resolved.push(other.as_os_str());
-                match resolved.canonicalize() {
-                    Ok(canonical) => resolved = canonical,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error).context("resolve workspace path"),
-                }
-            }
-        }
-    }
-    Ok(resolved)
-}
-
-pub fn read_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .with_context(|| format!("open {}", path.display()))?
-        .take(CONFIG_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= CONFIG_LIMIT,
-        "workspace configuration exceeds 256 KiB"
-    );
-    let contents = std::str::from_utf8(&bytes).context("workspace configuration is not UTF-8")?;
-    toml::from_str(contents)
-        .with_context(|| format!("parse workspace configuration {}", path.display()))
 }
 
 fn config_id(path: &Path) -> String {

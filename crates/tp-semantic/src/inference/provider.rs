@@ -1,7 +1,7 @@
 use super::pinned_assets::{read_verified_asset, verify_asset_digest};
 use super::{MAX_INPUT_TOKENS, RERANK_MAX_TOKENS, SemanticProvider, SemanticProviderConfig};
 use crate::VerifiedAssetDigests;
-use anyhow::{Context, Result};
+use crate::semantic_error::{Result, SemanticContext, SemanticError};
 use fastembed::{
     InitOptionsUserDefined, OnnxSource, Pooling, RerankInitOptionsUserDefined, TextEmbedding,
     TextRerank, TokenizerFiles, UserDefinedEmbeddingModel, UserDefinedRerankingModel,
@@ -22,7 +22,7 @@ pub(super) fn provider_dispatches(
             #[cfg(feature = "semantic-cuda")]
             {
                 let arena_max_bytes = usize::try_from(provider.arena_max_bytes).map_err(|_| {
-                    anyhow::anyhow!(coded!(
+                    SemanticError::from(coded!(
                         SemanticUnavailable,
                         "CUDA arena limit does not fit this platform"
                     ))
@@ -39,10 +39,11 @@ pub(super) fn provider_dispatches(
             #[cfg(not(feature = "semantic-cuda"))]
             {
                 let _ = (device_ordinal, provider);
-                anyhow::bail!(coded!(
+                Err(coded!(
                     SemanticUnavailable,
                     "CUDA provider requires building with --features semantic-cuda"
-                ))
+                )
+                .into())
             }
         }
     }
@@ -232,6 +233,6 @@ pub(super) fn load_verified_model_with_runtime(
     model
         .tokenizer
         .with_truncation(None)
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        .map_err(|e| SemanticError::msg(e.to_string()))?;
     Ok(model)
 }

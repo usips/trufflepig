@@ -41,7 +41,7 @@ fn expired_recursive_read_is_interrupted_and_connection_is_reusable() {
     })
     .unwrap_err();
 
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error));
+    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error));
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(recursive_sum(&board, 10_000).unwrap(), 50_005_000);
 }
@@ -65,7 +65,7 @@ fn removed_spool_claim_interrupts_a_running_recursive_read() {
     .unwrap_err();
     cancel.join().unwrap();
 
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error));
+    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
@@ -87,7 +87,7 @@ fn disconnected_peer_interrupts_a_running_recursive_read() {
     .unwrap_err();
     cancel.join().unwrap();
 
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error));
+    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 

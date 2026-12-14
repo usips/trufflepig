@@ -7,8 +7,8 @@ mod tests;
 pub use checkpoint_progress::read as read_index_progress;
 pub use checkpoint_progress::{IndexProgress, IndexProgressPhase};
 
+use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::{Coverage, index_deadline, php_resolver, scan};
-use anyhow::{Context, Result};
 use checkpoint_progress::{self as progress_io, ProgressRecord};
 use checkpoint_storage::CheckpointStorage;
 use rusqlite::Connection;
@@ -224,7 +224,7 @@ impl IndexCheckpoint {
             .get()
             .is_some_and(|limit| self.new_files_this_pass >= limit)
         {
-            anyhow::bail!(coded!(TimedOut, "test save budget exhausted"));
+            return Err(coded!(TimedOut, "test save budget exhausted").into());
         }
         let Some(storage) = self.storage.as_mut() else {
             return Ok(());
@@ -306,7 +306,7 @@ impl IndexCheckpoint {
     pub(super) fn note_interruption(
         &mut self,
         deadline: &QueryDeadline,
-        cause: &anyhow::Error,
+        cause: &IndexError,
     ) -> Result<()> {
         if deadline.time_expired()
             && !deadline.cancelled()

@@ -2,6 +2,7 @@
 //! Member searches never rerank; [`super::fused_rerank`] scores the merged
 //! window once, so a member answer keeps its store for that stage.
 use super::{WorkspaceQuery, inline_member_index::inline_member_index};
+use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use crate::{
     diagnostics::{DiagnosticsMode, EventStage, Operation, Outcome, RequestEvent},
     workspace::{
@@ -26,7 +27,7 @@ use tp_index::{
     semantic_runtime::{Embedding, SemanticSession},
     store::Store,
 };
-use tp_kernel::coded_error::{CodedContext, CodedError, ErrorCode};
+use tp_kernel::coded_error::{CodedError, ErrorCode};
 
 /// The parsed command every member runs, with its query vector prepared once.
 pub(super) struct MemberCommand<'w> {
@@ -152,7 +153,7 @@ pub(super) fn search_member(
     };
     let answer = search
         .answer(&mut trace, &mut progress_source, map_miss)
-        .map_err(|error| request.deadline.classify(error));
+        .map_err(|error| classify_deadline(&request.deadline, error));
     if command.semantic && first {
         trace.query_preparation_us = Some(command.preparation_us);
     }
@@ -303,7 +304,10 @@ impl MemberSearch<'_> {
     ) -> Result<ResultSet> {
         let command = self.command;
         if command.references() {
-            return search::references(store, &search::reference_query(&command.text)?);
+            return Ok(search::references(
+                store,
+                &search::reference_query(&command.text)?,
+            )?);
         }
         if command.verb == "map" {
             let path = command.words.get(1).map(String::as_str).unwrap_or("");

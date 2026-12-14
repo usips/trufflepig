@@ -1,5 +1,5 @@
 //! Complete-response accounting against the named o200k_base tokenizer.
-use anyhow::{Result, bail};
+use crate::runtime_error::Result;
 use serde::Serialize;
 use tp_kernel::output_format::OutputFormat;
 
@@ -52,11 +52,12 @@ impl OutputBudget {
     pub fn render(&self, value: &impl Serialize) -> Result<String> {
         let text = self.encode(value)?;
         if !self.fits(&text) {
-            bail!(coded!(
+            return Err(coded!(
                 BudgetTooSmall,
                 "complete response exceeds {} o200k_base tokens",
                 self.limit
-            ));
+            )
+            .into());
         }
         Ok(text)
     }

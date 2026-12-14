@@ -168,7 +168,8 @@ fn expired_board_mutation_never_creates_the_database() {
             QueryDeadline::after(Duration::ZERO),
         )
         .unwrap_err();
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error));
+    use tp_kernel::coded_error::CodedFailure;
+    assert!(error.has_code(tp_kernel::coded_error::ErrorCode::TimedOut));
     assert!(!database.exists());
 }
 
@@ -182,7 +183,12 @@ fn writer_lock_wait_respects_the_accepted_deadline() {
         &QueryDeadline::after(Duration::from_millis(20)),
         "writer",
     );
-    assert!(tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&result.unwrap_err()));
+    use tp_kernel::coded_error::CodedFailure;
+    assert!(
+        result
+            .unwrap_err()
+            .has_code(tp_kernel::coded_error::ErrorCode::TimedOut)
+    );
     assert!(started.elapsed() < Duration::from_millis(150));
     drop(held);
 }
@@ -210,7 +216,7 @@ fn host_bootstraps_writable_legacy_storage_but_keeps_readonly_initialization_err
         .handle_by(&request, &QueryDeadline::start())
         .unwrap_err();
     assert_eq!(
-        error.downcast_ref::<BoardError>().map(|error| error.code),
+        error.board_error().map(|error| error.code),
         Some(tp_board_domain::board_protocol::BoardErrorCode::BoardInitializationRequired)
     );
     assert!(host.inner.backend.lock().unwrap().is_none());

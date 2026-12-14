@@ -3,8 +3,7 @@ use super::{
     BoardCommand,
     board_text_transport::{BoardTextPayload, command_text},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail};
+use crate::{board_grammar::BoardArguments, board_transport_error::Result};
 
 mod board_command_parser;
 mod board_feedback_parser;
@@ -23,10 +22,11 @@ pub fn parse(options: &BoardArguments, body: Option<&str>) -> Result<BoardComman
     validate_board_surface(options)?;
     let payload = command_text(options, body)?;
     if options.board.body.is_some() && payload.body.is_none() {
-        bail!(coded!(
+        return Err(coded!(
             InvalidBody,
             "--body must be read by the client before parsing"
-        ));
+        )
+        .into());
     }
     if payload.body.is_some()
         && !matches!(
@@ -38,10 +38,7 @@ pub fn parse(options: &BoardArguments, body: Option<&str>) -> Result<BoardComman
                 )
         )
     {
-        bail!(coded!(
-            InvalidOptions,
-            "a body is not valid for this board command"
-        ));
+        return Err(coded!(InvalidOptions, "a body is not valid for this board command").into());
     }
     if payload.import_key.is_some()
         && !matches!(
@@ -52,15 +49,16 @@ pub fn parse(options: &BoardArguments, body: Option<&str>) -> Result<BoardComman
             )
         )
     {
-        bail!(coded!(
+        return Err(coded!(
             InvalidOptions,
             "an import key is only valid for feedback reports"
-        ));
+        )
+        .into());
     }
     let command = match verb {
         Some("board") => parse_board(options, &payload)?,
         Some("feedback") => parse_feedback(options, payload)?,
-        _ => bail!(coded!(Usage, "board COMMAND | feedback KIND SUMMARY")),
+        _ => return Err(coded!(Usage, "board COMMAND | feedback KIND SUMMARY").into()),
     };
     if let BoardCommand::Op(op) = &command {
         op.validate()?;
@@ -71,10 +69,7 @@ pub fn parse(options: &BoardArguments, body: Option<&str>) -> Result<BoardComman
 /// Reject source-search options on board command surfaces.
 pub fn validate_board_surface(options: &BoardArguments) -> Result<()> {
     if let Some(flag) = options.search_flag {
-        bail!(coded!(
-            InvalidOptions,
-            "--{flag} is not valid for a board command"
-        ));
+        return Err(coded!(InvalidOptions, "--{flag} is not valid for a board command").into());
     }
     Ok(())
 }

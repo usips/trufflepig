@@ -7,8 +7,10 @@ use super::{
     BoardTextPayload,
     board_syntax_validation::{check_flags, fixed_words, word},
 };
-use crate::board_grammar::BoardArguments;
-use anyhow::{Result, bail, ensure};
+use crate::{
+    board_grammar::BoardArguments,
+    board_transport_error::{BoardTransportError, Result},
+};
 use tp_board_domain::board_ids::{BoardRef, EventSeq, PlanId};
 use tp_board_domain::board_protocol::{
     BoardOp, BoardRequestKey, EntryCursor, OverviewCursor, TaskCursor, TaskOrder,
@@ -31,10 +33,11 @@ pub(super) fn parse_read(
                 check_flags(options, &[])?;
                 let target = target.parse::<BoardRef>()?;
                 if matches!(target, BoardRef::Commit(_)) {
-                    bail!(coded!(
+                    return Err(coded!(
                         InvalidReference,
                         "show requires a plan, task, revision, revision span, or entry"
-                    ));
+                    )
+                    .into());
                 }
                 BoardOp::Show { target }
             } else {
@@ -49,7 +52,7 @@ pub(super) fn parse_read(
                             let (seq, plan) = cursor.split_once(':').with_coded_context(|| {
                                 coded!(InvalidReference, "overview cursor must be SEQ:P7")
                             })?;
-                            Ok::<_, anyhow::Error>(OverviewCursor {
+                            Ok::<_, BoardTransportError>(OverviewCursor {
                                 seq: seq.parse()?,
                                 plan: plan.parse::<PlanId>()?,
                             })
@@ -66,7 +69,7 @@ pub(super) fn parse_read(
             fixed_words(options, 3, 3, "board receipt KEY")?;
             let key = options.words[2]
                 .parse::<BoardRequestKey>()
-                .map_err(|error| anyhow::anyhow!(coded!(InvalidReference, "{error}")))?;
+                .map_err(|error| BoardTransportError::from(coded!(InvalidReference, "{error}")))?;
             BoardOp::Receipt { key }
         }
         "done" => {
@@ -85,7 +88,7 @@ pub(super) fn parse_read(
                     let (seq, id) = cursor.split_once(':').with_coded_context(|| {
                         coded!(InvalidReference, "Done cursor must be SEQ:P7.N")
                     })?;
-                    Ok::<_, anyhow::Error>(TaskCursor {
+                    Ok::<_, BoardTransportError>(TaskCursor {
                         seq: seq.parse()?,
                         id: id.parse()?,
                     })
@@ -93,10 +96,11 @@ pub(super) fn parse_read(
                 .transpose()?;
             let limit = bounded_limit(options, 200)?;
             if let Some(plan) = options.words.get(2) {
-                ensure!(
-                    !options.board.all,
-                    coded!(InvalidOptions, "--all applies only to board-wide Done")
-                );
+                if options.board.all {
+                    return Err(
+                        coded!(InvalidOptions, "--all applies only to board-wide Done").into(),
+                    );
+                }
                 BoardOp::Tasks {
                     plan: plan.parse::<PlanId>()?,
                     column: Some(TaskColumn::Done),
@@ -148,10 +152,9 @@ pub(super) fn parse_read(
                     options.words.get(3).map(String::as_str),
                 ),
                 Some(value) => {
-                    ensure!(
-                        options.words.len() == 3,
-                        coded!(Usage, "board feed [P7] [SEQ]")
-                    );
+                    if options.words.len() != 3 {
+                        return Err(coded!(Usage, "board feed [P7] [SEQ]").into());
+                    }
                     (None, Some(value.as_str()))
                 }
                 None => (None, None),
@@ -236,26 +239,27 @@ pub(super) fn through(options: &BoardArguments) -> Result<Option<EventSeq>> {
         .as_deref()
         .map(str::parse::<EventSeq>)
         .transpose()
+        .map_err(Into::into)
 }
 
 fn event_after(options: &BoardArguments, positional: Option<&str>) -> Result<Option<EventSeq>> {
-    ensure!(
-        positional.is_none() || options.board.after.is_none(),
-        coded!(InvalidOptions, "event cursor supplied twice")
-    );
+    if positional.is_some() && options.board.after.is_some() {
+        return Err(coded!(InvalidOptions, "event cursor supplied twice").into());
+    }
     positional
         .or(options.board.after.as_deref())
         .map(str::parse::<EventSeq>)
         .transpose()
+        .map_err(Into::into)
 }
 
 pub(super) fn bounded_limit(options: &BoardArguments, maximum: usize) -> Result<usize> {
-    ensure!(
-        (1..=maximum).contains(&options.limit),
-        coded!(
+    if !(1..=maximum).contains(&options.limit) {
+        return Err(coded!(
             InvalidOptions,
             "this board collection limit must be 1..{maximum}"
         )
-    );
+        .into());
+    }
     Ok(options.limit)
 }

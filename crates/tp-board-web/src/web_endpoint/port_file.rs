@@ -1,5 +1,5 @@
 //! Last-bound port record: retaken on the next start, never removed on exit.
-use anyhow::Result;
+use crate::board_web_error::Result;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},

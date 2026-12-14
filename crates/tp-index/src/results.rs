@@ -1,4 +1,5 @@
 //! Immutable, persisted query snapshots. Missing IDs never resolve through newer sets.
+use crate::index_error::Result;
 use crate::store::Store;
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::ResultHandle;
@@ -7,7 +8,6 @@ mod hit;
 mod page;
 pub mod result_lines;
 mod result_set_store;
-use anyhow::{Result, bail, ensure};
 pub use entries::*;
 pub use hit::{DefinitionTarget, Hit, HitExtras, Snippet};
 pub use page::{largest_fitting, snippet_page};
@@ -139,16 +139,15 @@ pub(crate) fn concise_name(name: &str) -> bool {
 /// Return an absolute `file:` URI while preserving raw Unix path bytes.
 pub(crate) fn file_uri(root: &Path, relative: &str) -> Result<String> {
     let relative = tp_kernel::path_codec::decode_path(relative)?;
-    ensure!(
-        relative.is_relative(),
-        coded!(ResultUnavailable, "stored path is absolute")
-    );
-    ensure!(
-        relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_))),
-        coded!(ResultUnavailable, "stored path escapes repository root")
-    );
+    if !relative.is_relative() {
+        return Err(coded!(ResultUnavailable, "stored path is absolute").into());
+    }
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(coded!(ResultUnavailable, "stored path escapes repository root").into());
+    }
     let encoded = tp_kernel::path_codec::encode_path(&root.join(relative));
     // `?` and `#` delimit URI query/fragment components, so escape them even
     // though they are safe in the root-relative CLI path encoding.
@@ -197,7 +196,7 @@ pub fn load(store: &Store, id: &str) -> Result<ResultSet> {
         .into_iter()
         .map(|entry| match entry {
             ResultEntry::LiveSource(hit) => Ok(hit),
-            _ => bail!(coded!(HistoricalResult, "expected live-source result set")),
+            _ => Err(coded!(HistoricalResult, "expected live-source result set").into()),
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(ResultSet {
@@ -216,10 +215,11 @@ pub fn handle(store: &Store, handle: &str) -> Result<(i64, Hit)> {
     let (generation, entry) = entry(store, handle)?;
     match entry {
         ResultEntry::LiveSource(hit) => Ok((generation, hit)),
-        _ => bail!(coded!(
+        _ => Err(coded!(
             HistoricalResult,
             "historical entries are invalid for live context"
-        )),
+        )
+        .into()),
     }
 }
 

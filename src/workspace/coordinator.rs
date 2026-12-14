@@ -6,6 +6,7 @@ use super::{
     WorkspaceConfig, cache_path, hashed_member_cache, local, member_root::MemberRoot,
     result_cache::WorkspaceResults,
 };
+use crate::cli_errors::{CodedContext, classify_deadline, is_index_cache_unavailable};
 use crate::{
     cli::{Arguments, normalized_args},
     daemon::{self, AcceptedRequest, DaemonHandler},
@@ -16,7 +17,6 @@ use std::{
     process::Command,
 };
 use tp_index::semantic_runtime::SemanticSession;
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::{
     background_process::{BackgroundOwner, current_background_executable, spawn_background_for},
@@ -104,10 +104,12 @@ pub(crate) fn run_with_deadline(
         return serve(config, &cache).map(|()| String::new());
     }
     if verb == "stop" {
-        return tp_runtime::output::OutputBudget::new(options.budget)?.render(
-            &serde_json::from_str::<serde_json::Value>(&tp_runtime::daemon_transport::stop(
-                &cache,
-            )?)?,
+        return Ok(
+            tp_runtime::output::OutputBudget::new(options.budget)?.render(
+                &serde_json::from_str::<serde_json::Value>(&tp_runtime::daemon_transport::stop(
+                    &cache,
+                )?)?,
+            )?,
         );
     }
     let metadata_only = verb == "semantic"
@@ -120,10 +122,10 @@ pub(crate) fn run_with_deadline(
         if !(verb == "ws" || metadata_only)
             && let Err(error) = WorkspaceResults::create(&cache, &deadline)
         {
-            let error = deadline.classify(error);
+            let error = classify_deadline(&deadline, error);
             if options.no_daemon
                 && super::stateless_queries::eligible(&options)
-                && tp_index::store::is_index_cache_unavailable(&error)
+                && is_index_cache_unavailable(&error)
             {
                 let refusal = super::stateless_queries::cache_failure(&cache, &error);
                 return super::stateless_queries::run(
@@ -178,7 +180,7 @@ pub(crate) fn run_with_deadline(
                 cache.display()
             )
         });
-        tp_index::store::index_cache_unavailable(&cache, context)
+        crate::cli_errors::index_cache_unavailable(&cache, context)
     })?;
     ensure!(
         !deadline.expired(),
@@ -325,7 +327,7 @@ pub(super) fn ensure_member(
                 cache.display()
             )
         });
-        tp_index::store::index_cache_unavailable(&cache, context)
+        crate::cli_errors::index_cache_unavailable(&cache, context)
     })?;
     ensure!(
         !deadline.expired(),

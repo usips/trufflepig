@@ -2,12 +2,21 @@
 //! The client reads bodies and normalizes text before socket or spool transport.
 //! Fallback queues feedback and never migrates beside a live router;
 //! ambiguous replies never replay writes.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout
+)]
 
 #[macro_use]
 extern crate tp_kernel;
 
 pub mod board_render;
 pub mod board_transport;
+pub mod board_transport_error;
 pub use board_transport::{board_backend, board_grammar, feedback_outbox};
 #[cfg(test)]
 pub(crate) mod board_test_support;
@@ -15,13 +24,14 @@ pub(crate) mod board_test_support;
 mod tests;
 
 pub use board_backend::BoardHost;
+pub use board_transport_error::BoardTransportError;
 
-use anyhow::{Result, bail, ensure};
 use board_grammar::{BoardArguments, BoardCommand};
+use board_transport_error::Result;
 use std::io::Read;
-use tp_board_domain::board_protocol::{self, BoardError, BoardOp, BoardRequest};
+use tp_board_domain::board_protocol::{self, BoardOp, BoardRequest};
 use tp_board_store::{board_config::BoardConfig, repo_identity};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, CodedFailure, format_chain};
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -51,10 +61,9 @@ fn read_body(options: &BoardArguments) -> Result<Option<String>> {
             .read_to_end(&mut bytes)
             .with_coded_context(|| coded!(InvalidBody, "cannot read body file"))?;
     }
-    ensure!(
-        bytes.len() <= maximum,
-        coded!(InvalidBody, "body exceeds {maximum} bytes")
-    );
+    if bytes.len() > maximum {
+        return Err(coded!(InvalidBody, "body exceeds {maximum} bytes").into());
+    }
     let text =
         String::from_utf8(bytes).with_coded_context(|| coded!(InvalidBody, "body is not UTF-8"))?;
     Ok(Some(text))
@@ -77,9 +86,9 @@ fn unavailable_or_queue(
     config: &BoardConfig,
     spool: &std::path::Path,
     deadline: &QueryDeadline,
-    error: anyhow::Error,
+    error: BoardTransportError,
 ) -> Result<String> {
-    let message = format!("{error:#}");
+    let message = format_chain(&error);
     if domain_error(&error) {
         return Err(error);
     }
@@ -110,55 +119,58 @@ fn unavailable_or_queue(
             .with_format(options.output_format());
         return Ok(board_render::render_reply(&reply, &budget)?.text);
     }
-    if board_protocol::BoardErrorCode::from_error(&error)
-        == Some(board_protocol::BoardErrorCode::SchemaNewer)
-    {
+    if error.classify_board_error() == Some(board_protocol::BoardErrorCode::SchemaNewer) {
         return Err(schema_upgrade_advice(error));
     }
-    bail!(coded!(
-        BoardUnavailable,
-        "{message}; run trufflepig system ensure"
-    ))
+    Err(coded!(BoardUnavailable, "{message}; run trufflepig system ensure").into())
 }
 
 /// Keeps typed schema refusals and their details; restarting cannot downgrade storage.
-pub(crate) fn schema_upgrade_advice(error: anyhow::Error) -> anyhow::Error {
-    if board_protocol::BoardErrorCode::from_error(&error)
-        != Some(board_protocol::BoardErrorCode::SchemaNewer)
-    {
+pub(crate) fn schema_upgrade_advice(error: BoardTransportError) -> BoardTransportError {
+    if error.classify_board_error() != Some(board_protocol::BoardErrorCode::SchemaNewer) {
         return error;
     }
-    let mut refusal = BoardError::from(error);
+    let mut refusal = error.to_board_error();
     refusal.message.push_str("; upgrade trufflepig");
     refusal.into()
 }
 
-fn domain_error(error: &anyhow::Error) -> bool {
-    if let Some(code) = tp_board_store::local_board::classify_store_error(error) {
+fn domain_error(error: &BoardTransportError) -> bool {
+    if let Some(code) = error.classify_board_error() {
         return code.is_domain_answer();
     }
-    if error
-        .chain()
-        .any(|cause| cause.downcast_ref::<std::io::Error>().is_some())
-    {
+    if error.has_io_error_kind(|_| true) {
         return false;
     }
-    error.chain().any(|cause| {
-        cause
+    if error.coded_error().is_some_and(is_domain_coded) {
+        return true;
+    }
+    let mut current = std::error::Error::source(error);
+    while let Some(cause) = current {
+        if cause
             .downcast_ref::<tp_kernel::coded_error::CodedError>()
-            .is_some_and(|coded| {
-                use tp_kernel::coded_error::ErrorCode;
-                let code = coded.code();
-                code.as_str().starts_with("invalid_")
-                    || matches!(code, ErrorCode::BudgetTooSmall | ErrorCode::UnknownCommand)
-            })
-    })
+            .is_some_and(is_domain_coded)
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
+
+fn is_domain_coded(coded: &tp_kernel::coded_error::CodedError) -> bool {
+    use tp_kernel::coded_error::ErrorCode;
+    let code = coded.code();
+    code.as_str().starts_with("invalid_")
+        || matches!(code, ErrorCode::BudgetTooSmall | ErrorCode::UnknownCommand)
 }
 
 /// Classifies relayed reply text the way the daemon client boundary types it.
 #[cfg(test)]
 fn domain_answer(message: &str) -> bool {
-    domain_error(&tp_kernel::coded_error::relayed_error(message.to_owned()))
+    domain_error(&BoardTransportError::from(
+        tp_kernel::coded_error::relayed_error(message.to_owned()),
+    ))
 }
 
 pub(crate) fn enrich_feedback_cwd(

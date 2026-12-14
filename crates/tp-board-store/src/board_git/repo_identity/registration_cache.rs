@@ -5,7 +5,7 @@ use super::{
 };
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, ErrorChain};
 
 const REGISTRATION_TTL: Duration = Duration::from_secs(300);
 
@@ -45,16 +45,21 @@ impl RepoIdentityCache {
             .canonicalize()
             .with_coded_context(|| coded!(BoardScan, "canonicalize repository root"))?;
         let fingerprint = head_fingerprint(&root);
-        let fresh = self.entries.get(&root).is_some_and(|entry| {
-            entry.expires > Instant::now()
-                && entry.fingerprint == fingerprint
-                && entry.overrides == *overrides
-        });
-        if !fresh {
+        let (mut registration, status) = if let Some(entry) =
+            self.entries.get(&root).filter(|entry| {
+                entry.expires > Instant::now()
+                    && entry.fingerprint == fingerprint
+                    && entry.overrides == *overrides
+            }) {
+            (entry.registration.clone(), entry.status.clone())
+        } else {
             let (registration, status) =
                 match register_repository_with_overrides(&root, host, None, overrides, timeout) {
                     Ok(registration) => (registration, None),
-                    Err(error) => (None, Some(format!("repository registration: {error:#}"))),
+                    Err(error) => (
+                        None,
+                        Some(format!("repository registration: {}", ErrorChain(&error))),
+                    ),
                 };
             self.entries.insert(
                 root.clone(),
@@ -62,21 +67,16 @@ impl RepoIdentityCache {
                     fingerprint,
                     overrides: overrides.clone(),
                     expires: Instant::now() + REGISTRATION_TTL,
-                    registration,
-                    status,
+                    registration: registration.clone(),
+                    status: status.clone(),
                 },
             );
-        }
-        let entry = self
-            .entries
-            .get(&root)
-            .expect("registration cache initialized");
-        let mut registration = entry.registration.clone();
+            (registration, status)
+        };
         if let Some(registration) = &mut registration {
             registration.host = host.to_owned();
             registration.plan_id = plan_id;
         }
-        let status = entry.status.clone();
         let warning = status
             .as_ref()
             .filter(|_| self.warned.insert(root))

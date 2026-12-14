@@ -1,7 +1,7 @@
 //! CUDA driver UUID enumeration and ordinal resolution.
 
-use anyhow::{Result, bail};
-use std::{ffi::CString, ptr::NonNull};
+use crate::semantic_error::Result;
+use std::{ffi::CStr, ptr::NonNull};
 use tp_kernel::coded_error::CodedContext;
 
 const CUDA_UUID_BYTES: usize = 16;
@@ -48,21 +48,20 @@ struct DriverApi {
 
 impl DriverApi {
     fn load() -> Result<Self> {
-        let library_name = CString::new("libcuda.so.1").expect("static CUDA library name");
         #[expect(unsafe_code, reason = "load libcuda.so.1 dynamically via dlopen")]
-        // SAFETY: `library_name` is a valid NUL-terminated C string.
+        // SAFETY: `c"libcuda.so.1"` is a static NUL-terminated C string.
         let raw_handle =
-            unsafe { libc::dlopen(library_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            unsafe { libc::dlopen(c"libcuda.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
         let handle = NonNull::new(raw_handle)
             .with_coded_context(|| coded!(CudaUnavailable, "libcuda.so.1 is unavailable"))?;
         let library = DriverLibrary(handle);
 
         // The CUDA header aliases cuDeviceGetUuid to the v2 symbol. Resolve
         // the ABI's symbol explicitly so the UUID representation is stable.
-        let cu_init = load_symbol(handle, "cuInit")?;
-        let cu_device_get_count = load_symbol(handle, "cuDeviceGetCount")?;
-        let cu_device_get = load_symbol(handle, "cuDeviceGet")?;
-        let cu_device_get_uuid = load_symbol(handle, "cuDeviceGetUuid_v2")?;
+        let cu_init = load_symbol(handle, c"cuInit")?;
+        let cu_device_get_count = load_symbol(handle, c"cuDeviceGetCount")?;
+        let cu_device_get = load_symbol(handle, c"cuDeviceGet")?;
+        let cu_device_get_uuid = load_symbol(handle, c"cuDeviceGetUuid_v2")?;
 
         Ok(Self {
             _library: library,
@@ -85,19 +84,21 @@ impl DriverApi {
         let status = unsafe { (self.cu_device_get_count)(&mut count) };
         cuda_call("cuDeviceGetCount", status)?;
         if count < 0 {
-            bail!(coded!(
+            return Err(coded!(
                 CudaUnavailable,
                 "CUDA driver returned a negative device count"
-            ));
+            )
+            .into());
         }
         let count = usize::try_from(count).with_coded_context(|| {
             coded!(CudaUnavailable, "CUDA device count does not fit usize")
         })?;
         if count > MAX_CUDA_DEVICES {
-            bail!(coded!(
+            return Err(coded!(
                 CudaUnavailable,
                 "CUDA reported {count} devices, maximum supported is {MAX_CUDA_DEVICES}"
-            ));
+            )
+            .into());
         }
 
         let mut devices = Vec::with_capacity(count);
@@ -128,16 +129,17 @@ impl DriverApi {
     }
 }
 
-fn load_symbol<T>(handle: NonNull<libc::c_void>, name: &str) -> Result<T> {
-    let name_c = CString::new(name).expect("static CUDA symbol name");
+fn load_symbol<T>(handle: NonNull<libc::c_void>, name: &CStr) -> Result<T> {
     #[expect(unsafe_code, reason = "resolve CUDA driver symbol via dlsym")]
-    // SAFETY: `handle` is an open `dlopen` handle and `name_c` is NUL-terminated.
-    let symbol = unsafe { libc::dlsym(handle.as_ptr(), name_c.as_ptr()) };
+    // SAFETY: `handle` is an open `dlopen` handle and `name` is a NUL-terminated CStr.
+    let symbol = unsafe { libc::dlsym(handle.as_ptr(), name.as_ptr()) };
     if symbol.is_null() {
-        bail!(coded!(
+        return Err(coded!(
             CudaUnavailable,
-            "CUDA driver symbol {name} is unavailable"
-        ));
+            "CUDA driver symbol {} is unavailable",
+            name.to_string_lossy()
+        )
+        .into());
     }
     #[expect(unsafe_code, reason = "cast dlsym pointer to typed C function pointer")]
     // SAFETY: POSIX guarantees `dlsym` returns a function pointer of the same size/ABI
@@ -150,10 +152,7 @@ fn cuda_call(name: &str, status: CuResult) -> Result<()> {
     if status == 0 {
         return Ok(());
     }
-    bail!(coded!(
-        CudaUnavailable,
-        "{name} failed with CUDA status {status}"
-    ))
+    Err(coded!(CudaUnavailable, "{name} failed with CUDA status {status}").into())
 }
 
 pub fn resolve_cuda_uuid(wanted: &str) -> Result<u32> {
@@ -166,7 +165,7 @@ fn resolve_uuid_from_devices(
     wanted: [u8; CUDA_UUID_BYTES],
     devices: impl IntoIterator<Item = DriverCudaDevice>,
 ) -> Result<u32> {
-    devices
+    Ok(devices
         .into_iter()
         .find(|device| device.uuid == wanted)
         .map(|device| device.ordinal)
@@ -175,7 +174,7 @@ fn resolve_uuid_from_devices(
                 CudaUnavailable,
                 "configured gpu_uuid is not visible to CUDA"
             )
-        })
+        })?)
 }
 
 #[cfg(test)]
@@ -217,13 +216,13 @@ fn parse_gpu_uuid(input: &str) -> Result<[u8; CUDA_UUID_BYTES]> {
         offset += group_length;
         if group_index + 1 != group_lengths.len() {
             if encoded.as_bytes().get(offset) != Some(&b'-') {
-                bail!(invalid());
+                return Err(invalid().into());
             }
             offset += 1;
         }
     }
     if offset != encoded.len() {
-        bail!(invalid());
+        return Err(invalid().into());
     }
     Ok(output)
 }

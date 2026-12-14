@@ -4,8 +4,10 @@ use super::{
     AttentionReply, BOARD_API, ClaimPage, DoneTasksPage, EntriesPage, EventPage, FeedbackPage,
     HistoryPage, OverviewReply, TaskPage,
 };
-use crate::{board_actor::BoardActor, board_ids::EventSeq, board_vocabulary::FeedbackImportKey};
-use anyhow::{Result, bail};
+use crate::{
+    board_actor::BoardActor, board_domain_error::Result, board_ids::EventSeq,
+    board_vocabulary::FeedbackImportKey,
+};
 use serde::{Deserialize, Serialize};
 
 mod board_entry_records;
@@ -83,11 +85,12 @@ impl BoardReply {
     }
     pub fn validate(&self) -> Result<()> {
         if self.api != BOARD_API {
-            bail!(coded!(
+            return Err(coded!(
                 BoardApiMismatch,
                 "expected {BOARD_API}, received {}",
                 self.api
-            ));
+            )
+            .into());
         }
         Ok(())
     }

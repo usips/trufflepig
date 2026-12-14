@@ -45,12 +45,15 @@ pub(super) fn ingest_accepted(mut stream: TcpStream, state: &Arc<BoardWebState>)
             return 503;
         }
     }
-    let body = serde_json::to_vec(&serde_json::json!({
+    match serde_json::to_vec(&serde_json::json!({
         "api": BOARD_API, "ingest": "queued", "ticket": claim.ticket,
-    }))
-    .expect("queued serialization cannot fail");
-    let _ = http_wire::send_response(&mut stream, 202, "application/json", &body);
-    202
+    })) {
+        Ok(body) => {
+            let _ = http_wire::send_response(&mut stream, 202, "application/json", &body);
+            202
+        }
+        Err(error) => send_error(&mut stream, 503, "board_unavailable", &error.to_string()),
+    }
 }
 
 /// Relay outcomes keep the board error envelope so subscribers render a

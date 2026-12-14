@@ -9,9 +9,9 @@ publish = false
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tp-kernel.workspace = true
 uuid.workspace = true

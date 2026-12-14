@@ -1,6 +1,6 @@
 //! Populate an unpublished in-memory store with current source files.
 use super::{Store, regions, scan};
-use anyhow::{Result, ensure};
+use crate::index_error::Result;
 use rusqlite::{OptionalExtension, params};
 use tp_extract::Extraction;
 use tp_kernel::coded_error::CodedContext;
@@ -75,13 +75,13 @@ pub(crate) fn insert(
             .with_coded_context(|| {
                 coded!(SourceRevisionCollision, "current content row disappeared")
             })?;
-        ensure!(
-            stored.as_slice() == bytes,
-            coded!(
+        if stored.as_slice() != bytes {
+            return Err(coded!(
                 SourceRevisionCollision,
                 "one revision names different current bytes"
             )
-        );
+            .into());
+        }
     }
     let existing: Option<(i64, Option<String>)> = tx
         .query_row(
@@ -105,10 +105,9 @@ pub(crate) fn insert(
             id
         }
         Some((_, Some(_))) => {
-            anyhow::bail!(coded!(
-                CurrentSourceDuplicate,
-                "path already has a source snapshot"
-            ))
+            return Err(
+                coded!(CurrentSourceDuplicate, "path already has a source snapshot").into(),
+            );
         }
         None => {
             tx.execute(

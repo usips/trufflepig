@@ -59,5 +59,8 @@ pub(super) fn board_parse(
     options: &Arguments,
     body: Option<&str>,
 ) -> Result<tp_board::board_grammar::BoardCommand> {
-    tp_board::board_grammar::parse(&options.board_arguments(), body)
+    Ok(tp_board::board_grammar::parse(
+        &options.board_arguments(),
+        body,
+    )?)
 }

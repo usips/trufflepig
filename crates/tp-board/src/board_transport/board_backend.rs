@@ -10,8 +10,8 @@ mod progress_head;
 #[cfg(test)]
 mod tests;
 
+use crate::board_transport_error::Result;
 use crate::feedback_outbox::ImportSummary;
-use anyhow::Result;
 pub use board_wait::BOARD_INBOX_WAITER_LIMIT;
 use board_writer::check_deadline;
 use std::{
@@ -100,9 +100,7 @@ impl BoardHost {
         config
             .database_path()
             .map(std::path::Path::to_path_buf)
-            .ok_or_else(|| {
-                anyhow::anyhow!(coded!(BoardUnavailable, "database path is unavailable"))
-            })
+            .ok_or_else(|| coded!(BoardUnavailable, "database path is unavailable").into())
     }
 
     /// The latest board configuration failure, for `system status` to report

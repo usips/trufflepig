@@ -1,6 +1,6 @@
 //! Authority evidence codes carried by Board v10 records.
+use crate::board_domain_error::{BoardDomainError, Result};
 use crate::board_ids::EntryId;
-use anyhow::Result;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
 
@@ -26,9 +26,7 @@ impl AuthoritySource {
             "delegator" => Ok(Self::Delegator),
             _ => value
                 .strip_prefix("grant:")
-                .ok_or_else(|| {
-                    anyhow::anyhow!(coded!(InvalidAuthority, "unknown source '{value}'"))
-                })?
+                .ok_or_else(|| coded!(InvalidAuthority, "unknown source '{value}'"))?
                 .parse::<EntryId>()
                 .map(Self::Grant),
         }
@@ -69,7 +67,7 @@ impl fmt::Display for AuthoritySource {
 }
 
 impl FromStr for AuthoritySource {
-    type Err = anyhow::Error;
+    type Err = BoardDomainError;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)

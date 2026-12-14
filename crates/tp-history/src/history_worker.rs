@@ -6,8 +6,7 @@ mod tests;
 pub use heartbeat::Heartbeat;
 use tp_kernel::coded_error::CodedContext;
 
-use super::History;
-use anyhow::{Context, Result, bail};
+use super::{History, HistoryError, Result, history_error::HistoryContext};
 use fs2::FileExt;
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -18,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tp_kernel::coded_error::ErrorChain;
 use tp_runtime::background_process::{
     BackgroundChild, BackgroundOwner, current_background_executable, spawn_background_for,
 };
@@ -110,20 +110,18 @@ pub fn register(root: &Path, cache: &Path) -> Result<()> {
     if !path.exists()
         && fs::read_dir(&directory)?.take(MAX_REGISTRATIONS).count() >= MAX_REGISTRATIONS
     {
-        bail!(coded!(
-            HistoryRegistrationLimit,
-            "too many registered roots"
-        ));
+        return Err(coded!(HistoryRegistrationLimit, "too many registered roots").into());
     }
     let record = serde_json::to_vec(&Registration {
         root,
         heartbeat_ms: clock_ms()?,
     })?;
     if record.len() as u64 > MAX_REGISTRATION_BYTES {
-        bail!(coded!(
+        return Err(coded!(
             HistoryRegistrationLimit,
             "root path exceeds registration bound"
-        ));
+        )
+        .into());
     }
     let mut pending = tempfile::NamedTempFile::new_in(cache)?;
     pending.write_all(&record)?;
@@ -131,27 +129,24 @@ pub fn register(root: &Path, cache: &Path) -> Result<()> {
     Ok(())
 }
 
-fn worker_lock(cache: &Path) -> Result<HistoryLock> {
-    private_directory(cache)?;
+fn open_lock(path: &Path) -> Result<HistoryLock> {
     Ok(HistoryLock(
         OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(cache.join("worker.lock"))?,
+            .open(path)?,
     ))
 }
 
+fn worker_lock(cache: &Path) -> Result<HistoryLock> {
+    private_directory(cache)?;
+    open_lock(&cache.join("worker.lock"))
+}
+
 fn registration_lock(cache: &Path) -> Result<HistoryLock> {
-    let lock = HistoryLock(
-        OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(cache.join("registrations.lock"))?,
-    );
+    let lock = open_lock(&cache.join("registrations.lock"))?;
     lock.lock_exclusive()?;
     Ok(lock)
 }
@@ -198,7 +193,12 @@ fn spawn_worker(executable: &Path, root: &Path, cache: &Path) -> Result<Backgrou
         .arg("--history-cache")
         .arg(cache)
         .arg("history-serve");
-    spawn_background_for(&mut command, executable, "history worker", cache)
+    Ok(spawn_background_for(
+        &mut command,
+        executable,
+        "history worker",
+        cache,
+    )?)
 }
 
 fn active_roots(cache: &Path, now_ms: u64) -> Result<Vec<PathBuf>> {
@@ -215,7 +215,7 @@ fn active_roots(cache: &Path, now_ms: u64) -> Result<Vec<PathBuf>> {
         let record = (|| -> Result<Registration> {
             let metadata = fs::symlink_metadata(&path)?;
             if !metadata.is_file() || metadata.len() > MAX_REGISTRATION_BYTES {
-                bail!("invalid registration");
+                return Err(HistoryError::msg("invalid registration"));
             }
             Ok(serde_json::from_slice(&fs::read(&path)?)?)
         })();
@@ -283,7 +283,10 @@ pub fn serve(cache: &Path) -> Result<()> {
                 history.index_pending()
             });
             if let Err(error) = result {
-                eprintln!("trufflepig: history indexing failed: {error:#}");
+                eprintln!(
+                    "trufflepig: history indexing failed: {}",
+                    ErrorChain(&error)
+                );
             }
         }
         if let Some((_, receiver)) = &hints {

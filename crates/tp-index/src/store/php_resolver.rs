@@ -8,8 +8,8 @@ mod xenforo;
 #[cfg(test)]
 mod tests;
 
+use crate::index_error::Result;
 use crate::store::inheritance::DerivedBudget;
-use anyhow::Result;
 use rusqlite::Connection;
 
 pub(crate) const SHARED_RESOLVER_REVISION: &str = "php-xenforo-inheritance-v1";

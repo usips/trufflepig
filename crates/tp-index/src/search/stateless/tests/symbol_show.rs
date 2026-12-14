@@ -1,5 +1,5 @@
 use super::*;
-use tp_kernel::coded_error::ErrorCode;
+use tp_kernel::coded_error::{ErrorChain, ErrorCode};
 
 #[test]
 fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -> Result<()> {
@@ -58,7 +58,11 @@ fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -
     fs::write(root.join("src/model.rs"), "pub struct Replacement;\n")?;
     let changed = Store::unpublished(&root, &cache)?;
     let error = source::show(&changed, continuation, &OutputBudget::new(4_000)?).unwrap_err();
-    assert!(ErrorCode::StaleSource.is_code_of(&error), "{error:#}");
+    assert!(
+        ErrorCode::StaleSource.matches(&error),
+        "{}",
+        ErrorChain(&error)
+    );
     assert!(!cache.exists());
     Ok(())
 }
@@ -79,18 +83,25 @@ fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
     )
     .err()
     .expect("an incomplete snapshot cannot select a definition");
-    assert!(ErrorCode::SourceUnavailable.is_code_of(&error), "{error:#}");
+    assert!(
+        ErrorCode::SourceUnavailable.matches(&error),
+        "{}",
+        ErrorChain(&error)
+    );
     assert!(
         error.to_string().contains("could not rank a complete"),
-        "{error:#}"
+        "{}",
+        ErrorChain(&error)
     );
     assert!(
         error.to_string().contains("\"complete\":false"),
-        "{error:#}"
+        "{}",
+        ErrorChain(&error)
     );
     assert!(
         error.to_string().contains("oversized.rs (oversized)"),
-        "{error:#}"
+        "{}",
+        ErrorChain(&error)
     );
     assert!(!cache.exists());
 
@@ -106,8 +117,9 @@ fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
     .err()
     .expect("binary exclusion leaves snapshot complete");
     assert!(
-        ErrorCode::NoDefinition.is_code_of(&missing),
-        "binary asset should not block complete symbol absence: {missing:#}"
+        ErrorCode::NoDefinition.matches(&missing),
+        "binary asset should not block complete symbol absence: {}",
+        ErrorChain(&missing)
     );
     Ok(())
 }

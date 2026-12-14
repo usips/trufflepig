@@ -1,6 +1,6 @@
 //! Local Git scans; only accepted complete scans advance edge-local digests.
+use crate::board_store_error::Result;
 use crate::commit_trailers::attributed_to;
-use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ use tp_board_domain::board_protocol::{
     BoardOp, BoardRequest, BoardResult, LinkedCommit, RepoRegistration, RepoScanTarget,
     WorkerAddress,
 };
+use tp_kernel::coded_error::ErrorChain;
 use tp_kernel::request_context::HarnessLabel;
 
 mod commit_scanner;
@@ -125,11 +126,17 @@ impl RepoIngestor {
             }
             let result = self.ingest_one(backend, actor, target, deadline, &mut report);
             if let Err(error) = result {
-                let message = format!("{}: {error:#}", target.registration.common_dir.display());
+                let message = format!(
+                    "{}: {}",
+                    target.registration.common_dir.display(),
+                    ErrorChain(&error)
+                );
                 report.errors.push(message.clone());
                 if let Err(error) = record_scan(backend, actor, &target.registration, Some(message))
                 {
-                    report.errors.push(format!("record_scan: {error:#}"));
+                    report
+                        .errors
+                        .push(format!("record_scan: {}", ErrorChain(&error)));
                 }
             }
         }
@@ -211,14 +218,12 @@ impl RepoIngestor {
             },
             report,
         )?;
-        ensure!(
-            scan.complete,
-            coded!(BoardScan, "commit scan exceeds {COMMIT_LIMIT} records")
-        );
-        ensure!(
-            collect_tips(registration, deadline)?.digest == tips.digest,
-            coded!(BoardScan, "Git tips changed during scan")
-        );
+        if !scan.complete {
+            return Err(coded!(BoardScan, "commit scan exceeds {COMMIT_LIMIT} records").into());
+        }
+        if collect_tips(registration, deadline)?.digest != tips.digest {
+            return Err(coded!(BoardScan, "Git tips changed during scan").into());
+        }
         record_scan(backend, actor, registration, None)?;
         report.completed.push(registration.clone());
         self.completed.insert(
@@ -300,7 +305,7 @@ fn link_scanned_commits(
             Err(error) => return Err(error.into()),
         };
         let BoardResult::CommitsLinked(linked) = reply.result else {
-            anyhow::bail!(coded!(BoardScan, "unexpected commit-link reply"));
+            return Err(coded!(BoardScan, "unexpected commit-link reply").into());
         };
         result.inserted += linked.inserted;
         result.unknown_plans.extend(linked.unknown_plans);
@@ -329,10 +334,9 @@ fn record_scan(
             error,
         },
     ))?;
-    ensure!(
-        matches!(reply.result, BoardResult::ScanRecorded),
-        coded!(BoardScan, "unexpected scan-status reply")
-    );
+    if !matches!(reply.result, BoardResult::ScanRecorded) {
+        return Err(coded!(BoardScan, "unexpected scan-status reply").into());
+    }
     Ok(())
 }
 

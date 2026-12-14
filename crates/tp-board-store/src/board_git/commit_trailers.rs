@@ -3,11 +3,11 @@
 mod tests;
 mod trailer_records;
 
-use anyhow::{Result, ensure};
+use crate::board_store_error::Result;
 use tp_board_domain::board_actor::AgentVendor;
 use tp_board_domain::board_ids::RepoKey;
 use tp_board_domain::board_protocol::{CommitCoauthor, LinkedCommit};
-use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::{CodedContext, ErrorChain};
 use tp_kernel::request_context::HarnessLabel;
 use trailer_records::parse_record;
 pub(crate) use trailer_records::shortstat;
@@ -49,12 +49,13 @@ pub fn parse_log(bytes: &[u8], repo_key: &RepoKey) -> Result<ParsedLog> {
             warnings: Vec::new(),
         });
     }
-    ensure!(bytes[0] == 0, coded!(BoardScan, "invalid Git log framing"));
+    if bytes[0] != 0 {
+        return Err(coded!(BoardScan, "invalid Git log framing").into());
+    }
     let fields: Vec<_> = bytes[1..].split(|byte| *byte == 0).collect();
-    ensure!(
-        fields.len() % RECORD_FIELDS == 0,
-        coded!(BoardScan, "incomplete Git log record")
-    );
+    if fields.len() % RECORD_FIELDS != 0 {
+        return Err(coded!(BoardScan, "incomplete Git log record").into());
+    }
     let mut result = ParsedLog {
         records: Vec::with_capacity(fields.len() / RECORD_FIELDS),
         record_count: fields.len() / RECORD_FIELDS,
@@ -72,9 +73,10 @@ pub fn parse_log(bytes: &[u8], repo_key: &RepoKey) -> Result<ParsedLog> {
                 );
                 result.records.push(parsed.commit);
             }
-            Err(error) => result
-                .warnings
-                .push(format!("board_scan: {oid}: skipped record: {error:#}")),
+            Err(error) => result.warnings.push(format!(
+                "board_scan: {oid}: skipped record: {}",
+                ErrorChain(&error)
+            )),
         }
     }
     let mut seen = std::collections::HashSet::with_capacity(result.warnings.len());
@@ -85,10 +87,9 @@ pub fn parse_log(bytes: &[u8], repo_key: &RepoKey) -> Result<ParsedLog> {
 }
 
 pub fn parse_coauthor(value: &str) -> Result<CommitCoauthor> {
-    ensure!(
-        !value.chars().any(char::is_control),
-        coded!(BoardScan, "control character in coauthor")
-    );
+    if value.chars().any(char::is_control) {
+        return Err(coded!(BoardScan, "control character in coauthor").into());
+    }
     let (model, email) = value
         .rsplit_once('<')
         .with_coded_context(|| coded!(BoardScan, "coauthor requires Name <email>"))?;
@@ -97,21 +98,20 @@ pub fn parse_coauthor(value: &str) -> Result<CommitCoauthor> {
         .strip_suffix('>')
         .with_coded_context(|| coded!(BoardScan, "coauthor requires closing >"))?
         .trim();
-    ensure!(
-        !model.is_empty()
-            && model.len() <= 256
-            && !email.is_empty()
-            && email.len() <= 256
-            && !email.chars().any(char::is_whitespace),
-        coded!(BoardScan, "invalid coauthor")
-    );
+    if model.is_empty()
+        || model.len() > 256
+        || email.is_empty()
+        || email.len() > 256
+        || email.chars().any(char::is_whitespace)
+    {
+        return Err(coded!(BoardScan, "invalid coauthor").into());
+    }
     let (local, domain) = email
         .rsplit_once('@')
         .with_coded_context(|| coded!(BoardScan, "coauthor requires email domain"))?;
-    ensure!(
-        !local.is_empty() && !domain.is_empty(),
-        coded!(BoardScan, "invalid coauthor email")
-    );
+    if local.is_empty() || domain.is_empty() {
+        return Err(coded!(BoardScan, "invalid coauthor email").into());
+    }
     let vendor = match domain.to_ascii_lowercase().as_str() {
         "anthropic.com" => AgentVendor::Claude,
         "openai.com" => AgentVendor::Codex,

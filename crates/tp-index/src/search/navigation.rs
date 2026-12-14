@@ -11,10 +11,10 @@ pub use structure_map::{map, map_miss, outline_extracted};
 use tp_kernel::coded_error::CodedContext;
 
 use crate::{
+    index_error::Result,
     results::{self, DefinitionTarget, Hit},
     store::Store,
 };
-use anyhow::{Result, bail, ensure};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 use tp_runtime::output::OutputBudget;
@@ -36,10 +36,7 @@ pub fn context_entry(
         .with_coded_context(|| coded!(InvalidMetadata, "context metadata must be an object"))?;
     let snapshot = store.conn.unchecked_transaction()?;
     if generation != store.generation()? {
-        bail!(coded!(
-            StaleResult,
-            "graph generation changed; search again"
-        ));
+        return Err(coded!(StaleResult, "graph generation changed; search again").into());
     }
     let current_revision: Option<String> = store
         .conn
@@ -51,10 +48,11 @@ pub fn context_entry(
         .optional()?
         .flatten();
     if current_revision.as_deref() != hit.revision() || current_revision.is_none() {
-        bail!(coded!(
+        return Err(coded!(
             StaleResult,
             "result source is outside current graph revision; search again"
-        ));
+        )
+        .into());
     }
     let inheritance = super::inheritance_context::collect(store, hit)?;
     let direct_edges = direct_relationship_edges(store, hit)?;
@@ -84,23 +82,30 @@ pub fn context_entry(
     edges.truncate(100);
     truncated |= edges.len() < total;
     loop {
-        let mut response = serde_json::json!({"generation":generation,"hit":hit,"relationships":edges,"truncated":truncated,"tokenizer":"o200k_base"});
-        let object = response.as_object_mut().expect("context response object");
-        ensure!(
-            metadata.keys().all(|key| !object.contains_key(key)),
-            coded!(
+        let mut object = serde_json::Map::with_capacity(5 + metadata.len());
+        object.insert("generation".into(), generation.into());
+        object.insert("hit".into(), serde_json::to_value(hit)?);
+        object.insert(
+            "relationships".into(),
+            serde_json::Value::Array(edges.clone()),
+        );
+        object.insert("truncated".into(), truncated.into());
+        object.insert("tokenizer".into(), "o200k_base".into());
+        if !metadata.keys().all(|key| !object.contains_key(key)) {
+            return Err(coded!(
                 InvalidMetadata,
                 "context metadata collides with response identity"
             )
-        );
+            .into());
+        }
         object.extend(metadata.clone());
-        let text = budget.encode(&response)?;
+        let text = budget.encode(&serde_json::Value::Object(object))?;
         if budget.fits(&text) {
             snapshot.commit()?;
             return Ok(text);
         }
         if edges.pop().is_none() {
-            bail!(coded!(BudgetTooSmall, "context envelope does not fit"));
+            return Err(coded!(BudgetTooSmall, "context envelope does not fit").into());
         }
         truncated = true;
     }

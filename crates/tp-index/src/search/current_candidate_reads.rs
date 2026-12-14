@@ -3,11 +3,15 @@ use super::{
     LiteralPrefilter, Query, reference_target_name, refs_current_file,
     refs_requires_cross_file_resolution, search_current_file, semantic_representative,
 };
-use crate::{results::Hit, source, store::Store};
-use anyhow::Result;
+use crate::{
+    index_error::{IndexError, Result},
+    results::Hit,
+    source,
+    store::Store,
+};
 use std::collections::{HashMap, HashSet};
 use tp_extract::Extraction;
-use tp_kernel::coded_error::{CodedContext, ErrorCode};
+use tp_kernel::coded_error::{CodeDetail, CodedFailure, ErrorCode};
 use tp_kernel::{identity::ContentRevision, path_codec::decode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -252,10 +256,9 @@ impl UnverifiedPaths {
 
 fn check_recheck_deadline(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
-        anyhow::bail!(
-            coded!(TimedOut, "current-source recheck deadline expired")
-                .with_detail(tp_kernel::coded_error::CodeDetail::CurrentSourceRecheck)
-        );
+        return Err(coded!(TimedOut, "current-source recheck deadline expired")
+            .with_detail(CodeDetail::CurrentSourceRecheck)
+            .into());
     }
     Ok(())
 }
@@ -276,6 +279,7 @@ fn load_changed_source<'a>(
         return None;
     }
     let read = decode_path(path)
+        .map_err(IndexError::from)
         .and_then(|decoded| source::read_contained(&store.root, &decoded, source::MAX_READ_BYTES));
     let bytes = match read {
         Ok(bytes) => bytes,
@@ -283,7 +287,7 @@ fn load_changed_source<'a>(
             replacements.insert(path.to_owned(), Vec::new());
             return None;
         }
-        Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+        Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
             unverified.record(path, "oversized");
             return None;
         }
@@ -315,10 +319,12 @@ fn record_reextract_outcome(
             replacements.insert(path.to_owned(), current);
             Ok(())
         }
-        Err(error) if current_search_timed_out(&error) => Err(error.with_coded_context(|| {
-            coded!(TimedOut, "current-source recheck interrupted")
-                .with_detail(tp_kernel::coded_error::CodeDetail::CurrentSourceRecheck)
-        })),
+        Err(error) if current_search_timed_out(&error) => Err(error
+            .wrap_coded(|| {
+                coded!(TimedOut, "current-source recheck interrupted")
+                    .with_detail(CodeDetail::CurrentSourceRecheck)
+            })
+            .into()),
         Err(_) => {
             unverified.record(path, "unextractable");
             Ok(())
@@ -346,16 +352,12 @@ fn apply_hit_replacements(
 }
 
 /// A `timed_out` code in any layer: context may wrap the interrupted search.
-fn current_search_timed_out(error: &anyhow::Error) -> bool {
-    tp_kernel::coded_error::ErrorCode::TimedOut.is_anywhere_in(error)
+fn current_search_timed_out(error: &IndexError) -> bool {
+    ErrorCode::TimedOut.is_anywhere_in_failure(error)
 }
 
-fn missing(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    })
+fn missing(error: &IndexError) -> bool {
+    error.has_io_error_kind(|kind| kind == std::io::ErrorKind::NotFound)
 }
 
 #[cfg(test)]

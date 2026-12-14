@@ -1,7 +1,7 @@
 //! Pending notices remain read-only and keep their generation with the page.
 
 use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fits};
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use tp_board_domain::board_protocol::{BoardReply, BoardResult, PendingReply};
 use tp_runtime::output::OutputBudget;
 

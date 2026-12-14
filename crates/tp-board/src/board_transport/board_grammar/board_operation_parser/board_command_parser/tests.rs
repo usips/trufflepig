@@ -1,6 +1,6 @@
 use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
 use tp_board_domain::board_protocol::BoardOp;
-use tp_kernel::coded_error::{ErrorCode, coded_error};
+use tp_kernel::coded_error::{CodedFailure, ErrorCode};
 
 #[test]
 fn transfer_and_lifecycle_notes_survive_cli_forwarding() {
@@ -153,8 +153,8 @@ fn accept_notes_stay_optional_and_reject_reasons_survive_cli_forwarding() {
     }
 }
 
-fn assert_usage_message(error: &anyhow::Error, expected_message: &str) {
-    let coded = coded_error(error).expect("expected a coded usage error");
+fn assert_usage_message(error: &crate::BoardTransportError, expected_message: &str) {
+    let coded = error.coded_error().expect("expected a coded usage error");
     assert_eq!(coded.code(), ErrorCode::Usage);
     assert_eq!(coded.message(), expected_message);
 }

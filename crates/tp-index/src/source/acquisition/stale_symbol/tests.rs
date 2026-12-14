@@ -1,5 +1,6 @@
 use super::super::acquire;
 use super::{await_republish, liveness_probe_result};
+use crate::IndexError;
 use crate::search::InvocationDirectory;
 use crate::source::line_span;
 use crate::store::Store;
@@ -9,6 +10,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tp_kernel::coded_error::{ErrorChain, ErrorCode, format_chain};
 use tp_runtime::output::OutputBudget;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -83,20 +85,21 @@ fn sym_read_falls_back_to_current_bytes() {
     )
     .err()
     .unwrap();
-    assert!(error.to_string().starts_with("stale_source:"), "{error:#}");
+    assert!(
+        error.to_string().starts_with("stale_source:"),
+        "{}",
+        ErrorChain(&error)
+    );
 
     std::fs::write(root.path().join("lib.rs"), b"fn target() {}\0").unwrap();
     let binary = acquire(&store, "sym:target", None, &InvocationDirectory::root())
         .err()
         .unwrap();
-    let message = format!("{binary:#}");
+    let message = format_chain(&binary);
     assert!(message.starts_with("stale_source:"), "{message}");
     assert!(message.contains("source_excluded"), "{message}");
     // Typed, not just text, so parent-index callers can re-read current bytes.
-    assert!(
-        tp_kernel::coded_error::ErrorCode::StaleSource.is_code_of(&binary),
-        "{message}"
-    );
+    assert!(ErrorCode::StaleSource.matches(&binary), "{message}");
 
     std::fs::write(
         root.path().join("lib.rs"),
@@ -159,8 +162,9 @@ fn stale_republish_wait_obeys_query_deadline() {
     let error = await_republish(&store, fixture.generation).unwrap_err();
 
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(started.elapsed() < Duration::from_millis(250));
     assert_eq!(store.generation().unwrap(), fixture.generation);
@@ -170,20 +174,21 @@ fn stale_republish_wait_obeys_query_deadline() {
 #[test]
 fn stale_republish_probe_preserves_daemon_liveness_semantics() {
     let active_deadline = QueryDeadline::after(Duration::from_secs(5));
-    let probe_timeout = anyhow::anyhow!(coded!(TimedOut, "phase=connecting"));
+    let probe_timeout = IndexError::from(coded!(TimedOut, "phase=connecting"));
 
     assert!(liveness_probe_result(Err(probe_timeout), &active_deadline).unwrap());
 
     let expired_deadline = QueryDeadline::after(Duration::ZERO);
-    let caller_timeout = anyhow::anyhow!(coded!(TimedOut, "phase=connecting"));
+    let caller_timeout = IndexError::from(coded!(TimedOut, "phase=connecting"));
     let error = liveness_probe_result(Err(caller_timeout), &expired_deadline).unwrap_err();
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
 
     let unavailable_deadline = QueryDeadline::after(Duration::from_secs(5));
-    let unavailable = anyhow::anyhow!("connect to repository daemon: permission denied");
+    let unavailable = IndexError::msg("connect to repository daemon: permission denied");
     assert!(!liveness_probe_result(Err(unavailable), &unavailable_deadline).unwrap());
 }
 
@@ -203,8 +208,9 @@ fn stale_republish_wait_observes_cancellation_promptly() {
 
     cancel.join().unwrap();
     assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
-        "{error:#}"
+        ErrorCode::TimedOut.matches(&error),
+        "{}",
+        ErrorChain(&error)
     );
     assert!(started.elapsed() < Duration::from_millis(250));
     assert_eq!(store.generation().unwrap(), fixture.generation);
@@ -244,10 +250,9 @@ fn stale_republish_wait_propagates_generation_database_errors() {
     let error = await_republish(&fixture.store, fixture.generation).unwrap_err();
 
     assert!(
-        error
-            .chain()
-            .any(|cause| cause.downcast_ref::<rusqlite::Error>().is_some()),
-        "generation database error must remain typed: {error:#}"
+        error.sqlite_error().is_some(),
+        "generation database error must remain typed: {}",
+        ErrorChain(&error)
     );
     drop(fixture.listener);
 }

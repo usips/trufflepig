@@ -17,7 +17,7 @@ mod warning_suppression_acceptance;
 use super::board_backend::BoardHost;
 use super::board_grammar;
 use crate::board_grammar::BoardArguments;
-use anyhow::Result;
+use crate::board_transport_error::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
