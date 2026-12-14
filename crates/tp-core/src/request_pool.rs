@@ -206,14 +206,14 @@ impl RequestPool {
         verb: Option<&'static str>,
         job: PooledJob,
     ) -> Result<(), (PoolSubmitCause, PooledJob)> {
-        let sender = self
+        let sender_guard = self
             .sender
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if self.shutting_down.load(Ordering::Acquire) {
             return Err((PoolSubmitCause::Closed, job));
         }
-        let Some(sender) = sender.as_ref() else {
+        let Some(sender) = sender_guard.as_ref() else {
             return Err((PoolSubmitCause::Closed, job));
         };
         let mut metrics = self
@@ -225,7 +225,7 @@ impl RequestPool {
             Ok(()) => {
                 metrics.queue_depth += 1;
                 drop(metrics);
-                drop(sender);
+                drop(sender_guard);
                 self.ensure_workers(inflight);
                 Ok(())
             }

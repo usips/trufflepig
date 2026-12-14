@@ -4,9 +4,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "hooks"))
@@ -134,7 +135,7 @@ CASES = [
 
 class ClassifierTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-steer-")
+        self.scratch = scratch_dir("trufflepig-steer-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name) / "repo"
         for directory in ("crates", "src", "ledger/streams", "sub", "target/debug", "docs"):
@@ -214,7 +215,7 @@ class CacheKeyTests(unittest.TestCase):
 
 class HookTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-steer-hook-")
+        self.scratch = scratch_dir("trufflepig-steer-hook-")
         self.addCleanup(self.scratch.cleanup)
         base = Path(self.scratch.name)
         self.repo = base / "repo"

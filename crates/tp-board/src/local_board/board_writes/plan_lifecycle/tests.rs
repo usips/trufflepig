@@ -13,7 +13,7 @@ struct LifecycleDatabase {
 
 impl LifecycleDatabase {
     fn new(task_column: &str) -> Self {
-        let directory = tp_core::test_fixtures::scratch("plan-lifecycle-tests-");
+        let directory = tp_test_support::scratch("plan-lifecycle-tests-");
         let path = directory.path().join("board.sqlite3");
         let conn = crate::local_board::board_database::open(&path).unwrap().0;
         conn.execute(

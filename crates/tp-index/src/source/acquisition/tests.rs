@@ -3,8 +3,8 @@ use tp_core::output::OutputBudget;
 
 #[test]
 fn owned_read_survives_member_result_eviction_and_keeps_provenance() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let bytes = "// immutable source line\n".repeat(220);
     std::fs::write(root.path().join("lib.rs"), &bytes).unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
@@ -55,8 +55,8 @@ fn owned_read_survives_member_result_eviction_and_keeps_provenance() {
 
 #[test]
 fn owned_source_metadata_cannot_replace_verified_identity() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn original() {}\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
     let source = acquire(&store, "path:lib.rs", None, &InvocationDirectory::root()).unwrap();
@@ -71,8 +71,8 @@ fn owned_source_metadata_cannot_replace_verified_identity() {
 
 #[test]
 fn member_root_relative_path_reads_suggest_invocation_relative_files() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let invocation = root.path().join("src/addons/USIPS/EphyraChat");
     let file = invocation.join("Service/LegacyImport/ImportRunner.php");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -116,8 +116,8 @@ fn member_root_relative_path_reads_suggest_invocation_relative_files() {
 
 #[test]
 fn member_relative_path_hint_never_follows_symlink_candidates() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let invocation = root.path().join("src/addons/USIPS/EphyraChat");
     std::fs::create_dir_all(&invocation).unwrap();
     let outside = tempfile::NamedTempFile::new().unwrap();

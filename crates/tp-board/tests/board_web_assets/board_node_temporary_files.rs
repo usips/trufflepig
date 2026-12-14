@@ -4,14 +4,7 @@ pub(crate) fn node_temporary_directory() -> io::Result<PathBuf> {
     let directory = env::var_os("TMPDIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
-                .map(|home| PathBuf::from(home).join(".cache/codex-tmp"))
-        })
-        .ok_or_else(|| {
-            io::Error::other("TMPDIR or HOME is required for disk-backed Node output")
-        })?;
+        .unwrap_or_else(tp_test_support::scratch_parent);
     disk_directory(directory)
 }
 

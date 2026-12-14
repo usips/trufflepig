@@ -65,7 +65,7 @@ mod tests {
         board_projects::ProjectResolver,
         board_vocabulary::{PlanText, PlanTitle},
     };
-    use tp_core::test_fixtures::GitFixture;
+    use tp_test_support::GitFixture;
 
     struct DoneFixture {
         git: GitFixture,
@@ -215,35 +215,46 @@ mod tests {
 
     #[test]
     fn done_board_cli_uses_root_repo_all_project_and_unscoped() {
-        let fixture = DoneFixture::new();
-        let before = fixture.counts();
-        let root = fixture.run(&["board", "done"]).unwrap();
-        assert!(root.contains("Selected second") && root.contains("Unscoped completed"));
-        assert!(!root.contains("Outside completed"));
-        let unidentified = fixture
-            .run_at(fixture.git.directory.path(), &["board", "done"])
-            .unwrap();
-        assert!(
-            unidentified.contains("Selected second")
-                && unidentified.contains("Outside completed")
-                && unidentified.contains("Unscoped completed")
+        tp_test_support::with_git_ceiling(
+            "board_transport::board_backend::board_dispatch::host_run::host_done::tests::done_board_cli_uses_root_repo_all_project_and_unscoped",
+            || {
+                let fixture = DoneFixture::new();
+                let before = fixture.counts();
+                let root = fixture.run(&["board", "done"]).unwrap();
+                assert!(root.contains("Selected second") && root.contains("Unscoped completed"));
+                assert!(!root.contains("Outside completed"));
+                let unidentified = fixture
+                    .run_at(fixture.git.directory.path(), &["board", "done"])
+                    .unwrap();
+                assert!(
+                    unidentified.contains("Selected second")
+                        && unidentified.contains("Outside completed")
+                        && unidentified.contains("Unscoped completed")
+                );
+                let all = fixture.run(&["board", "done", "--all"]).unwrap();
+                assert!(
+                    all.contains("Selected second")
+                        && all.contains("Outside completed")
+                        && all.contains("Unscoped completed")
+                );
+                let project = fixture
+                    .run(&["board", "done", "--project", &fixture.project])
+                    .unwrap();
+                assert!(project.contains("Selected second"));
+                assert!(
+                    !project.contains("Outside completed")
+                        && !project.contains("Unscoped completed")
+                );
+                let unscoped = fixture
+                    .run(&["board", "done", "--project", "unscoped"])
+                    .unwrap();
+                assert!(
+                    unscoped.contains("Unscoped completed")
+                        && !unscoped.contains("Selected second")
+                );
+                assert_eq!(fixture.counts(), before);
+                assert!(fixture.host.inner.backend.lock().unwrap().is_none());
+            },
         );
-        let all = fixture.run(&["board", "done", "--all"]).unwrap();
-        assert!(
-            all.contains("Selected second")
-                && all.contains("Outside completed")
-                && all.contains("Unscoped completed")
-        );
-        let project = fixture
-            .run(&["board", "done", "--project", &fixture.project])
-            .unwrap();
-        assert!(project.contains("Selected second"));
-        assert!(!project.contains("Outside completed") && !project.contains("Unscoped completed"));
-        let unscoped = fixture
-            .run(&["board", "done", "--project", "unscoped"])
-            .unwrap();
-        assert!(unscoped.contains("Unscoped completed") && !unscoped.contains("Selected second"));
-        assert_eq!(fixture.counts(), before);
-        assert!(fixture.host.inner.backend.lock().unwrap().is_none());
     }
 }

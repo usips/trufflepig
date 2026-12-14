@@ -3,7 +3,6 @@
 
 use std::{
     os::{fd::AsRawFd, unix::net::UnixStream},
-    path::PathBuf,
     process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
@@ -131,20 +130,7 @@ fn peer_pid(stream: &UnixStream) -> u32 {
 }
 
 fn scratch() -> tempfile::TempDir {
-    use std::os::unix::fs::PermissionsExt;
-    let parent = std::env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").expect("HOME or TMPDIR required"))
-                .join(".cache/codex-tmp")
-        });
-    assert!(parent.is_absolute() && !parent.starts_with("/tmp"));
-    std::fs::create_dir_all(&parent).unwrap();
-    tempfile::Builder::new()
-        .prefix("router-process-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap()
+    tp_test_support::scratch("router-process-")
 }
 
 #[test]

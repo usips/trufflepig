@@ -1,19 +1,19 @@
 """Router executable and listener identity checks."""
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
 from agent_install_case import CURRENT_ROUTER_STATUS, AgentInstallCase, installer
 from router_identity import RouterIdentityConflict, require_managed_router, require_router_exclusive
+from scratch_dir import scratch_dir
 
 require_router_identity = installer.require_router_identity
 
 
 class RouterIdentityTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="router-identity-")
+        self.scratch = scratch_dir("router-identity-")
         self.addCleanup(self.scratch.cleanup)
         self.proc = Path(self.scratch.name) / "proc"
         self.proc.mkdir()

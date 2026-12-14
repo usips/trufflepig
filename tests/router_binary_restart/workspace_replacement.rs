@@ -14,9 +14,9 @@ use tp_core::{
     daemon_transport::{SOCKET_NAME, running, stop},
     identity::{ContentRevision, ResultCursor, ResultHandle},
     path_codec::encode_path,
-    test_fixtures::GitFixture,
     workspace_config::WorkspaceConfig,
 };
+use tp_test_support::GitFixture;
 
 const QUERY: &str = "re:background_tile file:crates/lunatic-client-app/";
 const FILE: &str = "crates/lunatic-client-app/src/frame/passes.rs";

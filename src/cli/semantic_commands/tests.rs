@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("source.rs"), "fn example() {}")?;
     let mut store = tp_index::store::Store::open(root.path(), cache.path())?;
     store.index()?;
@@ -19,7 +19,7 @@ fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
 
 #[test]
 fn preparation_wait_checks_for_a_listening_daemon() -> Result<()> {
-    let cache = tempfile::tempdir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     let listener = std::os::unix::net::UnixListener::bind(cache.path().join("daemon.sock"))?;
     assert!(tp_core::daemon_transport::running(cache.path()));
     drop(listener);

@@ -4,8 +4,8 @@ use tp_index::source::show;
 
 /// One committed `lib.rs` with a 220-line body.
 fn committed_fixture() -> (tempfile::TempDir, tempfile::TempDir, Store) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     git(root.path(), &["init", "-q"]);
     git(
         root.path(),
@@ -35,7 +35,7 @@ fn committed_fixture() -> (tempfile::TempDir, tempfile::TempDir, Store) {
 #[test]
 fn published_afterspan_bounds_show_and_immutable_continuation() {
     let (root, cache, mut store) = committed_fixture();
-    let history_cache = tempfile::tempdir().unwrap();
+    let history_cache = tp_test_support::scratch_dir();
     let history = History::open(root.path(), history_cache.path()).unwrap();
     let bytes = format!(
         "fn original() {{\n{}{}{}\n}}\n",

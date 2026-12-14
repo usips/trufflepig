@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 /// Disk-backed scratch for socket and spool fixtures.
 pub(super) fn scratch() -> tempfile::TempDir {
-    crate::test_fixtures::scratch("trufflepig-transport-")
+    tp_test_support::scratch("trufflepig-transport-")
 }
 
 #[test]

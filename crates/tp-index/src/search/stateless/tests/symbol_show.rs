@@ -3,7 +3,7 @@ use tp_core::coded_error::ErrorCode;
 
 #[test]
 fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("src"))?;
     fs::write(
@@ -65,7 +65,7 @@ fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -
 
 #[test]
 fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     let oversized = format!("pub struct MissingSymbol;\n{}", " ".repeat(2 * 1024 * 1024));
     fs::write(root.join("oversized.rs"), oversized)?;
@@ -114,7 +114,7 @@ fn incomplete_symbol_snapshot_does_not_claim_no_definition() -> Result<()> {
 
 #[test]
 fn cache_free_symbol_show_prefilters_large_unrelated_catalogs() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     for index in 0..1_100 {
         fs::write(
@@ -141,7 +141,7 @@ fn cache_free_symbol_show_prefilters_large_unrelated_catalogs() -> Result<()> {
 
 #[test]
 fn cache_free_symbol_show_matches_indexed_ranking_and_filters() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     for path in ["src/feature", "tests"] {
         fs::create_dir_all(root.join(path))?;

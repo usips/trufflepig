@@ -19,8 +19,8 @@ struct ServedWorkspace {
 
 impl ServedWorkspace {
     fn start() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let base = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let base = tp_test_support::scratch_dir();
         let mut text = "[workspace]\nname = 'coordinated'\n".to_owned();
         for member in ["engine", "pack"] {
             std::fs::create_dir(root.path().join(member)).unwrap();

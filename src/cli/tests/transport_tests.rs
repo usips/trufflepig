@@ -370,7 +370,7 @@ fn board_pending_waits_for_slow_existing_router_without_startup() -> anyhow::Res
         time::Duration,
     };
 
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let socket_path = directory
         .path()
         .join(tp_core::daemon_transport::SOCKET_NAME);
@@ -403,7 +403,7 @@ fn board_pending_waits_for_slow_existing_router_without_startup() -> anyhow::Res
     assert_eq!(output?, "pending notices");
     responder_result?;
 
-    let absent = tempfile::tempdir()?;
+    let absent = tp_test_support::try_scratch_dir()?;
     let absent_socket = absent.path().join(tp_core::daemon_transport::SOCKET_NAME);
     let error = super::super::client_command::request_pending(
         &args,
@@ -442,7 +442,7 @@ fn board_pending_does_not_contact_a_router_after_its_deadline() -> anyhow::Resul
         time::{Duration, Instant},
     };
 
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let socket_path = directory
         .path()
         .join(tp_core::daemon_transport::SOCKET_NAME);

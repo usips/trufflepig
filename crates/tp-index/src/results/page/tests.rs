@@ -112,7 +112,7 @@ fn current_set(hits: Vec<Hit>, truncated: bool) -> ResultSet {
 
 #[test]
 fn stateless_member_pages_round_robin_and_preserve_coverage_and_fallback_metadata() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let first_root = directory.path().join("first");
     let second_root = directory.path().join("second");
     let first = current_set(
@@ -190,7 +190,7 @@ fn stateless_member_pages_round_robin_and_preserve_coverage_and_fallback_metadat
 
 #[test]
 fn stateless_single_page_keeps_auto_fallback_metadata() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");
     let set = current_set(Vec::new(), false);
     let metadata = json!({"cache_fallback":{"status":"index_cache_unavailable",
@@ -206,7 +206,7 @@ fn stateless_single_page_keeps_auto_fallback_metadata() -> Result<()> {
 #[test]
 fn standalone_more_refreshes_progress_after_explicit_index_without_mutating_results() -> Result<()>
 {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     create_sources(&root)?;

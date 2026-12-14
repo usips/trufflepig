@@ -4,8 +4,8 @@ use super::super::*;
 fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()> {
     use tp_index::semantic_preparation;
     use tp_semantic::{DIMENSIONS, Embedding};
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("source.rs"), "fn example() {}")?;
     let mut store = Store::open(root.path(), cache.path())?;
     store.index()?;
@@ -55,8 +55,8 @@ fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()
 fn reconciliation_reschedules_runs_left_by_a_recreated_index() -> anyhow::Result<()> {
     use tp_index::semantic_preparation;
     use tp_semantic::{DIMENSIONS, Embedding};
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("source.rs"), "fn example() {}")?;
     let mut store = Store::open(root.path(), cache.path())?;
     store.index()?;
@@ -97,9 +97,9 @@ fn reconciliation_reschedules_runs_left_by_a_recreated_index() -> anyhow::Result
 
 #[test]
 fn daemon_dispatch_rejects_wrong_root_and_unbounded_options() {
-    let root = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let other = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let mut options = parse(&[
         "--root".into(),
         other.path().display().to_string(),
@@ -192,9 +192,9 @@ fn system_dir_prints_the_resolved_runtime_path() {
 
 #[test]
 fn unknown_commands_are_rejected_before_root_validation() {
-    let root = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let other = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
 
     for command in ["statuss", "not-a-command"] {
         let options = parse(&[

@@ -31,7 +31,7 @@ struct ClaimDatabase {
 
 impl ClaimDatabase {
     fn new() -> Self {
-        let directory = tp_core::test_fixtures::scratch("task-claim-tests-");
+        let directory = tp_test_support::scratch("task-claim-tests-");
         let path = directory.path().join("board.sqlite3");
         let database = Self {
             _directory: directory,

@@ -24,13 +24,12 @@ const ORPHAN_AGE: Duration = Duration::from_secs(300);
 const QUARANTINE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 mod spool_client;
-#[cfg(any(test, feature = "test-support"))]
 mod spool_test_deadline;
 mod spool_timeout;
 
 use spool_client::check_deadline;
 pub use spool_client::request;
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub use spool_test_deadline::{expire_after_next_publication, publication_expired};
 pub use spool_timeout::{is_local_spool_timeout, is_spool_or_coded_timeout};
 
@@ -176,7 +175,7 @@ impl ClaimedSpoolRequest {
     }
 
     /// Decodes and validates the request, runs `handler`, and publishes its reply.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn answer(
         self,
         handler: impl FnOnce(crate::request_context::RequestContext, Vec<String>) -> Result<String>,
@@ -188,7 +187,7 @@ impl ClaimedSpoolRequest {
     }
 
     /// Publishes a failure without running the request.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn refuse(self, message: &str) {
         self.publish(DaemonReply::Failure {
             message: message.to_owned(),

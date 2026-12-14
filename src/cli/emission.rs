@@ -13,7 +13,7 @@ use tp_core::build_identity::BuildIdentity;
 use tp_core::output::OutputBudget;
 
 pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) -> i32 {
-    BuildIdentity::new(env!("CARGO_PKG_VERSION"), env!("TRUFFLEPIG_BUILD_ID")).install();
+    BuildIdentity::install_current_exe(env!("CARGO_PKG_VERSION"));
     if let Some(answer) = super::board_api_probe::probe_board_api(args) {
         return match answer {
             Ok(output) => {

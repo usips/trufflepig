@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn scoped_symbol_lookup_parses_only_selected_files_after_a_large_catalog() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("unrelated"))?;
     for index in 0..4_097 {

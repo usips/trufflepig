@@ -23,7 +23,7 @@ impl TwoWorktrees {
     fn new() -> Self {
         let fixture = Fixture::git_backed();
         let parent = fixture.root.path().join("engine");
-        let worktree_parent = tempfile::tempdir().unwrap();
+        let worktree_parent = tp_test_support::scratch_dir();
         let first = fixture.worktree("engine", &worktree_parent.path().join("first"));
         let second = fixture.worktree("engine", &worktree_parent.path().join("second"));
         fs::write(first.join("first-only.rs"), "pub struct FirstOnly;\n").unwrap();

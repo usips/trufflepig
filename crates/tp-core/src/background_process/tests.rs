@@ -104,7 +104,7 @@ fn live_and_near_suffix_executables_are_accepted() {
 #[cfg(target_os = "linux")]
 #[test]
 fn deleted_executable_is_detected_in_a_running_process() {
-    crate::test_fixtures::unlinked_executable::run_unlinked(
+    tp_test_support::unlinked_executable::run_unlinked(
         "background_process::tests::deleted_executable_child_entry",
     );
 }
@@ -112,7 +112,7 @@ fn deleted_executable_is_detected_in_a_running_process() {
 #[cfg(target_os = "linux")]
 #[test]
 fn deleted_executable_child_entry() {
-    let Some(child) = crate::test_fixtures::unlinked_executable::unlinked_child() else {
+    let Some(child) = tp_test_support::unlinked_executable::unlinked_child() else {
         return;
     };
     let cache = child.cache;

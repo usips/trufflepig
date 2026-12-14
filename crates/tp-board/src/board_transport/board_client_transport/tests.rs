@@ -87,7 +87,7 @@ fn observations_share_expiry(windows: &[(Instant, Instant)]) -> bool {
 }
 
 fn scratch() -> tempfile::TempDir {
-    tp_core::test_fixtures::scratch("board-client-")
+    tp_test_support::scratch("board-client-")
 }
 
 fn invoke(

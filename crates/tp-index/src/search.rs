@@ -15,7 +15,7 @@ pub mod path_filter;
 mod path_prior;
 mod qualified_name;
 mod rerank_window;
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub use rerank_window::RERANK_WINDOW;
 mod semantic_lane;
 mod snippets;

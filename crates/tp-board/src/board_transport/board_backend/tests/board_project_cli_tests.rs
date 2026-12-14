@@ -2,8 +2,8 @@ use super::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tp_core::test_fixtures::GitFixture;
 use tp_core::workspace_config::WorkspaceConfig;
+use tp_test_support::GitFixture;
 
 mod project_cli_read_tests;
 
@@ -124,13 +124,14 @@ fn isolated(test: &str, scenario: impl FnOnce(&Path)) {
         scenario(Path::new(&root));
         return;
     }
-    let directory = tp_core::test_fixtures::scratch("board-cli-project-");
+    let directory = tp_test_support::scratch("board-cli-project-");
     let output = Command::new(std::env::current_exe().unwrap())
         .args([test, "--nocapture"])
         .env(FIXTURE_ROOT, directory.path())
         .env("XDG_CONFIG_HOME", directory.path().join("config"))
         .env("XDG_CACHE_HOME", directory.path().join("cache"))
         .env("XDG_DATA_HOME", directory.path().join("data"))
+        .env("GIT_CEILING_DIRECTORIES", tp_test_support::scratch_parent())
         .output()
         .unwrap();
     assert!(

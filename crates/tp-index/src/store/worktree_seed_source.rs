@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn linked_worktree_main_checkout_names_the_main_checkout() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let main = directory.path().join("main");
         fs::create_dir(&main).unwrap();
         git(&main, &["init", "-q"]);

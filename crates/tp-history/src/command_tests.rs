@@ -17,8 +17,8 @@ fn run_git(root: &Path, args: &[&str]) -> String {
 }
 
 fn repository(source: &[u8]) -> (tempfile::TempDir, tempfile::TempDir) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     run_git(root.path(), &["init", "-q"]);
     run_git(
         root.path(),

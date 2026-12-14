@@ -1,7 +1,7 @@
 use super::*;
 
 fn fixture() -> Result<(tempfile::TempDir, Store)> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     std::fs::create_dir(&root)?;
@@ -123,7 +123,7 @@ fn probes_pass_after_a_definition_is_inserted_before_published_ones() -> Result<
 
 #[test]
 fn probes_legacy_semantic_cache_is_unverified_not_corruption() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let conn = Connection::open(directory.path().join("embeddings.sqlite"))?;
     conn.execute_batch(
         "CREATE TABLE embeddings(key TEXT PRIMARY KEY,vector BLOB,touched INTEGER)",
@@ -136,7 +136,7 @@ fn probes_legacy_semantic_cache_is_unverified_not_corruption() -> Result<()> {
 
 #[test]
 fn probes_invalid_semantic_vector_fails_even_with_old_provenance() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let conn = Connection::open(directory.path().join("embeddings.sqlite"))?;
     conn.execute_batch("CREATE TABLE embeddings(key TEXT PRIMARY KEY,vector BLOB,touched INTEGER);
         CREATE TABLE embedding_provenance(key TEXT PRIMARY KEY,model_revision TEXT,input_version TEXT);

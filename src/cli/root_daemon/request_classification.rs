@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn workspace_configuration_errors_do_not_fall_back_to_query_lane() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = tp_test_support::scratch_dir();
         let root = scratch.path().join("missing");
         let args = [
             "--workspace".to_owned(),

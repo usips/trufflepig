@@ -3,7 +3,7 @@ use std::{fs, os::unix::fs::symlink};
 
 #[test]
 fn registered_workspace_reader_preserves_identity_and_unavailable_members() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let base = directory.path();
     fs::create_dir(base.join("root")).unwrap();
     let valid = base.join("valid.toml");
@@ -50,7 +50,7 @@ fn registered_workspace_reader_preserves_identity_and_unavailable_members() {
 
 #[test]
 fn registered_workspace_reader_retains_each_config_error() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let base = directory.path();
     let stale = base.join("deleted.toml");
     fs::write(
@@ -101,7 +101,7 @@ fn registered_workspace_reader_retains_each_config_error() {
 
 #[test]
 fn registered_workspace_reader_distinguishes_missing_and_malformed_registry() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let registry = directory.path().join("workspaces.toml");
     assert!(registered_workspaces_from(&registry).unwrap().is_empty());
     fs::write(&registry, "workspaces=4").unwrap();

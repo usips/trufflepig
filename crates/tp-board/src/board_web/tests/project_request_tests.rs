@@ -3,7 +3,7 @@ use crate::board_ids::PlanId;
 use crate::repo_identity::tests::FixtureRegistration;
 use serde_json::{Value, json};
 use std::fs;
-use tp_core::test_fixtures::GitFixture;
+use tp_test_support::GitFixture;
 use tp_core::workspace_config::WorkspaceConfig;
 
 struct WebProjectFixture {
@@ -17,7 +17,7 @@ struct WebProjectFixture {
 
 impl WebProjectFixture {
     fn new() -> Self {
-        let directory = tp_core::test_fixtures::scratch("web-project-request-");
+        let directory = tp_test_support::scratch("web-project-request-");
         let repos = std::array::from_fn(|index| {
             let git = GitFixture::new();
             git.commit(&format!("web project {index} root"));

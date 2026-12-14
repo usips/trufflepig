@@ -130,7 +130,7 @@ mod tests {
     };
 
     fn fixture() -> (tempfile::TempDir, BoardConfig, ReaderPool) {
-        let directory = tp_core::test_fixtures::scratch("web-readers-");
+        let directory = tp_test_support::scratch("web-readers-");
         let config = BoardConfig::for_database(directory.path().join("board.sqlite3"));
         LocalBoard::open(&config).unwrap();
         let readers = ReaderPool::new(&config).unwrap();

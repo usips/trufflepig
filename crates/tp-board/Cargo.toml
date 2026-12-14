@@ -5,10 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[features]
-# Test-only hooks for other workspace crates' tests.
-test-support = []
-
 [dependencies]
 anyhow.workspace = true
 blake3.workspace = true
@@ -26,4 +22,4 @@ tp-core.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tp-core = { workspace = true, features = ["test-support"] }
+tp-test-support.workspace = true

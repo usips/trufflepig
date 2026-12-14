@@ -5,7 +5,7 @@ use tp_core::identity::{ByteSpan, GitOid};
 
 #[test]
 fn rejects_traversal_and_symlink_components() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     std::os::unix::fs::symlink("/etc", temp.path().join("outside")).unwrap();
     assert!(read_contained(temp.path(), Path::new("outside/passwd"), 4096).is_err());
     assert!(read_contained(temp.path(), Path::new("../x"), 4096).is_err());
@@ -13,7 +13,7 @@ fn rejects_traversal_and_symlink_components() {
 
 #[test]
 fn absolute_source_paths_explain_supported_readers() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let path = temp.path().join("local.rs");
     std::fs::write(&path, "fn local() {}\n").unwrap();
     let error = read_contained(temp.path(), &path, 4096)
@@ -58,8 +58,8 @@ fn historical_fixture(
     Store,
     HistoricalSource,
 ) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     git(
         root.path(),
         &["init", "-q", &format!("--object-format={format}")],
@@ -177,7 +177,7 @@ fn historical_scope_and_regular_file_contract_are_checked() {
             .contains("scope_boundary")
     );
     std::fs::create_dir(root.path().join("subtree")).unwrap();
-    let subtree_cache = tempfile::tempdir().unwrap();
+    let subtree_cache = tp_test_support::scratch_dir();
     let subtree = Store::open(&root.path().join("subtree"), subtree_cache.path()).unwrap();
     identity.path = "lib.rs".into();
     let handle = save_change(&subtree, identity);
@@ -191,9 +191,9 @@ fn historical_reads_decode_repository_and_non_utf8_file_paths() {
     use std::os::unix::ffi::OsStrExt;
     let root = tempfile::Builder::new()
         .prefix(OsStr::from_bytes(b"history repo % : @ \xfe "))
-        .tempdir()
+        .tempdir_in(tp_test_support::scratch_parent())
         .unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let cache = tp_test_support::scratch_dir();
     git(root.path(), &["init", "-q"]);
     let filename = Path::new(OsStr::from_bytes(b"literal [x] % : @ \xff.rs"));
     let bytes = b"fn original_bytes() {}\n";

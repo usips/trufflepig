@@ -10,7 +10,7 @@ struct ByeFixture {
 
 impl ByeFixture {
     fn new() -> Self {
-        let directory = tp_core::test_fixtures::scratch("board-bye-");
+        let directory = tp_test_support::scratch("board-bye-");
         let database = directory.path().join("board.sqlite3");
         let host = BoardHost::with_config(BoardConfig::for_database(&database));
         Self {

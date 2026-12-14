@@ -68,7 +68,7 @@ fn delivery_counts_partial_utf8_bytes_and_flush_failure() {
 
 #[test]
 fn metadata_excludes_raw_queries_and_audit_joins_request_stages() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let mut request = event();
     request.raw_query = Some("private raw query".into());
@@ -88,7 +88,7 @@ fn metadata_excludes_raw_queries_and_audit_joins_request_stages() {
 
 #[test]
 fn native_actor_session_records_without_a_diagnostic_baseline() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let origin = tp_core::request_context::ActorOrigin {
         harness: tp_core::request_context::HarnessLabel::parse("codex").unwrap(),
@@ -130,7 +130,7 @@ fn native_actor_session_records_without_a_diagnostic_baseline() {
 
 #[test]
 fn explicit_unknown_diagnostic_session_stays_invalidated() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let request = RequestEvent::new(
         RequestContext::new(Some("missing-baseline".into()), Some("codex".into())),
@@ -144,7 +144,7 @@ fn explicit_unknown_diagnostic_session_stays_invalidated() {
 
 #[test]
 fn incomplete_receipts_never_count_source_as_viewed() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Detailed).unwrap();
     let mut request = event();
     request.raw_query = Some("opted in".into());
@@ -175,7 +175,7 @@ fn incomplete_receipts_never_count_source_as_viewed() {
 
 #[test]
 fn forgetting_invalidates_open_writers_and_removes_retained_records() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let old = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let buffered = event();
     old.record(&event()).unwrap();
@@ -190,7 +190,7 @@ fn forgetting_invalidates_open_writers_and_removes_retained_records() {
 
 #[test]
 fn oversized_damaged_log_lines_are_bounded_and_mark_incomplete() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     log.record(&event()).unwrap();
     let path = log.segments().unwrap().remove(0);
@@ -283,7 +283,7 @@ fn ledger_requires_matching_preimage_revision_and_overlapping_source_span() {
 
 #[test]
 fn queue_overflow_reports_loss_without_blocking_search() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let queue = DiagnosticQueue::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let guard = log.lock().unwrap().unwrap();
@@ -299,7 +299,7 @@ fn queue_overflow_reports_loss_without_blocking_search() {
 
 #[test]
 fn default_budget_audit_keeps_counts_and_discloses_omitted_session_details() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let report = serde_json::json!({"changes":[],"details":"long retained detail ".repeat(1000)});
     log.conn.execute("INSERT INTO diagnostic_sessions(id,started,ended,status,report) VALUES('s',?1,?1,'ended',?2)", rusqlite::params![super::records::now() as i64, report.to_string()]).unwrap();
@@ -315,7 +315,7 @@ fn default_budget_audit_keeps_counts_and_discloses_omitted_session_details() {
 
 #[test]
 fn segment_rotation_and_total_capacity_evict_oldest_before_append() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let now = super::records::now();
     for index in 0..3 {
@@ -347,7 +347,7 @@ fn segment_rotation_and_total_capacity_evict_oldest_before_append() {
 
 #[test]
 fn lock_contention_is_bounded_and_drops_are_visible() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let locked = log.lock().unwrap().unwrap();
     let started = std::time::Instant::now();
@@ -360,7 +360,7 @@ fn lock_contention_is_bounded_and_drops_are_visible() {
 #[test]
 fn private_storage_and_expired_segment_eviction_are_observable() {
     use std::os::unix::fs::PermissionsExt;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
     let old = log
         .directory

@@ -12,7 +12,6 @@ use std::sync::{
 };
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -24,19 +23,7 @@ use tp_core::{query_deadline::QueryDeadline, request_context::RequestContext};
 const RESTART_EXIT_STATUS: i32 = 75;
 
 fn scratch() -> tempfile::TempDir {
-    let parent = std::env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").expect("HOME or TMPDIR required"))
-                .join(".cache/codex-tmp")
-        });
-    assert!(parent.is_absolute() && !parent.starts_with("/tmp"));
-    fs::create_dir_all(&parent).unwrap();
-    tempfile::Builder::new()
-        .prefix("router-restart-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap()
+    tp_test_support::scratch("router-restart-")
 }
 
 fn private_command(directory: &Path, binary: &Path) -> Command {

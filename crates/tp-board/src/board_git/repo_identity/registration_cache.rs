@@ -155,7 +155,7 @@ fn bounded_metadata(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tp_core::test_fixtures::GitFixture;
+    use tp_test_support::GitFixture;
 
     #[test]
     fn oversized_head_metadata_has_bounded_cached_diagnostics() {

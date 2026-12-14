@@ -10,9 +10,9 @@ use tempfile::TempDir;
 use tp_semantic::Embedding;
 
 fn fixture(source: &str) -> Result<(TempDir, TempDir)> {
-    let root = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
     fs::write(root.path().join("source.rs"), source)?;
-    let cache = tempfile::tempdir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     let mut store = Store::open(root.path(), cache.path())?;
     store.index()?;
     Ok((root, cache))
@@ -207,7 +207,7 @@ fn completion_metadata_is_pruned_to_current_content() -> Result<()> {
 
 #[test]
 fn running_run_restarts_from_its_persisted_cursor() -> Result<()> {
-    let cache_dir = tempfile::tempdir()?;
+    let cache_dir = tp_test_support::try_scratch_dir()?;
     let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
     let started = preparation.begin(7, 300, false)?;
     assert_eq!(started.cursor, 0);
@@ -226,7 +226,7 @@ fn running_run_restarts_from_its_persisted_cursor() -> Result<()> {
 
 #[test]
 fn worker_error_upserts_a_failed_run_before_begin() -> Result<()> {
-    let cache_dir = tempfile::tempdir()?;
+    let cache_dir = tp_test_support::try_scratch_dir()?;
     let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
     preparation.record_worker_error(9, "fake worker setup failure")?;
     let failed = preparation.run(9)?.context("worker error run missing")?;
@@ -244,7 +244,7 @@ fn worker_error_upserts_a_failed_run_before_begin() -> Result<()> {
 
 #[test]
 fn completed_run_reports_capacity_after_vector_eviction() -> Result<()> {
-    let cache_dir = tempfile::tempdir()?;
+    let cache_dir = tp_test_support::try_scratch_dir()?;
     let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
     preparation.begin(11, 1, false)?;
     preparation.finish(11, PreparationState::Completed, 1, 1, 1, 0, 0, None)?;
@@ -419,7 +419,7 @@ fn prior_epoch_terminal_run_does_not_skip_the_recreated_index() -> Result<()> {
 
 #[test]
 fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
-    let cache_dir = tempfile::tempdir()?;
+    let cache_dir = tp_test_support::try_scratch_dir()?;
     seed_prior_epoch_runs(cache_dir.path(), 900..=900)?;
     let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
     preparation.fail("failed-content", "permanent input failure")?;
@@ -435,7 +435,7 @@ fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
     assert_eq!(preparation.requested_generation()?, 3);
     assert_eq!(preparation.completion("failed-content")?, Some(false));
 
-    let never_requested = tempfile::tempdir()?;
+    let never_requested = tp_test_support::try_scratch_dir()?;
     let mut fresh = preparation_cache::PreparationCache::open(never_requested.path())?;
     fresh.bind_epoch(&recreated(3))?;
     assert_eq!(fresh.requested_generation()?, 0);
@@ -444,7 +444,7 @@ fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
 
 #[test]
 fn begun_run_survives_a_full_retention_window() -> Result<()> {
-    let cache_dir = tempfile::tempdir()?;
+    let cache_dir = tp_test_support::try_scratch_dir()?;
     seed_prior_epoch_runs(cache_dir.path(), 1_000..=1_255)?;
     let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
     let begun = preparation.begin(1, 4, false)?;

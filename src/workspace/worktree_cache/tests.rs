@@ -39,7 +39,7 @@ fn cancelled_read_deadline_creates_no_worktree_cache_side_effects() {
 
 fn linked_worktree_fixture() -> (Fixture, tempfile::TempDir, MemberRoot, PathBuf, PathBuf) {
     let fixture = Fixture::git_backed();
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let root = fixture.worktree("engine", &elsewhere.path().join("wt-deadline"));
     let config = WorkspaceConfig::load(&fixture.config).unwrap();
     let engine = config

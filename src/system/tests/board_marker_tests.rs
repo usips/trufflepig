@@ -3,7 +3,7 @@ use tp_board::board_runtime_markers::validate_board_database;
 
 #[test]
 fn losing_router_start_cannot_replace_the_live_database_marker() {
-    let directory = tp_core::test_fixtures::scratch("board-runtime-");
+    let directory = tp_test_support::scratch("board-runtime-");
     let runtime = directory.path().join("runtime");
     let spool = directory.path().join("spool");
     let live_database = directory.path().join("live.sqlite3");

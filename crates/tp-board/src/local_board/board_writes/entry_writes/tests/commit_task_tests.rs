@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn commit_tasks_retain_all_valid_links_and_unknown_task_falls_back() {
-    let directory = tp_core::test_fixtures::scratch("board-fixture-");
+    let directory = tp_test_support::scratch("board-fixture-");
     let mut board = LocalBoard::open_path(
         &directory.path().join("board.sqlite3"),
         Duration::from_secs(120),

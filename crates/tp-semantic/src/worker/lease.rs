@@ -160,8 +160,8 @@ mod tests {
 
     #[test]
     fn per_user_directory_is_private_and_socket_is_removed() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let device = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
+        let device = tp_test_support::try_scratch_dir()?;
         let socket = WorkerSocket::bind_with_device(directory.path(), device.path())?;
         assert_eq!(
             fs::metadata(directory.path())?.permissions().mode() & 0o777,
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn duplicate_device_lease_is_rejected() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let first = WorkerLease::acquire(directory.path())?;
         assert!(WorkerLease::acquire(directory.path()).is_err());
         drop(first);

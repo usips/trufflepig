@@ -436,7 +436,7 @@ fn explicit_read_continuations_survive_member_cache_eviction_and_pin_range() {
 #[test]
 fn no_workspace_keeps_singleton_search_and_navigation() {
     let fixture = Fixture::new();
-    let cache = tempfile::tempdir().unwrap();
+    let cache = tp_test_support::scratch_dir();
     let mut args = vec![
         "--no-workspace".into(),
         "--no-daemon".into(),
@@ -464,7 +464,7 @@ fn no_workspace_keeps_singleton_search_and_navigation() {
 
 #[test]
 fn selector_only_queries_and_cache_root_boundaries_are_safe() -> anyhow::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tp_test_support::try_scratch_dir()?;
     let member = dir.path().join("member");
     std::fs::create_dir(&member)?;
     std::fs::write(member.join("lib.rs"), "pub fn crayons() {}\n")?;
@@ -623,7 +623,7 @@ fn in_repo_worktree_substitutes_home_member_root() {
 #[test]
 fn external_worktree_substitutes_home_member_root() {
     let fixture = Fixture::git_backed();
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("external"));
     worktree_substitutes_home_member_root(&fixture, &worktree);
 }
@@ -631,7 +631,7 @@ fn external_worktree_substitutes_home_member_root() {
 #[test]
 fn worktree_search_scopes_ws_home_and_leaves_other_members_unchanged() {
     let fixture = Fixture::git_backed();
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("scoped"));
     let page: Value = serde_json::from_str(
         &fixture
@@ -669,7 +669,7 @@ fn worktree_search_scopes_ws_home_and_leaves_other_members_unchanged() {
 #[test]
 fn worktree_handles_reopen_until_worktree_is_removed() {
     let fixture = Fixture::git_backed();
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("gone"));
     let page: Value = serde_json::from_str(
         &fixture

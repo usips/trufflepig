@@ -39,7 +39,7 @@ struct ParentAnswer {
 
 impl ParentAnswer {
     fn new() -> Self {
-        let dirs = [(); 4].map(|_| tempfile::tempdir().unwrap());
+        let dirs = [(); 4].map(|_| tp_test_support::scratch_dir());
         let [parent, cache, worktree, results] = &dirs;
         for (dir, notes) in [
             (parent, "marker stale indexed text"),

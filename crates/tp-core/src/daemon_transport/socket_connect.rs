@@ -211,10 +211,5 @@ fn is_connected(error: &io::Error) -> bool {
     error.raw_os_error() == Some(libc::EISCONN)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-mod backlog_listener;
 #[cfg(test)]
 mod tests;
-
-#[cfg(any(test, feature = "test-support"))]
-pub use backlog_listener::backlog_zero_listener;

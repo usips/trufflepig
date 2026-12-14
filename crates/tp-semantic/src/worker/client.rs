@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn connect_to_full_backlog_returns_by_deadline() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let path = directory.path().join(lease::SOCKET_NAME);
         let listener = UnixListener::bind(&path)?;
         let result = unsafe { libc::listen(listener.as_raw_fd(), 1) };
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn nonresponding_peer_is_bounded_by_absolute_deadline() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let path = directory.path().join(lease::SOCKET_NAME);
         let listener = UnixListener::bind(&path)?;
         let acceptor = thread::spawn(move || {

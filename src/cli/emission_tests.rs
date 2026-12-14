@@ -17,7 +17,7 @@ fn args(cache: &std::path::Path, extra: &[&str]) -> Vec<String> {
 
 #[test]
 fn emission_handles_help_version_usage_and_zero_budget() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let cache = scratch.path().join("cache");
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -62,7 +62,7 @@ fn emission_handles_help_version_usage_and_zero_budget() {
 
 #[test]
 fn emission_usage_errors_are_complete_plain_text_under_any_budget() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let cache = scratch.path().join("cache");
     for extra in [vec!["--unknown-option"], vec!["-b", "1", "--page", "2"]] {
@@ -86,7 +86,7 @@ fn emission_usage_errors_are_complete_plain_text_under_any_budget() {
 
 #[test]
 fn emission_help_verb_prints_the_help_text() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     assert_eq!(
@@ -104,7 +104,7 @@ fn emission_help_verb_prints_the_help_text() {
 
 #[test]
 fn emission_budget_error_is_empty_on_stdout_and_actionable_on_stderr() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
 
@@ -124,7 +124,7 @@ fn emission_budget_error_is_empty_on_stdout_and_actionable_on_stderr() {
 
 #[test]
 fn budget_retry_hint_uses_effective_budget_and_respects_maximum() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let cache = scratch.path().join("cache");
 
@@ -154,7 +154,7 @@ fn budget_retry_hint_uses_effective_budget_and_respects_maximum() {
 
 #[test]
 fn emission_warming_read_refusal_names_index_free_reads() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let cache = scratch.path().join("cache");
     let warming =
         anyhow::anyhow!(coded!(IndexWarming, "initial index is not published")).context("daemon");
@@ -177,7 +177,7 @@ fn emission_warming_read_refusal_names_index_free_reads() {
 
 #[test]
 fn emission_unknown_command_is_usage_failure() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
 
@@ -254,7 +254,7 @@ impl Write for PartialWriter {
 
 #[test]
 fn emission_broken_pipe_returns_failure_without_retry() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let mut writer = PartialWriter { accepted: 0 };
     assert_eq!(
@@ -270,7 +270,7 @@ fn emission_broken_pipe_returns_failure_without_retry() {
 
 #[test]
 fn lines_format_errors_stay_json() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let cache = scratch.path().join("cache");
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());

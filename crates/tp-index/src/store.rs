@@ -76,7 +76,6 @@ pub struct Publication {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg(any(test, feature = "test-support"))]
 pub struct PublishedFile {
     pub path: String,
     pub revision: Option<ContentRevision>,
@@ -85,7 +84,6 @@ pub struct PublishedFile {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg(any(test, feature = "test-support"))]
 pub struct PublishedFiles {
     pub publication: Publication,
     pub files: Vec<PublishedFile>,
@@ -269,7 +267,6 @@ impl Store {
         Ok(result)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn published_files(&self) -> Result<PublishedFiles> {
         self.with_publication(|conn, publication| {
             let count: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;

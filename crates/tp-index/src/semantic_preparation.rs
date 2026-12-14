@@ -7,7 +7,7 @@
 mod preparation_cache;
 mod preparation_worker;
 
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub use preparation_worker::ClosureWorker;
 pub use preparation_worker::{EmbeddingWorker, ForegroundWorker, SharedWorker};
 
@@ -109,7 +109,6 @@ pub struct PreparationWait {
 }
 
 impl PreparationWait {
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_terminal(&self) -> bool {
         self.state.terminal()
     }

@@ -21,8 +21,8 @@ struct ServingDaemonFixture {
 }
 
 fn serving_daemon_fixture() -> ServingDaemonFixture {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn target() {}\n").unwrap();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
@@ -40,8 +40,8 @@ fn serving_daemon_fixture() -> ServingDaemonFixture {
 
 #[test]
 fn sym_read_falls_back_to_current_bytes() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn target() {}\n").unwrap();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
@@ -111,8 +111,8 @@ fn sym_read_falls_back_to_current_bytes() {
 
 #[test]
 fn stale_qualified_symbol_stays_in_the_selected_method_container() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(
         root.path().join("lib.rs"),
         "struct A;\nimpl A {\n    fn open() { 10 }\n}\nstruct B;\nimpl B {\n    fn open() { 20 }\n}\n",

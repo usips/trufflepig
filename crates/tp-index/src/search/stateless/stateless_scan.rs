@@ -398,7 +398,7 @@ mod filename_handle_tests {
 
     #[test]
     fn unparsed_filename_hit_verifies_current_bytes_without_proving_body_coverage() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let root = directory.path().join("repo");
         fs::create_dir(&root)?;
         let bytes = b"pub fn current_baseline() {}\n";

@@ -85,7 +85,7 @@ fn open_results(cache: &Path, deadline: &QueryDeadline) -> Result<WorkspaceResul
 
 #[test]
 fn workspace_more_refreshes_saved_source_until_explicit_index_completes() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("member");
     let member_cache = directory.path().join("member-cache");
     let workspace_cache = directory.path().join("workspace-cache");

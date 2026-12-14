@@ -15,7 +15,7 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn repository() -> (tempfile::TempDir, Member) {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("main");
     fs::create_dir(&root).unwrap();
     fs::write(root.join("lib.rs"), "fn main_only() {}\n").unwrap();

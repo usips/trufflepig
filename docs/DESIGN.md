@@ -50,18 +50,18 @@ Library crates live under `crates/`; each depends only on crates listed before i
 | `tp-index` | store, publication, sources, search, results, semantic preparation, probes | `tp-core`, `tp-extract`, `tp-semantic` |
 | `tp-history` | Git history, blame, and source diffs | `tp-core`, `tp-extract`, `tp-index` |
 | `tp-board` | plan board, feedback, board web UI and its assets | `tp-core` |
-| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | all of the above |
+| `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/test-scratch`, Git & socket fixtures) | `tp-core` |
+| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | all production crates |
 
 The root package pins `[[bin]] name = "trufflepig"`, keeps `default = []` so
 default installs stay minimal and CPU-only (zero ONNX Runtime, embedding,
 reranker, or CUDA dependencies), and forwards opt-in `semantic` and
-`semantic-cuda` features to `tp-index` and `tp-semantic`. Each library exposes
-only what other crates use; helpers that
-other crates' tests need sit behind that crate's `test-support` feature, which
-dependents enable through `[dev-dependencies]`. The root `build.rs` hashes every
-workspace source into the build id, and `src/cli/emission.rs:execute` installs
-it as `crates/tp-core/src/build_identity.rs:BuildIdentity` at startup, so
-libraries read it at runtime and do not rebuild on unrelated edits.
+`semantic-cuda` features to `tp-index` and `tp-semantic`. Shared test fixtures
+live in the dev-only `tp-test-support` crate rather than Cargo features on
+production crates. `src/cli/emission.rs:execute` installs
+`crates/tp-core/src/build_identity.rs:BuildIdentity` once at startup by hashing
+the running executable with BLAKE3, so workspace edits never require a root
+`build.rs` or invalidate cross-worktree compilation caches.
 `crates/tp-index/build.rs` derives the extraction-cache grammar versions from
 the workspace `Cargo.lock`.
 

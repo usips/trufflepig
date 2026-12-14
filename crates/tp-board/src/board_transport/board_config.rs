@@ -89,7 +89,7 @@ impl BoardConfig {
     }
 
     /// Test/local embedding configuration; does not inspect or mutate process env.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn for_database(path: impl AsRef<std::path::Path>) -> Self {
         Self {
             mode: BoardMode::Local,

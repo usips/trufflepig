@@ -21,7 +21,7 @@ pub struct UnlinkedChild {
 /// Runs `child_test` (its full test path) in a copy of this test binary,
 /// unlinks the copy once the child is ready, and asserts the child passed.
 pub fn run_unlinked(child_test: &str) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = super::scratch("unlinked-exe-");
     let executable = directory.path().join("copied-test-binary");
     std::fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
     let mut permissions = std::fs::metadata(&executable).unwrap().permissions();
@@ -41,8 +41,6 @@ pub fn run_unlinked(child_test: &str) {
         .env(RELEASE, &release)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Parallel tests may fork while fs::copy's destination is writable, inheriting its descriptor.
-    // That keeps the copied inode busy until the forked process execs and closes the descriptor.
     let spawn_deadline = Instant::now() + Duration::from_secs(1);
     let mut child = loop {
         match command.spawn() {
@@ -98,7 +96,10 @@ pub fn unlinked_child() -> Option<UnlinkedChild> {
     std::fs::write(PathBuf::from(ready), b"ready").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !release.exists() {
-        assert!(Instant::now() < deadline, "parent did not release child");
+        assert!(
+            Instant::now() < deadline,
+            "parent never unlinked the copied test binary"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     Some(UnlinkedChild {

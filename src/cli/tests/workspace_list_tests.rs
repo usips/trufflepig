@@ -10,7 +10,7 @@ fn in_child(case: &str) -> bool {
     if std::env::var(CHILD_CASE).as_deref() == Ok(case) {
         return true;
     }
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",

@@ -2,7 +2,7 @@ use super::*;
 use std::os::unix::fs::symlink;
 
 fn fixture() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
+    tp_test_support::scratch_dir()
 }
 
 fn write_config(base: &Path, body: &str) -> PathBuf {

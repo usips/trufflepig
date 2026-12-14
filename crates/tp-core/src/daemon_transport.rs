@@ -45,7 +45,6 @@ pub fn request_encoded_size(args: &[String], context: &RequestContext) -> Result
 }
 
 /// Returns `None` only when no daemon is listening; protocol errors stay errors.
-#[cfg(any(test, feature = "test-support"))]
 pub fn request(cache: &Path, args: &[String], context: &RequestContext) -> Result<Option<String>> {
     request_by(
         cache,

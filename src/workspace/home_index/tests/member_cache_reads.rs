@@ -28,7 +28,7 @@ fn fresh_worktree_read_seeds_parent_facts_and_marks_cache_root() {
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-seed"));
     fs::write(
         worktree.join("lib.rs"),
@@ -76,7 +76,7 @@ fn skipped_seed_still_marks_cache_used_for_parent_index_reads() {
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-seed-skip"));
     fs::write(
         worktree.join("lib.rs"),
@@ -121,7 +121,7 @@ fn first_parent_show_publishes_own_index_but_keeps_parent_provenance() {
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-publish"));
     fs::write(
         worktree.join("lib.rs"),
@@ -177,7 +177,7 @@ fn held_worktree_writer_does_not_hide_a_usable_parent_show() {
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-held"));
     let cache = hashed_member_cache(&worktree, Some(fixture.cache.path())).unwrap();
     fs::create_dir_all(&cache).unwrap();
@@ -217,7 +217,7 @@ fn exhausted_shared_slice_keeps_parent_show_answer_without_own_index() {
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-show-shared-slice"));
     fs::write(
         worktree.join("lib.rs"),

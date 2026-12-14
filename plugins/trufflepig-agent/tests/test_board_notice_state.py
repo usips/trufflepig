@@ -1,9 +1,10 @@
 """Notice state is rewritten only when a poll or claim changes it."""
 import sys
-import tempfile
 from pathlib import Path
 import unittest
 from unittest import mock
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "bin"))
@@ -12,7 +13,7 @@ import trufflepig_board_notices as notices  # noqa: E402
 
 class NoticeStateWriteTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(prefix="notice-state-")
+        scratch = scratch_dir("notice-state-")
         self.addCleanup(scratch.cleanup)
         self.state = Path(scratch.name) / "claude-notices"
 

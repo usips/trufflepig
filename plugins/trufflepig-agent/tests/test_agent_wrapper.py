@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from contextlib import contextmanager
 from importlib.machinery import SourceFileLoader
 from unittest.mock import patch
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "bin"))
@@ -200,7 +201,7 @@ class CoverageLineTests(unittest.TestCase):
 
 class AgentWrapperTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-wrapper-")
+        self.scratch = scratch_dir("trufflepig-wrapper-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = {key: value for key, value in os.environ.items()

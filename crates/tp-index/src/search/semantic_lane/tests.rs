@@ -12,8 +12,8 @@ use tp_semantic::{
 
 #[cfg(feature = "semantic")]
 fn fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, tempfile::TempDir, Store) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     for (path, source) in files {
         let destination = root.path().join(path);
         if let Some(parent) = destination.parent() {
@@ -287,8 +287,8 @@ fn no_daemon_search_uses_cached_query_and_source_vectors_without_model() -> anyh
 #[cfg(not(feature = "semantic"))]
 #[test]
 fn semantic_disabled_falls_back_to_lexical_search() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(
         root.path().join("source.rs"),
         b"// lexical fallback needle\n",

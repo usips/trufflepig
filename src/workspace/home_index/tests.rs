@@ -37,7 +37,7 @@ impl SeededWorktree {
         let engine_cache = fixture.member_cache("engine");
         let mut store = Store::open(&engine, &engine_cache).unwrap();
         store.index().unwrap();
-        let elsewhere = tempfile::tempdir().unwrap();
+        let elsewhere = tp_test_support::scratch_dir();
         let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-l1"));
         fs::write(
             worktree.join("lib.rs"),
@@ -579,7 +579,7 @@ fn warming_or_unavailable_home_never_widens() {
     let fixture = Fixture::git_backed();
     fixture.json("engine", &["search", "sym:SharedThing", "in:pack"]);
     fixture.json("engine", &["search", "sym:SharedThing", "in:upstream"]);
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-l2"));
     let text = search_without_waiting(
         &fixture,
@@ -616,7 +616,7 @@ fn warming_or_unavailable_home_never_widens() {
 
 #[test]
 fn divergence_covers_edited_untracked_parent_advanced_and_parent_dirty() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let parent = directory.path().join("parent");
     fs::create_dir(&parent).unwrap();
     for name in ["edited.rs", "same.rs", "dirty.rs"] {
@@ -662,7 +662,7 @@ fn parent_view_requires_a_linked_worktree_of_the_member() {
     let seeded = SeededWorktree::new();
     let config = WorkspaceConfig::load(&seeded.fixture.config).unwrap();
     let engine = config.members.iter().find(|m| m.name == "engine").unwrap();
-    let unrelated = tempfile::tempdir().unwrap();
+    let unrelated = tp_test_support::scratch_dir();
     git(unrelated.path(), &["init", "-q", "-b", "main"]);
     let mut impostor =
         MemberRoot::linked(engine, unrelated.path().canonicalize().unwrap()).unwrap();
@@ -718,7 +718,7 @@ fn hash_check_catches_changes_git_divergence_misses() {
     )
     .unwrap();
     git(&engine, &["commit", "-q", "-am", "move"]);
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-l3"));
     let result_cache =
         crate::workspace::hashed_member_cache(&worktree, Some(fixture.cache.path())).unwrap();
@@ -775,7 +775,7 @@ fn hash_check_catches_changes_git_divergence_misses() {
 
 #[test]
 fn worktree_hashes_are_bounded_and_cached_per_query() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
     fs::write(root.path().join("a.rs"), "fn a() {}\n").unwrap();
     let revision = tp_core::identity::ContentRevision::of(b"fn a() {}\n").to_string();
     let mut hashes = super::WorktreeHashes::default();

@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn verified_digest_is_reused_until_file_identity_changes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tp_test_support::scratch_dir();
         let path = dir.path().join("model.onnx.data");
         fs::write(&path, b"pinned weights").unwrap();
         let assets = manifest_for("model.onnx.data", b"pinned weights");
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn read_verified_asset_returns_the_hashed_bytes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tp_test_support::scratch_dir();
         fs::write(dir.path().join("config.json"), b"{}").unwrap();
         let assets = manifest_for("config.json", b"{}");
         let mut digests = VerifiedAssetDigests::default();

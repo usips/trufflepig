@@ -1,4 +1,3 @@
-use super::backlog_listener::backlog_zero_listener;
 use super::*;
 use crate::daemon_transport::DeadlineWrite;
 use std::io::{self, Read, Write};
@@ -8,12 +7,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+use tp_test_support::backlog_zero_listener;
 
 fn scratch() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("trufflepig-connect-")
-        .tempdir_in(std::env::var_os("TMPDIR").expect("TMPDIR must name disk-backed scratch"))
-        .unwrap()
+    tp_test_support::scratch("tp-conn-")
 }
 
 #[test]

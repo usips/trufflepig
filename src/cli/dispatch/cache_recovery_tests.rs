@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("existing.rs"), "pub fn existing() {}\n")?;
     let mut initial = Store::open(root.path(), cache.path())?;
     initial.index()?;
@@ -14,7 +14,7 @@ fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
     let coverage = serde_json::to_value(initial.coverage()?)?;
     drop(initial);
 
-    tp_core::query_deadline::write_slow_reconcile_fixture(root.path(), "later");
+    tp_test_support::write_slow_reconcile_fixture(root.path(), "later");
     let deadline = QueryDeadline::after(Duration::from_millis(100));
     let started = Instant::now();
     let error = Store::open_for_reconcile(root.path(), cache.path(), deadline.clone())
@@ -35,8 +35,8 @@ fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
 
 #[test]
 fn cold_index_waits_only_for_maintenance_slice_behind_held_writer_lease() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn leased() {}\n")?;
     let mut store = Store::open_for_reconcile(root.path(), cache.path(), QueryDeadline::start())?;
     let lease = std::fs::OpenOptions::new()
@@ -88,8 +88,8 @@ fn cold_index_waits_only_for_maintenance_slice_behind_held_writer_lease() -> Res
 
 #[test]
 fn invalid_cache_error_names_the_selected_path_and_recovery_options() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let scratch = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("cache-file");
     std::fs::write(&cache, "not a directory")?;
     let options = super::super::parse(&[
@@ -117,8 +117,8 @@ fn invalid_cache_error_names_the_selected_path_and_recovery_options() -> Result<
 
 #[test]
 fn no_daemon_map_reports_selected_cache_and_cache_free_source_fallback() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let scratch = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn indexed() {}\n")?;
     let cache = scratch.path().join("cache-file");
     let marker = b"preserve this selected cache path\n";
@@ -150,8 +150,8 @@ fn no_daemon_map_reports_selected_cache_and_cache_free_source_fallback() -> Resu
 
 #[test]
 fn expired_read_does_not_create_a_cache_or_start_reconciliation() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let scratch = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("not-created");
     let options = super::super::parse(&[
         "--no-daemon".to_owned(),
@@ -173,8 +173,8 @@ fn expired_read_does_not_create_a_cache_or_start_reconciliation() -> Result<()> 
 
 #[test]
 fn status_reports_warming_without_creating_an_index() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
     lease.lock_exclusive()?;
@@ -197,8 +197,8 @@ fn status_reports_warming_without_creating_an_index() -> Result<()> {
 
 #[test]
 fn doctor_uses_an_unpublished_view_when_the_writer_lease_is_held() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
     lease.lock_exclusive()?;

@@ -38,7 +38,7 @@ fn create_root(directory: &Path) -> Result<(std::path::PathBuf, std::path::PathB
 
 #[test]
 fn cache_ancestor_refuses_lookup_instead_of_reporting_exhaustive_absence() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, _) = create_root(directory.path())?;
     fs::write(root.join("current.rs"), "pub fn present_needle() {}\n")?;
     for cache in [root.as_path(), directory.path()] {
@@ -68,7 +68,7 @@ fn cache_ancestor_refuses_lookup_instead_of_reporting_exhaustive_absence() -> Re
 
 #[test]
 fn current_search_matches_exact_file_filter_and_uses_cache_free_handles() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("src"))?;
     fs::create_dir_all(root.join("tests"))?;
@@ -138,7 +138,7 @@ fn current_search_matches_exact_file_filter_and_uses_cache_free_handles() -> Res
 
 #[test]
 fn current_map_outlines_only_the_requested_current_file() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("src"))?;
     fs::write(
@@ -168,7 +168,7 @@ fn current_map_outlines_only_the_requested_current_file() -> Result<()> {
 
 #[test]
 fn excluded_current_bytes_do_not_claim_exhaustive_absence() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(
         root.join("large.txt"),
@@ -204,7 +204,7 @@ fn excluded_current_bytes_do_not_claim_exhaustive_absence() -> Result<()> {
 
 #[test]
 fn requested_semantic_lanes_are_reported_unavailable() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(root.join("source.txt"), "Current source lookup evidence.\n")?;
 
@@ -229,7 +229,7 @@ fn requested_semantic_lanes_are_reported_unavailable() -> Result<()> {
 
 #[test]
 fn regex_kind_filter_reports_unmeasured_parser_coverage() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(root.join("source.rs"), "pub fn current_function() {}\n")?;
 
@@ -258,7 +258,7 @@ fn regex_kind_filter_reports_unmeasured_parser_coverage() -> Result<()> {
 fn current_map_rejects_traversal_and_symlink_escape() -> Result<()> {
     use std::os::unix::fs::symlink;
 
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     let outside = directory.path().join("outside.rs");
     fs::write(&outside, "pub fn outside() {}\n")?;

@@ -29,7 +29,7 @@ use super::board_vocabulary::EntryKind;
 use board_authority::authority_for;
 use board_authority::{write_grant, write_revoke};
 pub use board_database::SCHEMA_VERSION;
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub use board_database::seed_storage_schema;
 pub(super) use board_evidence::{can_accept, insert_entry, insert_event, require_plan};
 use board_writes::board_receipts::{is_dedupable, receipt_current, request_dedupe_key};

@@ -16,7 +16,7 @@ use tp_core::identity::GitOid;
 use tp_core::request_context::HarnessLabel;
 
 fn scratch() -> tempfile::TempDir {
-    tp_core::test_fixtures::scratch("feedback-outbox-")
+    tp_test_support::scratch("feedback-outbox-")
 }
 
 fn report() -> BoardRequest {

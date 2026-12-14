@@ -2,10 +2,11 @@
 import os
 from pathlib import Path
 import sys
-import tempfile
 import time
 import unittest
 from unittest import mock
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "hooks"))
@@ -62,7 +63,7 @@ class CallShapeTests(unittest.TestCase):
 
 class TipMarkerTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(prefix="trufflepig-tips-")
+        scratch = scratch_dir("trufflepig-tips-")
         self.addCleanup(scratch.cleanup)
         patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": scratch.name})
         patch.start()

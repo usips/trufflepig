@@ -40,12 +40,7 @@ pub struct ProcessOutput {
 
 impl Fixture {
     pub fn new() -> Self {
-        let parent = scratch_parent();
-        fs::create_dir_all(&parent).unwrap();
-        let temp = tempfile::Builder::new()
-            .prefix("cp-")
-            .tempdir_in(parent)
-            .unwrap();
+        let temp = tp_test_support::scratch("cp-");
         let root = temp.path().join("project");
         let cache = temp.path().join("readonly-cache");
         let system_dir = temp.path().join("system");
@@ -377,23 +372,6 @@ pub(super) fn kill_process_group(process_group: i32, signal: i32) {
     }
 }
 
-fn scratch_parent() -> PathBuf {
-    let configured = std::env::var_os("TMPDIR").map(PathBuf::from);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let codex_tmp = home.map(|home| home.join(".cache/codex-tmp"));
-    let parent = match (configured, codex_tmp) {
-        (Some(configured), Some(codex_tmp)) if configured.starts_with(&codex_tmp) => codex_tmp,
-        (Some(configured), _) => configured,
-        (None, Some(codex_tmp)) => codex_tmp,
-        (None, None) => panic!("HOME or TMPDIR required for integration scratch"),
-    };
-    assert!(
-        parent.is_absolute() && !parent.starts_with("/tmp"),
-        "integration scratch must stay on disk outside /tmp: {}",
-        parent.display()
-    );
-    parent
-}
 
 fn assert_workspace_socket_path_fits(cache: &Path) {
     const WORKSPACE_CACHE_ID_LENGTH: usize = 24;

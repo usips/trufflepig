@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tp_core::query_deadline::QueryDeadline;
 
 fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, crate::store::Store) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     fs::create_dir(&root).unwrap();

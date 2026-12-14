@@ -8,10 +8,7 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
 pub(super) fn scratch() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("trufflepig-daemon-")
-        .tempdir_in(std::env::var_os("TMPDIR").expect("TMPDIR must name disk-backed scratch space"))
-        .unwrap()
+    tp_test_support::scratch("tp-daemon-")
 }
 
 #[test]
@@ -141,7 +138,7 @@ fn daemon_shutdown_unlocks_inherited_file_description() {
 fn daemon_bind_preserves_a_socket_when_its_backlog_probe_times_out() {
     let scratch = scratch();
     let path = scratch.path().join(SOCKET_NAME);
-    let listener = socket_connect::backlog_zero_listener(&path);
+    let listener = tp_test_support::backlog_zero_listener(&path);
     let first =
         socket_connect::connect_by(&path, &QueryDeadline::after(Duration::from_secs(1))).unwrap();
     let original_inode = fs::symlink_metadata(&path).unwrap().ino();

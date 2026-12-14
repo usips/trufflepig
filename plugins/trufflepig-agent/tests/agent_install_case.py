@@ -23,9 +23,12 @@ CURRENT_ROUTER_STATUS = {
 }
 
 
+from scratch_dir import scratch_dir
+
+
 class AgentInstallCase(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="ai-")
+        self.scratch = scratch_dir("ai-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = dict({k: v for k, v in os.environ.items()

@@ -5,8 +5,8 @@ use tp_core::request_context::RequestContext;
 
 #[test]
 fn diff_and_later_pages_preserve_preimage_identity() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let store = tp_index::store::Store::open(root.path(), cache.path()).unwrap();
     let oid = tp_core::identity::GitOid::parse(&"a".repeat(40)).unwrap();
     let revision = tp_core::identity::ContentRevision::of(b"historical source");
@@ -86,8 +86,8 @@ fn candidate_metadata_and_capture_loss_are_explicit() {
 
 #[test]
 fn saved_handles_preserve_identity_and_report_unresolved_handles() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn alpha() {}\n").unwrap();
     let mut store = tp_index::store::Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
@@ -245,8 +245,8 @@ fn complete_json_identity_capture_does_not_mark_truncated() {
 
 #[test]
 fn missing_result_store_marks_expected_json_identity_incomplete() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let saved = SavedEntries::singleton(root.path(), cache.path());
     let response = json!({
         "hits": [{"handle": handle(1), "path": "src/1.rs"}]

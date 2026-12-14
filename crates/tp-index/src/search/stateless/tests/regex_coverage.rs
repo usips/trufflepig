@@ -4,7 +4,7 @@ use tp_core::output::{OutputBudget, OutputFormat};
 
 #[test]
 fn live_regex_exclusions_preserve_complete_zero_and_positive_coverage() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(root.join("accepted.rs"), "fn loc_blind_states() {}\n")?;
     fs::write(root.join("excluded.bin"), b"loc_blind_states\0")?;
@@ -44,7 +44,7 @@ fn live_regex_exclusions_preserve_complete_zero_and_positive_coverage() -> Resul
 
 #[test]
 fn live_regex_page_over_twenty_respects_limit_without_a_cursor() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     for index in 0..25 {
         fs::write(
@@ -81,7 +81,7 @@ fn live_regex_page_over_twenty_respects_limit_without_a_cursor() -> Result<()> {
 
 #[test]
 fn live_regex_hit_cap_keeps_partial_coverage_and_explanation() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     let matches = "hit_cap_marker\n".repeat(crate::results::MAX_HITS + 1);
     fs::write(root.join("many_matches.rs"), matches)?;

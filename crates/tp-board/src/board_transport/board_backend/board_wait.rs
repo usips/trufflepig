@@ -19,7 +19,7 @@ const MAX_INBOX_WAIT: Duration = Duration::from_secs(15);
 
 impl BoardHost {
     /// Inbox waiters currently holding a permit, for lane-capacity tests.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn parked_inbox_waiters(&self) -> usize {
         self.inner.waiters.load(Ordering::Acquire)
     }

@@ -26,7 +26,7 @@ impl SemanticSession {
     pub fn is_loaded(&self) -> bool {
         false
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn initializations(&self) -> u64 {
         0
     }
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn semantic_disabled_does_not_create_cache() -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let absent = directory.path().join("absent");
         assert!(
             SemanticSession::new()
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn semantic_no_daemon_reads_cached_query_without_model() -> Result<()> {
         use super::super::{content_key, embedding_cache::EmbeddingCache};
-        let directory = tempfile::tempdir()?;
+        let directory = tp_test_support::try_scratch_dir()?;
         let mut values = [0.0; super::super::DIMENSIONS];
         values[0] = 1.0;
         EmbeddingCache::open(directory.path())?.put(&content_key("cached"), &Embedding(values))?;

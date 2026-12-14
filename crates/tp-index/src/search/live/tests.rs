@@ -6,8 +6,8 @@ use tp_core::query_deadline::QueryDeadline;
 
 #[test]
 fn binary_files_are_excluded_not_unsearched() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn needle() {}\n").unwrap();
     std::fs::write(root.path().join("blob.bin"), b"needle\0\x01").unwrap();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
@@ -21,8 +21,8 @@ fn binary_files_are_excluded_not_unsearched() {
 
 #[test]
 fn before_compile_timeouts_precede_invalid_regex_errors() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "needle\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
     let query = Query::parse("re:(").unwrap();
@@ -87,8 +87,8 @@ fn before_compile_timeouts_precede_invalid_regex_errors() {
 
 #[test]
 fn files_without_matches_skip_hash_and_extraction() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("a.rs"), "fn needle() {}\n").unwrap();
     std::fs::write(root.path().join("b.rs"), "fn unrelated() {}\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
@@ -128,8 +128,8 @@ fn files_without_matches_skip_hash_and_extraction() {
 
 #[test]
 fn timeout_between_matching_files_returns_error_after_partial_hit() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("a.rs"), "needle\n").unwrap();
     std::fs::write(root.path().join("b.rs"), "needle\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
@@ -176,8 +176,8 @@ fn timeout_between_matching_files_returns_error_after_partial_hit() {
 
 #[test]
 fn peer_drop_inside_match_loop_waits_until_the_64th_match_poll() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("many.rs"), "needle\n".repeat(128)).unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
     let query = Query::parse("re:needle").unwrap();
@@ -230,8 +230,8 @@ fn peer_drop_inside_match_loop_waits_until_the_64th_match_poll() {
 
 #[test]
 fn peer_drop_after_the_last_match_does_not_reject_a_completed_scan() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("only.rs"), "needle\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
     let query = Query::parse("re:needle").unwrap();
@@ -271,8 +271,8 @@ fn peer_drop_after_the_last_match_does_not_reject_a_completed_scan() {
 
 #[test]
 fn clock_expiry_after_the_last_match_does_not_reject_a_completed_scan() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("only.rs"), "needle\n").unwrap();
     let store = Store::open(root.path(), cache.path()).unwrap();
     let query = Query::parse("re:needle").unwrap();
@@ -323,8 +323,8 @@ fn clock_expiry_after_the_last_match_does_not_reject_a_completed_scan() {
 
 #[test]
 fn prepared_search_propagates_live_scan_cancellation_as_an_error() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "needle\n").unwrap();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
@@ -349,8 +349,8 @@ fn prepared_search_propagates_live_scan_cancellation_as_an_error() {
 
 #[test]
 fn peer_drop_is_polled_while_filters_reject_every_walked_file() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     for file in 0..2_048 {
         std::fs::write(root.path().join(format!("f{file}.rs")), "needle\n").unwrap();
     }

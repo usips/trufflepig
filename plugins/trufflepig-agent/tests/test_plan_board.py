@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "bin"))
@@ -22,7 +23,7 @@ from trufflepig_board_notices import (claim_pending_notices, pending_after,
 
 class BoardNoticeStateTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-board-notices-")
+        self.scratch = scratch_dir("trufflepig-board-notices-")
         self.addCleanup(self.scratch.cleanup)
         self.state = Path(self.scratch.name) / "claude-notices"
         self.actor = "claude/claude-agent-session-a"
@@ -126,7 +127,7 @@ class BoardNoticeStateTests(unittest.TestCase):
 
 class BoardWrapperTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-board-wrapper-")
+        self.scratch = scratch_dir("trufflepig-board-wrapper-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = {key: value for key, value in os.environ.items()
@@ -380,7 +381,7 @@ sys.exit(exit_code)
 
 class BoardInstallTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-board-install-")
+        self.scratch = scratch_dir("trufflepig-board-install-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = {key: value for key, value in os.environ.items()

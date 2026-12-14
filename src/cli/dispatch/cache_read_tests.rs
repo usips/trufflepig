@@ -71,8 +71,8 @@ fn hold_index_lease(cache: &Path) -> Result<std::fs::File> {
 
 #[test]
 fn actual_no_daemon_read_serves_published_hits_while_another_writer_holds_lease() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     fs::write(root.path().join("lib.rs"), "pub fn published_hit() {}\n")?;
     let mut initial = Store::open(root.path(), cache.path())?;
     initial.index()?;
@@ -100,8 +100,8 @@ fn actual_no_daemon_read_serves_published_hits_while_another_writer_holds_lease(
 
 #[test]
 fn actual_no_daemon_cold_read_publishes_after_transient_lease_release() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     fs::write(root.path().join("lib.rs"), "pub fn released_hit() {}\n")?;
     let lease = hold_index_lease(cache.path())?;
     let releaser = thread::spawn(move || {
@@ -130,8 +130,8 @@ fn actual_no_daemon_cold_read_publishes_after_transient_lease_release() -> Resul
 
 #[test]
 fn actual_history_read_on_unseeded_cache_creates_no_index() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let cache = tempfile::tempdir()?;
+    let root = tp_test_support::try_scratch_dir()?;
+    let cache = tp_test_support::try_scratch_dir()?;
     run_git(root.path(), &["init", "-q"]);
     run_git(
         root.path(),

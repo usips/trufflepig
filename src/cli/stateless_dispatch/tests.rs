@@ -21,7 +21,7 @@ fn args(root: &Path, cache: &Path, extra: &[&str]) -> Vec<String> {
 
 #[test]
 fn cache_free_emission_creates_no_cache_even_with_default_diagnostics() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("absent-cache");
     fs::create_dir(&root).unwrap();
@@ -50,7 +50,7 @@ fn cache_free_emission_creates_no_cache_even_with_default_diagnostics() {
 
 #[test]
 fn cache_free_lookup_preserves_an_unusable_selected_cache_path() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("cache-file");
     fs::create_dir(&root).unwrap();
@@ -74,7 +74,7 @@ fn cache_free_lookup_preserves_an_unusable_selected_cache_path() {
 
 #[test]
 fn post_dispatch_result_corruption_does_not_start_current_source_fallback() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("cache");
     fs::create_dir(&root).unwrap();
@@ -104,7 +104,7 @@ fn post_dispatch_result_corruption_does_not_start_current_source_fallback() {
 
 #[test]
 fn cache_free_option_rejects_index_only_commands_before_cache_access() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let cache = scratch.path().join("absent-cache");
     for command in [vec!["ctx", "saved:1"], vec!["index"]] {
         let mut extra = vec!["--no-cache"];
@@ -121,7 +121,7 @@ fn cache_free_option_rejects_index_only_commands_before_cache_access() {
 
 #[test]
 fn cache_free_refs_and_directory_map_answer_from_current_bytes() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("absent-cache");
     fs::create_dir_all(root.join("src/stream")).unwrap();

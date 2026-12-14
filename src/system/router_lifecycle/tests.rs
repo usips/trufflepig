@@ -49,7 +49,7 @@ struct WatchFixture {
 }
 
 fn watch_fixture(settle_time: Duration) -> WatchFixture {
-    let directory = tp_core::test_fixtures::scratch("router-lifecycle-");
+    let directory = tp_test_support::scratch("router-lifecycle-");
     let executable = directory.path().join("trufflepig");
     write_binary(&executable, b"old");
     let record = directory.path().join(RESTART_RECORD);
@@ -76,7 +76,7 @@ fn wall(seconds: u64) -> SystemTime {
 
 #[test]
 fn settle_requires_one_launchable_sample_for_the_whole_settle_time() {
-    let directory = tp_core::test_fixtures::scratch("binary-settle-");
+    let directory = tp_test_support::scratch("binary-settle-");
     let path = directory.path().join("trufflepig");
     write_binary(&path, b"first");
     let settle = Duration::from_secs(30);
@@ -149,7 +149,7 @@ fn a_deleted_or_unlaunchable_binary_never_restarts() {
 
 #[test]
 fn guard_allows_three_restarts_per_ten_minutes() {
-    let directory = tp_core::test_fixtures::scratch("restart-guard-");
+    let directory = tp_test_support::scratch("restart-guard-");
     let guard = RestartGuard::new(directory.path().join(RESTART_RECORD));
     for second in [100, 200, 300] {
         assert_eq!(guard.admit(wall(second)), GuardVerdict::Admitted);
@@ -224,7 +224,7 @@ fn detached_lifecycle_is_inert_and_children_lose_the_supervisor_marker() {
 #[test]
 fn spawned_daemons_are_tracked_once_and_stopping_without_listeners_is_prompt() {
     let lifecycle = RouterLifecycle::default();
-    let directory = tp_core::test_fixtures::scratch("spawned-daemons-");
+    let directory = tp_test_support::scratch("spawned-daemons-");
     for _ in 0..3 {
         lifecycle.record_spawn(directory.path());
     }

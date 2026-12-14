@@ -20,5 +20,4 @@ tp-extract.workspace = true
 tp-index.workspace = true
 
 [dev-dependencies]
-tp-core = { workspace = true, features = ["test-support"] }
-tp-index = { workspace = true, features = ["test-support"] }
+tp-test-support.workspace = true

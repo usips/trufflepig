@@ -42,7 +42,8 @@ fn local_board_read_deadline_preserves_peer_cancellation() {
 
 #[test]
 fn local_board_read_deadline_preserves_claim_cancellation() {
-    let claim_path = std::env::temp_dir().join(format!(
+    let scratch = tp_test_support::scratch("local-board-budget-");
+    let claim_path = scratch.path().join(format!(
         "trufflepig-local-board-budget-{}-{}.claim",
         std::process::id(),
         SystemTime::now()

@@ -709,8 +709,8 @@ mod tests {
     /// A cold reader polls a competing writer only within its maintenance slice.
     #[test]
     fn client_reconcile_bounds_a_cold_wait_behind_a_daemon_scan() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         std::fs::write(root.path().join("lib.rs"), "pub fn leased() {}\n").unwrap();
         let lease = std::fs::File::create(cache.path().join("index.lock")).unwrap();
         fs2::FileExt::lock_exclusive(&lease).unwrap();
@@ -733,8 +733,8 @@ mod tests {
     /// Direct path reads need no publication, with or without a serving daemon.
     #[test]
     fn warming_path_reads_leave_the_index_untouched() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n").unwrap();
         let mut deadline = QueryDeadline::start();
         for (args, daemon_running) in [

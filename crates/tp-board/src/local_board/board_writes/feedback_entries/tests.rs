@@ -12,7 +12,7 @@ use std::time::Duration;
 use tp_core::request_context::HarnessLabel;
 
 fn board() -> (tempfile::TempDir, LocalBoard) {
-    let dir = tp_core::test_fixtures::scratch("board-test-");
+    let dir = tp_test_support::scratch("board-test-");
     let board = LocalBoard::open_path(&dir.path().join("board.sqlite3"), Duration::from_secs(1800))
         .unwrap();
     (dir, board)

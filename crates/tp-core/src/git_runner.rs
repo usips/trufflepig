@@ -32,7 +32,6 @@ pub struct GitRepository {
 
 /// Canonical Git common directory of `directory`'s repository or worktree.
 /// Runs only `rev-parse`, without the history version gate.
-#[cfg(any(test, feature = "test-support"))]
 pub fn common_dir(directory: &Path) -> Result<PathBuf> {
     common_dir_bounded(directory, COMMAND_TIMEOUT)
 }
@@ -316,7 +315,7 @@ fn execute_with_program(
     };
     let mut command = Command::new(program);
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
+        if key.to_string_lossy().starts_with("GIT_") && key != "GIT_CEILING_DIRECTORIES" {
             command.env_remove(key);
         }
     }
@@ -468,7 +467,7 @@ mod tests {
 
     #[test]
     fn bounded_git_rejects_symbolic_ref_writes_and_arbitrary_git_dirs() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = tp_test_support::repo_root();
         let write = run_bounded(
             root,
             &["symbolic-ref", "HEAD", "refs/heads/unwanted"],
@@ -509,7 +508,7 @@ mod tests {
     }
 
     fn repository(format: &str) -> tempfile::TempDir {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         git(
             directory.path(),
             &["init", &format!("--object-format={format}")],
@@ -644,7 +643,7 @@ mod tests {
     #[test]
     fn bounded_board_git_uses_243_compatible_no_fetch_policy() {
         use std::os::unix::fs::PermissionsExt;
-        let directory = crate::test_fixtures::scratch("git-243-");
+        let directory = tp_test_support::scratch("git-243-");
         let program = directory.path().join("git243");
         std::fs::write(&program, "#!/bin/sh\nprotocol=no\nfor arg do\n case \"$arg\" in\n --no-lazy-fetch) exit 129;;\n protocol.allow=never) protocol=yes;;\n esac\ndone\n[ \"$protocol\" = yes ] || exit 2\n[ \"$GIT_NO_LAZY_FETCH\" = 1 ] || exit 3\n[ \"${GIT_ALLOW_PROTOCOL+x}\" = x ] && [ -z \"$GIT_ALLOW_PROTOCOL\" ] || exit 4\nprintf 'compatible\\n'\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -675,7 +674,7 @@ mod tests {
 
     #[test]
     fn bounded_board_git_does_not_fetch_missing_promisor_objects() {
-        use crate::test_fixtures::GitFixture;
+        use tp_test_support::GitFixture;
         let fixture = GitFixture::new();
         let oid = fixture.commit("root");
         let clone = fixture.directory.path().join("promisor");

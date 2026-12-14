@@ -20,6 +20,4 @@ pub mod query_deadline;
 pub mod request_context;
 pub mod request_pool;
 pub mod runtime_paths;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_fixtures;
 pub mod workspace_config;

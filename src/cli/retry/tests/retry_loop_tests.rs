@@ -485,7 +485,7 @@ fn assert_busy_fallback_child(child: &str, marker: &str) {
 
 /// Builds a child process that runs `child` against isolated paths and a fake router socket.
 fn busy_fallback_child_command(child: &str) -> (tempfile::TempDir, Command) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tp_test_support::scratch_dir();
     let root = temp.path().join("root");
     let system_dir = temp.path().join("system");
     let spool_dir = temp.path().join("spool");

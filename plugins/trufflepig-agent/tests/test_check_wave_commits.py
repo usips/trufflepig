@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
+
+from scratch_dir import scratch_dir
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/check_wave_commits.py"
@@ -21,9 +22,7 @@ MESSAGE = (
 
 class WaveCommitCheckerTests(unittest.TestCase):
     def setUp(self):
-        scratch = Path(os.environ.get("TMPDIR", Path.home() / ".cache/codex-tmp"))
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="wave-commits-", dir=scratch)
+        self.temporary = scratch_dir("wave-commits-")
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name) / "repo with spaces"
         self.script = SCRIPT

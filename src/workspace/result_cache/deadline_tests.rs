@@ -7,7 +7,7 @@ use std::{
 
 #[test]
 fn workspace_result_save_busy_wait_uses_the_open_deadline() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path();
     let setup_deadline = QueryDeadline::start();
     WorkspaceResults::create(cache, &setup_deadline)?;
@@ -48,7 +48,7 @@ fn workspace_result_save_busy_wait_uses_the_open_deadline() -> Result<()> {
 
 #[test]
 fn workspace_result_save_retries_busy_until_writer_releases() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path();
     let setup_deadline = QueryDeadline::start();
     WorkspaceResults::create(cache, &setup_deadline)?;
@@ -89,7 +89,7 @@ fn workspace_result_save_retries_busy_until_writer_releases() -> Result<()> {
 
 #[test]
 fn workspace_result_open_rejects_an_expired_deadline() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let deadline = QueryDeadline::after(Duration::ZERO);
     let error = match WorkspaceResults::open(directory.path(), &deadline) {
         Err(error) => error,

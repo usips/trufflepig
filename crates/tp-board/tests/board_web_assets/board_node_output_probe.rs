@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf, process::Command, time::Duration};
+use std::{env, process::Command, time::Duration};
 
 use super::run_node_program;
 
@@ -11,7 +11,7 @@ fn failed_program_prints_tail_and_every_not_ok() {
         let node =
             crate::resolve_on_path("node").expect("node on PATH: the test checked Node >=20");
         let fixture =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diagnostic_failure.mjs");
+            tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/diagnostic_failure.mjs");
         let output = run_node_program(&node, &fixture, Duration::from_secs(10))
             .expect("nonzero exit still returns Output");
         assert_eq!(output.status.code(), Some(23));

@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
+
+from scratch_dir import scratch_dir
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/trufflepig-code-search/scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -101,7 +102,7 @@ class RustdocQueryTests(unittest.TestCase):
 
 class RustdocBuildTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(prefix="trufflepig-rustdoc-test-")
+        scratch = scratch_dir("trufflepig-rustdoc-test-")
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.manifest = self.root / "Cargo.toml"

@@ -49,7 +49,7 @@ fn expired_recursive_read_is_interrupted_and_connection_is_reusable() {
 #[test]
 fn removed_spool_claim_interrupts_a_running_recursive_read() {
     let mut board = board(true);
-    let scratch = tp_core::test_fixtures::scratch("board-query-deadline-");
+    let scratch = tp_test_support::scratch("board-query-deadline-");
     let claim = scratch.path().join("request.claimed");
     std::fs::write(&claim, b"claimed").unwrap();
     let deadline = QueryDeadline::after(Duration::from_secs(30)).with_claim_path(claim.clone());

@@ -125,7 +125,7 @@ fn refusal_context_names_the_selected_cache_and_recovery_options() {
 
 #[test]
 fn existing_results_directory_is_an_explicit_invalid_cache_shape() -> Result<()> {
-    let scratch = tempfile::tempdir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("cache");
     fs::create_dir_all(cache.join("results.sqlite3"))?;
 
@@ -142,7 +142,7 @@ fn existing_results_directory_is_an_explicit_invalid_cache_shape() -> Result<()>
 fn preflight_probes_a_real_read_only_selected_cache() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let scratch = tempfile::tempdir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("selected-cache");
     fs::create_dir(&cache)?;
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o555))?;
@@ -161,7 +161,7 @@ fn preflight_probes_a_real_read_only_selected_cache() -> Result<()> {
 
 #[test]
 fn expired_preflight_does_not_create_the_selected_cache() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let cache = scratch.path().join("not-created");
     let deadline = QueryDeadline::after(Duration::ZERO);
 
@@ -172,7 +172,7 @@ fn expired_preflight_does_not_create_the_selected_cache() {
 
 #[test]
 fn successful_preflight_removes_its_probe() -> Result<()> {
-    let scratch = tempfile::tempdir()?;
+    let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("selected-cache");
 
     preflight_results_cache(&cache, None)?;

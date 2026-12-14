@@ -11,7 +11,7 @@ use tp_core::output::OutputBudget;
 
 #[test]
 fn filter_only_file_lookup_reaches_past_catalog_cap_without_parsing_sources() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     let unrelated = root.join("a");
     fs::create_dir_all(&unrelated)?;
@@ -64,7 +64,7 @@ fn filter_only_file_lookup_reaches_past_catalog_cap_without_parsing_sources() ->
 
 #[test]
 fn file_kind_text_query_finds_content_without_a_matching_filename() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     let text = "pub fn process() { let _ = \"zzbodyonlymarker\"; }\n";
     fs::write(root.join("unrelated.rs"), text)?;

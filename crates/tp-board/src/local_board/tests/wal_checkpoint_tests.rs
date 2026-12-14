@@ -3,7 +3,7 @@ use std::time::Instant;
 
 #[test]
 fn writer_bounds_its_wal_and_truncates_it_without_waiting_on_readers() {
-    let directory = tp_core::test_fixtures::scratch("board-wal-");
+    let directory = tp_test_support::scratch("board-wal-");
     let path = directory.path().join("board.sqlite3");
     let wal = directory.path().join("board.sqlite3-wal");
     let mut board = LocalBoard::open_path(&path, Duration::from_secs(120)).unwrap();

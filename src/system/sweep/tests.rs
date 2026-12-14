@@ -2,10 +2,7 @@ use super::*;
 use tp_index::store::Store;
 
 fn scratch() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("trufflepig-sweep-")
-        .tempdir_in(std::env::var_os("TMPDIR").expect("TMPDIR must name disk-backed scratch space"))
-        .unwrap()
+    tp_test_support::scratch("tp-sweep-")
 }
 
 /// Sweeps with the scratch directory holding `base` as the user's home.

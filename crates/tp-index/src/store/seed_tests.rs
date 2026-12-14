@@ -16,7 +16,7 @@ struct SeedFixture {
 
 /// A published member store and an identical, unindexed worktree beside it.
 fn fixture() -> SeedFixture {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let member_root = directory.path().join("member");
     let worktree_root = directory.path().join("worktree");
     for root in [&member_root, &worktree_root] {

@@ -31,8 +31,8 @@ pub(in crate::workspace) struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         for member in ["engine", "pack", "upstream"] {
             fs::create_dir(root.path().join(member)).unwrap();
             fs::write(

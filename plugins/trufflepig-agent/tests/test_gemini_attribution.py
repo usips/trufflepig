@@ -1,9 +1,10 @@
 import json
 import os
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
+from scratch_dir import scratch_dir
 
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -11,7 +12,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 
 class GeminiAttributionTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-gemini-")
+        self.scratch = scratch_dir("trufflepig-gemini-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         harness_prefixes = ("TRUFFLEPIG", "CODEX", "CLAUDE", "GROK", "KIMI", "MUSE", "OPENCODE", "GEMINI",

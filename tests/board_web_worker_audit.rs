@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -174,18 +174,7 @@ impl Router {
 }
 
 fn scratch() -> tempfile::TempDir {
-    let parent = std::env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").expect("HOME or TMPDIR required"))
-                .join(".cache/codex-tmp")
-        });
-    assert!(parent.is_absolute() && !parent.starts_with("/tmp"));
-    std::fs::create_dir_all(&parent).unwrap();
-    tempfile::Builder::new()
-        .prefix("board-web-audit-")
-        .tempdir_in(parent)
-        .unwrap()
+    tp_test_support::scratch("board-web-audit-")
 }
 
 fn create_private_directory(path: &Path) {

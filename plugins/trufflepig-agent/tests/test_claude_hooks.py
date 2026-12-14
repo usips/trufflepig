@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import types
 import unittest
 from unittest import mock
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 HOOK = PLUGIN / "hooks/claude-hooks.py"
@@ -18,7 +19,7 @@ SESSION_HOOK = PLUGIN / "hooks/claude-session.py"
 def isolated_environment(test):
     """The process environment without harness markers, with HOME and XDG pointed at a
     scratch directory so hooks never read or write the real user state."""
-    scratch = tempfile.TemporaryDirectory(prefix="trufflepig-claude-hooks-")
+    scratch = scratch_dir("trufflepig-claude-hooks-")
     test.addCleanup(scratch.cleanup)
     base = Path(scratch.name)
     env = {key: value for key, value in os.environ.items()

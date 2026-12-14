@@ -17,7 +17,7 @@ struct TransferDatabase {
 
 impl TransferDatabase {
     fn new() -> Self {
-        let directory = tp_core::test_fixtures::scratch("task-transfer-tests-");
+        let directory = tp_test_support::scratch("task-transfer-tests-");
         let path = directory.path().join("board.sqlite3");
         let conn = crate::local_board::board_database::open(&path).unwrap().0;
         conn.execute_batch(

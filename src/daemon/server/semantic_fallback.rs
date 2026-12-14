@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn fallback_args_remove_enabled_stages_and_keep_the_search_request() {
-        let root = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
         let args = request_args(root.path(), "json", 1200);
         let (fallback, lexical_args) =
             SemanticAdmissionFallback::from_request(&args, 2, 2).unwrap();
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn fallback_rejects_budget_that_cannot_hold_reserved_coverage() {
-        let root = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
         let args = request_args(root.path(), "json", FALLBACK_BUDGET_RESERVE);
 
         let error = SemanticAdmissionFallback::from_request(&args, 2, 2).unwrap_err();

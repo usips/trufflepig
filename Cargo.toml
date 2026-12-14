@@ -16,6 +16,7 @@ members = [
     "crates/tp-history",
     "crates/tp-index",
     "crates/tp-semantic",
+    "crates/tp-test-support",
 ]
 
 [workspace.package]
@@ -60,6 +61,7 @@ tp-extract = { path = "crates/tp-extract" }
 tp-history = { path = "crates/tp-history" }
 tp-index = { path = "crates/tp-index" }
 tp-semantic = { path = "crates/tp-semantic" }
+tp-test-support = { path = "crates/tp-test-support" }
 
 [dependencies]
 anyhow.workspace = true
@@ -83,10 +85,7 @@ tp-index.workspace = true
 tp-semantic.workspace = true
 
 [dev-dependencies]
-tp-board = { workspace = true, features = ["test-support"] }
-tp-core = { workspace = true, features = ["test-support"] }
-tp-index = { workspace = true, features = ["test-support"] }
-tp-semantic = { workspace = true, features = ["test-support"] }
+tp-test-support.workspace = true
 
 [features]
 # Default builds are minimal and CPU-only (lexical/structural search, history,
@@ -111,6 +110,9 @@ debug = 0
 opt-level = 0
 
 [profile.dev.package.tp-semantic]
+opt-level = 0
+
+[profile.dev.package.tp-test-support]
 opt-level = 0
 
 # Unwinding stays enabled: the daemon pool isolates jobs with catch_unwind.

@@ -121,7 +121,6 @@ pub use acquisition::AcquiredSource;
 pub use acquisition::SourceSide;
 pub use reextraction::{reextract_definition, usable_extraction};
 
-#[cfg(any(test, feature = "test-support"))]
 pub fn show(store: &Store, target: &str, budget: &OutputBudget) -> Result<String> {
     show_with_side(store, target, None, budget)
 }

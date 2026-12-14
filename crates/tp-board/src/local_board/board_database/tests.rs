@@ -14,7 +14,7 @@ pub(super) use schema_refusal_tests::upgrade_schema_before_lock;
 use super::*;
 
 fn directory() -> tempfile::TempDir {
-    tp_core::test_fixtures::scratch("board-test-")
+    tp_test_support::scratch("board-test-")
 }
 
 #[test]

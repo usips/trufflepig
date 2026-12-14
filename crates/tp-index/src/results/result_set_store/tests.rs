@@ -1,6 +1,5 @@
 use super::*;
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
-use tempfile::tempdir;
 use tp_core::query_deadline::QueryDeadline;
 
 fn set() -> StoredResultSet {
@@ -14,7 +13,7 @@ fn set() -> StoredResultSet {
 
 #[test]
 fn expired_open_does_not_create_cache() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let cache = scratch.path().join("not-created");
     let deadline = QueryDeadline::after(Duration::ZERO);
     let started = Instant::now();
@@ -34,7 +33,7 @@ fn expired_open_does_not_create_cache() {
 
 #[test]
 fn deadline_store_saves_and_loads_with_original_snapshot() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let deadline = QueryDeadline::after(Duration::from_secs(5));
     let store = ResultSetStore::open_with_deadline(scratch.path(), &deadline).unwrap();
 
@@ -49,7 +48,7 @@ fn deadline_store_saves_and_loads_with_original_snapshot() {
 
 #[test]
 fn save_lock_wait_uses_remaining_original_budget_and_rolls_back() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let _maintenance = ResultSetStore::open(scratch.path()).unwrap();
     let deadline = QueryDeadline::after(Duration::from_millis(800));
     let store = ResultSetStore::open_with_deadline(scratch.path(), &deadline).unwrap();
@@ -75,7 +74,7 @@ fn save_lock_wait_uses_remaining_original_budget_and_rolls_back() {
 
 #[test]
 fn load_refuses_after_its_original_deadline_expires() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let maintenance = ResultSetStore::open(scratch.path()).unwrap();
     let id = maintenance.save(set()).unwrap();
     let deadline = QueryDeadline::after(Duration::from_millis(250));
@@ -92,7 +91,7 @@ fn load_refuses_after_its_original_deadline_expires() {
 
 #[test]
 fn peer_drop_cancels_a_locked_save_without_persisting_rows() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let (server, client) = UnixStream::pair().unwrap();
     let deadline = QueryDeadline::after(Duration::from_secs(10)).with_peer(Arc::new(server));
     let store = ResultSetStore::open_with_deadline(scratch.path(), &deadline).unwrap();
@@ -122,7 +121,7 @@ fn peer_drop_cancels_a_locked_save_without_persisting_rows() {
 
 #[test]
 fn peer_drop_interrupts_a_long_sqlite_vm_query() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let (server, client) = UnixStream::pair().unwrap();
     let deadline = QueryDeadline::after(Duration::from_secs(10)).with_peer(Arc::new(server));
     let store = ResultSetStore::open_with_deadline(scratch.path(), &deadline).unwrap();
@@ -162,7 +161,7 @@ fn row_count(conn: &Connection) -> i64 {
 
 #[test]
 fn save_records_payload_bytes_in_a_versioned_incremental_file() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let store = ResultSetStore::open(scratch.path()).unwrap();
 
     let id = store.save(set()).unwrap();
@@ -185,7 +184,7 @@ fn save_records_payload_bytes_in_a_versioned_incremental_file() {
 
 #[test]
 fn eviction_uses_recorded_bytes_and_keeps_the_new_set() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let store = ResultSetStore::open(scratch.path()).unwrap();
     let large = store.save(set()).unwrap();
     // Only the recorded size marks this set as filling the cache.
@@ -206,7 +205,7 @@ fn eviction_uses_recorded_bytes_and_keeps_the_new_set() {
 
 #[test]
 fn eviction_removes_oldest_sets_past_the_count_limit() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let store = ResultSetStore::open(scratch.path()).unwrap();
     let mut ids = Vec::with_capacity(MAX_SETS);
     for created in 0..MAX_SETS {
@@ -231,7 +230,7 @@ fn eviction_removes_oldest_sets_past_the_count_limit() {
 
 #[test]
 fn removing_sets_returns_free_pages_to_the_filesystem() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let store = ResultSetStore::open(scratch.path()).unwrap();
     let payload = "x".repeat(1 << 20);
     for index in 0..3 {
@@ -254,7 +253,7 @@ fn removing_sets_returns_free_pages_to_the_filesystem() {
 
 #[test]
 fn stale_layout_is_rebuilt_instead_of_migrated() {
-    let scratch = tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let legacy = Connection::open(scratch.path().join(RESULTS_DATABASE)).unwrap();
     legacy
         .execute_batch(

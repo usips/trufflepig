@@ -1,7 +1,6 @@
 use crate::coded_error::CodedContext;
 use anyhow::Result;
 use std::os::unix::process::CommandExt;
-#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     error::Error,
@@ -125,10 +124,9 @@ fn validate_background_executable(
 
 /// Background spawns this process performed; tests assert a waiting client
 /// spawns no second daemon.
-#[cfg(any(test, feature = "test-support"))]
 static SPAWNED: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub fn spawned_count() -> u64 {
     SPAWNED.load(Ordering::Relaxed)
 }
@@ -136,13 +134,12 @@ pub fn spawned_count() -> u64 {
 /// A detached daemon whose exit is reaped by its own waiter thread, so no
 /// process-wide `waitpid(-1)` can steal another thread's child status.
 pub struct BackgroundChild {
-    #[cfg(any(test, feature = "test-support"))]
     pid: u32,
     exit: mpsc::Receiver<()>,
 }
 
 impl BackgroundChild {
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn id(&self) -> u32 {
         self.pid
     }
@@ -161,9 +158,7 @@ pub fn spawn_background(command: &mut Command) -> io::Result<BackgroundChild> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    #[cfg(any(test, feature = "test-support"))]
     let pid = child.id();
-    #[cfg(any(test, feature = "test-support"))]
     SPAWNED.fetch_add(1, Ordering::Relaxed);
     let (exited, exit) = mpsc::channel();
     std::thread::Builder::new()
@@ -173,11 +168,7 @@ pub fn spawn_background(command: &mut Command) -> io::Result<BackgroundChild> {
             let _ = child.wait();
             let _ = exited.send(());
         })?;
-    Ok(BackgroundChild {
-        #[cfg(any(test, feature = "test-support"))]
-        pid,
-        exit,
-    })
+    Ok(BackgroundChild { pid, exit })
 }
 
 /// Spawns a background process with role and cache details in failures.

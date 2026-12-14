@@ -1,7 +1,7 @@
 use super::*;
 
 fn fixture() -> (tempfile::TempDir, Store, Connection) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     std::fs::create_dir(&root).unwrap();
     let store = Store::open(&root, &directory.path().join("cache")).unwrap();

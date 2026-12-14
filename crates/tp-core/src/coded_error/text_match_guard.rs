@@ -46,10 +46,7 @@ const RAISERS: &[&str] = &[
 
 #[test]
 fn non_test_code_matches_codes_not_rendered_text() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("tp-core sits at crates/tp-core in the workspace");
+    let root = tp_test_support::repo_root();
     let mut violations = Vec::new();
     for path in workspace_sources(root) {
         let relative = path.strip_prefix(root).unwrap().display().to_string();
@@ -83,11 +80,15 @@ fn non_test_code_matches_codes_not_rendered_text() {
     );
 }
 
-/// Rust files under the root package's `src/` and every `crates/*/src/`.
+/// Rust files under the root package's `src/` and every production `crates/*/src/`.
 fn workspace_sources(root: &Path) -> Vec<PathBuf> {
     let mut found = rust_sources(&root.join("src"));
     for entry in std::fs::read_dir(root.join("crates")).unwrap() {
-        found.extend(rust_sources(&entry.unwrap().path().join("src")));
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name == "tp-test-support") {
+            continue;
+        }
+        found.extend(rust_sources(&path.join("src")));
     }
     found
 }

@@ -5,15 +5,16 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-import tempfile
 import unittest
+
+from scratch_dir import scratch_dir
 
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
 class ClaudeIntegrationTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="trufflepig-claude-")
+        self.scratch = scratch_dir("trufflepig-claude-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = {k: v for k, v in os.environ.items()

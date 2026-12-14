@@ -142,8 +142,8 @@ mod tests {
 
     #[test]
     fn owned_context_preserves_provenance_and_rejects_generation_drift() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         std::fs::write(root.path().join("lib.rs"), "struct Engine {}\n").unwrap();
         let mut store = Store::open(root.path(), cache.path()).unwrap();
         store.index().unwrap();

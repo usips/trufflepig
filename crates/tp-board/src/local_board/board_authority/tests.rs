@@ -10,7 +10,7 @@ use std::time::Duration;
 use tp_core::request_context::HarnessLabel;
 
 fn database() -> (tempfile::TempDir, LocalBoard) {
-    let directory = tp_core::test_fixtures::scratch("board-authority-");
+    let directory = tp_test_support::scratch("board-authority-");
     let board = LocalBoard::open_path(
         &directory.path().join("board.sqlite3"),
         Duration::from_secs(120),

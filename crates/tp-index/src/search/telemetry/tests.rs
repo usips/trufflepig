@@ -7,8 +7,8 @@ use tp_core::query_deadline::QueryDeadline;
 use tp_semantic::SemanticSession;
 
 fn observed(query: &str) -> (crate::results::ResultSet, RetrievalTrace) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(
         root.path().join("alpha.rs"),
         b"fn alpha() {}\nfn caller() { alpha(); }\n",
@@ -128,8 +128,8 @@ fn retrieval_observations_bound_serialized_metadata() {
 
 #[test]
 fn retrieval_observations_retain_failed_lane_without_error_text() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
     let mut trace = RetrievalTrace::default();
@@ -157,8 +157,8 @@ fn retrieval_observations_retain_failed_lane_without_error_text() {
 #[cfg(not(feature = "semantic"))]
 #[test]
 fn retrieval_observations_identify_semantic_preparation_failure() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
     let mut trace = RetrievalTrace::default();

@@ -3,7 +3,7 @@ use tp_core::path_codec::{decode_path, encode_path};
 use tp_core::query_deadline::QueryDeadline;
 
 fn fixture() -> (tempfile::TempDir, Store) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     std::fs::create_dir(&root).unwrap();
     let store = Store::open(&root, &directory.path().join("cache")).unwrap();
@@ -169,7 +169,7 @@ fn open_read_rejects_writes() {
 
 #[test]
 fn open_read_reports_unpublished_or_foreign_index() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     std::fs::create_dir(&root).unwrap();
     let cache = directory.path().join("cache");
@@ -210,7 +210,7 @@ fn open_read_interrupts_statements_after_its_deadline() {
 
 #[test]
 fn parent_view_reads_worktree_bytes() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let parent = directory.path().join("parent");
     let worktree = directory.path().join("worktree");
     let (parent_cache, worktree_cache) = (directory.path().join("pc"), directory.path().join("wc"));

@@ -17,7 +17,7 @@ fn one_file_regex(root: &Path, cache: &Path, text: &str) -> Result<crate::result
 
 #[test]
 fn one_file_regex_fits_the_default_budget_alone_and_across_six_members() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let mut members = Vec::with_capacity(6);
     for index in 0..6 {
         let root = directory.path().join(format!("member{index}"));

@@ -1559,6 +1559,7 @@ dependencies = [
  "tempfile",
  "toml",
  "tp-core",
+ "tp-test-support",
  "uuid",
 ]
 
@@ -1576,6 +1577,7 @@ dependencies = [
  "tempfile",
  "tiktoken-rs",
  "toml",
+ "tp-test-support",
  "uuid",
 ]
 
@@ -1610,6 +1612,7 @@ dependencies = [
  "tp-core",
  "tp-extract",
  "tp-index",
+ "tp-test-support",
 ]
 
 [[package]]
@@ -1631,6 +1634,7 @@ dependencies = [
  "tp-core",
  "tp-extract",
  "tp-semantic",
+ "tp-test-support",
  "tree-sitter",
  "tree-sitter-php",
  "uuid",
@@ -1652,6 +1656,16 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+ "tp-core",
+ "tp-test-support",
+]
+
+[[package]]
+name = "tp-test-support"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
  "tp-core",
 ]
 
@@ -1776,6 +1790,7 @@ dependencies = [
  "tp-history",
  "tp-index",
  "tp-semantic",
+ "tp-test-support",
  "uuid",
 ]
 

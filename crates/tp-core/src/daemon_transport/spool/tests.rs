@@ -3,7 +3,7 @@ use std::fs::File;
 
 #[test]
 fn request_publication_does_not_rename_after_temp_write_expires_deadline() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tp_test_support::scratch_dir();
     let request_path = dir.path().join("request.request");
     let temporary = temporary_path(&request_path);
     let deadline = QueryDeadline::after(Duration::from_millis(250));
@@ -40,7 +40,7 @@ fn claimed_spool_age_is_subtracted_from_each_tier_budget() {
     .unwrap();
     let publication_age = Duration::from_secs(22);
 
-    let router_dir = tempfile::tempdir().unwrap();
+    let router_dir = tp_test_support::scratch_dir();
     let mut router_spool = SpoolServer::open(router_dir.path()).unwrap();
     let router_request = router_dir
         .path()
@@ -61,7 +61,7 @@ fn claimed_spool_age_is_subtracted_from_each_tier_budget() {
         "the 22-second publication age must be subtracted from the 28-second router budget"
     );
 
-    let root_dir = tempfile::tempdir().unwrap();
+    let root_dir = tp_test_support::scratch_dir();
     let mut root_spool = SpoolServer::open(root_dir.path()).unwrap();
     let root_request = root_dir
         .path()
@@ -85,7 +85,7 @@ fn claimed_spool_age_is_subtracted_from_each_tier_budget() {
 
 #[test]
 fn router_restart_and_orphan_sweep_preserve_durable_feedback() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tp_test_support::scratch_dir();
     let id = uuid::Uuid::new_v4();
     let durable = ["feedback", "feedback.quarantine"];
     let modified = SystemTime::now() - ORPHAN_AGE - Duration::from_secs(1);
@@ -106,7 +106,7 @@ fn router_restart_and_orphan_sweep_preserve_durable_feedback() {
 
 #[test]
 fn restart_reaps_abandoned_pending_and_expires_quarantine_after_thirty_days() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tp_test_support::scratch_dir();
     let id = uuid::Uuid::new_v4();
     let cases = [
         (
@@ -154,7 +154,7 @@ fn restart_reaps_abandoned_pending_and_expires_quarantine_after_thirty_days() {
 
 #[test]
 fn orphan_sweep_removes_only_expired_transport_files() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tp_test_support::scratch_dir();
     let id = uuid::Uuid::new_v4();
     let old = dir.path().join(format!("{id}.reply.tmp"));
     let fresh = dir.path().join(format!("{id}.reply"));

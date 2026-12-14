@@ -33,8 +33,8 @@ fn fallback_admits_only_current_path_show_targets() {
 
 #[test]
 fn fallback_preserves_root_cache_workspace_member_and_identity_options() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let workspace = root.path().join("workspace.toml");
     fs::write(&workspace, "[workspace]\n").unwrap();
     let arguments = vec![
@@ -66,8 +66,8 @@ fn fallback_preserves_root_cache_workspace_member_and_identity_options() {
 
 #[test]
 fn exhausted_busy_fallback_reads_current_source_from_the_requested_root() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     let source = root.path().join("src/lib.rs");
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(&source, "pub fn fallback_current_bytes() {}\n").unwrap();
@@ -112,8 +112,8 @@ fn exhausted_busy_fallback_reads_current_source_from_the_requested_root() {
 
 #[test]
 fn current_path_show_survives_refused_daemon_cache_creation() {
-    let root = tempfile::tempdir().unwrap();
-    let cache_parent = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache_parent = tp_test_support::scratch_dir();
     let source = root.path().join("src/lib.rs");
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(&source, "pub fn cache_refusal_bytes() {}\n").unwrap();
@@ -156,7 +156,7 @@ fn current_path_show_survives_refused_daemon_cache_creation() {
 
 #[test]
 fn exhausted_busy_fallback_keeps_the_original_expired_deadline() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
     let arguments = vec![
         "--root".to_owned(),
         root.path().display().to_string(),

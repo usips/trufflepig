@@ -24,8 +24,8 @@ pub(super) struct IndexedFixture {
 
 impl IndexedFixture {
     pub(super) fn new(files: &[(&str, &str)]) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         for &(path, source) in files {
             let path = root.path().join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

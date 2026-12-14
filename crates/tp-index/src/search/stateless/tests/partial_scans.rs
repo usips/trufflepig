@@ -11,7 +11,7 @@ fn write_many(root: &Path, directory: &str, count: usize, body: &str) -> Result<
 
 #[test]
 fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     write_many(&root, "src/deep", 10, "pub fn shared_needle() {}\n")?;
     let query = Query::parse("sym:shared_needle")?;
@@ -98,7 +98,7 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
 
 #[test]
 fn invocation_directory_files_are_read_before_the_rest() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     write_many(&root, "a", 3, "pub fn shared_needle() {}\n")?;
     write_many(&root, "z/here", 3, "pub fn shared_needle() {}\n")?;
@@ -128,7 +128,7 @@ fn invocation_directory_files_are_read_before_the_rest() -> Result<()> {
 
 #[test]
 fn literal_prefilter_completes_a_large_tree_extracting_only_matching_files() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     write_many(
         &root,
@@ -169,7 +169,7 @@ fn literal_prefilter_completes_a_large_tree_extracting_only_matching_files() -> 
 
 #[test]
 fn file_kind_path_matches_fill_the_page_without_reading_bodies() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     write_many(&root, "other", 1_000, "manifest mentioned in a body\n")?;
     fs::create_dir_all(root.join("data"))?;
@@ -222,7 +222,7 @@ fn file_kind_path_matches_fill_the_page_without_reading_bodies() -> Result<()> {
 
 #[test]
 fn stateless_refs_report_sites_and_partial_coverage() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("src/use"))?;
     fs::write(root.join("src/def.rs"), "pub fn ref_target() {}\n")?;
@@ -273,7 +273,7 @@ fn stateless_refs_report_sites_and_partial_coverage() -> Result<()> {
 
 #[test]
 fn directory_map_outlines_files_and_reports_a_partial_remainder() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::create_dir_all(root.join("src/stream/inner"))?;
     fs::write(
@@ -328,7 +328,7 @@ fn directory_map_outlines_files_and_reports_a_partial_remainder() -> Result<()> 
 
 #[test]
 fn binary_excluded_stays_complete_while_oversized_text_is_partial_and_named() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(root.join("accepted.rs"), "pub fn live_needle() {}\n")?;
     fs::write(root.join("asset.bin"), b"live_needle\0binary")?;
@@ -390,7 +390,7 @@ fn binary_excluded_stays_complete_while_oversized_text_is_partial_and_named() ->
 
 #[test]
 fn parse_failure_keeps_lexical_complete_but_marks_structural_queries_partial() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let (root, cache) = create_root(directory.path())?;
     fs::write(root.join("good.rs"), "pub fn parse_marker() {}\n")?;
     fs::write(root.join("broken.rs"), "pub fn parse_marker( { let = ;\n")?;

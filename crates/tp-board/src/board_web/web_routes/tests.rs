@@ -50,7 +50,7 @@ fn every_ui_module_is_a_public_asset() {
             }
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/board_web/assets");
+    let root = tp_test_support::repo_root().join("crates/tp-board/src/board_web/assets");
     let mut modules = Vec::new();
     collect(&root, &root, &mut modules);
     assert!(
@@ -92,7 +92,7 @@ fn render_fixture_with(reader: FeedReader) -> RenderFixture {
 }
 
 fn render_fixture_with_ingest(reader: FeedReader, ingest: web_ops::IngestFlight) -> RenderFixture {
-    let directory = tp_core::test_fixtures::scratch("web-render-");
+    let directory = tp_test_support::scratch("web-render-");
     let config = BoardConfig::for_database(directory.path().join("web.sqlite3"));
     let store = WebStore::open_at(
         BoardConfigCache::with_config(config.clone()),

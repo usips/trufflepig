@@ -11,7 +11,7 @@ use std::time::Duration;
 use tp_core::request_context::HarnessLabel;
 
 fn board() -> (tempfile::TempDir, LocalBoard) {
-    let directory = tp_core::test_fixtures::scratch("task-move-authority-");
+    let directory = tp_test_support::scratch("task-move-authority-");
     let board = LocalBoard::open_path(
         &directory.path().join("board.sqlite3"),
         Duration::from_secs(120),

@@ -3,7 +3,7 @@ use crate::repo_identity::tests::FixtureRegistration;
 use crate::{board_projects::ProjectResolver, board_protocol::ReadScope};
 use serde_json::json;
 use std::fs;
-use tp_core::test_fixtures::GitFixture;
+use tp_test_support::GitFixture;
 mod host_project_fixture;
 use host_project_fixture::HostProjectFixture;
 

@@ -1,8 +1,8 @@
 //! A throwaway Git repository with a deterministic author and clock.
-use crate::identity::GitOid;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tp_core::identity::GitOid;
 
 pub struct GitFixture {
     pub directory: tempfile::TempDir,
@@ -10,9 +10,15 @@ pub struct GitFixture {
     clock: Cell<i64>,
 }
 
+impl Default for GitFixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GitFixture {
     pub fn new() -> Self {
-        let directory = super::scratch("git-fixture-");
+        let directory = super::scratch("g-");
         let root = directory.path().join("repo");
         std::fs::create_dir(&root).unwrap();
         let fixture = Self {

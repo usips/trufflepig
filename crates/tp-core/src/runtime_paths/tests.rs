@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_fixtures::env_lookup;
+use tp_test_support::env_lookup;
 
 fn no_login_session() -> Option<PathBuf> {
     None

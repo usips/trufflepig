@@ -20,7 +20,7 @@ struct Tree {
 impl Tree {
     fn new(trusted_stats: bool) -> Self {
         TEST_PASS_START_SKEW_NS.set(if trusted_stats { 60_000_000_000 } else { 0 });
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let root = directory.path().join("root");
         std::fs::create_dir(&root).unwrap();
         let store = Store::open(&root, &directory.path().join("cache")).unwrap();

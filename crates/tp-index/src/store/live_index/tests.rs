@@ -3,7 +3,7 @@ use crate::store::{Store, is_index_warming};
 use std::time::Duration;
 
 fn indexed_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     std::fs::create_dir(&root).unwrap();
@@ -91,7 +91,7 @@ fn mismatched_schema_revision_waits_for_a_free_writer_lease() {
 
 #[test]
 fn unstamped_legacy_index_is_discarded() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();

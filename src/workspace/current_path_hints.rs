@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn suggests_verified_owner_and_excludes_same_named_main_checkout() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let main_root = directory.path().join("main");
         let worktree_root = directory.path().join("worktree");
         let owner_root = directory.path().join("owner");
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn ignores_traversal_handles_symlink_escapes_and_unrelated_errors() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let selected_root = directory.path().join("selected");
         let other_root = directory.path().join("other");
         let outside_root = directory.path().join("outside");

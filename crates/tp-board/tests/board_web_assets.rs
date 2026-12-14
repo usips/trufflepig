@@ -110,7 +110,7 @@ fn node_version_parsing_requires_a_v_prefixed_major() {
 
 /// Sorted `*.test.mjs` files beneath the board asset test directory.
 fn asset_test_files() -> Vec<PathBuf> {
-    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/board_web/assets/tests");
+    let tests = tp_test_support::repo_root().join("crates/tp-board/src/board_web/assets/tests");
     // Node >=21 treats a `--test` directory argument as a single module and
     // dies with MODULE_NOT_FOUND (nodejs/node#64555); explicit files run
     // identically on every Node >=20.
@@ -170,7 +170,7 @@ fn leaked_timer_fails_instead_of_hanging() {
         return;
     };
     let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/leaked_timer.test.mjs");
+        tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/leaked_timer.test.mjs");
     let error = run_node_tests(&node, &[fixture], Duration::from_secs(3))
         .expect_err("a leaked interval keeps the node event loop alive");
     assert!(
@@ -184,7 +184,7 @@ fn chatty_suite_passes_within_deadline() {
     let Some(node) = node_20("chatty_suite_passes_within_deadline") else {
         return;
     };
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/noisy_pass.mjs");
+    let fixture = tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/noisy_pass.mjs");
     let output = run_node_program(&node, &fixture, Duration::from_secs(10))
         .expect("noisy passing Node test completes");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -208,7 +208,7 @@ fn noisy_node_failure_preserves_both_streams_and_diagnostic() {
         return;
     };
     let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/noisy_failure.mjs");
+        tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/noisy_failure.mjs");
     let output = run_node_program(&node, &fixture, Duration::from_secs(30))
         .expect("a nonzero Node exit returns captured output");
     let stdout = String::from_utf8_lossy(&output.stdout);

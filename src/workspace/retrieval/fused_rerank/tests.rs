@@ -64,8 +64,8 @@ fn workspace() -> Workspace {
     let mut stores = Vec::new();
     let mut member_hits = Vec::new();
     for member in MEMBERS {
-        let root = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
+        let cache = tp_test_support::scratch_dir();
         for number in 0..FILES_PER_MEMBER {
             let body = format!("marker {member} {number}\n");
             std::fs::write(root.path().join(format!("{member}{number:02}.md")), body).unwrap();
@@ -141,7 +141,7 @@ fn rerank(
     scorer: &RecordingScorer,
     deadline: &QueryDeadline,
 ) -> RerankOutcome {
-    let cache = tempfile::tempdir().unwrap();
+    let cache = tp_test_support::scratch_dir();
     let mut trace = RetrievalTrace::default();
     let query = Query::parse("marker").unwrap();
     let rerank = FinalRerank {

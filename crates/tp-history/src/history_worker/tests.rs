@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn leases_expire_and_can_be_renewed_without_duplicate_roots() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");
     let cache = directory.path().join("history");
     fs::create_dir(&root)?;
@@ -21,7 +21,7 @@ fn leases_expire_and_can_be_renewed_without_duplicate_roots() -> Result<()> {
 
 #[test]
 fn worktrees_have_independent_leases() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path().join("history");
     let left = directory.path().join("left");
     let right = directory.path().join("right");
@@ -49,7 +49,7 @@ fn worktrees_have_independent_leases() -> Result<()> {
 
 #[test]
 fn worker_lock_excludes_duplicates_and_releases_on_exit() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     assert!(!is_running(directory.path())?);
     let first = worker_lock(directory.path())?;
     first.try_lock_exclusive()?;
@@ -72,7 +72,7 @@ fn worker_lock_excludes_duplicates_and_releases_on_exit() -> Result<()> {
 
 #[test]
 fn missing_worker_executable_preserves_io_cause_and_history_context() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("repository-root");
     let cache = directory.path().join("history-cache");
     fs::create_dir(&root)?;
@@ -100,7 +100,7 @@ fn missing_worker_executable_preserves_io_cause_and_history_context() -> Result<
 
 #[test]
 fn worker_exit_unlocks_despite_an_inherited_file_description() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let owner = worker_lock(directory.path())?;
     owner.try_lock_exclusive()?;
     // A dup retains the same open-file description as a fork before exec.
@@ -113,7 +113,7 @@ fn worker_exit_unlocks_despite_an_inherited_file_description() -> Result<()> {
 
 #[test]
 fn oversized_or_malformed_leases_do_not_keep_worker_alive() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path();
     private_directory(&cache.join(REGISTRATIONS))?;
     fs::write(cache.join(REGISTRATIONS).join("malformed"), b"{broken")?;
@@ -126,7 +126,7 @@ fn oversized_or_malformed_leases_do_not_keep_worker_alive() -> Result<()> {
 
 #[test]
 fn registration_cache_is_private() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path().join("cache");
     register(directory.path(), &cache)?;
     assert_eq!(fs::metadata(&cache)?.permissions().mode() & 0o777, 0o700);
@@ -143,7 +143,7 @@ fn registration_cache_is_private() -> Result<()> {
 
 #[test]
 fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path().join("cache");
     register(directory.path(), &cache)?;
     let (finished, receive) = std::sync::mpsc::channel();
@@ -184,7 +184,7 @@ fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
 
 #[test]
 fn cache_identity_shares_worktrees_and_isolates_clones_and_overrides() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let repository = directory.path().join("repository");
     let worktree = directory.path().join("worktree");
     let clone = directory.path().join("clone");
@@ -255,7 +255,7 @@ fn worker_fixture_git(root: &Path, arguments: &[&std::ffi::OsStr]) -> Result<()>
 
 #[test]
 fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("repository");
     let cache = directory.path().join("cache");
     fs::create_dir(&root)?;

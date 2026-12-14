@@ -3,8 +3,8 @@ use crate::{search, source};
 use tp_core::output::{OutputBudget, OutputFormat};
 
 fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Store) {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(
         root.path().join("lib.rs"),
         "fn alpha() {}\nfn beta() { alpha(); }\n",

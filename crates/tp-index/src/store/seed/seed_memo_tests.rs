@@ -16,7 +16,7 @@ struct SeedMemoFixture {
 }
 
 fn fixture() -> SeedMemoFixture {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let member_root = directory.path().join("member");
     let worktree_root = directory.path().join("worktree");
     fs::create_dir(&member_root).unwrap();

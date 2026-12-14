@@ -32,7 +32,7 @@ fn wal_close_and_cache_write_progress_is_bounded() {
         return;
     }
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .arg(CHILD_TEST)
         .arg("--exact")

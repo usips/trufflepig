@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn semantic_cache_survives_restart_and_evicts() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let first = vector(0);
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT)?;
         cache.put("first", &first)?;
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn semantic_cache_rejects_raw_corruption_and_provenance_mismatch() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT * 2)?;
         let key = "corrupt";
         cache.put(key, &vector(0))?;
@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn semantic_cache_batches_reads_and_writes_in_one_snapshot() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT * 32)?;
         let first = vector(0);
         let second = vector(1);
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn semantic_cache_get_does_not_write_recency() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT * 32)?;
         cache.put("stable", &vector(0))?;
         let before: i64 =
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn semantic_cache_snapshots_are_concurrent_with_writes() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT * 32)?;
         cache.put("stable", &vector(0))?;
         let before_write = cache.begin_snapshot()?;
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn query_cache_open_does_not_wait_for_a_writer() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let mut cache = EmbeddingCache::with_limit(dir.path(), MIN_LIMIT * 2)?;
         cache.put("stable", &vector(0))?;
         drop(cache);
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn query_cache_writer_initializes_an_empty_cache() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = tp_test_support::try_scratch_dir()?;
         let vector = vector(0);
         let mut cache = EmbeddingCache::open_query_writer(dir.path())?;
         cache.put("first", &vector)?;

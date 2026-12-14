@@ -2,9 +2,10 @@
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
+
+from scratch_dir import scratch_dir
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -21,7 +22,7 @@ BOARD = "trufflepig-board.service"
 
 class AgentRouterIdentityInstallTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="router-unit-conflict-")
+        self.scratch = scratch_dir("router-unit-conflict-")
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.unit_directory = self.root / "systemd/user"

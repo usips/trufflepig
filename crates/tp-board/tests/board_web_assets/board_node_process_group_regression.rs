@@ -2,7 +2,6 @@
 
 use std::{
     env,
-    path::PathBuf,
     process::Command,
     time::{Duration, Instant},
 };
@@ -48,8 +47,8 @@ pub(crate) fn run_process_group_regression(test_name: &str) {
     }
 
     let node = crate::resolve_on_path("node").expect("node on PATH: the test checked Node >=20");
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/descendant_open_pipes.test.mjs");
+    let fixture = tp_test_support::repo_root()
+        .join("crates/tp-board/tests/fixtures/descendant_open_pipes.test.mjs");
     let error = run_node_tests(&node, &[fixture], Duration::from_secs(3))
         .expect_err("a descendant keeping pipes open must hit the deadline");
     assert!(

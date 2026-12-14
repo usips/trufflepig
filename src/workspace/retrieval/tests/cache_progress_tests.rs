@@ -16,7 +16,7 @@ fn actual_no_daemon_worktree_read_serves_parent_hit_promptly_under_held_lease() 
         .index()
         .unwrap();
 
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-held-lease"));
     fs::write(
         worktree.join("lib.rs"),

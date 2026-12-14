@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn registered_paths_and_shared_content_stay_in_memory() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let root = directory.path().join("repo");
         std::fs::create_dir_all(root.join("lib")).unwrap();
         std::fs::create_dir_all(root.join("nested/lib")).unwrap();
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn duplicate_revision_with_different_bytes_is_rejected() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tp_test_support::scratch_dir();
         let root = directory.path().join("repo");
         std::fs::create_dir_all(&root).unwrap();
         let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();

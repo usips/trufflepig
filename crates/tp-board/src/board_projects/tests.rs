@@ -1,7 +1,7 @@
 use super::*;
 use crate::repo_identity::tests::FixtureRegistration;
-use tp_core::test_fixtures::GitFixture;
 use tp_core::workspace_config::WorkspaceConfig;
+use tp_test_support::GitFixture;
 
 mod project_fixture;
 use project_fixture::ProjectFixture;
@@ -174,40 +174,45 @@ fn dangling_board_symlink_is_not_treated_as_absent() {
 
 #[test]
 fn invalid_config_and_missing_or_non_git_members_remain_visible() {
-    let mut fixture = ProjectFixture::new();
-    let plain = fixture.directory.path().join("plain");
-    fs::create_dir(&plain).unwrap();
-    let missing = fixture.directory.path().join("missing");
-    fixture.workspace(
-        "members",
-        "Members",
-        &[("missing", &missing), ("plain", &plain)],
+    tp_test_support::with_git_ceiling(
+        "board_projects::tests::invalid_config_and_missing_or_non_git_members_remain_visible",
+        || {
+            let mut fixture = ProjectFixture::new();
+            let plain = fixture.directory.path().join("plain");
+            fs::create_dir(&plain).unwrap();
+            let missing = fixture.directory.path().join("missing");
+            fixture.workspace(
+                "members",
+                "Members",
+                &[("missing", &missing), ("plain", &plain)],
+            );
+            let bad = fixture.workspace("bad", "Bad", &[("plain", &plain)]);
+            fs::write(&bad.path, "invalid = [").unwrap();
+            let projects = fixture.resolve("fixture-host");
+            assert_eq!(projects.len(), 2);
+            let members = &projects
+                .iter()
+                .find(|project| project.raw_name == "Members")
+                .unwrap()
+                .project;
+            assert!(members.repo_keys.is_empty());
+            assert_eq!(
+                members
+                    .unavailable
+                    .iter()
+                    .map(|member| member.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["missing", "plain"]
+            );
+            assert!(members.unavailable.iter().all(|member| !member.available));
+            let invalid = &projects
+                .iter()
+                .find(|project| project.project.id == bad.id)
+                .unwrap()
+                .project;
+            assert_eq!(invalid.unavailable[0].root, bad.path);
+        },
     );
-    let bad = fixture.workspace("bad", "Bad", &[("plain", &plain)]);
-    fs::write(&bad.path, "invalid = [").unwrap();
-    let projects = fixture.resolve("fixture-host");
-    assert_eq!(projects.len(), 2);
-    let members = &projects
-        .iter()
-        .find(|project| project.raw_name == "Members")
-        .unwrap()
-        .project;
-    assert!(members.repo_keys.is_empty());
-    assert_eq!(
-        members
-            .unavailable
-            .iter()
-            .map(|member| member.name.as_str())
-            .collect::<Vec<_>>(),
-        ["missing", "plain"]
-    );
-    assert!(members.unavailable.iter().all(|member| !member.available));
-    let invalid = &projects
-        .iter()
-        .find(|project| project.project.id == bad.id)
-        .unwrap()
-        .project;
-    assert_eq!(invalid.unavailable[0].root, bad.path);
 }
 
 #[test]

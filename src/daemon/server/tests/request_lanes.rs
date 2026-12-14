@@ -1,7 +1,6 @@
 use super::super::request_admission::RequestAdmission;
 use super::*;
 use std::fs::File;
-use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};

@@ -201,7 +201,7 @@ fn saturated_semantic_root_serves_annotated_lexical_search_without_extra_semanti
     );
     let router_root = router.root.clone();
     let router_cache = router.cache.clone();
-    let workspace_files = tempfile::tempdir().unwrap();
+    let workspace_files = tp_test_support::scratch_dir();
     let config = semantic_workspace(workspace_files.path(), &router_root);
     let mut router = RunningRouter(Some(router));
     let release = ReleaseGates(vec![semantic_gate, lexical_gate.clone()]);

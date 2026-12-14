@@ -31,7 +31,7 @@ fn add_extension(root: &Path, addon: &str, base: &str, implementation: &str, ord
 }
 
 fn fixture() -> (tempfile::TempDir, Store) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     let cache = directory.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();

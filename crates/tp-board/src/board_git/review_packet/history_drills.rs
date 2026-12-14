@@ -130,7 +130,7 @@ fn version_supported(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tp_core::test_fixtures::GitFixture;
+    use tp_test_support::GitFixture;
 
     #[test]
     fn history_drills_reject_shallow_boundary_with_missing_raw_parent() {
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn history_drills_refuse_old_git_and_unavailable_blob_objects_drill_hint() {
-        if !tp_core::test_fixtures::git_version::at_least(
+        if !tp_test_support::git_version::at_least(
             2,
             55,
             "history_drills_refuse_old_git_and_unavailable_blob_objects_drill_hint",

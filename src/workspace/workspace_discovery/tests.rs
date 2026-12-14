@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tp_core::workspace_config::registered_workspaces_from;
 
 fn fixture() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
+    tp_test_support::scratch_dir()
 }
 
 fn write_config(base: &Path, body: &str) -> PathBuf {
@@ -135,7 +135,7 @@ fn workspace_registry_rejects_ambiguous_membership_and_stale_entries() {
 
 #[test]
 fn registered_workspace_reader_resolves_entries_from_registry_location() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let base = directory.path();
     fs::create_dir_all(base.join("host/repo")).unwrap();
     fs::create_dir(base.join("elsewhere")).unwrap();

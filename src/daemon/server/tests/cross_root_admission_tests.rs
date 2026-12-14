@@ -494,8 +494,8 @@ fn router_caps_overlapping_workspace_work_while_roots_keep_other_lanes_live() {
         released: false,
     };
 
-    let workspace_files = tempfile::tempdir().unwrap();
-    let shared_member = tempfile::tempdir().unwrap();
+    let workspace_files = tp_test_support::scratch_dir();
+    let shared_member = tp_test_support::scratch_dir();
     let config_a = write_workspace(
         workspace_files.path(),
         "workspace-a",

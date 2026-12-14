@@ -22,7 +22,7 @@ fn actor(harness: &str, session: &str) -> BoardActor {
 }
 
 fn database() -> (LocalBoard, PathBuf) {
-    let path = tp_core::test_fixtures::scratch("board-storage-")
+    let path = tp_test_support::scratch("board-storage-")
         .keep()
         .join("board.sqlite3");
     (

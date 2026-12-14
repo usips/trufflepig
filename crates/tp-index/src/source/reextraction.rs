@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn reextract_picks_nearest_definition_in_the_original_container() {
-        let root = tempfile::tempdir().unwrap();
+        let root = tp_test_support::scratch_dir();
         let source = "fn helper() {}\n\nstruct helper;\n\nmod inner {\n    fn helper() {}\n}\n\nfn other() {}\n";
         std::fs::write(root.path().join("lib.rs"), source).unwrap();
         let selected = hit("helper", "function", Some("inner"), 5);

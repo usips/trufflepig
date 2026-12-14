@@ -17,10 +17,9 @@ pub trait EmbeddingWorker: Send {
 }
 
 /// Adapts a mutable closure to [`EmbeddingWorker`], useful for tests and probes.
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub struct ClosureWorker<F>(pub F);
 
-#[cfg(any(test, feature = "test-support"))]
 impl<F> EmbeddingWorker for ClosureWorker<F>
 where
     F: FnMut(&[EmbeddingInput]) -> Result<Vec<Result<Embedding>>> + Send,

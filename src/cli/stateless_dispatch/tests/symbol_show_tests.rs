@@ -3,7 +3,7 @@ use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
 
 #[test]
 fn cache_free_symbol_emission_continues_without_cache_and_rejects_source_edits() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("absent-cache");
     fs::create_dir(&root).unwrap();
@@ -47,7 +47,7 @@ fn cache_free_symbol_emission_continues_without_cache_and_rejects_source_edits()
 
 #[test]
 fn symbol_cache_refusal_falls_back_before_daemon_startup() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("selected-cache");
     fs::create_dir(&root).unwrap();
@@ -81,7 +81,7 @@ fn symbol_cache_refusal_falls_back_before_daemon_startup() {
 
 #[test]
 fn symbol_show_falls_back_when_index_open_fails_after_results_preflight() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().join("repo");
     let cache = scratch.path().join("writable-cache");
     fs::create_dir(&root).unwrap();
@@ -101,7 +101,7 @@ fn symbol_show_falls_back_when_index_open_fails_after_results_preflight() {
 
 #[test]
 fn cache_free_symbol_show_rejects_historical_side_without_cache_access() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let cache = scratch.path().join("absent-cache");
     let error = cli::run(&args(
         scratch.path(),
@@ -115,7 +115,7 @@ fn cache_free_symbol_show_rejects_historical_side_without_cache_access() {
 
 #[test]
 fn cache_free_symbol_show_excludes_sibling_default_caches_inside_source() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let root = scratch.path().canonicalize().unwrap();
     let base = root.join(".cache/trufflepig");
     let cache = base.join("selected-member-cache");

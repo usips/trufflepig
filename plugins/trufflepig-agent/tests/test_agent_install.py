@@ -122,7 +122,7 @@ print(json.dumps({{"hits": [], "truncated": False}}))
         applied_services = []
         completed = subprocess.CompletedProcess(["check_agent.py"], 0, "", "")
         # An inherited developer CLAUDE_CONFIG_DIR must neither receive the settings write nor leak in.
-        developer = tempfile.TemporaryDirectory(prefix="developer-claude-")
+        developer = tempfile.TemporaryDirectory(prefix="developer-claude-", dir=self.root.parent)
         self.addCleanup(developer.cleanup)
         developer_settings = Path(developer.name) / "settings.json"
         developer_settings.write_text('{"model": "developer"}\n')

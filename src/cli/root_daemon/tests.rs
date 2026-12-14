@@ -38,8 +38,8 @@ fn ask_by(
 
 #[test]
 fn root_daemon_answers_index_warming_until_the_first_publication() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "pub fn warmed() {}\n").unwrap();
     let options = parse(&["--diagnostics".to_owned(), "off".to_owned()]).unwrap();
     let daemon = RootDaemon::open(root.path(), cache.path(), &options);
@@ -70,8 +70,8 @@ fn root_daemon_answers_index_warming_until_the_first_publication() {
 
 #[test]
 fn root_daemon_honors_an_expired_accept_time_deadline() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "pub fn bounded() {}\n").unwrap();
     Store::open(root.path(), cache.path())
         .unwrap()
@@ -196,7 +196,7 @@ fn daemon_request_class_routes_flags_and_regex_queries_to_controlled_lanes() {
 fn workspace_classifier_fixture(
     semantic: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     for member in ["engine", "pack"] {
         std::fs::create_dir(scratch.path().join(member)).unwrap();
     }
@@ -311,7 +311,7 @@ fn persistent_semantic_and_rerank_settings_use_the_semantic_lane() {
 
 #[test]
 fn semantic_prepare_reserves_every_effective_member_root_unless_selected() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tp_test_support::scratch_dir();
     let home_a = scratch.path().join("home-a");
     let home_b = scratch.path().join("home-b");
     let shared = scratch.path().join("shared");

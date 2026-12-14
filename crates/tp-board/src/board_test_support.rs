@@ -1,4 +1,4 @@
-//! Board-only test helpers; disk scratch lives in `tp_core::test_fixtures`.
+//! Board-only test helpers; disk scratch lives in `tp_test_support`.
 use crate::board_grammar::{BoardArguments, BoardOptions};
 use std::io::Read;
 use std::path::PathBuf;

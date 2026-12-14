@@ -3,7 +3,7 @@ use std::os::unix::ffi::OsStringExt;
 use tp_core::path_codec::{decode_path, encode_path};
 
 fn fixture() -> (tempfile::TempDir, Store) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tp_test_support::scratch_dir();
     let root = directory.path().join("root");
     std::fs::create_dir(&root).unwrap();
     let store = Store::open(&root, &directory.path().join("cache")).unwrap();
@@ -448,8 +448,8 @@ fn luau_alias_rojo_and_conditional_dm_include_have_candidate_edges() {
 }
 #[test]
 fn interrupted_staging_is_discarded_without_replacing_snapshot() {
-    let root = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "fn intact() {}\n").unwrap();
     let mut store = super::Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
