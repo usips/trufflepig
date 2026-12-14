@@ -17,6 +17,7 @@ mod qualified_name;
 mod rerank_window;
 #[doc(hidden)]
 pub use rerank_window::RERANK_WINDOW;
+#[cfg(feature = "semantic")]
 mod semantic_lane;
 mod snippets;
 pub mod stateless;
@@ -114,7 +115,7 @@ pub fn search(
 ) -> Result<ResultSet> {
     // Query inference precedes the snapshot. Candidate vectors use source bodies from that snapshot.
     let deadline = tp_core::query_deadline::QueryDeadline::start();
-    let mut session = tp_semantic::SemanticSession::default();
+    let mut session = crate::semantic_runtime::SemanticSession::default();
     search_with_session(
         store,
         query,
@@ -141,7 +142,7 @@ pub fn search_with_session(
     semantic: bool,
     rerank: bool,
     cache: &std::path::Path,
-    session: &mut tp_semantic::SemanticSession,
+    session: &mut crate::semantic_runtime::SemanticSession,
     trace: &mut telemetry::RetrievalTrace,
     deadline: &tp_core::query_deadline::QueryDeadline,
 ) -> Result<ResultSet> {
@@ -194,7 +195,7 @@ pub fn search_prepared(
     store: &Store,
     query: &Query,
     cache: &std::path::Path,
-    semantic_query: Option<&tp_semantic::Embedding>,
+    semantic_query: Option<&crate::semantic_runtime::Embedding>,
     reranker: Option<&dyn RerankScorer>,
     trace: &mut telemetry::RetrievalTrace,
     deadline: &tp_core::query_deadline::QueryDeadline,
@@ -225,6 +226,7 @@ pub fn search_prepared(
         trace,
         deadline,
     )?;
+    #[cfg(feature = "semantic")]
     if query.semantic_eligible()
         && !concept.literal
         && let Some(vector) = semantic_query
@@ -246,6 +248,8 @@ pub fn search_prepared(
             trace,
         )?;
     }
+    #[cfg(not(feature = "semantic"))]
+    let _ = semantic_query;
     if generation > 0 && store.root == store.index_root() && !query.regex && !query.text.is_empty()
     {
         current_candidate_reads::recheck(

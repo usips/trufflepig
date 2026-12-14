@@ -1,6 +1,6 @@
 //! Local dispatch against published live and captured historical identities.
 use super::{Arguments, emission, request_context, validate};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail};
 use std::path::Path;
 use tp_core::coded_error::CodedContext;
 use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
@@ -25,7 +25,7 @@ pub fn local(
         cache,
         options,
         daemon_running,
-        &mut tp_semantic::SemanticSession::default(),
+        &mut tp_index::semantic_runtime::SemanticSession::default(),
         &context,
         None,
         None,
@@ -42,13 +42,13 @@ pub(super) fn local_with_session(
     cache: &Path,
     options: &Arguments,
     daemon_running: bool,
-    session: &mut tp_semantic::SemanticSession,
+    session: &mut tp_index::semantic_runtime::SemanticSession,
     context: &tp_core::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
-    preparation_manager: Option<&tp_index::semantic_preparation::PreparationManager>,
+    preparation_manager: Option<&super::semantic_commands::PreparationHandle>,
     deadline: &QueryDeadline,
 ) -> Result<String> {
-    let initializations = tp_semantic::model_initializations();
+    let initializations = tp_index::semantic_runtime::model_initializations();
     let started = std::time::Instant::now();
     let result = local_dispatch(
         root,
@@ -74,7 +74,8 @@ pub(super) fn local_with_session(
         }
         result => result,
     };
-    let unexpected = tp_semantic::model_initializations().saturating_sub(initializations);
+    let unexpected =
+        tp_index::semantic_runtime::model_initializations().saturating_sub(initializations);
     if unexpected > 0
         && options.diagnostics != "off"
         && !options.sem
@@ -123,10 +124,10 @@ fn local_dispatch(
     cache: &Path,
     options: &Arguments,
     daemon_running: bool,
-    session: &mut tp_semantic::SemanticSession,
+    session: &mut tp_index::semantic_runtime::SemanticSession,
     context: &tp_core::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
-    preparation_manager: Option<&tp_index::semantic_preparation::PreparationManager>,
+    preparation_manager: Option<&super::semantic_commands::PreparationHandle>,
     deadline: &QueryDeadline,
 ) -> Result<String> {
     validate(options)?;
@@ -193,40 +194,7 @@ fn local_dispatch(
         return super::semantic_commands::local(root, cache, options, preparation_manager);
     }
     if verb == "semantic-check" {
-        let path = options
-            .words
-            .get(1)
-            .with_coded_context(|| coded!(Usage, "semantic-check MODEL_DIRECTORY"))?;
-        return match options.words.get(2).map(String::as_str) {
-            None => budget.render(&tp_semantic::run_gate(Path::new(path))?),
-            Some("cuda") => {
-                ensure_semantic_check_arity(options)?;
-                let ordinal = options
-                    .words
-                    .get(3)
-                    .with_coded_context(|| {
-                        coded!(Usage, "semantic-check MODEL_DIRECTORY cuda DEVICE_ORDINAL")
-                    })?
-                    .parse::<i32>()
-                    .context("invalid CUDA device ordinal")?;
-                #[cfg(feature = "semantic")]
-                {
-                    budget.render(&tp_semantic::run_gpu_gate(
-                        Path::new(path),
-                        tp_semantic::SemanticProviderConfig::cuda(ordinal),
-                    )?)
-                }
-                #[cfg(not(feature = "semantic"))]
-                {
-                    let _ = ordinal;
-                    Err(tp_semantic::unavailable())
-                }
-            }
-            Some(provider) => bail!(coded!(
-                Usage,
-                "semantic-check MODEL_DIRECTORY [cuda DEVICE_ORDINAL] (got {provider})"
-            )),
-        };
+        return super::semantic_commands::semantic_check(options, &budget);
     }
     if options.no_cache && super::stateless_dispatch::eligible(options) {
         return super::stateless_dispatch::run(root, cache, options, deadline);
@@ -691,12 +659,4 @@ fn warming_status(root: &Path, cache: &Path, budget: &OutputBudget) -> Result<St
         "semantic_feature": cfg!(feature = "semantic"),
         "tokenizer": "o200k_base",
     }))
-}
-
-fn ensure_semantic_check_arity(options: &Arguments) -> Result<()> {
-    ensure!(
-        options.words.len() == 4,
-        coded!(Usage, "semantic-check MODEL_DIRECTORY cuda DEVICE_ORDINAL")
-    );
-    Ok(())
 }

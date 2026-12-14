@@ -26,7 +26,7 @@ use tp_core::{
     query_deadline::QueryDeadline,
     request_context::RequestContext,
 };
-use tp_semantic::SemanticSession;
+use tp_index::semantic_runtime::SemanticSession;
 
 /// One workspace retrieval command (`search`, `refs`, or `map`) and where it
 /// reads and persists results.

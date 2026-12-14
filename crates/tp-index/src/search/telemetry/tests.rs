@@ -1,10 +1,10 @@
 use super::*;
+use crate::semantic_runtime::SemanticSession;
 use crate::{
     search::{self, Query},
     store::Store,
 };
 use tp_core::query_deadline::QueryDeadline;
-use tp_semantic::SemanticSession;
 
 fn observed(query: &str) -> (crate::results::ResultSet, RetrievalTrace) {
     let root = tp_test_support::scratch_dir();

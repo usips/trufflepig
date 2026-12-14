@@ -283,31 +283,3 @@ fn no_daemon_search_uses_cached_query_and_source_vectors_without_model() -> anyh
     assert_eq!(tp_semantic::model_initializations(), initializations);
     Ok(())
 }
-
-#[cfg(not(feature = "semantic"))]
-#[test]
-fn semantic_disabled_falls_back_to_lexical_search() -> anyhow::Result<()> {
-    let root = tp_test_support::try_scratch_dir()?;
-    let cache = tp_test_support::try_scratch_dir()?;
-    std::fs::write(
-        root.path().join("source.rs"),
-        b"// lexical fallback needle\n",
-    )?;
-    let mut store = crate::store::Store::open(root.path(), cache.path())?;
-    store.index()?;
-
-    let result = crate::search::search(
-        &store,
-        &crate::search::Query::parse("fallback needle")?,
-        true,
-        cache.path(),
-    )?;
-    assert!(
-        result
-            .hits
-            .iter()
-            .any(|hit| { hit.path == "source.rs" && hit.provenance.as_deref() == Some("phrase") })
-    );
-    assert_eq!(result.coverage["semantic_status"], "unavailable");
-    Ok(())
-}

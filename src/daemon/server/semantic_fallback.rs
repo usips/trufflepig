@@ -223,7 +223,7 @@ mod tests {
         assert!(!options.sem);
         assert!(!options.rerank);
         assert!(
-            tp_semantic::SemanticSession::new()
+            tp_index::semantic_runtime::SemanticSession::new()
                 .prepare(options.sem, root.path(), "authentication")
                 .unwrap()
                 .is_none()

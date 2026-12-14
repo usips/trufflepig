@@ -227,7 +227,7 @@ fn search_all_with_deadline(
         &results,
         &options,
         &request_context,
-        &mut tp_semantic::SemanticSession::default(),
+        &mut tp_index::semantic_runtime::SemanticSession::default(),
         deadline,
     )
 }

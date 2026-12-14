@@ -77,7 +77,6 @@ pub(super) fn append(
     }
 }
 
-#[cfg(feature = "semantic")]
 fn retrieve(
     store: &Store,
     query: &Query,
@@ -169,17 +168,4 @@ fn retrieve(
     coverage["semantic_scope"] = "query_filters".into();
     coverage["semantic_status"] = if pending == 0 { "ready" } else { "partial" }.into();
     Ok(ranked_files > FILE_LIMIT)
-}
-
-#[cfg(not(feature = "semantic"))]
-fn retrieve(
-    _: &Store,
-    _: &Query,
-    _: &BoundPathFilter,
-    _: &Path,
-    _: &Embedding,
-    _: &mut Vec<Hit>,
-    _: &mut serde_json::Value,
-) -> Result<bool> {
-    Err(tp_semantic::unavailable())
 }

@@ -24,7 +24,7 @@ use tp_core::query_deadline::QueryDeadline;
 mod tests;
 
 /// Fused hits eligible for cross-encoder scoring, from the top of the fused order.
-pub const RERANK_WINDOW: usize = tp_semantic::RERANK_MAX_DOCUMENTS;
+pub const RERANK_WINDOW: usize = crate::semantic_runtime::RERANK_WINDOW;
 
 /// Scores (query, document) pairs within `budget` (capped by the worker's own
 /// deadline); implemented by `SemanticSession` over the shared worker and by
@@ -39,7 +39,7 @@ pub trait RerankScorer {
     ) -> Result<Vec<f32>>;
 }
 
-impl RerankScorer for tp_semantic::SemanticSession {
+impl RerankScorer for crate::semantic_runtime::SemanticSession {
     fn score(
         &self,
         cache_identity: &Path,
@@ -51,7 +51,7 @@ impl RerankScorer for tp_semantic::SemanticSession {
     }
 }
 
-const BODY_CLAMP_BYTES: usize = tp_semantic::RERANK_MAX_DOCUMENT_BYTES;
+const BODY_CLAMP_BYTES: usize = crate::semantic_runtime::RERANK_BODY_CLAMP_BYTES;
 
 /// What one rerank stage reports as `rerank_status`, `rerank_reason`, and
 /// `rerank_window` in coverage.
@@ -102,7 +102,7 @@ pub(super) fn apply(
         policy,
         cache,
         scorer,
-        budget: tp_semantic::worker::RERANK_DEADLINE,
+        budget: crate::semantic_runtime::RERANK_DEADLINE,
     };
     let window = &mut hits[..window];
     let (outcome, _) = stage.run(
@@ -143,7 +143,7 @@ impl FinalRerank<'_> {
         let budget = self
             .deadline
             .remaining()
-            .min(tp_semantic::worker::RERANK_DEADLINE);
+            .min(crate::semantic_runtime::RERANK_DEADLINE);
         if budget.is_zero() && !text.is_empty() && !items.is_empty() {
             trace.record(Lane::Rerank, started, &[], LaneOutcome::Failed, false);
             let reason = coded!(SemanticTimeout, "query deadline expired before rerank");

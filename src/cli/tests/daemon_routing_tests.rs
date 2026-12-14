@@ -1,5 +1,6 @@
 use super::super::*;
 
+#[cfg(feature = "semantic")]
 #[test]
 fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()> {
     use tp_index::semantic_preparation;
@@ -51,6 +52,7 @@ fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()
     Ok(())
 }
 
+#[cfg(feature = "semantic")]
 #[test]
 fn reconciliation_reschedules_runs_left_by_a_recreated_index() -> anyhow::Result<()> {
     use tp_index::semantic_preparation;

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::workspace::retrieval::{MemberCommand, search_member, search_with_policy_using};
 use serde_json::Value;
-use tp_semantic::SemanticSession;
+use tp_index::semantic_runtime::SemanticSession;
 
 #[test]
 fn explicit_workspace_replacement_recovers_lexical_regex_map_and_refs() {

@@ -24,9 +24,9 @@ use tp_core::coded_error::{CodedContext, CodedError, ErrorCode};
 use tp_index::{
     results::ResultSet,
     search::{self, Query, telemetry::RetrievalTrace},
+    semantic_runtime::{Embedding, SemanticSession},
     store::Store,
 };
-use tp_semantic::{Embedding, SemanticSession};
 
 /// The parsed command every member runs, with its query vector prepared once.
 pub(super) struct MemberCommand<'w> {
@@ -240,11 +240,14 @@ impl MemberSearch<'_> {
             HomeIndexSource::Warming { reason } => return Ok(MemberAnswer::Warming(reason)),
             HomeIndexSource::Unavailable { error } => return Err(error),
         };
+        #[cfg(feature = "semantic")]
         let preparation_error = if command.semantic && !options.no_daemon {
             tp_index::semantic_preparation::schedule(&member.root, &member_cache).err()
         } else {
             None
         };
+        #[cfg(not(feature = "semantic"))]
+        let preparation_error: Option<anyhow::Error> = None;
         let origin = search::InvocationDirectory::within(&member.root, &command.invocation_root);
         let mut found = self.run_command(&store, fallback.is_none(), &origin, trace)?;
         if let Some(error) = &command.semantic_error {

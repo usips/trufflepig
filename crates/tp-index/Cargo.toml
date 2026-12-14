@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [features]
-semantic = ["tp-semantic/semantic"]
+semantic = ["dep:tp-semantic", "tp-semantic/semantic"]
 
 [dependencies]
 anyhow.workspace = true
@@ -29,7 +29,7 @@ tree-sitter-php.workspace = true
 uuid.workspace = true
 tp-core.workspace = true
 tp-extract.workspace = true
-tp-semantic.workspace = true
+tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["limits"] }

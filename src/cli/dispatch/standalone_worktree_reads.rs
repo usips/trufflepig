@@ -27,10 +27,10 @@ pub(super) fn retrieve_read(
     mut fallback: Option<crate::workspace::ParentFallback>,
     verb: &str,
     options: &Arguments,
-    session: &mut tp_semantic::SemanticSession,
+    session: &mut tp_index::semantic_runtime::SemanticSession,
     context: &tp_core::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
-    preparation_manager: Option<&tp_index::semantic_preparation::PreparationManager>,
+    preparation_manager: Option<&super::super::semantic_commands::PreparationHandle>,
     budget: &OutputBudget,
     deadline: &QueryDeadline,
 ) -> Result<String> {

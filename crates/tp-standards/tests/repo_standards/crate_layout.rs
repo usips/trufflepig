@@ -222,3 +222,34 @@ fn workspace_dependency_edges_stay_within_allow_list() {
     }
     report("crate_layout::edges", &failures);
 }
+
+#[test]
+fn optional_semantic_crate_stays_off_default_dependencies() {
+    let root_manifest = read(WORKSPACE_MANIFEST);
+    let members = workspace_members(&root_manifest);
+    let mut manifests = vec![WORKSPACE_MANIFEST.to_owned()];
+    manifests.extend(members.iter().map(|m| format!("{m}/Cargo.toml")));
+
+    let mut failures = Vec::new();
+    for path in &manifests {
+        let text = read(path);
+        let mut in_deps = false;
+        for raw in text.lines() {
+            let line = raw.split_once('#').map_or(raw, |(code, _)| code).trim();
+            if line.starts_with('[') {
+                in_deps = line == "[dependencies]";
+                continue;
+            }
+            if in_deps
+                && let Some((lhs, rhs)) = line.split_once('=')
+                && lhs.trim().trim_end_matches(".workspace").trim() == "tp-semantic"
+                && !rhs.contains("optional = true")
+            {
+                failures.push(format!(
+                    "{path}: `tp-semantic` must stay `optional = true` so default builds compile zero semantic code"
+                ));
+            }
+        }
+    }
+    report("crate_layout::optional_semantic", &failures);
+}

@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::fs;
 use std::time::Duration;
 use tp_core::{identity::ContentRevision, query_deadline::QueryDeadline};
-use tp_semantic::SemanticSession;
+use tp_index::semantic_runtime::SemanticSession;
 
 pub(super) struct PreparedWorkspace {
     config: WorkspaceConfig,

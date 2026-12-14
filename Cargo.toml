@@ -125,7 +125,7 @@ tp-core.workspace = true
 tp-extract.workspace = true
 tp-history.workspace = true
 tp-index.workspace = true
-tp-semantic.workspace = true
+tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]
 tp-test-support.workspace = true
@@ -134,7 +134,7 @@ tp-test-support.workspace = true
 # Default builds are minimal and CPU-only (lexical/structural search, history,
 # and board) with no ONNX Runtime, embeddings, reranker, or GPU dependencies.
 default = []
-semantic = ["tp-index/semantic", "tp-semantic/semantic"]
+semantic = ["dep:tp-semantic", "tp-index/semantic", "tp-semantic/semantic"]
 semantic-cuda = ["semantic", "tp-semantic/semantic-cuda"]
 
 # Runtime/indexing crates run tests at usable speed under opt-level = 1 while

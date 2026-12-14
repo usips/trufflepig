@@ -1,5 +1,6 @@
-use super::*;
+use anyhow::Result;
 
+#[cfg(feature = "semantic")]
 #[test]
 fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
     let root = tp_test_support::try_scratch_dir()?;
@@ -7,8 +8,12 @@ fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
     std::fs::write(root.path().join("source.rs"), "fn example() {}")?;
     let mut store = tp_index::store::Store::open(root.path(), cache.path())?;
     store.index()?;
-    let receipt = semantic_preparation::schedule(root.path(), cache.path())?;
-    let result = wait_until_terminal(root.path(), cache.path(), receipt.captured_generation)?;
+    let receipt = tp_index::semantic_preparation::schedule(root.path(), cache.path())?;
+    let result = super::semantic_handlers::wait_until_terminal(
+        root.path(),
+        cache.path(),
+        receipt.captured_generation,
+    )?;
     assert!(result.is_terminal());
     assert_eq!(
         result.status.error.as_deref(),

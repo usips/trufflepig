@@ -87,7 +87,7 @@ pub struct RequestEvent {
     pub stderr_accepted_bytes: usize,
     pub receipt: Option<DeliveryReceipt>,
     pub retrieval: Option<tp_index::search::telemetry::RetrievalTrace>,
-    pub residency: Option<tp_semantic::ResidencySample>,
+    pub residency: Option<tp_index::semantic_runtime::ResidencySample>,
     pub probes: Vec<tp_index::probes::ProbeResult>,
     pub coverage: Option<tp_index::store::Coverage>,
     pub emitted: Vec<EmittedIdentity>,

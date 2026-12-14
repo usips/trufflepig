@@ -121,6 +121,7 @@ fn probes_pass_after_a_definition_is_inserted_before_published_ones() -> Result<
     Ok(())
 }
 
+#[cfg(feature = "semantic")]
 #[test]
 fn probes_legacy_semantic_cache_is_unverified_not_corruption() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
@@ -134,6 +135,7 @@ fn probes_legacy_semantic_cache_is_unverified_not_corruption() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "semantic")]
 #[test]
 fn probes_invalid_semantic_vector_fails_even_with_old_provenance() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;

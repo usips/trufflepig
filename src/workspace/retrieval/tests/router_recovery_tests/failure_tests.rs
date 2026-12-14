@@ -2,7 +2,7 @@ use super::super::super::{MemberCommand, WorkspaceQuery, search_with_policy_usin
 use super::{PreparedWorkspace, direct_source_fallback, indexed_fixture, replaced_member};
 use std::time::Duration;
 use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
-use tp_semantic::SemanticSession;
+use tp_index::semantic_runtime::SemanticSession;
 
 #[test]
 fn incomplete_retry_without_an_answer_reports_unproven_absence() {

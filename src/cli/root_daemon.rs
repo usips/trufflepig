@@ -5,7 +5,9 @@ pub(crate) use request_classification::{
     ClassifiedDaemonRequest, classify as classify_daemon_request,
 };
 
-use super::{Arguments, dispatch::local_with_session, emission, parse};
+use super::{
+    Arguments, dispatch::local_with_session, emission, parse, semantic_commands::PreparationHandle,
+};
 use crate::{
     daemon::{self, AcceptedRequest, DaemonHandler},
     diagnostics::DiagnosticQueue,
@@ -19,11 +21,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tp_index::{
-    semantic_preparation::{self, PreparationManager},
-    store::Store,
-};
-use tp_semantic::SemanticSession;
+use tp_index::{semantic_runtime::SemanticSession, store::Store};
 
 const PREPARATION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
@@ -51,7 +49,7 @@ pub(crate) struct RootDaemon {
     root: PathBuf,
     cache: PathBuf,
     diagnostics: crate::diagnostics::DiagnosticsMode,
-    preparation: PreparationManager,
+    preparation: PreparationHandle,
     /// Opened by the first reconcile and replaced after `forget-logs`;
     /// requests record through a cloned handle.
     log_queue: RwLock<Option<Arc<DiagnosticQueue>>>,
@@ -71,9 +69,7 @@ impl RootDaemon {
             root: root.to_owned(),
             cache: cache.to_owned(),
             diagnostics,
-            preparation: PreparationManager::new(
-                tp_index::semantic_preparation::SharedWorker::new(root),
-            ),
+            preparation: super::semantic_commands::open_preparation(root),
             log_queue: RwLock::new(None),
             journal_opened: AtomicBool::new(false),
             maintenance: Mutex::new(MaintenanceClock {
@@ -188,14 +184,11 @@ impl DaemonHandler for RootDaemon {
 /// Re-wakes a manager after indexing when a persisted preparation request was
 /// made while no root daemon was serving. The marker keeps preparation opt-in.
 pub(super) fn schedule_pending_preparation(
-    manager: &PreparationManager,
+    manager: &PreparationHandle,
     root: &Path,
     cache: &Path,
 ) -> Result<()> {
-    if semantic_preparation::has_pending_request(root, cache)? {
-        manager.schedule(root, cache)?;
-    }
-    Ok(())
+    super::semantic_commands::schedule_pending(manager, root, cache)
 }
 
 #[cfg(test)]

@@ -9,6 +9,8 @@ extern crate tp_core;
 pub mod probes;
 pub mod results;
 pub mod search;
+#[cfg(feature = "semantic")]
 pub mod semantic_preparation;
+pub mod semantic_runtime;
 pub mod source;
 pub mod store;

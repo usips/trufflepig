@@ -250,7 +250,7 @@ fn direct_with_deadline(
         &cache,
         options,
         false,
-        &mut tp_semantic::SemanticSession::default(),
+        &mut tp_index::semantic_runtime::SemanticSession::default(),
         context,
         None,
         None,

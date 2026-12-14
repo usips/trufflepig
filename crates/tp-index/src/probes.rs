@@ -1,10 +1,12 @@
 //! Bounded, observational checks; drift and unsampled data are not corruption.
 
 mod extraction_probe;
+#[cfg(feature = "semantic")]
 mod semantic_probe;
 #[cfg(test)]
 mod tests;
 
+use crate::semantic_runtime::{SemanticSession, model_initializations};
 use crate::store::{Coverage, Store};
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags};
@@ -13,7 +15,6 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use tp_semantic::SemanticSession;
 
 const SQL_BUDGET: Duration = Duration::from_millis(100);
 
@@ -73,7 +74,7 @@ pub struct DoctorReport {
 
 /// SQL checks stop at 100 ms; extraction samples at most four 64 KiB files.
 pub fn doctor(store: &Store, cache: &Path, session: &SemanticSession) -> Result<DoctorReport> {
-    let initializations = tp_semantic::model_initializations();
+    let initializations = model_initializations();
     let mut checks = Vec::with_capacity(6);
     for (name, sql) in [
         (ProbeName::StructuralIntegrity, "PRAGMA quick_check(1)"),
@@ -83,10 +84,16 @@ pub fn doctor(store: &Store, cache: &Path, session: &SemanticSession) -> Result<
     }
     checks.push(fts_probe(cache));
     checks.push(extraction_probe::check(store, cache));
+    #[cfg(feature = "semantic")]
     checks.push(semantic_probe::check(cache));
+    #[cfg(not(feature = "semantic"))]
+    checks.push(ProbeResult {
+        outcome: ProbeOutcome::Unavailable,
+        ..ProbeResult::new(ProbeName::SemanticProvenance)
+    });
     let mut initialization = ProbeResult::new(ProbeName::ModelInitialization);
     initialization.checked = 1;
-    if tp_semantic::model_initializations() != initializations {
+    if model_initializations() != initializations {
         initialization.outcome = ProbeOutcome::Failed;
     }
     checks.push(initialization);
