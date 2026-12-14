@@ -95,14 +95,29 @@ default = []
 semantic = ["tp-index/semantic", "tp-semantic/semantic"]
 semantic-cuda = ["semantic", "tp-semantic/semantic-cuda"]
 
-# Dependencies (bundled SQLite, tree-sitter grammars, blake3, tiktoken) run
-# optimized in debug builds; workspace crates keep fast incremental builds.
+# Runtime/indexing crates run tests at usable speed under opt-level = 1 while
+# third-party dependencies build optimized once with DWARF stripped (smaller
+# dev binaries, faster links, and higher sccache retention).
+[profile.dev]
+opt-level = 1
+
 [profile.dev.package."*"]
 opt-level = 3
+debug = 0
+
+# Cold/offline crates opt into opt-level = 0 under [profile.dev.package.*]
+# (never [profile.test.package.*], keeping dev and test rlibs unified).
+[profile.dev.package.tp-history]
+opt-level = 0
+
+[profile.dev.package.tp-semantic]
+opt-level = 0
 
 # Unwinding stays enabled: the daemon pool isolates jobs with catch_unwind.
 [profile.release]
 lto = "thin"
+codegen-units = 1
+panic = "unwind"
 
 # Release code plus line tables for profilers: `cargo build --profile profiling`
 # writes target/profiling/.

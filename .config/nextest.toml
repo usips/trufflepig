@@ -1,0 +1,8 @@
+# Nextest configuration for parallel multi-binary test runs.
+#
+# Run with `cargo nextest run -p <crate>` (or `--workspace`).
+
+[profile.default]
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 3 }
+fail-fast = false

@@ -1,0 +1,29 @@
+# Per-project profile for buildslot, this machine's shared build queue.
+#
+# Enables result caching across identical working trees (passing runs only;
+# failures are never cached; pass `--no-cache` for nondeterministic probes).
+# Keeps jobs local by default (`remote = false`) because integration suites
+# exercise local Git, SQLite, Unix sockets, Node asset tests, and `git ls-files`.
+
+cache = true
+cache_ttl_hours = 24
+
+cache_env = [
+  "RUSTFLAGS",
+  "RUSTDOCFLAGS",
+  "CARGO_PROFILE_DEV_DEBUG",
+  "CARGO_PROFILE_TEST_DEBUG",
+  "ALLOC_BUDGETS_PRINT",
+  "TRUFFLEPIG_BUILD_ID",
+  "TMPDIR",
+]
+
+fingerprint = [["rustc", "-V"], ["cargo", "-V"]]
+serialize_worktree = true
+remote = false
+
+sync_exclude = [
+  "/.claude",
+  "/.trufflepig",
+  "/target",
+]
