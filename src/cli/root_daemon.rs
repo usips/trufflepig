@@ -175,6 +175,10 @@ impl DaemonHandler for RootDaemon {
             clock.last_probe = Instant::now();
         }
     }
+
+    fn can_idle_exit(&self) -> bool {
+        !self.preparation.is_busy()
+    }
 }
 
 /// Re-wakes a manager after indexing when a persisted preparation request was

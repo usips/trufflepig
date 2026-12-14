@@ -74,6 +74,7 @@ impl Served {
                 pool,
                 tier,
                 spool: None,
+                idle_timeout: None,
             };
             serve(&serve_root, &serve_cache, profile, handler)
         });
@@ -256,6 +257,7 @@ fn router_answers_spooled_requests_on_its_workers() {
             pool: WIDE,
             tier: AdmissionTier::Router,
             spool: Some(&serve_spool),
+            idle_timeout: None,
         };
         let handler = TestDaemon {
             reply: echo(),
@@ -312,4 +314,89 @@ fn connect_probe_sees_a_serving_daemon_without_disturbing_it() {
     let cache = served.cache.clone();
     served.stop().unwrap();
     assert!(!tp_core::daemon_transport::running(&cache));
+}
+
+#[test]
+fn idle_root_daemon_exits_after_timeout_and_releases_socket() {
+    let scratch = scratch();
+    let root = scratch.path().join("repo");
+    let cache = scratch.path().join("cache");
+    std::fs::create_dir(&root).unwrap();
+    let (serve_root, serve_cache) = (root.clone(), cache.clone());
+    let thread = std::thread::spawn(move || {
+        let profile = ServeProfile {
+            name: "idle-test",
+            watching: false,
+            pool: WIDE,
+            tier: AdmissionTier::Root,
+            spool: None,
+            idle_timeout: Some(Duration::from_millis(80)),
+        };
+        let handler = TestDaemon {
+            reply: echo(),
+            reconcile: quiet(),
+        };
+        serve(&serve_root, &serve_cache, profile, handler)
+    });
+    let started = Instant::now();
+    while !cache.join(SOCKET_NAME).exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "daemon never bound"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let result = thread.join().unwrap();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!cache.join(SOCKET_NAME).exists());
+}
+
+#[test]
+fn idle_root_daemon_waits_while_handler_reports_busy() {
+    struct BusyDaemon {
+        busy: Arc<AtomicBool>,
+    }
+    impl DaemonHandler for BusyDaemon {
+        fn request(&self, request: AcceptedRequest) -> Result<String> {
+            Ok(request.args.join("|"))
+        }
+        fn can_idle_exit(&self) -> bool {
+            !self.busy.load(Ordering::Acquire)
+        }
+    }
+    let scratch = scratch();
+    let root = scratch.path().join("repo");
+    let cache = scratch.path().join("cache");
+    std::fs::create_dir(&root).unwrap();
+    let busy = Arc::new(AtomicBool::new(true));
+    let (serve_root, serve_cache, serve_busy) = (root.clone(), cache.clone(), Arc::clone(&busy));
+    let thread = std::thread::spawn(move || {
+        let profile = ServeProfile {
+            name: "idle-busy-test",
+            watching: false,
+            pool: WIDE,
+            tier: AdmissionTier::Root,
+            spool: None,
+            idle_timeout: Some(Duration::from_millis(60)),
+        };
+        serve(
+            &serve_root,
+            &serve_cache,
+            profile,
+            BusyDaemon { busy: serve_busy },
+        )
+    });
+    let started = Instant::now();
+    while !cache.join(SOCKET_NAME).exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "daemon never bound"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::thread::sleep(Duration::from_millis(140));
+    assert!(tp_core::daemon_transport::running(&cache));
+    busy.store(false, Ordering::Release);
+    let result = thread.join().unwrap();
+    assert!(result.is_ok(), "{result:?}");
 }

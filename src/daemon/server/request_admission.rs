@@ -166,6 +166,21 @@ impl RequestAdmission {
         }
     }
 
+    /// True when every request lane has zero queued or running jobs.
+    pub(in crate::daemon) fn is_idle(&self) -> bool {
+        [
+            &self.ingress,
+            &self.query,
+            &self.maintenance,
+            &self.regex,
+            &self.semantic,
+            &self.board,
+            &self.control,
+        ]
+        .into_iter()
+        .all(|pool| pool.pending_count() == 0)
+    }
+
     /// Drains every lane against one deadline, so stop never multiplies its
     /// maximum wait by the number of pools.
     pub(super) fn drain(&self, limit: Duration) -> bool {

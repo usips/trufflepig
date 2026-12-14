@@ -509,8 +509,7 @@ fn retry_during_running_preparation_coalesces_after_completion() -> Result<()> {
         initial.captured_generation,
         Duration::from_secs(5),
     )?;
-    assert!(manager.commands.send(Command::Stop).is_ok());
-    manager.thread.take().unwrap().join().unwrap();
+    manager.stop_and_join();
     drop(manager);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(

@@ -99,6 +99,7 @@ fn failed_initial_reconcile_stops_the_daemon_with_its_error() {
         pool: WIDE,
         tier: AdmissionTier::Root,
         spool: None,
+        idle_timeout: None,
     };
     let handler = TestDaemon {
         reply: echo(),
@@ -148,6 +149,7 @@ fn panicking_reconcile_stops_the_daemon() {
         pool: WIDE,
         tier: AdmissionTier::Root,
         spool: None,
+        idle_timeout: None,
     };
     let handler = TestDaemon {
         reply: echo(),

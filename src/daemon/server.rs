@@ -16,7 +16,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tp_core::coded_error::CodedContext;
@@ -75,13 +75,31 @@ pub trait DaemonHandler: Send + Sync + 'static {
     fn requested_exit(&self) -> Option<anyhow::Error> {
         None
     }
+    /// Whether the daemon may exit once its configured idle timeout elapses.
+    fn can_idle_exit(&self) -> bool {
+        true
+    }
 }
 
-/// Stop flag plus the first fatal maintenance error.
-#[derive(Default)]
+/// Stop flag, idle-activity tracking, and the first fatal maintenance error.
 pub(super) struct ServerState {
     stopping: AtomicBool,
+    started_at: Instant,
+    last_activity_ms: AtomicU64,
+    pending_frames: AtomicUsize,
     failure: Mutex<Option<anyhow::Error>>,
+}
+
+impl Default for ServerState {
+    fn default() -> Self {
+        Self {
+            stopping: AtomicBool::new(false),
+            started_at: Instant::now(),
+            last_activity_ms: AtomicU64::new(0),
+            pending_frames: AtomicUsize::new(0),
+            failure: Mutex::new(None),
+        }
+    }
 }
 
 impl ServerState {
@@ -90,6 +108,29 @@ impl ServerState {
     }
     pub(super) fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+    }
+    pub(super) fn touch(&self) {
+        let elapsed = self
+            .started_at
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u64::MAX)) as u64;
+        self.last_activity_ms.fetch_max(elapsed, Ordering::AcqRel);
+    }
+    pub(super) fn idle_elapsed(&self) -> Duration {
+        let now = self
+            .started_at
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u64::MAX)) as u64;
+        let last = self.last_activity_ms.load(Ordering::Acquire);
+        Duration::from_millis(now.saturating_sub(last))
+    }
+    pub(super) fn set_pending_frames(&self, count: usize) {
+        self.pending_frames.store(count, Ordering::Release);
+    }
+    pub(super) fn pending_frames(&self) -> usize {
+        self.pending_frames.load(Ordering::Acquire)
     }
     pub(super) fn fail(&self, error: anyhow::Error) {
         if let Ok(mut failure) = self.failure.lock() {
@@ -130,6 +171,7 @@ pub(super) struct ServeProfile<'a> {
     pub pool: PoolSize,
     pub tier: AdmissionTier,
     pub spool: Option<&'a Path>,
+    pub idle_timeout: Option<Duration>,
 }
 
 /// Serves `cache`'s socket until a `stop` request, a vanished watched root, or a
@@ -168,6 +210,7 @@ pub(super) fn serve<H: DaemonHandler>(
             cache: cache.clone(),
             watching: profile.watching,
             spool,
+            idle_timeout: profile.idle_timeout,
         };
         std::thread::Builder::new()
             .name(format!("{}-reconciler", profile.name))
@@ -225,6 +268,7 @@ fn accept_until_stopped<H: DaemonHandler>(
             match socket.listener.accept() {
                 Ok((stream, _)) => {
                     made_progress = true;
+                    state.touch();
                     if pending.len() == capacity {
                         let snapshot = admission.ingress().snapshot();
                         let refusal = AdmissionRefusal::new(
@@ -251,6 +295,7 @@ fn accept_until_stopped<H: DaemonHandler>(
                 Err(error) => return Err(error).context("accept daemon request"),
             }
         }
+        state.set_pending_frames(pending.len() + refused.len());
         if !made_progress {
             wait_for_ingress(&socket.listener, &pending, &refused, ACCEPT_POLL);
         }
@@ -583,7 +628,7 @@ fn intake_frame<H: DaemonHandler>(
     deadline: QueryDeadline,
     handler: Arc<H>,
     admission: &RequestAdmission,
-    state: &ServerState,
+    state: &Arc<ServerState>,
 ) {
     if let Err(error) = configure(&stream) {
         write_result(&stream, Err(error.into()));
@@ -668,12 +713,14 @@ fn intake_frame<H: DaemonHandler>(
             let fallback = admitted.fallback;
             let (_, pool) = admission.execution(class);
             let job: PooledJob = {
-                let (handler, stream) = (Arc::clone(&handler), Arc::clone(&stream));
+                let (handler, stream, state) =
+                    (Arc::clone(&handler), Arc::clone(&stream), Arc::clone(state));
                 Box::new(move || {
                     let _permit = permit;
                     run_connection_request(
                         stream, deadline, class, context, args, handler, fallback,
-                    )
+                    );
+                    state.touch();
                 })
             };
             if let Err((cause, job)) = pool.submit_labeled(class.verb, job) {
@@ -798,11 +845,13 @@ pub(super) fn dispatch_spooled<H: DaemonHandler>(
     spool: &mut SpoolServer,
     handler: &Arc<H>,
     admission: &Arc<RequestAdmission>,
+    state: &ServerState,
 ) {
     for claimed in spool.claim() {
         if !claimed.is_claimed() {
             continue;
         }
+        state.touch();
         let deadline = claimed.deadline(admission.accepted_budget());
         if deadline.time_expired() {
             claimed.answer_result(Err(anyhow::anyhow!(coded!(

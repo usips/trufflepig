@@ -25,10 +25,24 @@ pub use server::{AcceptedRequest, DaemonHandler};
 
 const STARTUP_LOCK_HANDOFF_WAIT: Duration = Duration::from_secs(1);
 const STARTUP_LOCK_POLL: Duration = Duration::from_millis(10);
+/// Default idle lifetime for a per-root index daemon before it exits cleanly.
+/// The next query respawns it against the already-published SQLite cache.
+const DEFAULT_ROOT_IDLE_SECS: u64 = 15 * 60;
+/// Default idle lifetime for a workspace coordinator before it exits cleanly.
+const DEFAULT_COORDINATOR_IDLE_SECS: u64 = 30 * 60;
+
+fn configured_idle_timeout(var: &str, default_secs: u64) -> Option<Duration> {
+    let secs = std::env::var(var)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(default_secs);
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
 
 /// Serves a per-root index daemon: watches `root`, reconciles on the
 /// maintenance thread, and answers requests concurrently from the first moment.
-/// Returns once the root is gone, on `stop`, or with a failed initial reconcile.
+/// Returns once the root is gone, after sustained idleness, on `stop`, or on
+/// a failed initial reconcile.
 pub fn serve(root: &Path, cache: &Path, handler: impl DaemonHandler) -> Result<()> {
     let profile = server::ServeProfile {
         name: "root",
@@ -36,6 +50,7 @@ pub fn serve(root: &Path, cache: &Path, handler: impl DaemonHandler) -> Result<(
         pool: tp_core::request_pool::ROOT_POOL,
         tier: AdmissionTier::Root,
         spool: None,
+        idle_timeout: configured_idle_timeout("TRUFFLEPIG_ROOT_IDLE_SECS", DEFAULT_ROOT_IDLE_SECS),
     };
     server::serve(root, cache, profile, handler)
 }
@@ -48,6 +63,10 @@ pub fn serve_coordinator(root: &Path, cache: &Path, handler: impl DaemonHandler)
         pool: tp_core::request_pool::COORDINATOR_POOL,
         tier: AdmissionTier::Coordinator,
         spool: None,
+        idle_timeout: configured_idle_timeout(
+            "TRUFFLEPIG_COORDINATOR_IDLE_SECS",
+            DEFAULT_COORDINATOR_IDLE_SECS,
+        ),
     };
     server::serve(root, cache, profile, handler)
 }
@@ -60,6 +79,7 @@ pub fn serve_router(dir: &Path, spool: &Path, handler: impl DaemonHandler) -> Re
         pool: tp_core::request_pool::ROUTER_POOL,
         tier: AdmissionTier::Router,
         spool: Some(spool),
+        idle_timeout: None,
     };
     server::serve(Path::new("/"), dir, profile, handler)
 }

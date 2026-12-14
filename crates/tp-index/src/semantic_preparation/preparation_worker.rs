@@ -136,7 +136,7 @@ pub(super) fn run_batches<W: EmbeddingWorker>(
     })
 }
 
-pub(super) fn run_batches_grouped<W: EmbeddingWorker>(
+pub(super) fn run_batches_grouped<W: EmbeddingWorker + ?Sized>(
     worker: &mut W,
     inputs: &[EmbeddingInput],
     mut complete: impl FnMut(&[EmbeddingInput], Vec<Result<Embedding>>) -> Result<()>,
@@ -151,7 +151,7 @@ pub(super) fn run_batches_grouped<W: EmbeddingWorker>(
     Ok(())
 }
 
-fn run_one_batch<W: EmbeddingWorker>(
+fn run_one_batch<W: EmbeddingWorker + ?Sized>(
     worker: &mut W,
     batch: &[EmbeddingInput],
     complete: &mut impl FnMut(&[EmbeddingInput], Vec<Result<Embedding>>) -> Result<()>,
@@ -172,7 +172,7 @@ fn run_one_batch<W: EmbeddingWorker>(
     complete(batch, results)
 }
 
-fn handle_batch_error<W: EmbeddingWorker>(
+fn handle_batch_error<W: EmbeddingWorker + ?Sized>(
     worker: &mut W,
     batch: &[EmbeddingInput],
     error: anyhow::Error,

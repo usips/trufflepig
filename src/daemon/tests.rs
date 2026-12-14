@@ -161,3 +161,36 @@ fn daemon_bind_preserves_a_socket_when_its_backlog_probe_times_out() {
     drop(first);
     drop(listener);
 }
+
+#[test]
+fn pruned_watch_dirs_skip_worktrees_build_trees_and_nested_repos() {
+    let scratch = scratch();
+    let root = scratch.path().join("repo");
+    let cache = scratch.path().join("cache");
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::create_dir_all(root.join(".git/objects")).unwrap();
+    fs::create_dir_all(root.join("target/debug")).unwrap();
+    fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+    fs::create_dir_all(root.join(".trufflepig/state")).unwrap();
+    fs::create_dir_all(root.join(".worktrees/wt-1/src")).unwrap();
+    fs::create_dir_all(root.join("vendor/subrepo/.git")).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+
+    assert!(!indexed_path(
+        &root,
+        &root.join(".worktrees/wt-1/src/lib.rs")
+    ));
+    let dirs = reconciler::collect_watch_dirs(&root, &root, &cache, 64).unwrap();
+    assert!(dirs.contains(&root));
+    assert!(dirs.contains(&root.join("src")));
+    assert!(dirs.contains(&root.join("src/nested")));
+    assert!(dirs.contains(&root.join("vendor")));
+    assert!(!dirs.iter().any(|p| p.ends_with(".git")
+        || p.ends_with("target")
+        || p.ends_with("node_modules")
+        || p.ends_with(".trufflepig")
+        || p.ends_with(".worktrees")
+        || p.ends_with("subrepo")));
+    // Exceeding the watch cap returns None so the daemon falls back to polling.
+    assert!(reconciler::collect_watch_dirs(&root, &root, &cache, 2).is_none());
+}

@@ -349,6 +349,11 @@ impl RerankLane {
         }
     }
 
+    /// True when no rerank model is loaded or loading and no rerank work is active or queued.
+    pub(super) fn is_idle_unloaded(&self) -> bool {
+        !self.loaded && !self.loading && !self.active && self.queue.is_empty()
+    }
+
     /// Unloads the reranker after the configured idle period, independent of
     /// the embedding engine's own idle unload; without one it stays resident.
     pub(super) fn unload_idle(&mut self) {
@@ -439,12 +444,24 @@ fn rerank_inference_loop(
             }
             RerankExecutorCommand::Unload => {
                 engine = None;
+                trim_allocator();
                 let _ = events.send(RerankExecutorEvent::Unloaded);
             }
             RerankExecutorCommand::Shutdown => break,
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_allocator() {
+    // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_allocator() {}
 
 #[cfg(test)]
 mod tests {

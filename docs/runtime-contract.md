@@ -104,10 +104,14 @@ Query saturation returns `daemon_busy`; panics return `internal_error: MESSAGE` 
 cap queued-plus-active maintenance/regex/semantic work per canonical root at 2/3/2; overlapping scopes share keys.
 Permits cover scheduling/forwarding/reply wait, not background preparation (`src/daemon/server/root_work_limits.rs`).
 Root widths are 1/2/1; regex and maintenance refusals keep their limits and never use this fallback.
-One maintenance thread (`src/daemon/reconciler.rs`) watches, reconciles on watch
-events and periodically, drains the spool, and runs idle probes; if it panics,
-the daemon exits so the next client starts a fresh one. A root daemon binds and
-serves before database work; until its initial reconcile publishes, reads answer
+One maintenance thread (`src/daemon/reconciler.rs`) watches non-pruned directories
+(skipping `.git`, `target`, `node_modules`, `.trufflepig`, `.worktrees`, and nested repos,
+capped at 4,096 watches before falling back to polling), reconciles on watch events and
+periodically, trims allocator pages after reconcile, drains the spool, and runs idle probes.
+Workers spawn lazily per lane up to their configured widths, and idle root daemons (15 min
+default, `TRUFFLEPIG_ROOT_IDLE_SECS`) and coordinators (30 min, `TRUFFLEPIG_COORDINATOR_IDLE_SECS`)
+exit cleanly once no request or background preparation is active; the next query respawns them
+against the published index. A root daemon binds and serves before database work; until its initial reconcile publishes, reads answer
 `index_warming` (`more`, `ctx`, handle, and path reads still work). The maintenance
 thread lowers itself to nice 10 and idle I/O after that reconcile; request workers
 keep normal priority.

@@ -1,11 +1,13 @@
-//! The maintenance thread: watches the root, schedules reconciliation, detects a
-//! vanished root, drains the spool, and runs idle work. Requests never wait on it.
+//! The maintenance thread: watches non-pruned dirs, schedules reconciliation,
+//! detects a vanished root or sustained idleness, drains the spool, and runs idle work.
 use super::server::{DaemonHandler, RequestAdmission, ServerState};
 use notify::{EventKind, RecursiveMode, Watcher};
+use std::collections::HashSet;
+use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use tp_core::daemon_transport::spool::SpoolServer;
 
@@ -14,8 +16,19 @@ pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 /// Periodic recovery reconcile while a watcher delivers change hints. Walking a
 /// large unchanged tree every 30 s kept idle daemons at a fifth of a core each.
 pub(super) const WATCHED_RECONCILE_INTERVAL: Duration = Duration::from_secs(300);
-/// Build and VCS directories the index walk prunes; their churn is not a change.
-const UNINDEXED_DIRECTORIES: [&str; 4] = [".git", "target", "node_modules", ".trufflepig"];
+/// Build, VCS, and worktree directories the index walk prunes; their churn is
+/// never an indexed change and must never receive inotify watches.
+const UNINDEXED_DIRECTORIES: [&str; 5] = [
+    ".git",
+    "target",
+    "node_modules",
+    ".trufflepig",
+    ".worktrees",
+];
+/// Upper bound on per-daemon inotify directory watches before falling back to
+/// periodic polling, preventing watch-table and heap bloat on massive trees.
+pub(super) const MAX_WATCHED_DIRS: usize = 4_096;
+const CREATED_DIR_QUEUE: usize = 256;
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(75);
 pub(super) const MAX_DEBOUNCE: Duration = Duration::from_secs(1);
 /// Pause between maintenance ticks (schedule check, spool drain, idle work).
@@ -70,40 +83,158 @@ pub(super) fn indexed_path(root: &Path, path: &Path) -> bool {
     })
 }
 
-fn watch(root: &Path, cache: &Path, dirty: Arc<AtomicBool>) -> Option<notify::RecommendedWatcher> {
-    let cache = cache.to_owned();
-    let watched_root = root.to_owned();
-    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let changed = match event {
-            Ok(event) => {
-                if event.need_rescan() {
-                    eprintln!("trufflepig: watcher lost events; scheduling reconciliation");
-                }
-                event.need_rescan()
-                    || (!matches!(event.kind, EventKind::Access(_))
-                        && (event.paths.is_empty()
-                            || event.paths.iter().any(|path| {
-                                !path.starts_with(&cache) && indexed_path(&watched_root, path)
-                            })))
+/// Collects non-pruned directories under `start` up to `limit`, skipping
+/// symlinks, `cache`, `UNINDEXED_DIRECTORIES`, and nested Git repositories.
+/// Returns `None` when the tree exceeds `limit` so the caller falls back to polling.
+pub(super) fn collect_watch_dirs(
+    root: &Path,
+    start: &Path,
+    cache: &Path,
+    limit: usize,
+) -> Option<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    let mut stack = vec![start.to_owned()];
+    while let Some(dir) = stack.pop() {
+        if dirs.len() >= limit {
+            return None;
+        }
+        dirs.push(dir.clone());
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
             }
+            if path.starts_with(cache) || !indexed_path(root, &path) {
+                continue;
+            }
+            if path != root && path.join(".git").exists() {
+                continue;
+            }
+            stack.push(path);
+        }
+    }
+    Some(dirs)
+}
+
+struct PrunedWatcher {
+    watcher: notify::RecommendedWatcher,
+    created: mpsc::Receiver<PathBuf>,
+    watched: HashSet<PathBuf>,
+    root: PathBuf,
+    cache: PathBuf,
+    limit: usize,
+}
+
+impl PrunedWatcher {
+    fn open(root: &Path, cache: &Path, dirty: Arc<AtomicBool>) -> Option<Self> {
+        let Some(dirs) = collect_watch_dirs(root, root, cache, MAX_WATCHED_DIRS) else {
+            eprintln!(
+                "trufflepig: {} exceeds {MAX_WATCHED_DIRS} watched directories; using periodic reconciliation",
+                root.display()
+            );
+            return None;
+        };
+        let (created_tx, created_rx) = mpsc::sync_channel::<PathBuf>(CREATED_DIR_QUEUE);
+        let cache_cb = cache.to_owned();
+        let root_cb = root.to_owned();
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let changed = match event {
+                Ok(event) => {
+                    if event.need_rescan() {
+                        eprintln!("trufflepig: watcher lost events; scheduling reconciliation");
+                    }
+                    if matches!(event.kind, EventKind::Create(_)) {
+                        for path in &event.paths {
+                            if !path.starts_with(&cache_cb) && indexed_path(&root_cb, path) {
+                                let _ = created_tx.try_send(path.clone());
+                            }
+                        }
+                    }
+                    event.need_rescan()
+                        || (!matches!(event.kind, EventKind::Access(_))
+                            && (event.paths.is_empty()
+                                || event.paths.iter().any(|path| {
+                                    !path.starts_with(&cache_cb) && indexed_path(&root_cb, path)
+                                })))
+                }
+                Err(error) => {
+                    eprintln!("trufflepig: watcher failed; scheduling reconciliation: {error}");
+                    true
+                }
+            };
+            if changed {
+                dirty.store(true, Ordering::Release);
+            }
+        });
+        let mut watcher = match watcher {
+            Ok(watcher) => watcher,
             Err(error) => {
-                eprintln!("trufflepig: watcher failed; scheduling reconciliation: {error}");
-                true
+                eprintln!(
+                    "trufflepig: watcher unavailable; using periodic reconciliation: {error}"
+                );
+                return None;
             }
         };
-        if changed {
-            dirty.store(true, Ordering::Release);
+        let mut watched = HashSet::with_capacity(dirs.len());
+        for dir in dirs {
+            if let Err(error) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
+                eprintln!(
+                    "trufflepig: watcher unavailable; using periodic reconciliation: {error}"
+                );
+                return None;
+            }
+            watched.insert(dir);
         }
-    });
-    match watcher.and_then(|mut watcher| {
-        watcher.watch(root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    }) {
-        Ok(watcher) => Some(watcher),
-        Err(error) => {
-            eprintln!("trufflepig: watcher unavailable; using periodic reconciliation: {error}");
-            None
+        Some(Self {
+            watcher,
+            created: created_rx,
+            watched,
+            root: root.to_owned(),
+            cache: cache.to_owned(),
+            limit: MAX_WATCHED_DIRS,
+        })
+    }
+
+    /// Watches newly created non-pruned directories; returns `false` if the
+    /// watch budget is exceeded and the caller should fall back to polling.
+    fn register_created(&mut self) -> bool {
+        while let Ok(path) = self.created.try_recv() {
+            if self.watched.contains(&path) || path.starts_with(&self.cache) {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() || !indexed_path(&self.root, &path) {
+                continue;
+            }
+            if path != self.root && path.join(".git").exists() {
+                continue;
+            }
+            let remaining = self.limit.saturating_sub(self.watched.len());
+            let Some(dirs) = collect_watch_dirs(&self.root, &path, &self.cache, remaining) else {
+                return false;
+            };
+            for dir in dirs {
+                if self.watched.contains(&dir) {
+                    continue;
+                }
+                if self
+                    .watcher
+                    .watch(&dir, RecursiveMode::NonRecursive)
+                    .is_ok()
+                {
+                    self.watched.insert(dir);
+                }
+            }
         }
+        true
     }
 }
 
@@ -113,10 +244,11 @@ pub(super) struct Maintenance {
     pub cache: PathBuf,
     pub watching: bool,
     pub spool: Option<SpoolServer>,
+    pub idle_timeout: Option<Duration>,
 }
 
-/// Runs until the server stops. A failed initial reconcile or a vanished root
-/// stops the server; later reconcile failures keep periodic retry active.
+/// Runs until the server stops. A failed initial reconcile, a vanished root, or
+/// sustained idleness stops the server; later reconcile failures keep periodic retry active.
 pub(super) fn run<H: DaemonHandler>(
     mut maintenance: Maintenance,
     handler: &Arc<H>,
@@ -124,8 +256,8 @@ pub(super) fn run<H: DaemonHandler>(
     state: &ServerState,
 ) {
     let dirty = Arc::new(AtomicBool::new(false));
-    let watcher = if maintenance.watching {
-        watch(&maintenance.root, &maintenance.cache, Arc::clone(&dirty))
+    let mut watcher = if maintenance.watching {
+        PrunedWatcher::open(&maintenance.root, &maintenance.cache, Arc::clone(&dirty))
     } else {
         None
     };
@@ -138,6 +270,8 @@ pub(super) fn run<H: DaemonHandler>(
         state.fail(error.context("initial repository reconciliation"));
         return;
     }
+    trim_allocator();
+    state.touch();
     if maintenance.watching {
         tp_core::background_priority::lower_current_thread();
     }
@@ -148,6 +282,12 @@ pub(super) fn run<H: DaemonHandler>(
     };
     let mut schedule = ReconcileSchedule::new(Instant::now(), interval);
     while !state.stopping() {
+        if let Some(active_watcher) = &mut watcher
+            && !active_watcher.register_created()
+        {
+            watcher = None;
+            schedule.interval = RECONCILE_INTERVAL;
+        }
         if schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel)) {
             if maintenance.watching && !maintenance.root.is_dir() {
                 eprintln!(
@@ -165,10 +305,11 @@ pub(super) fn run<H: DaemonHandler>(
                     "trufflepig: reconciliation failed; periodic retry remains active: {error:#}"
                 );
             }
+            trim_allocator();
             schedule.completed();
         }
         if let Some(spool) = &mut maintenance.spool {
-            super::server::dispatch_spooled(spool, handler, admission);
+            super::server::dispatch_spooled(spool, handler, admission, state);
         }
         if survive(state, || handler.idle()).is_none() {
             return;
@@ -181,9 +322,34 @@ pub(super) fn run<H: DaemonHandler>(
             }
             Some(None) => {}
         }
+        if let Some(limit) = maintenance.idle_timeout
+            && state.idle_elapsed() >= limit
+            && state.pending_frames() == 0
+            && admission.is_idle()
+            && handler.can_idle_exit()
+        {
+            eprintln!(
+                "trufflepig: root {} idle for {}s; daemon exiting",
+                maintenance.root.display(),
+                limit.as_secs()
+            );
+            state.stop();
+            return;
+        }
         std::thread::sleep(MAINTENANCE_TICK);
     }
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_allocator() {
+    // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_allocator() {}
 
 /// Runs maintenance work; a panic stops the server with an `internal_error`
 /// (the next client starts a fresh daemon) instead of leaving it unmaintained.

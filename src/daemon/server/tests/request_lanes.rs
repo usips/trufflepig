@@ -507,7 +507,8 @@ fn old_spooled_request_waiting_in_a_lane_never_reaches_the_handler() {
         },
         reconcile: quiet(),
     });
-    super::super::dispatch_spooled(&mut spool, &handler, &admission);
+    let state = ServerState::default();
+    super::super::dispatch_spooled(&mut spool, &handler, &admission, &state);
     // Keep the only worker blocked until the request's own budget has passed.
     std::thread::sleep(Duration::from_millis(2500));
     release.send(()).unwrap();
@@ -559,7 +560,8 @@ fn removing_an_active_spool_claim_cancels_its_query_deadline() {
         },
         reconcile: quiet(),
     });
-    super::super::dispatch_spooled(&mut spool, &handler, &admission);
+    let state = ServerState::default();
+    super::super::dispatch_spooled(&mut spool, &handler, &admission, &state);
     entries.recv_timeout(Duration::from_secs(2)).unwrap();
     std::fs::remove_file(&claim_path).unwrap();
     release.send(()).unwrap();

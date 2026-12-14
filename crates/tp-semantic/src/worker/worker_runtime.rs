@@ -54,6 +54,7 @@ pub(super) struct WorkerRuntime {
     scheduler: FairScheduler<QueuedConnection>,
     background_roots: HashSet<String>,
     last_used: Option<Instant>,
+    last_activity: Instant,
     loading: bool,
     engine_loaded: bool,
     load_error: Option<String>,
@@ -109,6 +110,7 @@ impl WorkerRuntime {
             scheduler: FairScheduler::default(),
             background_roots: HashSet::new(),
             last_used: None,
+            last_activity: Instant::now(),
             loading: false,
             engine_loaded: false,
             load_error: None,
@@ -168,7 +170,10 @@ impl WorkerRuntime {
                 Err(error) => return Err(error).context("accept semantic worker request"),
             }
             self.poll_executor();
-            did_work = self.rerank_lane.pump(Instant::now()) || did_work;
+            if self.rerank_lane.pump(Instant::now()) {
+                self.last_activity = Instant::now();
+                did_work = true;
+            }
             if !self.stopping && !self.active && (!self.loading || self.engine_loaded) {
                 if let Some(item) = self.scheduler.pop() {
                     did_work = true;
@@ -180,6 +185,9 @@ impl WorkerRuntime {
             }
             self.unload_idle();
             self.rerank_lane.unload_idle();
+            if self.should_idle_exit(Instant::now()) {
+                self.stopping = true;
+            }
             if !did_work {
                 thread::sleep(ACCEPT_SLEEP);
             }
@@ -203,6 +211,9 @@ impl WorkerRuntime {
             }
         };
         let handshake_match = request.handshake == self.handshake;
+        if !matches!(request.command, WorkerCommand::Status) {
+            self.last_activity = Instant::now();
+        }
         match request.command {
             WorkerCommand::Status => {
                 let _ = write_reply(
@@ -376,6 +387,23 @@ impl WorkerRuntime {
         }
     }
 
+    /// Exits the worker process after sustained idleness once both lanes have
+    /// unloaded, releasing CUDA/ORT/glibc host allocations back to the OS.
+    fn should_idle_exit(&self, now: Instant) -> bool {
+        let Some(idle_unload) = self.config.idle_unload() else {
+            return false;
+        };
+        if self.engine_loaded
+            || self.loading
+            || self.active
+            || self.scheduler.pending() != 0
+            || !self.rerank_lane.is_idle_unloaded()
+        {
+            return false;
+        }
+        now.saturating_duration_since(self.last_activity) >= idle_unload.saturating_mul(2)
+    }
+
     /// Starts loading a configured embedder on the executor thread so the first
     /// query need not pay for a cold start within its 500 ms deadline.
     pub(super) fn start_eager_load(&mut self, now: Instant) {
@@ -413,7 +441,9 @@ impl WorkerRuntime {
                     self.engine_loaded = true;
                     self.load_retry.succeeded();
                     self.load_error = None;
-                    self.last_used = Some(Instant::now());
+                    let now = Instant::now();
+                    self.last_used = Some(now);
+                    self.last_activity = now;
                 }
                 Ok(ExecutorEvent::Loaded(Err(error))) => {
                     self.record_load_failure(error, Instant::now());
@@ -425,7 +455,9 @@ impl WorkerRuntime {
                     result,
                 }) => {
                     self.active = false;
-                    self.last_used = Some(Instant::now());
+                    let now = Instant::now();
+                    self.last_used = Some(now);
+                    self.last_activity = now;
                     let (root_id, deadline_ms, class) = match request.command {
                         WorkerCommand::Embed {
                             root_id,
@@ -532,12 +564,24 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: Sender<ExecutorEv
             }
             ExecutorCommand::Unload => {
                 engine = None;
+                trim_allocator();
                 let _ = events.send(ExecutorEvent::Unloaded);
             }
             ExecutorCommand::Shutdown => break,
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_allocator() {
+    // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_allocator() {}
 
 pub(super) fn now_ms() -> u64 {
     SystemTime::now()
@@ -606,6 +650,9 @@ mod tests {
         runtime.unload_idle();
         assert!(!runtime.engine_loaded);
         assert!(matches!(commands.try_recv(), Ok(ExecutorCommand::Unload)));
+        assert!(!runtime.should_idle_exit(Instant::now()));
+        runtime.last_activity = Instant::now() - Duration::from_secs(1200);
+        assert!(runtime.should_idle_exit(Instant::now()));
     }
 
     #[test]

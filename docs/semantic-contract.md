@@ -181,8 +181,10 @@ selected provider and GPU identity, whether the model is loaded, and pending
 work. `semantic worker stop` asks it to release its model and exit. Models stay
 resident for the worker's lifetime unless `inference.toml` sets a positive
 `idle_unload_seconds`; each model then unloads after that idle period and
-reloads on its next request, during which reranking reports `rerank_loading`
-and keeps the fused order. Each model's executor hashes its pinned assets once
+reloads on its next request (during which reranking reports `rerank_loading`
+and keeps the fused order). Once both lanes are unloaded and idle for twice
+`idle_unload_seconds` with zero pending work, the worker exits to release host
+allocator and CUDA memory; the next request restarts it. Each model's executor hashes its pinned assets once
 per worker process; a reload hashes a file again only when its device, inode,
 size, or modification time changed. Status and diagnostics report residency
 without attributing whole-process RSS solely to model tensors.

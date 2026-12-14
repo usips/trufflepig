@@ -17,7 +17,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, mpsc},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -244,45 +248,80 @@ struct Wake {
     changed: Condvar,
 }
 
-/// Owns one persistent preparation thread and its separate SQLite handle.
+enum WorkerSlot {
+    Lazy(Option<Box<dyn EmbeddingWorker>>),
+    Running {
+        commands: mpsc::SyncSender<Command>,
+        thread: Option<JoinHandle<()>>,
+    },
+    Stopped,
+}
+
+/// Owns one lazily spawned preparation thread and its separate SQLite handle.
 pub struct PreparationManager {
-    commands: mpsc::SyncSender<Command>,
+    slot: Mutex<WorkerSlot>,
     wake: Arc<Wake>,
-    thread: Option<JoinHandle<()>>,
+    active: Arc<AtomicBool>,
 }
 
 impl PreparationManager {
     pub fn new<W: EmbeddingWorker + 'static>(worker: W) -> Self {
-        let (sender, receiver) = mpsc::sync_channel(1);
         let wake = Arc::new(Wake {
             epoch: Mutex::new(0),
             changed: Condvar::new(),
         });
-        let worker_wake = Arc::clone(&wake);
-        let thread = thread::Builder::new()
-            .name("trufflepig-semantic-preparation".into())
-            .spawn(move || worker_loop(receiver, worker, worker_wake))
-            .expect("preparation thread should start");
         Self {
-            commands: sender,
+            slot: Mutex::new(WorkerSlot::Lazy(Some(Box::new(worker)))),
             wake,
-            thread: Some(thread),
+            active: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// True while a background preparation sweep is actively running.
+    pub fn is_busy(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    fn send_command(&self, command: Command) -> Result<()> {
+        let mut slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let WorkerSlot::Lazy(worker) = &mut *slot {
+            let Some(worker) = worker.take() else {
+                bail!("preparation worker is stopped");
+            };
+            let (sender, receiver) = mpsc::sync_channel(1);
+            let worker_wake = Arc::clone(&self.wake);
+            let worker_active = Arc::clone(&self.active);
+            let thread = thread::Builder::new()
+                .name("trufflepig-semantic-preparation".into())
+                .spawn(move || worker_loop(receiver, worker, worker_wake, worker_active))
+                .context("start semantic preparation thread")?;
+            *slot = WorkerSlot::Running {
+                commands: sender,
+                thread: Some(thread),
+            };
+        }
+        let WorkerSlot::Running { commands, .. } = &*slot else {
+            bail!("preparation worker is stopped");
+        };
+        match commands.try_send(command) {
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => Ok(()),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                bail!("preparation worker is stopped")
+            }
         }
     }
 
     /// Schedules the current source generation and wakes the persistent worker.
     pub fn schedule(&self, root: &Path, cache: &Path) -> Result<ScheduleReceipt> {
         let receipt = request_schedule(root, cache)?;
-        match self.commands.try_send(Command::Schedule {
+        self.send_command(Command::Schedule {
             root: root.to_owned(),
             cache: cache.to_owned(),
             reset_terminal: false,
-        }) {
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => {
-                bail!("preparation worker is stopped")
-            }
-        }
+        })?;
         self.notify();
         Ok(receipt)
     }
@@ -290,16 +329,11 @@ impl PreparationManager {
     /// Schedules the current generation and reopens a terminal run.
     pub fn retry(&self, root: &Path, cache: &Path) -> Result<ScheduleReceipt> {
         let receipt = request_schedule_with_reset(root, cache)?;
-        match self.commands.try_send(Command::Schedule {
+        self.send_command(Command::Schedule {
             root: root.to_owned(),
             cache: cache.to_owned(),
             reset_terminal: false,
-        }) {
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => {
-                bail!("preparation worker is stopped")
-            }
-        }
+        })?;
         self.notify();
         Ok(receipt)
     }
@@ -317,6 +351,19 @@ impl PreparationManager {
         wait_timeout(root, cache, captured_generation, timeout)
     }
 
+    #[cfg(test)]
+    fn stop_and_join(&mut self) {
+        let slot = self
+            .slot
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let WorkerSlot::Running { commands, thread } = slot {
+            assert!(commands.send(Command::Stop).is_ok());
+            thread.take().unwrap().join().unwrap();
+        }
+        *slot = WorkerSlot::Stopped;
+    }
+
     fn notify(&self) {
         if let Ok(mut epoch) = self.wake.epoch.lock() {
             *epoch = epoch.wrapping_add(1);
@@ -327,12 +374,26 @@ impl PreparationManager {
 
 impl Drop for PreparationManager {
     fn drop(&mut self) {
-        let _ = self.commands.try_send(Command::Stop);
+        let slot = self
+            .slot
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let WorkerSlot::Running { commands, thread } = slot {
+            let _ = commands.try_send(Command::Stop);
+            // Providers cannot be force-cancelled by this owner. Dropping the
+            // handle keeps daemon shutdown bounded; the worker exits at a command
+            // boundary after its provider deadline.
+            let _ = thread.take();
+        }
+        *slot = WorkerSlot::Stopped;
         self.notify();
-        // Providers cannot be force-cancelled by this owner. Dropping the
-        // handle keeps daemon shutdown bounded; the worker exits at a command
-        // boundary after its provider deadline.
-        let _ = self.thread.take();
+    }
+}
+
+struct ActiveGuard(Arc<AtomicBool>);
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -344,10 +405,11 @@ struct WorkerContext {
     preparation: preparation_cache::PreparationCache,
 }
 
-fn worker_loop<W: EmbeddingWorker>(
+fn worker_loop(
     receiver: mpsc::Receiver<Command>,
-    mut worker: W,
+    mut worker: Box<dyn EmbeddingWorker>,
     wake: Arc<Wake>,
+    active: Arc<AtomicBool>,
 ) {
     // Background preparation yields to the daemon's request workers.
     tp_core::background_priority::lower_current_thread();
@@ -360,6 +422,8 @@ fn worker_loop<W: EmbeddingWorker>(
                 cache,
                 reset_terminal,
             } => {
+                active.store(true, Ordering::Release);
+                let _busy = ActiveGuard(Arc::clone(&active));
                 let same_context = context
                     .as_ref()
                     .is_some_and(|context| context.root == root && context.cache == cache);
@@ -396,7 +460,7 @@ fn worker_loop<W: EmbeddingWorker>(
                     && let Err(error) = process_pending_context(
                         &mut context.index,
                         &mut context.preparation,
-                        &mut worker,
+                        worker.as_mut(),
                         reset_terminal,
                     )
                 {
@@ -443,7 +507,7 @@ fn request_schedule_with_reset_inner(
     })
 }
 
-fn process_pending_context<W: EmbeddingWorker>(
+fn process_pending_context<W: EmbeddingWorker + ?Sized>(
     index: &mut Connection,
     preparation: &mut preparation_cache::PreparationCache,
     worker: &mut W,
@@ -473,7 +537,7 @@ fn process_pending_context<W: EmbeddingWorker>(
     }
 }
 
-fn prepare_generation<W: EmbeddingWorker>(
+fn prepare_generation<W: EmbeddingWorker + ?Sized>(
     index: &mut Connection,
     preparation: &mut preparation_cache::PreparationCache,
     worker: &mut W,

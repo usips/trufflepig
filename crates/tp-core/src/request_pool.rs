@@ -77,13 +77,15 @@ pub const ROOT_POOL: PoolSize = PoolSize {
     queue: 64,
 };
 
-/// Threads sharing one bounded queue. Shutdown rejects queued work after the
-/// drain window and detaches any worker whose active request has not finished.
+/// Threads sharing one bounded queue. Workers spawn lazily up to `max_workers`
+/// so unused daemon lanes hold zero OS threads. Shutdown rejects queued work
+/// after the drain window and detaches any worker whose active request has not finished.
 pub struct RequestPool {
     name: String,
     sender: Mutex<Option<mpsc::SyncSender<QueuedJob>>>,
     receiver: Arc<Mutex<mpsc::Receiver<QueuedJob>>>,
-    workers: Vec<JoinHandle<()>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+    max_workers: usize,
     /// Jobs queued or running.
     pending: Arc<AtomicUsize>,
     shutting_down: Arc<AtomicBool>,
@@ -93,59 +95,21 @@ pub struct RequestPool {
 
 impl RequestPool {
     pub fn new(name: &str, size: PoolSize) -> std::io::Result<Self> {
+        let max_workers = size.workers.max(1);
         let (sender, receiver) = mpsc::sync_channel::<QueuedJob>(size.queue);
         let receiver = Arc::new(Mutex::new(receiver));
         let pending = Arc::new(AtomicUsize::new(0));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let metrics = Arc::new(Mutex::new(PoolMetrics {
             queue_depth: 0,
-            active_verbs: vec![None; size.workers.max(1)],
+            active_verbs: vec![None; max_workers],
         }));
-        let mut workers = Vec::with_capacity(size.workers);
-        for index in 0..size.workers.max(1) {
-            let (receiver, pending, shutting_down, metrics) = (
-                Arc::clone(&receiver),
-                Arc::clone(&pending),
-                Arc::clone(&shutting_down),
-                Arc::clone(&metrics),
-            );
-            workers.push(
-                std::thread::Builder::new()
-                    .name(format!("{name}-{index}"))
-                    .spawn(move || {
-                        loop {
-                            if shutting_down.load(Ordering::Acquire) {
-                                return;
-                            }
-                            // The guard drops at the end of this statement, so
-                            // jobs run without holding the queue lock.
-                            let job = receiver.lock().map(|queue| queue.recv());
-                            let Ok(Ok(queued)) = job else {
-                                return;
-                            };
-                            if let Ok(mut metrics) = metrics.lock() {
-                                metrics.queue_depth = metrics.queue_depth.saturating_sub(1);
-                                metrics.active_verbs[index] = queued.verb;
-                            }
-                            if shutting_down.load(Ordering::Acquire) {
-                                drop(queued);
-                                clear_active(&metrics, index);
-                                pending.fetch_sub(1, Ordering::AcqRel);
-                                return;
-                            }
-                            // Jobs answer their own panics; this keeps the worker.
-                            let _ = catch_unwind(AssertUnwindSafe(queued.job));
-                            clear_active(&metrics, index);
-                            pending.fetch_sub(1, Ordering::AcqRel);
-                        }
-                    })?,
-            );
-        }
         Ok(Self {
             name: name.to_owned(),
             sender: Mutex::new(Some(sender)),
             receiver,
-            workers,
+            workers: Mutex::new(Vec::new()),
+            max_workers,
             pending,
             shutting_down,
             metrics,
@@ -153,8 +117,74 @@ impl RequestPool {
         })
     }
 
+    fn ensure_workers(&self, needed: usize) {
+        let target = needed.min(self.max_workers);
+        let mut workers = self
+            .workers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        while workers.len() < target {
+            let index = workers.len();
+            let (receiver, pending, shutting_down, metrics) = (
+                Arc::clone(&self.receiver),
+                Arc::clone(&self.pending),
+                Arc::clone(&self.shutting_down),
+                Arc::clone(&self.metrics),
+            );
+            match std::thread::Builder::new()
+                .name(format!("{}-{index}", self.name))
+                .spawn(move || {
+                    loop {
+                        if shutting_down.load(Ordering::Acquire) {
+                            return;
+                        }
+                        // The guard drops at the end of this statement, so
+                        // jobs run without holding the queue lock.
+                        let job = receiver.lock().map(|queue| queue.recv());
+                        let Ok(Ok(queued)) = job else {
+                            return;
+                        };
+                        if let Ok(mut metrics) = metrics.lock() {
+                            metrics.queue_depth = metrics.queue_depth.saturating_sub(1);
+                            metrics.active_verbs[index] = queued.verb;
+                        }
+                        if shutting_down.load(Ordering::Acquire) {
+                            drop(queued);
+                            clear_active(&metrics, index);
+                            pending.fetch_sub(1, Ordering::AcqRel);
+                            return;
+                        }
+                        // Jobs answer their own panics; this keeps the worker.
+                        let _ = catch_unwind(AssertUnwindSafe(queued.job));
+                        clear_active(&metrics, index);
+                        pending.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }) {
+                Ok(handle) => workers.push(handle),
+                Err(error) => {
+                    eprintln!("trufflepig: failed to spawn {}-{index}: {error}", self.name);
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Queued and active jobs currently tracked by this lane.
+    pub fn pending_count(&self) -> usize {
+        self.pending.load(Ordering::Acquire)
+    }
+
+    /// Number of OS worker threads spawned so far for this lane.
+    #[cfg(test)]
+    pub fn spawned_workers(&self) -> usize {
+        self.workers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .len()
     }
 
     /// Queues `job`, handing it back when every worker is busy and the queue is full.
@@ -190,10 +220,13 @@ impl RequestPool {
             .metrics
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        self.pending.fetch_add(1, Ordering::AcqRel);
+        let inflight = self.pending.fetch_add(1, Ordering::AcqRel) + 1;
         match sender.try_send(QueuedJob { verb, job }) {
             Ok(()) => {
                 metrics.queue_depth += 1;
+                drop(metrics);
+                drop(sender);
+                self.ensure_workers(inflight);
                 Ok(())
             }
             Err(mpsc::TrySendError::Full(queued)) => {
@@ -263,7 +296,11 @@ fn clear_active(metrics: &Mutex<PoolMetrics>, index: usize) {
 impl Drop for RequestPool {
     fn drop(&mut self) {
         self.shutdown();
-        for worker in self.workers.drain(..) {
+        let workers = self
+            .workers
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for worker in workers.drain(..) {
             // A request that outlives the daemon drain must not hold shutdown
             // open. Its worker is detached and the daemon process exits next.
             if worker.is_finished() {
@@ -418,5 +455,27 @@ mod tests {
         release.send(()).unwrap();
         finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         dropping.join().unwrap();
+    }
+
+    #[test]
+    fn request_pool_spawns_workers_lazily_up_to_cap() {
+        let pool = RequestPool::new(
+            "lazy-pool",
+            PoolSize {
+                workers: 4,
+                queue: 8,
+            },
+        )
+        .unwrap();
+        assert_eq!(pool.spawned_workers(), 0);
+        let (done, done_rx) = mpsc::channel();
+        assert!(
+            pool.submit(Box::new(move || {
+                let _ = done.send(());
+            }))
+            .is_ok()
+        );
+        done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(pool.spawned_workers(), 1);
     }
 }
