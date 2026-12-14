@@ -46,7 +46,7 @@ fn per_repo_suppression_keeps_unrelated_warnings_and_foreign_same_oid() {
     let other_repo = RepoKey::from_roots([GitOid::parse(&"b".repeat(40)).unwrap()]).unwrap();
     let oid = GitOid::parse(&"c".repeat(40)).unwrap();
     let mut backend = TestBackend::default();
-    backend.manual_oids.insert((repo.clone(), oid));
+    backend.manual_oids.insert((repo.clone(), oid.clone()));
     let warning = format!("board_scan: {oid}: misplaced_trailers");
     let unrelated = format!("board_scan: stats unavailable while inspecting {oid}");
     let mut warnings = vec![warning.clone(), unrelated.clone()];

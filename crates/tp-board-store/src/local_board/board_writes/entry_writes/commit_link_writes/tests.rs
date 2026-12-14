@@ -91,7 +91,12 @@ fn set_claim_window(board: &LocalBoard, task: TaskId, start: i64, end: Option<i6
         .conn
         .execute(
             "UPDATE claims SET claimed_at=?3,ended_at=?4 WHERE plan_id=?1 AND task_ordinal=?2",
-            params![task.plan.get() as i64, task.ordinal as i64, start, end],
+            params![
+                task.plan.get() as i64,
+                task.ordinal.get() as i64,
+                start,
+                end
+            ],
         )
         .unwrap();
 }
@@ -132,7 +137,7 @@ fn linked_commit(
             .iter()
             .map(|task| CommitPlanLink {
                 plan_id: task.plan,
-                task_ordinal: Some(task.ordinal),
+                task_ordinal: Some(task.ordinal.get()),
             })
             .collect(),
         worker_refs,
@@ -162,7 +167,11 @@ fn claim_for(board: &LocalBoard, oid: &GitOid, task: TaskId) -> Option<i64> {
         .conn
         .query_row(
             "SELECT claim_entry FROM commit_tasks WHERE oid=?1 AND plan_id=?2 AND task_ordinal=?3",
-            params![oid.as_str(), task.plan.get() as i64, task.ordinal as i64],
+            params![
+                oid.to_hex().as_str(),
+                task.plan.get() as i64,
+                task.ordinal.get() as i64
+            ],
             |row| row.get(0),
         )
         .unwrap()
@@ -246,7 +255,7 @@ fn scan_event_keeps_multiplan_task_model_and_claim_evidence_and_is_idempotent() 
     );
     for expected in [
         commit.oid.to_string(),
-        commit.oid.as_str()[..8].to_owned(),
+        commit.oid.to_hex().as_str()[..8].to_owned(),
         commit.subject.clone(),
         first_task.to_string(),
         second_task.to_string(),
@@ -266,7 +275,7 @@ fn scan_event_keeps_multiplan_task_model_and_claim_evidence_and_is_idempotent() 
         .conn
         .query_row(
             "SELECT coauthors FROM commits WHERE oid=?1",
-            [commit.oid.as_str()],
+            [commit.oid.to_hex().as_str()],
             |row| row.get(0),
         )
         .unwrap();
@@ -418,7 +427,7 @@ fn takeover_intervals_keep_commits_with_the_original_claim_and_leave_boundary_un
         .conn
         .query_row(
             "SELECT entry_id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 ORDER BY id DESC LIMIT 1",
-            params![task.plan.get() as i64, task.ordinal as i64],
+            params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap();
@@ -511,7 +520,7 @@ fn overlapping_claim_windows_stay_unassigned_even_when_only_one_vendor_matches()
         .conn
         .query_row(
             "SELECT entry_id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 ORDER BY id DESC LIMIT 1",
-            params![task.plan.get() as i64, task.ordinal as i64],
+            params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap();
@@ -555,7 +564,7 @@ fn scan_refreshes_matching_claim_activity_at_commit_time() {
         .conn
         .execute(
             "UPDATE claims SET last_active=1000 WHERE plan_id=?1 AND task_ordinal=?2",
-            params![task.plan.get() as i64, task.ordinal as i64],
+            params![task.plan.get() as i64, task.ordinal.get() as i64],
         )
         .unwrap();
     let commit = linked_commit(
@@ -570,7 +579,7 @@ fn scan_refreshes_matching_claim_activity_at_commit_time() {
         .conn
         .query_row(
             "SELECT last_active FROM claims WHERE plan_id=?1 AND task_ordinal=?2",
-            params![task.plan.get() as i64, task.ordinal as i64],
+            params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap();

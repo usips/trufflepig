@@ -29,8 +29,8 @@ impl ReextractedDefinition {
             handle: String::new(),
             path: self.path.clone(),
             revision: Some(self.revision.to_string()),
-            start: self.span.start,
-            end: self.span.end,
+            start: self.span.start_usize(),
+            end: self.span.end_usize(),
             start_line: self.start_line,
             end_line: self.end_line,
             name: self.name.clone(),
@@ -155,10 +155,7 @@ mod tests {
         assert_eq!((found.start_line, found.end_line), (6, 6));
         assert_eq!(found.kind, "function");
         assert_eq!(found.container.as_deref(), Some("inner"));
-        assert_eq!(
-            &found.bytes[found.span.start..found.span.end],
-            b"fn helper() {}"
-        );
+        assert_eq!(&found.bytes[found.span.range()], b"fn helper() {}");
         assert_eq!(found.revision, ContentRevision::of(source.as_bytes()));
         let first = reextract_definition(root.path(), &hit("helper", "function", None, 1))
             .unwrap()

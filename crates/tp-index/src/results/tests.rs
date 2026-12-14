@@ -226,8 +226,8 @@ fn historical_entries_share_cache_and_reject_live_context() {
         before: None,
         after: Some(HistoricalSource {
             repository: "/repo/.git".into(),
-            commit: oid,
-            blob: oid,
+            commit: oid.clone(),
+            blob: oid.clone(),
             revision: tp_kernel::identity::ContentRevision::of(b""),
             path: "lib.rs".into(),
             span: tp_kernel::identity::ByteSpan::new(0, 12).unwrap(),
@@ -390,8 +390,8 @@ fn lines_more_renders_commit_and_change_entries() {
         before: None,
         after: Some(HistoricalSource {
             repository: "/repo/.git".into(),
-            commit: oid,
-            blob: oid,
+            commit: oid.clone(),
+            blob: oid.clone(),
             revision: tp_kernel::identity::ContentRevision::of(b""),
             path: "lib.rs".into(),
             span: tp_kernel::identity::ByteSpan::new(0, 12).unwrap(),

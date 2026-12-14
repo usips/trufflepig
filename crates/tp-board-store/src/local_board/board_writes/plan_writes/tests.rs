@@ -178,7 +178,7 @@ fn direct_edits_enforce_owner_and_granted_decide_authority_atomically() {
                 summary: EntryText::new(format!("authorized edit {revision}")).unwrap(),
             },
         );
-        assert_eq!(edited.revision.unwrap().revision, revision + 1);
+        assert_eq!(edited.revision.unwrap().revision.get(), revision + 1);
         if harness == "claude" {
             let authority: (String, Option<i64>) = board
                 .conn

@@ -44,7 +44,7 @@ pub(super) fn parse_record(fields: &[&[u8]], repo_key: &RepoKey) -> Result<Parse
         for task in tasks.iter().filter(|task| task.plan == *plan) {
             links.push(CommitPlanLink {
                 plan_id: *plan,
-                task_ordinal: Some(task.ordinal),
+                task_ordinal: Some(task.ordinal.get()),
             });
         }
         if links.len() == before {

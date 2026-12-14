@@ -41,11 +41,13 @@ pub(super) fn compare_trees(
     let mut old_counts = HashMap::with_capacity(deleted.len());
     let mut new_indexes = HashMap::with_capacity(added.len());
     for file in &deleted {
-        *old_counts.entry(file.oid).or_insert(0usize) += 1;
+        *old_counts.entry(file.oid.clone()).or_insert(0usize) += 1;
     }
     for (index, file) in added.iter().enumerate() {
         let file = file.as_ref().expect("unclaimed addition");
-        let item = new_indexes.entry(file.oid).or_insert((0usize, index));
+        let item = new_indexes
+            .entry(file.oid.clone())
+            .or_insert((0usize, index));
         item.0 += 1;
     }
     for file in deleted {

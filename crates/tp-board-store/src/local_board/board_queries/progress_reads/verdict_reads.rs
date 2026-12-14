@@ -31,7 +31,7 @@ pub(in crate::local_board) fn latest_worker_verdict(
             "SELECT id FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND handle=?3",
             params![
                 sql_number(worker.task.plan.get()),
-                sql_number(worker.task.ordinal),
+                sql_number(worker.task.ordinal.get()),
                 worker.handle.as_str(),
             ],
             |row| row.get::<_, i64>(0),

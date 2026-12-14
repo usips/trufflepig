@@ -76,7 +76,7 @@ pub(in crate::local_board) fn new_plan(
     let reply = ctx.change_reply(
         entry,
         Some(plan),
-        Some(PlanRevision { plan, revision: 1 }),
+        Some(PlanRevision::new(plan, 1).map_err(BoardError::from)?),
         None,
     );
     Ok(reply)
@@ -109,7 +109,7 @@ pub(in crate::local_board) fn propose(
         params![
             sql_number(entry.get()),
             sql_number(base.plan.get()),
-            sql_number(base.revision),
+            sql_number(base.revision.get()),
             hash
         ],
     )
@@ -148,7 +148,7 @@ pub(in crate::local_board) fn edit(
     let authorized = ctx.with_authority(require_authority(tx, ctx, base.plan)?);
     let ctx = &authorized;
     advance_head(tx, base)?;
-    let number = base.revision + 1;
+    let number = base.revision.get() + 1;
     let entry = mutation_entry(
         tx,
         ctx,
@@ -179,10 +179,7 @@ pub(in crate::local_board) fn edit(
     Ok(ctx.change_reply(
         entry,
         Some(base.plan),
-        Some(PlanRevision {
-            plan: base.plan,
-            revision: number,
-        }),
+        Some(PlanRevision::new(base.plan, number).map_err(BoardError::from)?),
         None,
     ))
 }

@@ -147,6 +147,9 @@ fn working_roots_and_detached_heads_come_from_git_exit_codes() {
     let deadline = Instant::now() + wait;
     assert_eq!(detached_head(&git_dir, deadline).unwrap(), None);
     fixture.git(&["checkout", "--quiet", "--detach", "HEAD"]);
-    assert_eq!(detached_head(&git_dir, deadline).unwrap(), Some(first));
+    assert_eq!(
+        detached_head(&git_dir, deadline).unwrap(),
+        Some(first.clone())
+    );
     assert_eq!(fixture.registration().root_commits, vec![first]);
 }

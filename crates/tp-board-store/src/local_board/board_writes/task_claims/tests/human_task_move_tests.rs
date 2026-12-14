@@ -191,7 +191,7 @@ fn human_owner_moves_review_and_done_over_active_and_stale_claims() {
             let worker_end: Option<i64> = conn
                 .query_row(
                     "SELECT ended_at FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2",
-                    rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+                    rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
                     |row| row.get(0),
                 )
                 .unwrap();

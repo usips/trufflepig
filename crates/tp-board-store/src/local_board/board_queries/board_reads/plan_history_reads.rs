@@ -46,7 +46,10 @@ pub(super) fn revision(conn: &Connection, id: PlanRevision) -> Result<RevisionRe
         ),
     ).map_err(sql_error)?;
     let mut rows = statement
-        .query(params![sql_number(id.plan.get()), sql_number(id.revision)])
+        .query(params![
+            sql_number(id.plan.get()),
+            sql_number(id.revision.get())
+        ])
         .map_err(sql_error)?;
     let row = rows.next().map_err(sql_error)?.ok_or_else(|| {
         invalid(

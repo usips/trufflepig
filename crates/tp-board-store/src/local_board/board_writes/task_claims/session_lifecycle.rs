@@ -143,7 +143,7 @@ pub(in crate::local_board) fn bye(
             "UPDATE tasks SET column_name=?3,seq=?4 WHERE plan_id=?1 AND ordinal=?2 AND column_name=?5",
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 TaskColumn::Todo.as_str(),
                 sql_number(ctx.seq.get()),
                 TaskColumn::Doing.as_str()

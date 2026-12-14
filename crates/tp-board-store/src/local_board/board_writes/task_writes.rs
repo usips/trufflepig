@@ -34,7 +34,7 @@ pub(in crate::local_board) fn require_task(
     let stored: Option<(String, String, Option<String>)> = conn
         .query_row(
             "SELECT title,column_name,assignee FROM tasks WHERE plan_id=?1 AND ordinal=?2",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()

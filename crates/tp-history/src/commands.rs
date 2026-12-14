@@ -121,13 +121,15 @@ pub(super) fn hist(
         Ok(target) => target.context("missing target")?,
         Err(response) => return Ok(response),
     };
-    let start_depth = if let Some(commit) = target.commit {
+    let tip = history.tip.to_hex();
+    let start_depth = if let Some(commit) = target.commit.as_ref() {
         use rusqlite::OptionalExtension;
+        let commit_hex = commit.to_hex();
         history
             .conn
             .query_row(
                 "SELECT depth FROM traversal WHERE tip=?1 AND oid=?2",
-                rusqlite::params![history.tip.as_str(), commit.as_str()],
+                rusqlite::params![tip.as_str(), commit_hex.as_str()],
                 |r| r.get::<_, i64>(0),
             )
             .optional()?
@@ -142,7 +144,7 @@ pub(super) fn hist(
     };
     let mut statement=history.conn.prepare("SELECT c.oid,c.parent,t.eligible FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth>=?2 ORDER BY t.depth")?;
     let commits = statement
-        .query_map(rusqlite::params![history.tip.as_str(), start_depth], |r| {
+        .query_map(rusqlite::params![tip.as_str(), start_depth], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Option<String>>(1)?,
@@ -234,9 +236,10 @@ pub(super) fn hist(
 }
 
 pub(super) fn first_parent(history: &History, revision: &GitOid) -> Result<Option<GitOid>> {
+    let rev_hex = revision.to_hex();
     let output = history
         .repository
-        .run(&["cat-file", "commit", revision.as_str()])?;
+        .run(&["cat-file", "commit", rev_hex.as_str()])?;
     for line in output
         .split(|&b| b == b'\n')
         .take_while(|line| !line.is_empty())

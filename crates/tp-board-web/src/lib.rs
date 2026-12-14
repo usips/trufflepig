@@ -234,12 +234,8 @@ fn bootstrap_line(guard: &WebGuard, is_tty: bool) -> String {
 }
 
 /// Return the live listener's bootstrap URL, optionally opening a plan or entry.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "debt: P98.9 public board_web::link takes Option<BoardRef> by value"
-)]
-pub fn link(target: Option<tp_board_domain::board_ids::BoardRef>) -> Result<String> {
-    web_endpoint::link(target.as_ref())
+pub fn link(target: Option<&tp_board_domain::board_ids::BoardRef>) -> Result<String> {
+    web_endpoint::link(target)
 }
 
 pub(crate) fn deadline_error() -> BoardError {

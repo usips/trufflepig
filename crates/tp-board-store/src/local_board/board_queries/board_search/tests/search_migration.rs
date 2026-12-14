@@ -123,7 +123,7 @@ fn board_search_migrates_populated_v1_through_v11_without_losing_rows() {
             summary: EntryText::new("after migration").unwrap(),
         },
     );
-    assert_eq!(edited.revision.unwrap().revision, 2);
+    assert_eq!(edited.revision.unwrap().revision.get(), 2);
     assert_eq!(
         targets(&results(&mut board, "postmigrationneedle", None, 50)),
         ["P1@2".to_owned()].into()

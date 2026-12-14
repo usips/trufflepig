@@ -407,14 +407,19 @@ impl WorkspaceResults {
         let handle: ResultHandle = handle.parse()?;
         let set = self.load(&handle.set.to_string())?;
         ensure!(
-            handle.ordinal <= set.hits.len(),
+            handle.ordinal_usize() <= set.hits.len(),
             coded!(InvalidHandle, "ordinal outside result set")
         );
-        Ok((set, handle.ordinal - 1))
+        Ok((set, handle.ordinal_usize() - 1))
     }
     pub fn more(&self, cursor: &str, limit: usize, budget: &OutputBudget) -> Result<String> {
         let cursor: ResultCursor = cursor.parse()?;
-        self.page(&cursor.set.to_string(), cursor.offset, limit, budget)
+        self.page(
+            &cursor.set.to_string(),
+            cursor.offset_usize(),
+            limit,
+            budget,
+        )
     }
     pub fn page(
         &self,

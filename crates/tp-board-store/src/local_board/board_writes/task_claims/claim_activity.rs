@@ -35,7 +35,7 @@ pub(in crate::local_board) fn refresh_inbox_claims(
 pub(in crate::local_board) fn refresh_commit_claims(
     tx: &Transaction<'_>,
     plan: PlanId,
-    ordinal: u64,
+    ordinal: std::num::NonZeroU64,
     coauthors: &[CommitCoauthor],
     committed_at: i64,
     now: i64,
@@ -43,7 +43,7 @@ pub(in crate::local_board) fn refresh_commit_claims(
     if committed_at > now {
         return Ok(());
     }
-    let task = TaskId::new(plan, ordinal).map_err(BoardError::from)?;
+    let task = TaskId { plan, ordinal };
     let Some(holder) = active_claim(tx, task, now, 0)? else {
         return Ok(());
     };

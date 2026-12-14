@@ -1,107 +1,48 @@
 //! Validated object identifiers, original-byte spans, and immutable result addresses.
+
+mod git_oid;
+pub use git_oid::{ContentRevision, GitOid, GitOidHex};
+
 use crate::coded_error::CodedContext;
 use anyhow::{Result, bail};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{fmt, str::FromStr};
-
-/// Full SHA-1 or SHA-256 Git object ID; abbreviated IDs are not identities.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct GitOid {
-    hex: [u8; 64],
-    len: u8,
-}
-
-impl GitOid {
-    pub fn parse(value: &str) -> Result<Self> {
-        if !matches!(value.len(), 40 | 64) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!(coded!(
-                InvalidOid,
-                "expected full SHA-1 or SHA-256 object ID"
-            ));
-        }
-        let mut hex = [0; 64];
-        for (out, byte) in hex.iter_mut().zip(value.bytes()) {
-            *out = byte.to_ascii_lowercase();
-        }
-        Ok(Self {
-            hex,
-            len: value.len() as u8,
-        })
-    }
-
-    pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.hex[..self.len as usize]).expect("validated ASCII hex")
-    }
-}
-
-impl fmt::Display for GitOid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-impl FromStr for GitOid {
-    type Err = anyhow::Error;
-    fn from_str(value: &str) -> Result<Self> {
-        Self::parse(value)
-    }
-}
-impl Serialize for GitOid {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-impl<'de> Deserialize<'de> for GitOid {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        Self::parse(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
-/// BLAKE3 identity of the complete original source buffer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ContentRevision([u8; 32]);
-impl ContentRevision {
-    pub fn of(bytes: &[u8]) -> Self {
-        Self(*blake3::hash(bytes).as_bytes())
-    }
-    pub fn parse(value: &str) -> Result<Self> {
-        let hash = blake3::Hash::from_hex(value)
-            .with_coded_context(|| coded!(InvalidRevision, "expected BLAKE3 digest"))?;
-        Ok(Self(*hash.as_bytes()))
-    }
-}
-impl TryFrom<String> for ContentRevision {
-    type Error = anyhow::Error;
-    fn try_from(value: String) -> Result<Self> {
-        Self::parse(&value)
-    }
-}
-impl From<ContentRevision> for String {
-    fn from(value: ContentRevision) -> Self {
-        blake3::Hash::from_bytes(value.0).to_hex().to_string()
-    }
-}
-impl fmt::Display for ContentRevision {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", blake3::Hash::from_bytes(self.0).to_hex())
-    }
-}
+use serde::{Deserialize, Serialize};
+use std::{fmt, num::NonZeroU32, ops::Range, str::FromStr};
 
 /// Half-open offsets in original bytes; validate against the acquired buffer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct ByteSpan {
-    pub start: usize,
-    pub end: usize,
+    pub start: u32,
+    pub end: u32,
 }
+
+const _: () = assert!(size_of::<ByteSpan>() == 8);
+
 impl ByteSpan {
     pub fn new(start: usize, end: usize) -> Result<Self> {
         if start > end {
             bail!(coded!(InvalidSpan, "reversed byte range"));
         }
+        let start = u32::try_from(start)
+            .with_coded_context(|| coded!(InvalidSpan, "byte span exceeds u32 range"))?;
+        let end = u32::try_from(end)
+            .with_coded_context(|| coded!(InvalidSpan, "byte span exceeds u32 range"))?;
         Ok(Self { start, end })
     }
+
+    pub fn start_usize(self) -> usize {
+        self.start as usize
+    }
+
+    pub fn end_usize(self) -> usize {
+        self.end as usize
+    }
+
+    pub fn range(self) -> Range<usize> {
+        self.start as usize..self.end as usize
+    }
+
     pub fn validate(self, length: usize) -> Result<Self> {
-        if self.start > self.end || self.end > length {
+        if self.start > self.end || (self.end as usize) > length {
             bail!(coded!(InvalidSpan, "coordinates outside verified source"));
         }
         Ok(self)
@@ -111,6 +52,8 @@ impl ByteSpan {
 /// Immutable 12-hex-character (48-bit) result-set identifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResultSetId([u8; 6]);
+
+const _: () = assert!(size_of::<ResultSetId>() == 6);
 
 impl ResultSetId {
     /// Canonical lowercase hex length of a serialized result-set ID.
@@ -170,6 +113,7 @@ impl fmt::Display for ResultSetId {
 
 impl FromStr for ResultSetId {
     type Err = anyhow::Error;
+
     fn from_str(value: &str) -> Result<Self> {
         Self::parse(value)
     }
@@ -178,24 +122,35 @@ impl FromStr for ResultSetId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResultHandle {
     pub set: ResultSetId,
-    pub ordinal: usize,
+    pub ordinal: NonZeroU32,
 }
+
+const _: () = assert!(size_of::<ResultHandle>() == 12);
+const _: () = assert!(size_of::<Option<ResultHandle>>() == 12);
+
+impl ResultHandle {
+    pub fn ordinal_usize(self) -> usize {
+        self.ordinal.get() as usize
+    }
+}
+
 impl FromStr for ResultHandle {
     type Err = anyhow::Error;
+
     fn from_str(value: &str) -> Result<Self> {
         let (set, ordinal) = value
             .rsplit_once(':')
             .with_coded_context(|| coded!(InvalidHandle, "expected SET:ORDINAL"))?;
         let set = ResultSetId::parse(set)?;
-        let ordinal = ordinal
-            .parse::<usize>()
+        let raw = ordinal
+            .parse::<u32>()
             .with_coded_context(|| coded!(InvalidHandle, "invalid ordinal"))?;
-        if ordinal == 0 {
-            bail!(coded!(InvalidHandle, "ordinal must be positive"));
-        }
+        let ordinal = NonZeroU32::new(raw)
+            .with_coded_context(|| coded!(InvalidHandle, "ordinal must be positive"))?;
         Ok(Self { set, ordinal })
     }
 }
+
 impl fmt::Display for ResultHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.set, self.ordinal)
@@ -205,10 +160,20 @@ impl fmt::Display for ResultHandle {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResultCursor {
     pub set: ResultSetId,
-    pub offset: usize,
+    pub offset: u32,
 }
+
+const _: () = assert!(size_of::<ResultCursor>() == 12);
+
+impl ResultCursor {
+    pub fn offset_usize(self) -> usize {
+        self.offset as usize
+    }
+}
+
 impl FromStr for ResultCursor {
     type Err = anyhow::Error;
+
     fn from_str(value: &str) -> Result<Self> {
         if value.starts_with("read:path:") {
             bail!(coded!(
@@ -234,6 +199,7 @@ impl FromStr for ResultCursor {
         })
     }
 }
+
 impl fmt::Display for ResultCursor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}@{}", self.set, self.offset)
@@ -243,16 +209,22 @@ impl fmt::Display for ResultCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn validated_identifiers_and_addresses() {
         for size in [40, 64] {
             let oid = GitOid::parse(&"A".repeat(size)).unwrap();
-            assert_eq!(oid.as_str(), "a".repeat(size));
+            assert_eq!(oid.to_hex().as_str(), "a".repeat(size));
             assert_eq!(
                 serde_json::from_str::<GitOid>(&serde_json::to_string(&oid).unwrap()).unwrap(),
                 oid
             );
         }
+        let rev = ContentRevision::of(b"source");
+        assert_eq!(
+            serde_json::from_str::<ContentRevision>(&serde_json::to_string(&rev).unwrap()).unwrap(),
+            rev
+        );
         assert!(GitOid::parse("deadbeef").is_err());
         assert!(GitOid::parse(&"z".repeat(40)).is_err());
         let id = ResultSetId::generate().to_string();
@@ -275,5 +247,36 @@ mod tests {
         );
         assert!(ByteSpan::new(2, 1).is_err());
         assert!(ByteSpan::new(0, 3).unwrap().validate(2).is_err());
+    }
+
+    #[test]
+    fn git_oid_order_matches_lowercase_hex_across_sha1_and_sha256() {
+        let hexes = [
+            "00".repeat(20),
+            "00".repeat(32),
+            "01".repeat(20),
+            "01".repeat(32),
+            "0a".repeat(20),
+            "0f".repeat(32),
+            "ff".repeat(20),
+            "ff".repeat(32),
+        ];
+        let oids: Vec<GitOid> = hexes
+            .iter()
+            .map(|hex| GitOid::parse(hex).unwrap())
+            .collect();
+        for (i, a) in oids.iter().enumerate() {
+            for (j, b) in oids.iter().enumerate() {
+                assert_eq!(a.cmp(b), hexes[i].cmp(&hexes[j]), "{a} vs {b}");
+            }
+        }
+        // Deserialize handles both borrowed JSON strings and owned serde_json::Value.
+        let value = serde_json::json!(hexes[3]);
+        assert_eq!(serde_json::from_value::<GitOid>(value).unwrap(), oids[3]);
+        let rev = ContentRevision::of(b"zero-copy");
+        assert_eq!(
+            serde_json::from_value::<ContentRevision>(serde_json::json!(rev.to_string())).unwrap(),
+            rev
+        );
     }
 }

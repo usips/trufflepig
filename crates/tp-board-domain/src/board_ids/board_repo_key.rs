@@ -1,11 +1,15 @@
 //! Portable repository identities derived from canonical root commits.
 use anyhow::{Result, bail};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{fmt, str::FromStr};
 use tp_kernel::identity::GitOid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct RepoKey(String);
+pub struct RepoKey(Box<str>);
+
+const _: () = assert!(size_of::<RepoKey>() == 16);
+const _: () = assert!(size_of::<Option<RepoKey>>() == 16);
+
 impl RepoKey {
     pub fn from_roots(roots: impl IntoIterator<Item = GitOid>) -> Result<Self> {
         let mut roots: Vec<_> = roots.into_iter().collect();
@@ -14,12 +18,12 @@ impl RepoKey {
         if roots.is_empty() {
             bail!(coded!(InvalidReference, "repository has no root commits"));
         }
-        let mut value = String::with_capacity(roots.iter().map(|oid| oid.as_str().len() + 1).sum());
+        let mut value = String::with_capacity(roots.iter().map(|oid| oid.hex_len() + 1).sum());
         for (index, root) in roots.iter().enumerate() {
             if index != 0 {
                 value.push(',');
             }
-            value.push_str(root.as_str());
+            value.push_str(root.to_hex().as_str());
         }
         if value.len() > 32768 {
             bail!(coded!(
@@ -27,7 +31,7 @@ impl RepoKey {
                 "repository root identity exceeds 32768 bytes"
             ));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
     pub fn parse(value: &str) -> Result<Self> {
         if value.len() > 32768 {

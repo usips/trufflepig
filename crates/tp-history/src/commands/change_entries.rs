@@ -100,7 +100,7 @@ pub(super) fn entries(
 }
 
 fn context_span(bytes: &[u8], span: ByteSpan) -> ByteSpan {
-    let previous = bytes[..span.start]
+    let previous = bytes[..span.start_usize()]
         .iter()
         .rposition(|&b| b == b'\n')
         .map_or(0, |p| p + 1);
@@ -112,9 +112,12 @@ fn context_span(bytes: &[u8], span: ByteSpan) -> ByteSpan {
             .rposition(|&b| b == b'\n')
             .map_or(0, |p| p + 1)
     };
-    let end = bytes[span.end..]
+    let end = bytes[span.end_usize()..]
         .iter()
         .position(|&b| b == b'\n')
-        .map_or(bytes.len(), |p| span.end + p + 1);
-    ByteSpan { start, end }
+        .map_or(bytes.len(), |p| span.end_usize() + p + 1);
+    ByteSpan {
+        start: u32::try_from(start).unwrap_or(u32::MAX),
+        end: u32::try_from(end).unwrap_or(u32::MAX),
+    }
 }

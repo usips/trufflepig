@@ -97,7 +97,7 @@ pub fn assemble_review(
     let linked_ids: std::collections::BTreeSet<(tp_board_domain::board_ids::RepoKey, GitOid)> =
         commits
             .iter()
-            .map(|commit| (commit.repo_key.clone(), commit.oid))
+            .map(|commit| (commit.repo_key.clone(), commit.oid.clone()))
             .collect();
     let linked = attach_linked_commits(evidence, commits, repositories, &mut drill_gate);
     let unlinked = prepare_unlinked_commits(
@@ -145,7 +145,7 @@ fn find_crossed_commits(evidence: &ReviewEvidence, commits: &[LinkedCommit]) -> 
                 continue;
             };
             for claim in &evidence.claims {
-                if claim.task.ordinal != ordinal
+                if claim.task.ordinal.get() != ordinal
                     || claim.task.plan != link.plan_id
                     || commit.committed_at < claim.claimed_at
                     || claim.ended_at.is_some_and(|end| commit.committed_at >= end)
@@ -155,7 +155,7 @@ fn find_crossed_commits(evidence: &ReviewEvidence, commits: &[LinkedCommit]) -> 
                 }
                 crossed.push(CrossedCommit {
                     repo_key: commit.repo_key.clone(),
-                    oid: commit.oid,
+                    oid: commit.oid.clone(),
                     task: claim.task,
                     claimant: claim.actor.clone(),
                     claim_entry: claim.entry,
@@ -208,7 +208,7 @@ fn prepare_unlinked_commits(
         .filter(|commit| {
             commit.committed_at >= evidence.base.created_at
                 && commit.committed_at <= evidence.window_end
-                && !linked_ids.contains(&(commit.repo_key.clone(), commit.oid))
+                && !linked_ids.contains(&(commit.repo_key.clone(), commit.oid.clone()))
         })
         .collect::<Vec<_>>();
     unlinked.sort_by(|a, b| (&a.repo_key, &a.oid).cmp(&(&b.repo_key, &b.oid)));

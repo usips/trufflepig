@@ -24,7 +24,7 @@ fn simultaneous_carves_allocate_distinct_ordinals_and_sections() {
         .collect();
     let mut ordinals: Vec<_> = handles
         .into_iter()
-        .map(|handle| handle.join().unwrap().ordinal)
+        .map(|handle| handle.join().unwrap().ordinal.get())
         .collect();
     ordinals.sort_unstable();
     assert_eq!(ordinals, [1, 2]);

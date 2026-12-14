@@ -218,12 +218,12 @@ fn entries_rejects_combined_after_and_before_cursors() {
 fn task_continuations_reject_foreign_and_out_of_range_cursors() {
     let plan = PlanId::new(1).unwrap();
     let ceiling = TaskCeiling { plan, ordinal: 1 };
+    assert!(TaskId::new(plan, 0).is_err());
     for after in [
         TaskId::new(PlanId::new(2).unwrap(), 1).unwrap(),
-        TaskId { plan, ordinal: 0 },
         TaskId {
             plan,
-            ordinal: crate::board_ids::MAX_BOARD_NUMBER + 1,
+            ordinal: std::num::NonZeroU64::new(crate::board_ids::MAX_BOARD_NUMBER + 1).unwrap(),
         },
     ] {
         let operation = BoardOp::Tasks {

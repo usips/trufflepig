@@ -65,7 +65,7 @@ pub(super) fn blame(
         .span
         .unwrap_or(tp_kernel::identity::ByteSpan::new(0, bytes.len())?)
         .validate(bytes.len())?;
-    let (first, last) = tp_index::source::line_span(&bytes, span.start, span.end);
+    let (first, last) = tp_index::source::line_span(&bytes, span.start_usize(), span.end_usize());
     let range = format!("{first},{last}");
     let mut args = vec![
         "blame",
@@ -89,8 +89,9 @@ pub(super) fn blame(
                 .context("ignore revisions file requires UTF-8")?,
         ]);
     }
-    if let Some(commit) = &target.commit {
-        args.push(commit.as_str());
+    let commit_hex = target.commit.as_ref().map(GitOid::to_hex);
+    if let Some(commit) = commit_hex.as_deref() {
+        args.push(commit);
     } else {
         args.extend(["--contents", "-"]);
     }

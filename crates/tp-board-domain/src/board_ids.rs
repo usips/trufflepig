@@ -1,7 +1,7 @@
 //! Canonical board addresses and portable repository identities.
 use anyhow::{Result, bail};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{fmt, str::FromStr};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use std::{fmt, num::NonZeroU64, str::FromStr};
 
 pub const MAX_BOARD_NUMBER: u64 = i64::MAX as u64;
 
@@ -22,15 +22,21 @@ fn positive_number(value: &str) -> Result<u64> {
     Ok(number)
 }
 
-fn check_positive(value: u64) -> Result<()> {
-    if value == 0 || value > MAX_BOARD_NUMBER {
+fn check_positive(value: u64) -> Result<NonZeroU64> {
+    if value > MAX_BOARD_NUMBER {
         bail!(coded!(
             InvalidReference,
             "number must be 1..{}",
             MAX_BOARD_NUMBER
         ));
     }
-    Ok(())
+    NonZeroU64::new(value).ok_or_else(|| {
+        anyhow::anyhow!(coded!(
+            InvalidReference,
+            "number must be 1..{}",
+            MAX_BOARD_NUMBER
+        ))
+    })
 }
 
 macro_rules! string_serde {
@@ -40,14 +46,26 @@ macro_rules! string_serde {
                 &self,
                 serializer: S,
             ) -> std::result::Result<S::Ok, S::Error> {
-                serializer.serialize_str(&self.to_string())
+                serializer.collect_str(self)
             }
         }
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(
                 deserializer: D,
             ) -> std::result::Result<Self, D::Error> {
-                Self::parse(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+                struct StrVisitor;
+                impl de::Visitor<'_> for StrVisitor {
+                    type Value = $name;
+
+                    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        formatter.write_str(concat!("a canonical ", stringify!($name), " string"))
+                    }
+
+                    fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<$name, E> {
+                        <$name>::parse(value).map_err(de::Error::custom)
+                    }
+                }
+                deserializer.deserialize_str(StrVisitor)
             }
         }
     };
@@ -56,14 +74,15 @@ macro_rules! string_serde {
 macro_rules! numbered_id {
     ($name:ident, $prefix:literal) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-        pub struct $name(u64);
+        pub struct $name(NonZeroU64);
+        const _: () = assert!(size_of::<$name>() == 8);
+        const _: () = assert!(size_of::<Option<$name>>() == 8);
         impl $name {
             pub fn new(value: u64) -> Result<Self> {
-                check_positive(value)?;
-                Ok(Self(value))
+                Ok(Self(check_positive(value)?))
             }
             pub fn get(self) -> u64 {
-                self.0
+                self.0.get()
             }
             pub fn parse(value: &str) -> Result<Self> {
                 let suffix = value.strip_prefix($prefix).ok_or_else(|| {
@@ -96,6 +115,8 @@ numbered_id!(EntryId, "E");
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct EventSeq(u64);
+
+const _: () = assert!(size_of::<EventSeq>() == 8);
 
 impl EventSeq {
     /// Construct a sequence already minted by SQLite; untrusted input uses parse.

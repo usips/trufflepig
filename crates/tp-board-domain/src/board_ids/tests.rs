@@ -49,9 +49,13 @@ fn extraction_ignores_short_hex_and_ids_inside_words() {
 fn repository_roots_are_sorted_deduplicated_and_validated() {
     let first = GitOid::parse(&"a".repeat(40)).unwrap();
     let second = GitOid::parse(&"b".repeat(40)).unwrap();
-    let key = RepoKey::from_roots([second, first, first]).unwrap();
+    let key = RepoKey::from_roots([second.clone(), first.clone(), first.clone()]).unwrap();
     assert_eq!(key.to_string(), format!("{first},{second}"));
     assert_eq!(RepoKey::parse(key.as_str()).unwrap(), key);
     assert!(RepoKey::parse(&format!("{second},{first}")).is_err());
     assert!(RepoKey::from_roots([]).is_err());
+    assert_eq!(
+        serde_json::from_value::<RepoKey>(serde_json::json!(key.as_str())).unwrap(),
+        key
+    );
 }

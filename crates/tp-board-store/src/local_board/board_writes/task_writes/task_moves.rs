@@ -59,7 +59,7 @@ pub(in crate::local_board) fn move_task(
         "UPDATE tasks SET column_name=?3,assignee=coalesce(?4,assignee),seq=?5 WHERE plan_id=?1 AND ordinal=?2",
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             column.as_str(),
             to.map(BoardRecipient::as_str),
             sql_number(ctx.seq.get())
@@ -180,7 +180,7 @@ fn claim_for_doing_move(
     let scope: Option<String> = tx
         .query_row(
             "SELECT scope FROM claims WHERE plan_id=?1 AND task_ordinal=?2 ORDER BY id DESC LIMIT 1",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .optional()

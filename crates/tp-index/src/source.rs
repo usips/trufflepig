@@ -170,7 +170,7 @@ pub fn render_owned(
         definitions,
         freshness,
     } = source;
-    let (start, end) = (span.start, span.end);
+    let (start, end) = (span.start_usize(), span.end_usize());
     let (first, last) = line_span(&bytes, start, end);
     let mut offset = start;
     let mut rows = Vec::with_capacity((last - first + 1).min(200));

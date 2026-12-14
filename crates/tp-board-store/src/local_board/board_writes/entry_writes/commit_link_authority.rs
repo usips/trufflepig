@@ -69,7 +69,7 @@ pub(in crate::local_board) fn plan_commit_entry(
         ),
         params![
             commit.repo_key.as_str(),
-            commit.oid.as_str(),
+            commit.oid.to_hex().as_str(),
             sql_number(plan.get())
         ],
         |row| Ok((row.get(0)?, row.get(1)?)),
@@ -100,9 +100,9 @@ pub(in crate::local_board) fn task_link_receipt(
             ),
             params![
                 repo.as_str(),
-                oid.as_str(),
+                oid.to_hex().as_str(),
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal)
+                sql_number(task.ordinal.get())
             ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -145,7 +145,7 @@ pub(in crate::local_board) fn record_plan_link(
         "INSERT INTO commit_plans(repo_key,oid,plan_id,entry_id,source) VALUES(?1,?2,?3,?4,'manual')",
         params![
             commit.repo_key.as_str(),
-            commit.oid.as_str(),
+            commit.oid.to_hex().as_str(),
             sql_number(plan.get()),
             sql_number(entry.get())
         ],

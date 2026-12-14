@@ -57,7 +57,7 @@ fn sym_read_falls_back_to_current_bytes() {
     assert!(!current.verified);
     assert_eq!(current.freshness, Some("unpublished"));
     assert_eq!(
-        &current.bytes[current.span.start..current.span.end],
+        &current.bytes[current.span.range()],
         b"fn target() -> u8 { 1 }"
     );
     assert_eq!(
@@ -122,10 +122,7 @@ fn stale_qualified_symbol_stays_in_the_selected_method_container() {
     store.index().unwrap();
     let original = acquire(&store, "sym:A::open", None, &InvocationDirectory::root()).unwrap();
     assert!(original.verified);
-    assert_eq!(
-        &original.bytes[original.span.start..original.span.end],
-        b"fn open() { 10 }"
-    );
+    assert_eq!(&original.bytes[original.span.range()], b"fn open() { 10 }");
 
     // Put B's same-named method at A's old line; nearest-name lookup alone
     // would return this body for the still-qualified `sym:A::open` query.
@@ -137,11 +134,16 @@ fn stale_qualified_symbol_stays_in_the_selected_method_container() {
     let current = acquire(&store, "sym:A::open", None, &InvocationDirectory::root()).unwrap();
     assert!(!current.verified);
     assert_eq!(current.freshness, Some("unpublished"));
-    let body = &current.bytes[current.span.start..current.span.end];
+    let body = &current.bytes[current.span.range()];
     assert_eq!(body, b"fn open() { 11 }");
     assert!(!body.windows(2).any(|window| window == b"99"));
     assert_eq!(
-        line_span(&current.bytes, current.span.start, current.span.end).0,
+        line_span(
+            &current.bytes,
+            current.span.start_usize(),
+            current.span.end_usize()
+        )
+        .0,
         7
     );
 }

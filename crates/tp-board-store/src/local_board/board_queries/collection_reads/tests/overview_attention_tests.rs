@@ -121,7 +121,7 @@ fn collection_attention_uses_actual_actor_and_excludes_feedback() {
         vec![id(3), id(5), id(9), id(10)]
     );
     assert_eq!(result.stale_claims.len(), 1);
-    assert_eq!(result.stale_claims[0].claim.task.ordinal, 1);
+    assert_eq!(result.stale_claims[0].claim.task.ordinal.get(), 1);
     assert_eq!(result.rebase_needed, vec![id(9), id(10)]);
     assert_eq!(
         result.entries[2].state,

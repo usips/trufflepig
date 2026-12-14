@@ -15,7 +15,7 @@ fn unlink_scan_link_stays_suppressed_after_reingest() {
     let mut scanned = manual_link_resolution();
     scanned.plans = vec![CommitPlanLink {
         plan_id: task.plan,
-        task_ordinal: Some(task.ordinal),
+        task_ordinal: Some(task.ordinal.get()),
     }];
     let request = BoardRequest::new(
         owner.clone(),
@@ -83,7 +83,7 @@ fn plan_only_trailer_still_links_after_task_unlink() {
     let mut scanned = manual_link_resolution();
     scanned.plans = vec![CommitPlanLink {
         plan_id: task.plan,
-        task_ordinal: Some(task.ordinal),
+        task_ordinal: Some(task.ordinal.get()),
     }];
     board
         .handle(&BoardRequest::new(
@@ -138,7 +138,7 @@ fn unlink_rejects_repository_ambiguity_without_writing() {
         .handle(&BoardRequest::new(
             owner.clone(),
             BoardOp::LinkCommit {
-                oid: second.oid,
+                oid: second.oid.clone(),
                 task,
                 resolution: Some(Box::new(second)),
             },

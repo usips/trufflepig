@@ -35,13 +35,14 @@ pub(in crate::local_board) fn unlink_commit(
         TaskLinkReceipt::ManualWithoutEvent => ("manual", "unknown".into()),
         TaskLinkReceipt::Scan => ("scan", "unknown".into()),
     };
+    let oid_hex = oid.to_hex();
     tx.execute(
         "DELETE FROM commit_tasks WHERE repo_key=?1 AND oid=?2 AND plan_id=?3 AND task_ordinal=?4",
         params![
             repo.as_str(),
-            oid.as_str(),
+            oid_hex.as_str(),
             sql_number(task.plan.get()),
-            sql_number(task.ordinal)
+            sql_number(task.ordinal.get())
         ],
     )
     .map_err(sql_error)?;
@@ -50,7 +51,7 @@ pub(in crate::local_board) fn unlink_commit(
             "DELETE FROM commit_plans WHERE repo_key=?1 AND oid=?2 AND plan_id=?3 ",
             "AND NOT EXISTS(SELECT 1 FROM commit_tasks WHERE repo_key=?1 AND oid=?2 AND plan_id=?3)"
         ),
-        params![repo.as_str(), oid.as_str(), sql_number(task.plan.get())],
+        params![repo.as_str(), oid_hex.as_str(), sql_number(task.plan.get())],
     )
     .map_err(sql_error)?;
     let body = format!("unlinked {oid} from {task} (source={source}; link_seq={link_seq})");
@@ -99,9 +100,9 @@ fn linked_repository(
         .map_err(sql_error)?;
     let mut rows = statement
         .query(params![
-            oid.as_str(),
+            oid.to_hex().as_str(),
             sql_number(task.plan.get()),
-            sql_number(task.ordinal)
+            sql_number(task.ordinal.get())
         ])
         .map_err(sql_error)?;
     let Some(row) = rows.next().map_err(sql_error)? else {
@@ -138,7 +139,7 @@ fn replay_unlink(
     let mut rows = statement
         .query(params![
             task.to_string(),
-            oid.as_str(),
+            oid.to_hex().as_str(),
             sql_number(task.plan.get())
         ])
         .map_err(sql_error)?;

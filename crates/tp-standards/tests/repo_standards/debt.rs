@@ -15,12 +15,11 @@ const ALLOW_DEBT: &[(&str, usize)] = &[];
 const EXPECT_DEBT: &[(&str, usize)] = &[
     (".", 3),
     ("crates/tp-board", 2),
-    ("crates/tp-board-domain", 3),
+    ("crates/tp-board-domain", 2),
     ("crates/tp-board-store", 31),
-    ("crates/tp-board-web", 1),
     ("crates/tp-extract", 3),
     ("crates/tp-history", 5),
-    ("crates/tp-index", 8),
+    ("crates/tp-index", 7),
     ("crates/tp-semantic", 1),
 ];
 

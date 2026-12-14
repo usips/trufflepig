@@ -47,7 +47,7 @@ fn common_directory_rekeys_when_unrelated_repository_replaces_content() {
             BoardOp::LinkCommits {
                 commits: vec![LinkedCommit {
                     repo_key: original.repo_key.clone(),
-                    oid: original.root_commits[0],
+                    oid: original.root_commits[0].clone(),
                     subject: "original root".into(),
                     committed_at: 1,
                     author: "Fixture <fixture@example.test>".into(),

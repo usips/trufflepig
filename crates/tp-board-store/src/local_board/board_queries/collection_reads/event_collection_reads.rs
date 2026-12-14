@@ -195,7 +195,7 @@ pub(in crate::local_board) fn entries_page(
             cursor.map(|cursor| sql_number(cursor.entry.get())),
             sql_number(through.get()),
             task.map(|task| sql_number(task.plan.get())),
-            task.map(|task| sql_number(task.ordinal)),
+            task.map(|task| sql_number(task.ordinal.get())),
             sql_number((limit + 1) as u64),
             reference_target
         ],
@@ -244,7 +244,7 @@ fn validate_task_filter(
     let exists: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;

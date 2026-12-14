@@ -61,7 +61,7 @@ pub(in crate::local_board) fn is_bound_worker(
         ),
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             actor_id
         ],
         |row| row.get(0),

@@ -185,7 +185,7 @@ fn commit_activity_uses_claimed_model_vendor_and_harness_fallback() {
         let task = carved_task(&mut conn, &holder, 1000, "vendor lane");
         conn.execute(
             "UPDATE entries SET model=?1 WHERE id=(SELECT entry_id FROM claims WHERE plan_id=?2 AND task_ordinal=?3)",
-            params![model, sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![model, sql_number(task.plan.get()), sql_number(task.ordinal.get())],
         )
         .unwrap();
         conn.execute(
@@ -229,7 +229,7 @@ fn muse_claim_refreshes_from_meta_com_coauthor() {
     // The model snapshot attributes the claim to Muse.
     conn.execute(
         "UPDATE entries SET model='Muse Spark' WHERE id=(SELECT entry_id FROM claims WHERE plan_id=?1 AND task_ordinal=?2)",
-        params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+        params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
     )
     .unwrap();
     let coauthor = crate::commit_trailers::parse_coauthor("Muse Spark <noreply@meta.com>").unwrap();

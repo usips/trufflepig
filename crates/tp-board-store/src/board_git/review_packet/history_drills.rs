@@ -55,7 +55,7 @@ impl HistoryDrillGate {
         if !repository {
             return false;
         }
-        let key = (root.to_owned(), *oid);
+        let key = (root.to_owned(), oid.clone());
         if let Some(available) = self.commits.get(&key) {
             return *available;
         }
@@ -65,7 +65,7 @@ impl HistoryDrillGate {
     }
 
     fn commit_objects_available(&self, root: &Path, oid: &GitOid) -> bool {
-        let Some(raw) = self.run(root, &["cat-file", "commit", oid.as_str()]) else {
+        let Some(raw) = self.run(root, &["cat-file", "commit", oid.to_hex().as_str()]) else {
             return false;
         };
         let first_parent = raw
@@ -91,7 +91,7 @@ impl HistoryDrillGate {
                 "--objects",
                 "--missing=print",
                 "--max-count=1",
-                oid.as_str(),
+                oid.to_hex().as_str(),
             ],
         )
         .is_some_and(|bytes| {
@@ -147,7 +147,7 @@ mod tests {
             &origin,
             clone.to_str().unwrap(),
         ]);
-        let raw = fixture.git_in(&clone, &["cat-file", "commit", tip.as_str()]);
+        let raw = fixture.git_in(&clone, &["cat-file", "commit", tip.to_hex().as_str()]);
         assert!(raw.lines().any(|line| line.starts_with("parent ")));
         assert!(clone.join(".git/shallow").is_file());
         assert!(!HistoryDrillGate::default().available(&clone, &clone.join(".git"), &tip));

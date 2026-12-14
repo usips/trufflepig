@@ -139,9 +139,9 @@ fn link_commit_task(
             ),
             params![
                 commit.repo_key.as_str(),
-                commit.oid.as_str(),
+                commit.oid.to_hex().as_str(),
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 claim_entry,
                 basis,
                 claim_actor_id,
@@ -173,6 +173,7 @@ fn insert_commit_row(tx: &Transaction<'_>, commit: &LinkedCommit) -> Result<(), 
         .map_err(|error| invalid(BoardErrorCode::InvalidBody, error.to_string()))?;
     let worker_refs = serde_json::to_string(&commit.worker_refs)
         .map_err(|error| invalid(BoardErrorCode::InvalidBody, error.to_string()))?;
+    let oid_hex = commit.oid.to_hex();
     tx.execute(
         concat!(
             "INSERT OR IGNORE INTO commits(repo_key,oid,subject,committed_at,author,coauthors,files,",
@@ -180,7 +181,7 @@ fn insert_commit_row(tx: &Transaction<'_>, commit: &LinkedCommit) -> Result<(), 
         ),
         params![
             commit.repo_key.as_str(),
-            commit.oid.as_str(),
+            oid_hex.as_str(),
             commit.subject,
             commit.committed_at,
             commit.author,
@@ -197,7 +198,7 @@ fn insert_commit_row(tx: &Transaction<'_>, commit: &LinkedCommit) -> Result<(), 
             "UPDATE commits SET worker_refs_json=?3 WHERE repo_key=?1 AND oid=?2 ",
             "AND worker_refs_json='[]' AND ?3<>'[]'"
         ),
-        params![commit.repo_key.as_str(), commit.oid.as_str(), worker_refs],
+        params![commit.repo_key.as_str(), oid_hex.as_str(), worker_refs],
     )
     .map_err(sql_error)?;
     Ok(())
@@ -213,7 +214,7 @@ fn validate_links(
     requested.extend(commit.worker_refs.iter().map(|worker| {
         tp_board_domain::board_protocol::CommitPlanLink {
             plan_id: worker.task.plan,
-            task_ordinal: Some(worker.task.ordinal),
+            task_ordinal: Some(worker.task.ordinal.get()),
         }
     }));
     let mut valid = BTreeMap::<PlanId, BTreeSet<u64>>::new();
@@ -277,12 +278,13 @@ fn ensure_scan_plan_link(
     commit: &LinkedCommit,
     plan: PlanId,
 ) -> Result<(EntryId, bool), BoardError> {
+    let oid_hex = commit.oid.to_hex();
     let existing: Option<i64> = tx
         .query_row(
             "SELECT entry_id FROM commit_plans WHERE repo_key=?1 AND oid=?2 AND plan_id=?3",
             params![
                 commit.repo_key.as_str(),
-                commit.oid.as_str(),
+                oid_hex.as_str(),
                 sql_number(plan.get())
             ],
             |row| row.get(0),
@@ -316,7 +318,7 @@ fn ensure_scan_plan_link(
         ),
         params![
             commit.repo_key.as_str(),
-            commit.oid.as_str(),
+            oid_hex.as_str(),
             sql_number(plan.get()),
             sql_number(entry.get())
         ],
@@ -327,7 +329,7 @@ fn ensure_scan_plan_link(
             "SELECT entry_id FROM commit_plans WHERE repo_key=?1 AND oid=?2 AND plan_id=?3",
             params![
                 commit.repo_key.as_str(),
-                commit.oid.as_str(),
+                oid_hex.as_str(),
                 sql_number(plan.get())
             ],
             |row| row.get(0),
@@ -385,7 +387,7 @@ fn task_claim_attribution(
     let mut rows = statement
         .query(params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal)
+            sql_number(task.ordinal.get())
         ])
         .map_err(sql_error)?;
     let mut temporal_matches = 0usize;
@@ -460,11 +462,12 @@ fn linked_commit_summary(
     tx: &Transaction<'_>,
     commit: &LinkedCommit,
 ) -> Result<String, BoardError> {
+    let oid_hex = commit.oid.to_hex();
     let (coauthors_json, linked_tasks): (String, Vec<(TaskId, Option<i64>)>) = {
         let coauthors: String = tx
             .query_row(
                 "SELECT coauthors FROM commits WHERE repo_key=?1 AND oid=?2",
-                params![commit.repo_key.as_str(), commit.oid.as_str()],
+                params![commit.repo_key.as_str(), oid_hex.as_str()],
                 |row| row.get(0),
             )
             .map_err(sql_error)?;
@@ -475,10 +478,9 @@ fn linked_commit_summary(
             ))
             .map_err(sql_error)?;
         let rows = statement
-            .query_map(
-                params![commit.repo_key.as_str(), commit.oid.as_str()],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get(2)?)),
-            )
+            .query_map(params![commit.repo_key.as_str(), oid_hex.as_str()], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get(2)?))
+            })
             .map_err(sql_error)?;
         let mut tasks = Vec::new();
         for row in rows {
@@ -513,8 +515,8 @@ fn linked_commit_summary(
         .join(", ");
     let text = format!(
         "linked commit {} ({}) {} | tasks: [{}] | models: [{}] | claim evidence: [{}]",
-        commit.oid,
-        &commit.oid.as_str()[..8],
+        oid_hex,
+        &oid_hex[..8],
         commit.subject,
         task_text,
         model_text,
@@ -566,9 +568,9 @@ pub(in crate::local_board) fn backfill_commit_claim_links(
                 ),
                 params![
                     repo.as_str(),
-                    oid.as_str(),
+                    oid.to_hex().as_str(),
                     sql_number(task.plan.get()),
-                    sql_number(task.ordinal),
+                    sql_number(task.ordinal.get()),
                     sql_number(claim.get()),
                     actor_id,
                 ],

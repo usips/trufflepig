@@ -63,7 +63,7 @@ pub(in crate::local_board) fn links(
                 "LEFT JOIN task_transfers outgoing ON outgoing.source_plan=?1 ",
                 "AND outgoing.source_ordinal=?2"
             ),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| {
                 Ok((
                     row.get::<_, Option<i64>>(0)?,
@@ -95,7 +95,7 @@ pub(in crate::local_board) fn task_ids(
     let count: i64 = conn
         .query_row(
             &format!("{TASK_LINEAGE_CTE} SELECT count(*) FROM task_lineage"),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -114,7 +114,7 @@ pub(in crate::local_board) fn task_ids(
     let mut rows = statement
         .query(params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal)
+            sql_number(task.ordinal.get())
         ])
         .map_err(sql_error)?;
     while let Some(row) = rows.next().map_err(sql_error)? {
@@ -141,7 +141,7 @@ pub(in crate::local_board) fn canonical_task(
                    WHERE transfer.source_plan=current.plan_id AND transfer.source_ordinal=current.ordinal) \
                  ORDER BY current.plan_id,current.ordinal LIMIT 1"
             ),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| Ok((row_number(row, 0)?, row_number(row, 1)?)),
         )
         .optional()
@@ -163,7 +163,7 @@ pub(in crate::local_board) fn has_live_claims_or_workers(
             "SELECT EXISTS(SELECT 1 FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL) ",
             "OR EXISTS(SELECT 1 FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL)"
         ),
-        params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+        params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
         |row| row.get(0),
     )
     .map_err(sql_error)
@@ -204,7 +204,7 @@ pub(super) fn open_question_summary(
             &format!("{TASK_LINEAGE_CTE} SELECT count(*) FROM entries e WHERE {predicate}"),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(through.get())
             ],
             |row| row.get(0),
@@ -218,7 +218,7 @@ pub(super) fn open_question_summary(
             ),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(through.get())
             ],
             |row| Ok((row.get(0)?, row.get(1)?)),

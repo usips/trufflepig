@@ -283,7 +283,7 @@ fn link_scanned_commits(
         "ingest",
     )?;
     for commit in commits {
-        let oid = commit.oid;
+        let oid = commit.oid.clone();
         let request = BoardRequest::system(
             system_actor.clone(),
             BoardOp::LinkCommits {

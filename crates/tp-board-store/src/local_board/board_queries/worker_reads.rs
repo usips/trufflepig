@@ -54,7 +54,7 @@ pub(in crate::local_board) fn workers_for_claim(
             "SELECT id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3",
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(claim_entry.get())
             ],
             |row| row.get(0),
@@ -102,7 +102,7 @@ pub(in crate::local_board) fn worker_for_address(
     let mut rows = statement
         .query(params![
             sql_number(address.task.plan.get()),
-            sql_number(address.task.ordinal),
+            sql_number(address.task.ordinal.get()),
             address.handle.as_str()
         ])
         .map_err(sql_error)?;
@@ -147,7 +147,7 @@ pub(in crate::local_board) fn active_worker_binding(
             params![
                 actor_id,
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal)
+                sql_number(task.ordinal.get())
             ],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row_number(row, 3)?)),
         )

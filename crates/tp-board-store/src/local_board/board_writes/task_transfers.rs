@@ -71,7 +71,7 @@ pub(in crate::local_board) fn transfer_task(
         "UPDATE tasks SET column_name=?3,seq=?4 WHERE plan_id=?1 AND ordinal=?2",
         params![
             sql_number(destination_task.plan.get()),
-            sql_number(destination_task.ordinal),
+            sql_number(destination_task.ordinal.get()),
             source.column.as_str(),
             sql_number(ctx.seq.get())
         ],
@@ -122,7 +122,7 @@ fn load_transfer_source(tx: &Transaction<'_>, task: TaskId) -> Result<TransferSo
     let source: Option<(String, String, Option<String>, Option<String>)> = tx
         .query_row(
             "SELECT title,column_name,assignee,section FROM tasks WHERE plan_id=?1 AND ordinal=?2",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
@@ -186,9 +186,9 @@ fn record_transfer_lineage(
         ),
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             sql_number(destination_task.plan.get()),
-            sql_number(destination_task.ordinal),
+            sql_number(destination_task.ordinal.get()),
             sql_number(entry.get()),
             source_basis,
             source_entry,
@@ -203,7 +203,7 @@ fn record_transfer_lineage(
         "UPDATE tasks SET seq=?3 WHERE plan_id=?1 AND ordinal=?2",
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             sql_number(ctx.seq.get())
         ],
     )
@@ -218,7 +218,7 @@ pub(in crate::local_board) fn require_current(
     let exists: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;

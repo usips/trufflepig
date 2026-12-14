@@ -59,7 +59,7 @@ pub(in crate::local_board) fn add_worker(
     let duplicate: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND handle=?3)",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal), handle.as_str()],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get()), handle.as_str()],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -74,7 +74,7 @@ pub(in crate::local_board) fn add_worker(
             "SELECT id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(holder.record.entry.get())
             ],
             |row| row.get(0),
@@ -113,7 +113,7 @@ pub(in crate::local_board) fn add_worker(
                 claim_id,
                 sql_number(entry.get()),
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 address.handle.as_str(),
                 model,
                 effort,
@@ -371,7 +371,7 @@ pub(in crate::local_board) fn end_workers_for_claim(
             "WHERE claim_id=(SELECT id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL) ",
             "AND ended_at IS NULL"
         ),
-        params![sql_number(task.plan.get()), sql_number(task.ordinal), ctx.now],
+        params![sql_number(task.plan.get()), sql_number(task.ordinal.get()), ctx.now],
     )
     .map_err(sql_error)?;
     for (worker_id, handle, actor) in bound {
@@ -420,7 +420,7 @@ fn bound_workers_for_live_claim(
         .map_err(sql_error)?;
     let rows = statement
         .query_map(
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,

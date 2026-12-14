@@ -268,5 +268,11 @@ fn page_value(set: &StoredResultSet, id: &str, root: &Path, slice: &PageSlice) -
 
 pub fn more(store: &Store, cursor: &str, limit: usize, budget: &OutputBudget) -> Result<String> {
     let cursor: ResultCursor = cursor.parse()?;
-    page(store, &cursor.set.to_string(), cursor.offset, limit, budget)
+    page(
+        store,
+        &cursor.set.to_string(),
+        cursor.offset_usize(),
+        limit,
+        budget,
+    )
 }

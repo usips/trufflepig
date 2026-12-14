@@ -128,12 +128,13 @@ impl GitRepository {
             "target must be a confined relative path"
         );
         let path = Path::new(&self.root_prefix).join(root_relative);
+        let commit_hex = commit.to_hex();
         execute_os(
             &self.root,
             &[
                 OsStr::new("ls-tree"),
                 OsStr::new("-z"),
-                OsStr::new(commit.as_str()),
+                OsStr::new(commit_hex.as_str()),
                 OsStr::new("--"),
                 path.as_os_str(),
             ],
@@ -160,7 +161,7 @@ impl GitRepository {
     }
 
     pub fn blob(&self, oid: &GitOid) -> Result<Vec<u8>> {
-        read_blob(&self.common_dir, oid.as_str())
+        read_blob(&self.common_dir, oid.to_hex().as_str())
     }
 
     pub fn repository_path(&self, path: &str) -> Result<String> {
@@ -183,14 +184,15 @@ impl GitRepository {
 /// Read an existing blob by exact object identity; never fetch or archive it.
 pub fn read_blob(repository: &Path, blob: &str) -> Result<Vec<u8>> {
     let oid = GitOid::parse(blob)?;
-    let size = execute(repository, &["cat-file", "-s", oid.as_str()], None)
+    let oid_hex = oid.to_hex();
+    let size = execute(repository, &["cat-file", "-s", oid_hex.as_str()], None)
         .context("historical blob unavailable")?;
     let size: usize = std::str::from_utf8(&size)?.trim_end().parse()?;
     ensure!(
         size <= MAX_BLOB_BYTES,
         ResourceLimitExceeded("historical blob exceeds 2 MiB resource limit")
     );
-    let contents = execute(repository, &["cat-file", "blob", oid.as_str()], None)
+    let contents = execute(repository, &["cat-file", "blob", oid_hex.as_str()], None)
         .context("historical blob unavailable")?;
     ensure!(
         contents.len() == size,
@@ -202,7 +204,7 @@ pub fn read_blob(repository: &Path, blob: &str) -> Result<Vec<u8>> {
         Some(&contents),
     )?;
     ensure!(
-        std::str::from_utf8(&actual)?.trim_end() == oid.as_str(),
+        std::str::from_utf8(&actual)?.trim_end() == oid_hex.as_str(),
         "historical blob identity verification failed"
     );
     Ok(contents)
@@ -545,7 +547,7 @@ mod tests {
                 Some("[literal].rs")
             );
             let head = repository.resolve("HEAD").unwrap();
-            assert_eq!(head.as_str().len(), if format == "sha1" { 40 } else { 64 });
+            assert_eq!(head.hex_len(), if format == "sha1" { 40 } else { 64 });
             let oid = git(directory.path(), &["rev-parse", "HEAD:inside/[literal].rs"]);
             std::fs::write(directory.path().join("inside/[literal].rs"), b"edited").unwrap();
             assert_eq!(
@@ -692,10 +694,11 @@ mod tests {
         fixture.git_in(&clone, &["config", "extensions.partialClone", "origin"]);
         fixture.git_in(&clone, &["config", "remote.origin.promisor", "true"]);
         fixture.git_in(&clone, &["config", "protocol.file.allow", "always"]);
+        let oid_hex = oid.to_hex();
         let missing = clone
             .join(".git/objects")
-            .join(&oid.as_str()[..2])
-            .join(&oid.as_str()[2..]);
+            .join(&oid_hex[..2])
+            .join(&oid_hex[2..]);
         assert!(missing.is_file());
         std::fs::remove_file(&missing).unwrap();
         assert!(

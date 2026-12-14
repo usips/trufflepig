@@ -18,7 +18,7 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
         first
             .tasks
             .iter()
-            .map(|task| task.id.ordinal)
+            .map(|task| task.id.ordinal.get())
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
@@ -42,7 +42,7 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
         second
             .tasks
             .iter()
-            .map(|task| task.id.ordinal)
+            .map(|task| task.id.ordinal.get())
             .collect::<Vec<_>>(),
         vec![3, 4]
     );
@@ -54,7 +54,7 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
         Some(first.through),
         2,
     );
-    assert_eq!(third.tasks[0].id.ordinal, 5);
+    assert_eq!(third.tasks[0].id.ordinal.get(), 5);
     assert_eq!(third.omitted, 0);
     assert_eq!(third.next_after, None);
     tx.commit().unwrap();
@@ -69,7 +69,7 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
         current
             .tasks
             .iter()
-            .map(|task| task.id.ordinal)
+            .map(|task| task.id.ordinal.get())
             .collect::<Vec<_>>(),
         vec![1, 2, 3, 4, 5]
     );

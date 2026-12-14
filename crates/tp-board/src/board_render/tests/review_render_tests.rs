@@ -60,7 +60,7 @@ fn populate_bounded_review_packet(packet: &mut ReviewPacket) -> usize {
         let linked = review_commit(100 + ordinal);
         packet.crossed.push(CrossedCommit {
             repo_key: linked.commit.repo_key.clone(),
-            oid: linked.commit.oid,
+            oid: linked.commit.oid.clone(),
             task,
             claimant: actor(),
             claim_entry: EntryId::new(ordinal).unwrap(),
@@ -207,7 +207,7 @@ fn review_budget_keeps_each_manual_link_set_with_its_commit() {
     linked.manual_links = (1..=80)
         .map(|ordinal| ManualCommitLink {
             repo_key: linked.commit.repo_key.clone(),
-            oid: linked.commit.oid,
+            oid: linked.commit.oid.clone(),
             task: TaskId::new(packet.plan.id, ordinal).unwrap(),
             entry: EntryId::new(ordinal).unwrap(),
             seq: Some(EventSeq::new(ordinal)),
@@ -239,7 +239,7 @@ fn review_json_keeps_linked_by_null_when_historical_attribution_is_unknown() {
     let mut linked = review_commit(101);
     linked.manual_links.push(ManualCommitLink {
         repo_key: linked.commit.repo_key.clone(),
-        oid: linked.commit.oid,
+        oid: linked.commit.oid.clone(),
         task: TaskId::new(packet.plan.id, 1).unwrap(),
         entry: EntryId::new(10).unwrap(),
         seq: None,

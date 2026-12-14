@@ -24,7 +24,7 @@ pub(in crate::local_board) fn link_commit(
     let task_exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
-            params![sql_number(plan.get()), sql_number(task.ordinal)],
+            params![sql_number(plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -101,6 +101,7 @@ fn persist_manual_task_link(
     plan_entry: EntryId,
 ) -> Result<(), BoardError> {
     let plan = task.plan;
+    let oid_hex = commit.oid.to_hex();
     tx.execute(
         "INSERT OR IGNORE INTO plan_repos(plan_id,repo_key) VALUES(?1,?2)",
         params![sql_number(plan.get()), commit.repo_key.as_str()],
@@ -111,9 +112,9 @@ fn persist_manual_task_link(
             "INSERT OR IGNORE INTO commit_tasks(repo_key,oid,plan_id,task_ordinal,source) VALUES(?1,?2,?3,?4,'manual')",
             params![
                 commit.repo_key.as_str(),
-                commit.oid.as_str(),
+                oid_hex.as_str(),
                 sql_number(plan.get()),
-                sql_number(task.ordinal)
+                sql_number(task.ordinal.get())
             ],
         )
         .map_err(sql_error)?;
@@ -138,7 +139,7 @@ fn persist_manual_task_link(
         EntryKind::Commit,
         &plan_entry.to_string(),
         None,
-        &format!("linked {} to {task} by hand", commit.oid),
+        &format!("linked {oid_hex} to {task} by hand"),
     )?;
     let linked = tx
         .execute(
@@ -148,9 +149,9 @@ fn persist_manual_task_link(
             ),
             params![
                 commit.repo_key.as_str(),
-                commit.oid.as_str(),
+                oid_hex.as_str(),
                 sql_number(plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(link_ctx.seq.get())
             ],
         )

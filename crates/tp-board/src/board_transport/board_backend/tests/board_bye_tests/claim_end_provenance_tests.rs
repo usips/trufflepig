@@ -115,7 +115,7 @@ fn worker_end_state(
         "SELECT ended_at,end_reason FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND handle=?3",
         rusqlite::params![
             i64::try_from(task.plan.get()).unwrap(),
-            i64::try_from(task.ordinal).unwrap(),
+            i64::try_from(task.ordinal.get()).unwrap(),
             handle
         ],
         |row| Ok((row.get(0)?, row.get(1)?)),

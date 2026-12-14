@@ -14,7 +14,7 @@ pub(super) fn link_request(actor: BoardActor, task: TaskId) -> BoardRequest {
     BoardRequest::new(
         actor,
         BoardOp::LinkCommit {
-            oid: commit.oid,
+            oid: commit.oid.clone(),
             task,
             resolution: Some(Box::new(commit)),
         },

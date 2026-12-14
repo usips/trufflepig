@@ -49,7 +49,7 @@ pub(in crate::local_board) fn progress_for_claim(
                 params![
                     claim_id,
                     sql_number(task.plan.get()),
-                    sql_number(task.ordinal),
+                    sql_number(task.ordinal.get()),
                     address.handle.as_str(),
                 ],
                 |row| row.get::<_, i64>(0),

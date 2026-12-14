@@ -26,7 +26,7 @@ pub fn stateless_hit_handle(
         .with_coded_context(|| coded!(InvalidRange, "invalid current-source hit span"))?
         .validate(bytes.len())
         .with_coded_context(|| coded!(InvalidRange, "current-source hit span exceeds file"))?;
-    let (first, last) = super::super::super::line_span(bytes, span.start, span.end);
+    let (first, last) = super::super::super::line_span(bytes, span.start_usize(), span.end_usize());
     let (line_start, line_end) = super::super::super::current_span(bytes, first, last)?;
     let revision = ContentRevision::of(bytes).to_string();
     let identity = stateless_handle(root, relative, line_start, line_end, &revision);

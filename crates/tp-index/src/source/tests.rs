@@ -147,7 +147,7 @@ fn historical_reads_and_continuations_verify_sha1_and_sha256() {
                 .to_string()
                 .contains("invalid_side")
         );
-        let oid = identity.blob.as_str();
+        let oid = identity.blob.to_hex();
         std::fs::remove_file(
             root.path()
                 .join(".git/objects")

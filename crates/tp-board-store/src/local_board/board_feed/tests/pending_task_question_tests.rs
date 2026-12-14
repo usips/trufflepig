@@ -201,7 +201,7 @@ fn open_task_questions_follow_the_current_holder_and_remain_with_the_owner() {
         .conn
         .query_row(
             "SELECT last_active FROM claims WHERE ended_at IS NULL AND plan_id=?1 AND task_ordinal=?2",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .unwrap();
@@ -211,7 +211,7 @@ fn open_task_questions_follow_the_current_holder_and_remain_with_the_owner() {
         .conn
         .query_row(
             "SELECT last_active FROM claims WHERE ended_at IS NULL AND plan_id=?1 AND task_ordinal=?2",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .unwrap();
@@ -510,7 +510,7 @@ fn post_to_a_nonexistent_task_recipient_is_refused() {
     let (_directory, mut board) = database();
     let plan = plan(&mut board);
     let task = create_task(&mut board, plan);
-    let missing = TaskId::new(plan, task.ordinal + 1).unwrap();
+    let missing = TaskId::new(plan, task.ordinal.get() + 1).unwrap();
     let before = board.max_seq().unwrap();
     let error = board
         .handle(&BoardRequest::new(

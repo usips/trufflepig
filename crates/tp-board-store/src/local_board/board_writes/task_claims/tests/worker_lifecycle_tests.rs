@@ -63,7 +63,7 @@ fn claim_entry(conn: &Connection, task: TaskId) -> EntryId {
     EntryId::new(
         conn.query_row(
             "SELECT entry_id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-            rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row_number(row, 0),
         )
         .unwrap(),
@@ -549,7 +549,7 @@ fn worker_bye_stops_only_its_node_and_ends_its_lead_claims() {
         "UPDATE tasks SET column_name='review' WHERE plan_id=?1 AND ordinal=?2",
         rusqlite::params![
             sql_number(review_task.plan.get()),
-            sql_number(review_task.ordinal)
+            sql_number(review_task.ordinal.get())
         ],
     )
     .unwrap();
@@ -557,7 +557,7 @@ fn worker_bye_stops_only_its_node_and_ends_its_lead_claims() {
         "UPDATE tasks SET column_name='done' WHERE plan_id=?1 AND ordinal=?2",
         rusqlite::params![
             sql_number(done_task.plan.get()),
-            sql_number(done_task.ordinal)
+            sql_number(done_task.ordinal.get())
         ],
     )
     .unwrap();
@@ -671,7 +671,7 @@ fn lead_bye_ends_its_claim_and_preserves_review_and_done_cards() {
         "UPDATE tasks SET column_name='review' WHERE plan_id=?1 AND ordinal=?2",
         rusqlite::params![
             sql_number(review_task.plan.get()),
-            sql_number(review_task.ordinal)
+            sql_number(review_task.ordinal.get())
         ],
     )
     .unwrap();
@@ -679,7 +679,7 @@ fn lead_bye_ends_its_claim_and_preserves_review_and_done_cards() {
         "UPDATE tasks SET column_name='done' WHERE plan_id=?1 AND ordinal=?2",
         rusqlite::params![
             sql_number(done_task.plan.get()),
-            sql_number(done_task.ordinal)
+            sql_number(done_task.ordinal.get())
         ],
     )
     .unwrap();
@@ -746,7 +746,7 @@ fn holder_reclaiming_with_new_scope_keeps_its_bound_worker_active() {
     let scope: String = conn
         .query_row(
             "SELECT scope FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-            rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            rusqlite::params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .unwrap();

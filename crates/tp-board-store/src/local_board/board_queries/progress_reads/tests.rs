@@ -74,7 +74,14 @@ fn partial_facts_keep_source_entries_and_do_not_cross_claim_or_worker() {
         .unwrap();
     let expected_oid = "b".repeat(40);
     assert_eq!(
-        next_claim.head.as_ref().unwrap().value.oid.as_str(),
+        next_claim
+            .head
+            .as_ref()
+            .unwrap()
+            .value
+            .oid
+            .to_hex()
+            .as_str(),
         expected_oid.as_str()
     );
     assert!(next_claim.head.as_ref().unwrap().value.verified);

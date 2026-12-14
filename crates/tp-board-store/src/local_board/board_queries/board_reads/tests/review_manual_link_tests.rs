@@ -41,7 +41,7 @@ fn repair_task_link(
         .handle(&BoardRequest::new(
             actor,
             BoardOp::LinkCommit {
-                oid: commit.oid,
+                oid: commit.oid.clone(),
                 task,
                 resolution: Some(Box::new(commit.clone())),
             },
@@ -172,9 +172,9 @@ fn review_keeps_manual_linkers_outside_entry_filters_and_marks_unknown_history()
             "UPDATE commit_tasks SET link_seq=NULL WHERE repo_key=?1 AND oid=?2 AND plan_id=?3 AND task_ordinal=?4",
             rusqlite::params![
                 unknown_history.repo_key.as_str(),
-                unknown_history.oid.as_str(),
+                unknown_history.oid.to_hex().as_str(),
                 plan.get() as i64,
-                task.ordinal as i64
+                task.ordinal.get() as i64
             ],
         )
         .unwrap();

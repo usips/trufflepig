@@ -35,7 +35,7 @@ fn internal_entry_kinds_and_open_feedback_cannot_be_posted_or_closed() {
 fn progress_and_verdict_are_bound_to_their_entry_kinds() {
     let target = BoardRef::Plan(PlanId::new(1).unwrap());
     let progress_on_note = BoardOp::Post {
-        target,
+        target: target.clone(),
         kind: EntryKind::Note,
         body: EntryText::new("note").unwrap(),
         to: None,
@@ -139,14 +139,19 @@ fn claim_resume_entry_target_round_trips_the_wire_form() {
 #[test]
 fn public_address_records_are_revalidated_at_the_request_boundary() {
     let plan = PlanId::new(1).unwrap();
+    assert!(PlanRevision::new(plan, 0).is_err());
+    assert!(TaskId::new(plan, 0).is_err());
     let bad_revision = BoardOp::Review {
-        base: PlanRevision { plan, revision: 0 },
+        base: PlanRevision {
+            plan,
+            revision: std::num::NonZeroU64::MAX,
+        },
         agent: None,
     };
     let bad_task = BoardOp::ClaimTask {
         task: TaskId {
             plan,
-            ordinal: u64::MAX,
+            ordinal: std::num::NonZeroU64::MAX,
         },
         scope: Some(EntryText::new("owned scope").unwrap()),
         resume: ClaimResume::No,
@@ -195,7 +200,7 @@ fn link_commit_wire_carries_only_the_oid_and_task() {
     else {
         panic!("expected a commit link: {op:?}")
     };
-    assert_eq!(parsed.as_str(), oid);
+    assert_eq!(parsed.to_hex().as_str(), oid);
     assert_eq!(task.to_string(), "P7.3");
     assert!(resolution.is_none());
     op.validate().unwrap();

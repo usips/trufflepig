@@ -284,7 +284,7 @@ pub fn entry(store: &Store, handle: &str) -> Result<(i64, ResultEntry)> {
     let set = load_entries(store, &handle.set.to_string())?;
     let entry = set
         .hits
-        .get(handle.ordinal - 1)
+        .get(handle.ordinal_usize() - 1)
         .with_coded_context(|| coded!(InvalidHandle, "ordinal outside result set"))?;
     Ok((set.generation, entry.clone()))
 }

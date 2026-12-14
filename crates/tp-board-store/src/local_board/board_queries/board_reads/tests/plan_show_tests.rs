@@ -38,17 +38,13 @@ fn show_revisions_and_ranges_preserves_ssot_and_proposal_state() {
         &mut board,
         "codex",
         BoardOp::Show {
-            target: BoardRef::Span(RevisionSpan {
-                plan,
-                start: 1,
-                end: None,
-            }),
+            target: BoardRef::Span(RevisionSpan::new(plan, 1, None).unwrap()),
         },
     ) else {
         panic!("missing diff")
     };
     assert_eq!(diff.before.id, base);
-    assert_eq!(diff.after.id.revision, 2);
+    assert_eq!(diff.after.id.revision.get(), 2);
     assert!(diff.before.body.as_str().contains("Uncovered"));
     assert_eq!(diff.after.body.as_str(), "# Updated");
     let BoardResult::Revision(first) = call(

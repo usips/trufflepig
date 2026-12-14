@@ -115,7 +115,7 @@ fn unlinked_lookup_filters_by_vendor_and_true_plan_trailer_presence() {
     assert_eq!(
         scan.commits
             .iter()
-            .map(|commit| commit.oid)
+            .map(|commit| commit.oid.clone())
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([unlinked, task_only])
     );

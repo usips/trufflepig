@@ -107,7 +107,7 @@ pub fn correspond_fingerprints(
         .iter()
         .map(|fact| MatchFact {
             key: fact.key,
-            start: fact.span.start,
+            start: fact.span.start_usize(),
             content: (fact.span.start < fact.span.end).then_some(&fact.fingerprint),
         })
         .collect();
@@ -115,7 +115,7 @@ pub fn correspond_fingerprints(
         .iter()
         .map(|fact| MatchFact {
             key: fact.key,
-            start: fact.span.start,
+            start: fact.span.start_usize(),
             content: (fact.span.start < fact.span.end).then_some(&fact.fingerprint),
         })
         .collect();

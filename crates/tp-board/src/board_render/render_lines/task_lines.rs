@@ -75,7 +75,10 @@ fn claim_details(text: &mut String, claim: &ClaimRecord, now: i64) {
         claim.oldest_open_question.map_or_else(|| "-".into(), |entry| entry.to_string()),
         claim.oldest_open_question_at.map_or_else(|| "-".into(), |at| at.to_string()),
         claim.commit_count,
-        claim.latest_commit.map_or_else(|| "-".into(), |oid| oid.to_string()),
+        claim
+            .latest_commit
+            .as_ref()
+            .map_or_else(|| "-".into(), ToString::to_string),
         claim.latest_commit_at.map_or_else(|| "-".into(), |at| at.to_string()),
         claim.workers_omitted
     )

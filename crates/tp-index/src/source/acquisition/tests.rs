@@ -108,10 +108,7 @@ fn member_root_relative_path_reads_suggest_invocation_relative_files() {
         source.path,
         "src/addons/USIPS/EphyraChat/Service/LegacyImport/ImportRunner.php"
     );
-    assert_eq!(
-        &source.bytes[source.span.start..source.span.end],
-        b"72\n73\n"
-    );
+    assert_eq!(&source.bytes[source.span.range()], b"72\n73\n");
 }
 
 #[test]

@@ -107,7 +107,7 @@ fn retried_carve_creates_fresh_task_after_handoff() {
     let BoardResult::Change(change) = reply.result else {
         panic!("expected change")
     };
-    assert_eq!(change.task.unwrap().ordinal, 2);
+    assert_eq!(change.task.unwrap().ordinal.get(), 2);
     assert!(!change.deduplicated);
     assert_eq!(read_tasks(&database.connect(), task.plan).unwrap().len(), 2);
     let claims = read_claims_window(

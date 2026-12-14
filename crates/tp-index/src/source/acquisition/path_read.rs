@@ -297,15 +297,15 @@ pub(super) fn acquire_path_continuation(
             coded!(InvalidCursor, "original byte bounds outside current source")
         })?;
     ensure!(
-        is_line_boundary(&bytes, original_span.start)
-            && is_line_boundary(&bytes, original_span.end),
+        is_line_boundary(&bytes, original_span.start_usize())
+            && is_line_boundary(&bytes, original_span.end_usize()),
         coded!(
             InvalidCursor,
             "original byte bounds must be whole-line boundaries"
         )
     );
     ensure!(
-        offset >= original_span.start && offset <= original_span.end,
+        offset >= original_span.start_usize() && offset <= original_span.end_usize(),
         coded!(InvalidCursor, "offset outside original source range")
     );
     ensure!(
@@ -316,7 +316,7 @@ pub(super) fn acquire_path_continuation(
         bytes,
         path: tp_kernel::path_codec::encode_path(&relative),
         revision,
-        span: ByteSpan::new(offset, original_span.end)?,
+        span: ByteSpan::new(offset, original_span.end_usize())?,
         verified: false,
         handle: identity.into(),
         side: None,

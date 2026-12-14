@@ -61,7 +61,7 @@ fn manual_link_plan(board: &mut LocalBoard) -> (BoardActor, TaskId) {
 fn manual_link_resolution() -> LinkedCommit {
     let oid = tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap();
     LinkedCommit {
-        repo_key: RepoKey::from_roots([oid]).unwrap(),
+        repo_key: RepoKey::from_roots([oid.clone()]).unwrap(),
         oid,
         subject: "repaired by hand".into(),
         committed_at: 12,

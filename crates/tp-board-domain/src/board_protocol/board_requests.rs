@@ -87,6 +87,8 @@ pub struct BoardRequest {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct BoardRequestKey([u8; 32]);
 
+const _: () = assert!(size_of::<BoardRequestKey>() == 32);
+
 impl BoardRequestKey {
     fn from_bytes(bytes: &[u8]) -> Self {
         Self(*blake3::hash(bytes).as_bytes())
@@ -137,8 +139,22 @@ impl<'de> Deserialize<'de> for BoardRequestKey {
     where
         D: serde::Deserializer<'de>,
     {
-        let value = String::deserialize(deserializer)?;
-        value.parse().map_err(de::Error::custom)
+        struct BoardRequestKeyVisitor;
+        impl de::Visitor<'_> for BoardRequestKeyVisitor {
+            type Value = BoardRequestKey;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a 64-character hexadecimal board receipt key")
+            }
+
+            fn visit_str<E: de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<BoardRequestKey, E> {
+                value.parse().map_err(de::Error::custom)
+            }
+        }
+        deserializer.deserialize_str(BoardRequestKeyVisitor)
     }
 }
 
@@ -270,12 +286,12 @@ impl BoardRequest {
                 ));
             }
         }
-        if let Some(head) = self.trusted_head {
+        if let Some(head) = self.trusted_head.as_ref() {
             match &self.op {
                 BoardOp::Post {
                     progress: Some(progress),
                     ..
-                } if progress.head == Some(head) => {}
+                } if progress.head.as_ref() == Some(head) => {}
                 _ => bail!(coded!(
                     InvalidProgress,
                     "trusted head must match the progress OID"
@@ -309,10 +325,6 @@ impl BoardRequest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "debt: P98.9 box large BoardOp variants in layout pass"
-)]
 pub enum BoardOp {
     Hello {
         model: String,

@@ -211,7 +211,7 @@ fn scan_task_link_keeps_scan_source_and_null_receipt() {
     let mut scanned = manual_link_resolution();
     scanned.plans = vec![CommitPlanLink {
         plan_id: task.plan,
-        task_ordinal: Some(task.ordinal),
+        task_ordinal: Some(task.ordinal.get()),
     }];
     board
         .handle(&BoardRequest::new(

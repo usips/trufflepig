@@ -50,7 +50,7 @@ pub(super) fn require_base(
     let exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM revisions WHERE plan_id=?1 AND number=?2)",
-            params![sql_number(base.plan.get()), sql_number(base.revision)],
+            params![sql_number(base.plan.get()), sql_number(base.revision.get())],
             |r| r.get(0),
         )
         .map_err(sql_error)?;
@@ -72,7 +72,7 @@ pub(super) fn advance_head(
     let updated = tx
         .execute(
             "UPDATE plans SET head_revision=head_revision+1 WHERE id=?1 AND head_revision=?2",
-            params![sql_number(base.plan.get()), sql_number(base.revision)],
+            params![sql_number(base.plan.get()), sql_number(base.revision.get())],
         )
         .map_err(sql_error)?;
     if updated == 0 {

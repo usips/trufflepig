@@ -59,7 +59,7 @@ fn unique_blob_index_matches_many_renames_without_collapsing_duplicates() {
             old.clone(),
             TreeFile {
                 path: old,
-                oid,
+                oid: oid.clone(),
                 mode: "100644".into(),
             },
         );
@@ -80,7 +80,7 @@ fn unique_blob_index_matches_many_renames_without_collapsing_duplicates() {
             old.clone(),
             TreeFile {
                 path: old,
-                oid: duplicate,
+                oid: duplicate.clone(),
                 mode: "100644".into(),
             },
         );
@@ -88,7 +88,7 @@ fn unique_blob_index_matches_many_renames_without_collapsing_duplicates() {
             new.clone(),
             TreeFile {
                 path: new,
-                oid: duplicate,
+                oid: duplicate.clone(),
                 mode: "100644".into(),
             },
         );

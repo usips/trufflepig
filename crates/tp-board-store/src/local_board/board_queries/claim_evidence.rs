@@ -62,13 +62,13 @@ pub(in crate::local_board) fn hydrate_claim(
     ) = question_summary(conn, claim.task, through)?;
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM commit_tasks WHERE plan_id=?1 AND task_ordinal=?2 AND claim_entry=?3",
-        params![sql_number(claim.task.plan.get()), sql_number(claim.task.ordinal), sql_number(claim.entry.get())],
+        params![sql_number(claim.task.plan.get()), sql_number(claim.task.ordinal.get()), sql_number(claim.entry.get())],
         |r| r.get(0)).map_err(sql_error)?;
     claim.commit_count = count.max(0) as usize;
     let latest: Option<(String,i64)> = conn.query_row(concat!(
         "SELECT c.oid,c.committed_at FROM commit_tasks t JOIN commits c ON c.repo_key=t.repo_key AND c.oid=t.oid ",
         "WHERE t.plan_id=?1 AND t.task_ordinal=?2 AND t.claim_entry=?3 ORDER BY c.committed_at DESC,c.oid LIMIT 1"),
-        params![sql_number(claim.task.plan.get()), sql_number(claim.task.ordinal), sql_number(claim.entry.get())],
+        params![sql_number(claim.task.plan.get()), sql_number(claim.task.ordinal.get()), sql_number(claim.entry.get())],
         |r| Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql_error)?;
     claim.latest_commit = latest
         .as_ref()
@@ -93,7 +93,7 @@ pub(in crate::local_board) fn claims_for_task(
             ),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(through.get())
             ],
             |r| r.get(0),
@@ -108,7 +108,7 @@ pub(in crate::local_board) fn claims_for_task(
     let mut rows = stmt
         .query(params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             sql_number(through.get()),
             limit.min(21) as i64
         ])

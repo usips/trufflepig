@@ -80,12 +80,12 @@ pub fn diff_interned<T>(
         after_end = after_lines.end;
         result.changes.push(SourceChange {
             before: ByteSpan {
-                start: before_offsets[before_lines.start],
-                end: before_offsets[before_lines.end],
+                start: u32::try_from(before_offsets[before_lines.start]).unwrap_or(u32::MAX),
+                end: u32::try_from(before_offsets[before_lines.end]).unwrap_or(u32::MAX),
             },
             after: ByteSpan {
-                start: after_offsets[after_lines.start],
-                end: after_offsets[after_lines.end],
+                start: u32::try_from(after_offsets[after_lines.start]).unwrap_or(u32::MAX),
+                end: u32::try_from(after_offsets[after_lines.end]).unwrap_or(u32::MAX),
             },
             before_lines,
             after_lines,
@@ -145,17 +145,11 @@ mod tests {
             assert_eq!(diff.changes.len(), 1);
             assert_eq!(
                 diff.changes[0].before,
-                ByteSpan {
-                    start: 0,
-                    end: before.len()
-                }
+                ByteSpan::new(0, before.len()).unwrap()
             );
             assert_eq!(
                 diff.changes[0].after,
-                ByteSpan {
-                    start: 0,
-                    end: after.len()
-                }
+                ByteSpan::new(0, after.len()).unwrap()
             );
         }
         assert!(diff_sources(b"", b"").changes.is_empty());

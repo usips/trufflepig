@@ -49,10 +49,11 @@ fn tree_unscoped(
     let Some(revision) = revision else {
         return Ok(BTreeMap::new());
     };
+    let rev_hex = revision.to_hex();
     let data =
         history
             .repository
-            .run(&["ls-tree", "-rz", "--full-tree", revision.as_str(), "--"])?;
+            .run(&["ls-tree", "-rz", "--full-tree", rev_hex.as_str(), "--"])?;
     parse_tree(&data)
 }
 
@@ -102,7 +103,9 @@ pub(super) fn compare(
     before: Option<&GitOid>,
     after: &GitOid,
 ) -> Result<Vec<FileChange>> {
-    let before_key = before.map(GitOid::as_str).unwrap_or("");
+    let before_hex = before.map(GitOid::to_hex);
+    let before_key = before_hex.as_deref().unwrap_or("");
+    let after_hex = after.to_hex();
     // Cached facts are repository-wide only for full roots; subtree membership stays local.
     if history.repository.root_prefix.is_empty() {
         use rusqlite::OptionalExtension;
@@ -110,7 +113,7 @@ pub(super) fn compare(
             .conn
             .query_row(
                 "SELECT CASE WHEN length(CAST(payload AS BLOB))<=8388608 THEN payload ELSE NULL END FROM changes WHERE before_oid=?1 AND after_oid=?2",
-                rusqlite::params![before_key, after.as_str()],
+                rusqlite::params![before_key, after_hex.as_str()],
                 |r| r.get::<_,Option<String>>(0),
             )
             .optional()?.flatten();
@@ -130,7 +133,7 @@ pub(super) fn compare(
         {
             history.conn.execute(
                 "INSERT OR IGNORE INTO changes VALUES(?1,?2,?3)",
-                rusqlite::params![before_key, after.as_str(), payload],
+                rusqlite::params![before_key, after_hex.as_str(), payload],
             )?;
         }
     }
@@ -177,8 +180,8 @@ pub(super) fn source(
     let bytes = history.repository.blob(&file.oid)?;
     Ok(HistoricalSource {
         repository: tp_kernel::path_codec::encode_path(&history.repository.common_dir),
-        commit: *revision,
-        blob: file.oid,
+        commit: revision.clone(),
+        blob: file.oid.clone(),
         revision: tp_kernel::identity::ContentRevision::of(&bytes),
         path: file.path.clone(),
         span: ByteSpan::new(0, bytes.len())?,

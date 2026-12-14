@@ -20,8 +20,8 @@ fn diff_and_later_pages_preserve_preimage_identity() {
             status: "modified".into(),
             before: Some(HistoricalSource {
                 repository: encode_path(&root.path().join(".git")),
-                commit: oid,
-                blob: oid,
+                commit: oid.clone(),
+                blob: oid.clone(),
                 revision,
                 path: "a.rs".into(),
                 span: tp_kernel::identity::ByteSpan::new(10, 40).unwrap(),
@@ -55,7 +55,10 @@ fn diff_and_later_pages_preserve_preimage_identity() {
         (12, 18)
     );
     assert!(event.emitted[1].source_body);
-    assert_eq!(event.emitted[1].blob.as_deref(), Some(oid.as_str()));
+    assert_eq!(
+        event.emitted[1].blob.as_deref(),
+        Some(oid.to_hex().as_str())
+    );
     assert!(
         !serde_json::to_string(&event)
             .unwrap()
@@ -200,7 +203,7 @@ fn later_expiry_marks_previously_captured_json_hit_partial() {
     let mut resolve = |handle: &ResultHandle| {
         lookups += 1;
         if lookups == 1 {
-            Ok(source_entry(handle.ordinal))
+            Ok(source_entry(handle.ordinal_usize()))
         } else {
             Err(LookupFailure::Expired)
         }
@@ -229,7 +232,7 @@ fn complete_json_identity_capture_does_not_mark_truncated() {
         ]
     });
     let mut event = event();
-    let mut resolve = |handle: &ResultHandle| Ok(source_entry(handle.ordinal));
+    let mut resolve = |handle: &ResultHandle| Ok(source_entry(handle.ordinal_usize()));
 
     capture_emitted_with_resolver(
         Path::new("/repo"),
@@ -309,7 +312,7 @@ fn commit_handles_and_malformed_values_have_no_source_loss() {
             entry: ResultEntry::Commit(tp_index::results::CommitEntry {
                 handle: String::new(),
                 repository: "/repo/.git".into(),
-                commit: oid,
+                commit: oid.clone(),
                 parent: None,
                 summary: "change".into(),
                 committer_time: 0,

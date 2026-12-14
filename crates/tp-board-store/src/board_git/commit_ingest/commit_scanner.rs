@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 use tp_board_domain::board_protocol::{LinkedCommit, RepoRegistration};
 use tp_kernel::coded_error::CodedContext;
-use tp_kernel::identity::GitOid;
+use tp_kernel::identity::{GitOid, GitOidHex};
 use tp_runtime::git_runner::{run_bounded, run_bounded_strict};
 
 const TIP_LIMIT: usize = 4096;
@@ -32,7 +32,7 @@ pub(super) fn expire_next_auxiliary_budget() {
 }
 
 pub(super) struct GitTips {
-    detached: Vec<GitOid>,
+    detached: Vec<GitOidHex>,
     pub(super) digest: [u8; 32],
     is_empty: bool,
 }
@@ -77,18 +77,18 @@ pub(super) fn collect_tips(registration: &RepoRegistration, deadline: Instant) -
         }
         add_detached(&entry.path(), &mut detached, deadline)?;
     }
-    all.extend(detached.iter().copied());
+    all.extend(detached.iter().cloned());
     ensure!(
         all.len() <= TIP_LIMIT,
         coded!(BoardScan, "repository tips exceed resource limit")
     );
     let mut hasher = blake3::Hasher::new();
     for oid in &all {
-        hasher.update(oid.as_str().as_bytes());
+        hasher.update(oid.to_hex().as_bytes());
         hasher.update(b"\n");
     }
     Ok(GitTips {
-        detached: detached.into_iter().collect(),
+        detached: detached.into_iter().map(|oid| oid.to_hex()).collect(),
         digest: *hasher.finalize().as_bytes(),
         is_empty: all.is_empty(),
     })
@@ -117,6 +117,7 @@ pub(super) fn read_commit(
     oid: &GitOid,
     deadline: Instant,
 ) -> Result<LinkedCommit> {
+    let oid_hex = oid.to_hex();
     let args = [
         "log",
         "-1",
@@ -125,7 +126,7 @@ pub(super) fn read_commit(
         "--no-notes",
         "--no-renames",
         LOG_FORMAT,
-        oid.as_str(),
+        oid_hex.as_str(),
         "--",
     ];
     let bytes = run_bounded(&registration.common_dir, &args, remaining(deadline)?)?;
@@ -145,7 +146,7 @@ pub(super) fn read_commit(
             "--no-notes",
             "--no-renames",
             STATS_FORMAT,
-            oid.as_str(),
+            oid_hex.as_str(),
             "--",
         ];
         if let Ok(stats) = run_bounded(&registration.common_dir, &stats_args, stats_budget)

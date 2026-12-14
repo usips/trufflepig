@@ -203,5 +203,5 @@ fn collection_claims_show_sibling_session_stale_claims_for_resume() {
     )
     .unwrap();
     assert_eq!(own.claims.len(), 1);
-    assert_eq!(own.claims[0].claim.task.ordinal, 1);
+    assert_eq!(own.claims[0].claim.task.ordinal.get(), 1);
 }

@@ -43,7 +43,7 @@ fn common_directory_keeps_plan_links_when_root_set_extends() {
             BoardOp::LinkCommits {
                 commits: vec![LinkedCommit {
                     repo_key: original.repo_key.clone(),
-                    oid: original.root_commits[0],
+                    oid: original.root_commits[0].clone(),
                     subject: "original root".into(),
                     committed_at: 1,
                     author: "Fixture <fixture@example.test>".into(),

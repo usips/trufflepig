@@ -72,11 +72,11 @@ impl SavedEntries {
             .as_ref()?
             .load(&handle.set.to_string())
             .ok()?;
-        let entry = set.hits.get(handle.ordinal.checked_sub(1)?)?.clone();
+        let entry = set.hits.get(handle.ordinal_usize() - 1)?.clone();
         Some(ResolvedEntry {
             owner_root: encode_path(&self.root),
             member: None,
-            member_rank: handle.ordinal,
+            member_rank: handle.ordinal_usize(),
             entry,
         })
     }
@@ -135,7 +135,7 @@ fn resolve_workspace(
     if deadline.expired() {
         return None;
     }
-    let owned = payload.hits.get(handle.ordinal.checked_sub(1)?)?;
+    let owned = payload.hits.get(handle.ordinal_usize() - 1)?;
     let owner = payload.owners.get(owned.owner)?;
     Some(ResolvedEntry {
         owner_root: owner.root.clone(),
@@ -434,8 +434,8 @@ fn identity_from_historical(
         content_revision: source.revision.to_string(),
         commit: Some(source.commit.to_string()),
         blob: Some(source.blob.to_string()),
-        start_byte: source.span.start,
-        end_byte: source.span.end,
+        start_byte: source.span.start_usize(),
+        end_byte: source.span.end_usize(),
         original_rank: Some(resolved.member_rank),
         source_body,
     }

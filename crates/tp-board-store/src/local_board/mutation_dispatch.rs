@@ -353,7 +353,7 @@ fn claim_refreshes_in_place(
         "SELECT EXISTS(SELECT 1 FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND actor_id=?3 AND ended_at IS NULL)",
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             actor_id
         ],
         |row| row.get(0),

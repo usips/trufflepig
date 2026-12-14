@@ -47,7 +47,7 @@ pub(super) fn recent_task_window(
     values[3] = column.map_or(Value::Null, |column| Value::Text(column.to_string()));
     values[4] = number(before.map(|cursor| cursor.seq.get()))?;
     values[5] = number(before.map(|cursor| cursor.id.plan.get()))?;
-    values[6] = number(before.map(|cursor| cursor.id.ordinal))?;
+    values[6] = number(before.map(|cursor| cursor.id.ordinal.get()))?;
     let (completion_filter, count_value_count, limit_parameter) = match period {
         Some(DoneTasksPeriod::Range(range)) => {
             values[7] = Value::Integer(range.start);

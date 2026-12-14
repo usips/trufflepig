@@ -60,8 +60,8 @@ pub(in crate::local_board) fn show(
         BoardRef::Revision(id) => BoardResult::Revision(revision(tx, *id)?),
         BoardRef::Span(span) => {
             let plan = plan(tx, span.plan)?;
-            let end = span.end.unwrap_or(plan.head_revision);
-            if end < span.start {
+            let end = span.end.map_or(plan.head_revision, |end| end.get());
+            if end < span.start.get() {
                 return Err(invalid(
                     BoardErrorCode::InvalidReference,
                     "revision range is reversed",
@@ -70,7 +70,10 @@ pub(in crate::local_board) fn show(
             BoardResult::Diff(RevisionDiff {
                 before: revision(
                     tx,
-                    PlanRevision::new(span.plan, span.start).map_err(BoardError::from)?,
+                    PlanRevision {
+                        plan: span.plan,
+                        revision: span.start,
+                    },
                 )?,
                 after: revision(
                     tx,

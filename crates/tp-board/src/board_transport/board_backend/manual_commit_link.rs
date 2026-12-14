@@ -38,9 +38,10 @@ impl BoardHost {
             )
             .into());
         }
+        let oid_hex = oid.to_hex();
         let mut resolved = None;
         for target in &targets {
-            let spec = format!("{oid}^{{commit}}");
+            let spec = format!("{oid_hex}^{{commit}}");
             let Ok(peeled) = tp_runtime::git_runner::run_bounded(
                 &target.registration.common_dir,
                 &["rev-parse", "--verify", "--end-of-options", spec.as_str()],
@@ -48,7 +49,7 @@ impl BoardHost {
             ) else {
                 continue;
             };
-            if String::from_utf8_lossy(&peeled).trim() != oid.as_str() {
+            if String::from_utf8_lossy(&peeled).trim() != oid_hex.as_str() {
                 return Err(BoardError::new(
                     BoardErrorCode::InvalidReference,
                     format!("{oid} names a tag; pass the commit id"),
@@ -74,7 +75,7 @@ impl BoardHost {
         };
         let mut request = request.clone();
         request.op = BoardOp::LinkCommit {
-            oid: *oid,
+            oid: oid.clone(),
             task,
             resolution: Some(Box::new(commit)),
         };

@@ -87,7 +87,7 @@ fn create_stale_claimed_task(board: &mut LocalBoard, plan: PlanId, title: &str) 
         .conn
         .execute(
             "UPDATE claims SET last_active=0 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-            rusqlite::params![plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![plan.get() as i64, task.ordinal.get() as i64],
         )
         .unwrap();
     task
@@ -128,7 +128,7 @@ fn task_column(board: &LocalBoard, task: TaskId) -> String {
         .conn
         .query_row(
             "SELECT column_name FROM tasks WHERE plan_id=?1 AND ordinal=?2",
-            rusqlite::params![task.plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap()
@@ -139,7 +139,7 @@ fn open_claim_end_reason(board: &LocalBoard, task: TaskId) -> Option<String> {
         .conn
         .query_row(
             "SELECT end_reason FROM claims WHERE plan_id=?1 AND task_ordinal=?2 ORDER BY id DESC LIMIT 1",
-            rusqlite::params![task.plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap()
@@ -150,7 +150,7 @@ fn claim_last_active(board: &LocalBoard, task: TaskId) -> i64 {
         .conn
         .query_row(
             "SELECT last_active FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-            rusqlite::params![task.plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![task.plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap()
@@ -498,7 +498,7 @@ fn bound_worker_can_release_its_stale_parent_claim_and_end_all_workers() {
         .conn
         .execute(
             "UPDATE claims SET last_active=0 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-            rusqlite::params![plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![plan.get() as i64, task.ordinal.get() as i64],
         )
         .unwrap();
 
@@ -516,7 +516,7 @@ fn bound_worker_can_release_its_stale_parent_claim_and_end_all_workers() {
         .conn
         .query_row(
             "SELECT count(*) FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND end_reason='claim_ended'",
-            rusqlite::params![plan.get() as i64, task.ordinal as i64],
+            rusqlite::params![plan.get() as i64, task.ordinal.get() as i64],
             |row| row.get(0),
         )
         .unwrap();

@@ -222,7 +222,7 @@ pub(in crate::local_board) fn task_window(
     let (_, through) = sequence_window(conn, None, through)?;
     let parameters = params![
         sql_number(plan.get()),
-        sql_number(after.map_or(0, |task| task.ordinal)),
+        sql_number(after.map_or(0, |task| task.ordinal.get())),
         sql_number(ceiling.ordinal),
         column.map(|column| column.to_string()),
     ];
@@ -242,7 +242,7 @@ pub(in crate::local_board) fn task_window(
     let mut rows = statement
         .query(params![
             sql_number(plan.get()),
-            sql_number(after.map_or(0, |task| task.ordinal)),
+            sql_number(after.map_or(0, |task| task.ordinal.get())),
             sql_number(ceiling.ordinal),
             column.map(|column| column.to_string()),
             sql_number((limit + 1) as u64)

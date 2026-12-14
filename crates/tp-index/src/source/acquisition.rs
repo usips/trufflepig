@@ -96,10 +96,10 @@ pub fn acquire(
             .parse::<usize>()
             .with_coded_context(|| coded!(InvalidCursor, "invalid byte offset"))?;
         ensure!(
-            offset >= source.span.start && offset <= source.span.end,
+            offset >= source.span.start_usize() && offset <= source.span.end_usize(),
             coded!(InvalidCursor, "offset outside original source range")
         );
-        source.span.start = offset;
+        source.span = ByteSpan::new(offset, source.span.end_usize())?;
         return Ok(source);
     }
     if is_result_handle_target(target) {
@@ -270,7 +270,7 @@ fn acquire_historical(
         )
     );
     ensure!(
-        fields.next() == Some("blob") && fields.next() == Some(identity.blob.as_str()),
+        fields.next() == Some("blob") && fields.next() == Some(identity.blob.to_hex().as_str()),
         coded!(
             SourceUnavailable,
             "historical path does not identify recorded blob"

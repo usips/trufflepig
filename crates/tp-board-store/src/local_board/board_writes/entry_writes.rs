@@ -205,7 +205,7 @@ fn validate_post_target(
         let exists: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
-                params![sql_number(plan.get()), sql_number(task.ordinal)],
+                params![sql_number(plan.get()), sql_number(task.ordinal.get())],
                 |r| r.get(0),
             )
             .map_err(sql_error)?;

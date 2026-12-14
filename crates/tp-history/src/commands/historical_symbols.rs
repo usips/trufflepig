@@ -63,7 +63,7 @@ pub(super) fn symbol_correspondence(
             Some(&d.name) == target.symbol.as_ref()
                 && target
                     .span
-                    .is_some_and(|s| s.start == d.start && s.end == d.end)
+                    .is_some_and(|s| s.start_usize() == d.start && s.end_usize() == d.end)
         })
         .with_coded_context(|| {
             coded!(
@@ -85,10 +85,9 @@ pub(super) fn symbol_correspondence(
             )
         })?;
     let preimage = row.before.map(|i| &before.definitions[i]);
-    let prior_span = preimage.map(|d| ByteSpan {
-        start: d.start,
-        end: d.end,
-    });
+    let prior_span = preimage
+        .map(|d| ByteSpan::new(d.start, d.end))
+        .transpose()?;
     let prior_revision = preimage.map(|_| blake3::hash(&old).to_hex().to_string());
     if row.relation == source_diff::DeclarationRelation::Unchanged {
         return Ok((None, prior_span, prior_revision));
@@ -109,10 +108,7 @@ pub(super) fn symbol_correspondence(
     }
     if let Some(source) = &mut entry.after {
         let d = &after.definitions[selected];
-        source.span = ByteSpan {
-            start: d.start,
-            end: d.end,
-        };
+        source.span = ByteSpan::new(d.start, d.end)?;
     }
     Ok((Some(entry), prior_span, prior_revision))
 }

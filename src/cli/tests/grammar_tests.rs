@@ -495,7 +495,7 @@ fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
         panic!("expected progress evidence");
     };
     assert_eq!(
-        progress.head.unwrap().as_str(),
+        progress.head.unwrap().to_hex().as_str(),
         "0123456789abcdef0123456789abcdef01234567"
     );
     assert_eq!(

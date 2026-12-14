@@ -25,7 +25,7 @@ pub(in crate::local_board) fn task_view(
             &format!("{TASK_SELECT} WHERE t.plan_id=?1 AND t.ordinal=?2 AND t.seq<=?3"),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(through.get()),
             ],
             |row| Ok(task_row(row, task.plan)),
@@ -132,7 +132,7 @@ fn load_task_entries(
             ),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(through.get())
             ],
             |row| row.get(0),
@@ -146,7 +146,7 @@ fn load_task_entries(
         ),
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             sql_number(through.get()),
             TASK_ENTRY_LIMIT as i64
         ],

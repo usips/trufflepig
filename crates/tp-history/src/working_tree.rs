@@ -122,7 +122,7 @@ pub(super) fn since_uncommitted(
                     let file = old_file.expect("preimage span has tree file");
                     retain_entry(&mut entries, &mut entry_bytes, entry_cost + status.len() + correspondence.len(), ResultEntry::Change(ChangeEntry {
                         handle: String::new(), name: path.clone(), status: status.clone(),
-                        before: Some(HistoricalSource { repository: repository.clone(), commit: *revision, blob: file.oid, revision: ContentRevision::of(old.as_deref().expect("preimage content")), path: path.clone(), span }),
+                        before: Some(HistoricalSource { repository: repository.clone(), commit: revision.clone(), blob: file.oid.clone(), revision: ContentRevision::of(old.as_deref().expect("preimage content")), path: path.clone(), span }),
                         after: None, correspondence: correspondence.clone(),
                     }))?;
                 }
@@ -130,8 +130,8 @@ pub(super) fn since_uncommitted(
                     let bytes = new.as_deref().expect("postimage span has content");
                     retain_entry(&mut entries, &mut entry_bytes, entry_cost + correspondence.len(), ResultEntry::LiveSource(Hit {
                         handle: String::new(), path: path.clone(), revision: current.and_then(|(revision, _)| revision.clone()),
-                        start: span.start, end: span.end,
-                        start_line: line_number(bytes, span.start), end_line: line_number(bytes, span.end.saturating_sub(1).max(span.start)),
+                        start: span.start_usize(), end: span.end_usize(),
+                        start_line: line_number(bytes, span.start_usize()), end_line: line_number(bytes, span.end_usize().saturating_sub(1).max(span.start_usize())),
                         name: path.clone(), kind: "source_region".into(), container: None,
                         provenance: Some(format!("published_generation:{}:after", publication.generation)),
                         resolution: Some(correspondence), candidates: Vec::new(), target: None,
@@ -214,10 +214,9 @@ fn changed_spans(
             }
             // A selected occurrence remains distinct when its name has duplicates.
             if target.span.is_some_and(|span| {
-                !left
-                    .into_iter()
-                    .chain(right)
-                    .any(|definition| definition.start == span.start && definition.end == span.end)
+                !left.into_iter().chain(right).any(|definition| {
+                    definition.start == span.start_usize() && definition.end == span.end_usize()
+                })
             }) {
                 continue;
             }
@@ -245,14 +244,8 @@ fn changed_spans(
     if differences.changes.is_empty() {
         return Ok((
             vec![(
-                old.map(|bytes| ByteSpan {
-                    start: 0,
-                    end: bytes.len(),
-                }),
-                new.map(|bytes| ByteSpan {
-                    start: 0,
-                    end: bytes.len(),
-                }),
+                old.map(|bytes| ByteSpan::new(0, bytes.len())).transpose()?,
+                new.map(|bytes| ByteSpan::new(0, bytes.len())).transpose()?,
                 "path".into(),
             )],
             false,

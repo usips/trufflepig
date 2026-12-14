@@ -68,7 +68,7 @@ fn blame_published_dirty_and_staged_buffers_preserve_line_coordinates() {
     assert_eq!(value["endpoint"], "published_working_tree");
     assert_eq!(value["runs"][0]["start_line"], 3);
     assert_eq!(value["runs"][0]["original_start"], 2);
-    assert_eq!(value["runs"][0]["commit"], history.tip.as_str());
+    assert_eq!(value["runs"][0]["commit"], history.tip.to_hex().as_str());
     std::fs::write(root.path().join("a.rs"), "unpublished filesystem edit\n").unwrap();
     let value = blame_value(&history, &mut store, "path:a.rs");
     assert_eq!(
@@ -143,7 +143,7 @@ fn blame_rejects_stale_live_handles_and_moved_head() {
 #[test]
 fn blame_historical_target_uses_its_own_commit_and_span() {
     let (root, _cache, mut store, history) = fixture();
-    let commit = history.tip;
+    let commit = history.tip.clone();
     let blob = GitOid::parse(&git(root.path(), &["rev-parse", "HEAD:a.rs"])).unwrap();
     let entry = ResultEntry::Change(ChangeEntry {
         handle: String::new(),
@@ -152,8 +152,8 @@ fn blame_historical_target_uses_its_own_commit_and_span() {
         before: None,
         after: Some(HistoricalSource {
             repository: tp_kernel::path_codec::encode_path(&history.repository.common_dir),
-            commit,
-            blob,
+            commit: commit.clone(),
+            blob: blob.clone(),
             revision: tp_kernel::identity::ContentRevision::of(
                 &history.repository.blob(&blob).unwrap(),
             ),
@@ -176,8 +176,8 @@ fn blame_historical_target_uses_its_own_commit_and_span() {
     store.index().unwrap();
     let value = blame_value(&history, &mut store, &format!("{id}:1"));
     assert_eq!(value["endpoint"], "historical_commit");
-    assert_eq!(value["commit"], commit.as_str());
-    assert_eq!(value["blob"], blob.as_str());
+    assert_eq!(value["commit"], commit.to_hex().as_str());
+    assert_eq!(value["blob"], blob.to_hex().as_str());
     assert_eq!(value["runs"][0]["start_line"], 2);
     assert_eq!(value["runs"][0]["lines"], 1);
 }

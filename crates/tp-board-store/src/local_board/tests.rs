@@ -106,7 +106,7 @@ fn local_board_immutable_revisions_cas_and_owner_authority() {
     let BoardResult::Change(accepted) = accepted.result else {
         panic!("accept result");
     };
-    assert_eq!(accepted.revision.unwrap().revision, 2);
+    assert_eq!(accepted.revision.unwrap().revision.get(), 2);
     let stale = board
         .handle(&BoardRequest::new(
             actor("human", "h1"),

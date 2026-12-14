@@ -2,7 +2,7 @@
 use crate::commit_trailers::shortstat;
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
-use tp_kernel::identity::GitOid;
+use tp_kernel::identity::{GitOid, GitOidHex};
 
 /// Body-free oid plus shortstat pairing for the bounded statistics pass.
 pub(super) const STATS_FORMAT: &str = "--format=%x00%H%x00";
@@ -17,7 +17,7 @@ pub(super) const MISPLACED_PATTERN: &str = "^(Plan|Plan-Task):[[:space:]]*P[0-9]
 
 /// One bounded `git log` invocation over the scanned range and tip set.
 pub(super) fn log_args<'a>(
-    detached: &'a [GitOid],
+    detached: &'a [GitOidHex],
     since: &'a str,
     cap: &'a str,
     format: &'a str,
@@ -32,7 +32,7 @@ pub(super) fn log_args<'a>(
         "--no-notes",
         "--no-renames",
     ]);
-    args.extend(detached.iter().map(GitOid::as_str));
+    args.extend(detached.iter().map(GitOidHex::as_str));
     args.extend([since, cap, format]);
     args.extend(extra.iter().copied());
     args.push("--");

@@ -54,7 +54,7 @@ fn manual_link(
 ) -> ManualCommitLink {
     ManualCommitLink {
         repo_key: commit.repo_key.clone(),
-        oid: commit.oid,
+        oid: commit.oid.clone(),
         task: TaskId::new(plan, task_ordinal).unwrap(),
         entry: EntryId::new(entry).unwrap(),
         seq: seq.map(EventSeq::new),
@@ -156,9 +156,9 @@ fn review_attaches_all_manual_links_for_the_exact_commit_and_plan() {
     let packet = assemble_review(&source, None, &[], Vec::new(), Vec::new());
     let links = &packet.linked[0].manual_links;
     assert_eq!(links.len(), 2);
-    assert_eq!(links[0].task.ordinal, 1);
+    assert_eq!(links[0].task.ordinal.get(), 1);
     assert!(links[0].actor.is_none());
-    assert_eq!(links[1].task.ordinal, 2);
+    assert_eq!(links[1].task.ordinal.get(), 2);
     assert_eq!(links[1].actor.as_ref().unwrap().harness.as_str(), "claude");
 
     let budget = OutputBudget::new(32768)
@@ -195,7 +195,7 @@ fn manually_linked_commit_leaves_unlinked_list() {
         packet
             .unlinked
             .iter()
-            .map(|item| item.commit.oid)
+            .map(|item| item.commit.oid.clone())
             .collect::<Vec<_>>()
     );
 }

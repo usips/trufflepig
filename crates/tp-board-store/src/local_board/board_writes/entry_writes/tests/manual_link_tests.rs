@@ -77,7 +77,7 @@ fn manual_commit_link_is_idempotent_and_returns_the_original_receipt() {
         BoardRequest::new(
             owner.clone(),
             BoardOp::LinkCommit {
-                oid,
+                oid: oid.clone(),
                 task,
                 resolution: Some(Box::new(manual_link_resolution())),
             },
@@ -303,7 +303,7 @@ fn manual_commit_link_rejects_unknown_plans_and_tasks() {
             .handle(&BoardRequest::new(
                 owner.clone(),
                 BoardOp::LinkCommit {
-                    oid,
+                    oid: oid.clone(),
                     task: target,
                     resolution: Some(Box::new(manual_link_resolution())),
                 },
@@ -328,11 +328,11 @@ fn scan_links_keep_scan_source_beside_manual_links() {
     let (owner, task) = manual_link_plan(&mut board);
     let scanned_oid = tp_kernel::identity::GitOid::parse(&"c".repeat(40)).unwrap();
     let mut scanned = manual_link_resolution();
-    scanned.oid = scanned_oid;
+    scanned.oid = scanned_oid.clone();
     scanned.repo_key = RepoKey::from_roots([scanned_oid]).unwrap();
     scanned.plans = vec![CommitPlanLink {
         plan_id: task.plan,
-        task_ordinal: Some(task.ordinal),
+        task_ordinal: Some(task.ordinal.get()),
     }];
     board
         .handle(&BoardRequest::new(

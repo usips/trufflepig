@@ -47,7 +47,7 @@ pub(in crate::local_board) fn active_claim(
     let mut rows = statement
         .query(params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal)
+            sql_number(task.ordinal.get())
         ])
         .map_err(sql_error)?;
     rows.next()

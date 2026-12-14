@@ -31,9 +31,9 @@ fn native_trailers_link_case_insensitively_and_exclude_body_mentions() {
         backend
             .linked
             .iter()
-            .map(|commit| commit.oid)
+            .map(|commit| commit.oid.clone())
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from([linked, folded, spaced])
+        BTreeSet::from([linked.clone(), folded, spaced])
     );
     assert_eq!(backend.requests, 3, "one backend write per linked commit");
     assert!(
@@ -91,7 +91,7 @@ fn rejected_commit_warns_and_later_commits_still_link() {
     let accepted = fixture.commit(&linked_message("accepted"));
     let target = target(&fixture);
     let mut backend = TestBackend {
-        rejected_oids: BTreeSet::from([rejected]),
+        rejected_oids: BTreeSet::from([rejected.clone()]),
         ..TestBackend::default()
     };
     let report = RepoIngestor::default()
@@ -101,7 +101,7 @@ fn rejected_commit_warns_and_later_commits_still_link() {
         backend
             .linked
             .iter()
-            .map(|commit| commit.oid)
+            .map(|commit| commit.oid.clone())
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([accepted])
     );
@@ -287,7 +287,7 @@ fn misplaced_trailer_warning_names_each_oid_once() {
         assert_eq!(
             warnings
                 .iter()
-                .filter(|warning| warning.contains(oid.as_str()))
+                .filter(|warning| warning.contains(oid.to_hex().as_str()))
                 .count(),
             1,
             "each misplaced oid is named once: {warnings:?}"

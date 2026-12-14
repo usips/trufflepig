@@ -95,15 +95,17 @@ impl BoardBackend for TestBackend {
     ) -> std::result::Result<BTreeSet<GitOid>, BoardError> {
         Ok(oids
             .iter()
-            .copied()
             .filter(|oid| {
-                self.manual_oids.contains(&(repo_key.clone(), *oid))
+                self.manual_oids
+                    .iter()
+                    .any(|(key, id)| key == repo_key && id == *oid)
                     || self.linked.iter().any(|commit| {
                         &commit.repo_key == repo_key
-                            && commit.oid == *oid
+                            && commit.oid == **oid
                             && commit.plans.iter().any(|link| link.task_ordinal.is_some())
                     })
             })
+            .cloned()
             .collect())
     }
 }

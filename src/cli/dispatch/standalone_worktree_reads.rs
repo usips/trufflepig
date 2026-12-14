@@ -237,10 +237,11 @@ pub(super) fn show_read(
                         .ok_or(error)?;
                 if let Some(offset) = target_offset(&target)? {
                     ensure!(
-                        offset >= current.span.start && offset <= current.span.end,
+                        offset >= current.span.start_usize() && offset <= current.span.end_usize(),
                         coded!(InvalidCursor, "offset outside original source range")
                     );
-                    current.span.start = offset;
+                    current.span =
+                        tp_kernel::identity::ByteSpan::new(offset, current.span.end_usize())?;
                 }
                 let mut metadata = serde_json::json!({
                     "served_from": identity.as_ref().expect("checked above").served_from,

@@ -49,7 +49,7 @@ fn decide_grant_enables_proposal_decisions_until_revoked() {
             note: None,
         },
     );
-    assert_eq!(accepted.revision.unwrap().revision, 2);
+    assert_eq!(accepted.revision.unwrap().revision.get(), 2);
     let authority: (String, Option<i64>) = board
         .conn
         .query_row(

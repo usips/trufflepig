@@ -178,7 +178,7 @@ fn check_bound_worker_claim_authority(
     let assignee: Option<String> = tx
         .query_row(
             "SELECT assignee FROM tasks WHERE plan_id=?1 AND ordinal=?2",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -219,7 +219,7 @@ fn validate_resume_claim(
                     "WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NOT NULL ",
                     "ORDER BY id DESC LIMIT 1"
                 ),
-                params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+                params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
                 |row| Ok((row_number(row, 0)?, row.get(1)?)),
             )
             .optional()
@@ -278,7 +278,7 @@ fn refresh_own_claim(
             "UPDATE claims SET scope=?4,last_active=?5 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(entry.get()),
                 text.as_str(),
                 ctx.now
@@ -290,7 +290,7 @@ fn refresh_own_claim(
             "UPDATE claims SET last_active=?4 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 sql_number(entry.get()),
                 ctx.now
             ],
@@ -365,7 +365,7 @@ fn insert_claim_and_update_task(
         ),
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             ctx.actor_id,
             sql_number(entry.get()),
             scope.as_str(),
@@ -387,7 +387,7 @@ fn insert_claim_and_update_task(
         "UPDATE tasks SET column_name='doing',assignee=?3,seq=?4 WHERE plan_id=?1 AND ordinal=?2",
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             assignee.as_str(),
             sql_number(ctx.seq.get())
         ],
@@ -441,7 +441,7 @@ pub(in crate::local_board) fn end_claim(
     let claim_start = tx
         .query_row(
             "SELECT entry_id FROM claims WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row_number(row, 0),
         )
         .optional()
@@ -452,7 +452,7 @@ pub(in crate::local_board) fn end_claim(
     end_workers_for_claim(tx, ctx, task)?;
     let ended = tx.execute(
         "UPDATE claims SET ended_at=?3,end_reason=?4 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
-        params![sql_number(task.plan.get()), sql_number(task.ordinal), ctx.now, reason.as_str()],
+        params![sql_number(task.plan.get()), sql_number(task.ordinal.get()), ctx.now, reason.as_str()],
     ).map_err(sql_error)?;
     if ended == 0 {
         return Ok(None);

@@ -13,14 +13,14 @@ fn linked_oid_lookup_has_no_plan_window_and_uses_exact_repo_and_oid() {
     let second = GitOid::parse(&"c".repeat(40)).unwrap();
     let foreign = GitOid::parse(&"d".repeat(40)).unwrap();
     for (repo_key, oid, plan, task) in [
-        (&repo, first, 1, 1),
-        (&repo, first, 77, 2),
-        (&repo, second, 77, 3),
-        (&other_repo, foreign, 1, 1),
+        (&repo, &first, 1, 1),
+        (&repo, &first, 77, 2),
+        (&repo, &second, 77, 3),
+        (&other_repo, &foreign, 1, 1),
     ] {
         conn.execute(
             "INSERT INTO commit_tasks VALUES(?1,?2,?3,?4)",
-            params![repo_key.as_str(), oid.as_str(), plan, task],
+            params![repo_key.as_str(), oid.to_hex().as_str(), plan, task],
         )
         .unwrap();
     }
@@ -31,7 +31,7 @@ fn linked_oid_lookup_has_no_plan_window_and_uses_exact_repo_and_oid() {
     .unwrap();
     conn.pragma_update(None, "query_only", true).unwrap();
     let mut candidates = Vec::with_capacity(2203);
-    candidates.extend([first, second, foreign]);
+    candidates.extend([first.clone(), second.clone(), foreign]);
     candidates.extend((0..2200).map(|index| GitOid::parse(&format!("{index:040x}")).unwrap()));
     assert_eq!(
         linked_commit_oids(&conn, &repo, &candidates).unwrap(),

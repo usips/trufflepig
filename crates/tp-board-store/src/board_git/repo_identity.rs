@@ -113,7 +113,7 @@ fn register_repository_with_overrides(
                 "--exclude=refs/notes/*",
                 "--exclude=refs/stash",
                 "--all",
-                head.as_str(),
+                head.to_hex().as_str(),
             ],
             remaining(deadline)?,
         )?;
@@ -124,7 +124,7 @@ fn register_repository_with_overrides(
     };
     let repo_key = match override_key {
         Some(key) => key.clone(),
-        None => RepoKey::from_roots(root_commits.iter().copied())?,
+        None => RepoKey::from_roots(root_commits.iter().cloned())?,
     };
     Ok(Some(RepoRegistration {
         repo_key,

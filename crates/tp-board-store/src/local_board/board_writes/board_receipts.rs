@@ -119,7 +119,7 @@ pub(in crate::local_board) fn receipt_current(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2 AND seq=?3)",
                 params![
                     sql_number(task.plan.get()),
-                    sql_number(task.ordinal),
+                    sql_number(task.ordinal.get()),
                     sql_number(change.seq.get())
                 ],
                 |r| r.get(0),
@@ -240,7 +240,7 @@ fn structured_task_post_receipt_current(
             params![
                 sql_number(claim.record.entry.get()),
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal)
+                sql_number(task.ordinal.get())
             ],
             |row| Ok((row.get(0)?, row_number(row, 1)?)),
         )
@@ -391,7 +391,7 @@ fn claim_receipt_current(
         ),
         params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             sql_number(change.entry.get()),
             holder.user,
             holder.host,

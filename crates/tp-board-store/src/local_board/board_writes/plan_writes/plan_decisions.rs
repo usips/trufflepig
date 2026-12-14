@@ -23,6 +23,7 @@ pub(in crate::local_board) fn accept(
     let base =
         tp_board_domain::board_ids::PlanRevision::new(plan, base).map_err(BoardError::from)?;
     advance_head(tx, base)?;
+    let next_revision = base.revision.get() + 1;
     let summary = note.map_or_else(|| format!("accepted {proposal}"), |n| n.as_str().to_owned());
     let event_summary =
         decision_summary("accepted", proposal, &author, note.map(EntryText::as_str));
@@ -39,7 +40,7 @@ pub(in crate::local_board) fn accept(
         tx,
         &decision_ctx,
         plan,
-        base.revision + 1,
+        next_revision,
         &body,
         RevisionSource::Accept,
         entry,
@@ -48,7 +49,7 @@ pub(in crate::local_board) fn accept(
         "UPDATE proposals SET state='accepted',decision_entry=?1,result_revision=?2 WHERE entry_id=?3",
         params![
             sql_number(entry.get()),
-            sql_number(base.revision + 1),
+            sql_number(next_revision),
             sql_number(proposal.get())
         ],
     )
@@ -70,10 +71,7 @@ pub(in crate::local_board) fn accept(
     Ok(decision_ctx.change_reply(
         entry,
         Some(plan),
-        Some(PlanRevision {
-            plan,
-            revision: base.revision + 1,
-        }),
+        Some(PlanRevision::new(plan, next_revision).map_err(BoardError::from)?),
         None,
     ))
 }

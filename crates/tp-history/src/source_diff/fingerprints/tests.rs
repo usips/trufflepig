@@ -11,10 +11,7 @@ fn facts(bytes: &[u8], extraction: &tp_extract::Extraction) -> Vec<FingerprintFa
                 &serde_json::to_vec(&(&definition.name, &definition.kind, &definition.container))
                     .unwrap(),
             ),
-            span: ByteSpan {
-                start: definition.start,
-                end: definition.end,
-            },
+            span: ByteSpan::new(definition.start, definition.end).unwrap(),
             fingerprint: ContentRevision::of(&bytes[definition.start..definition.end]),
         })
         .collect()

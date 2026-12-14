@@ -77,7 +77,7 @@ pub(in crate::local_board) fn linked_commits_for_task(
                 "ON c.repo_key=t.repo_key AND c.oid=t.oid ",
                 "WHERE t.plan_id=?1 AND t.task_ordinal=?2"
             ),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -94,7 +94,7 @@ pub(in crate::local_board) fn linked_commits_for_task(
                 "ON c.repo_key=t.repo_key AND c.oid=t.oid ",
                 "WHERE t.plan_id=?1 AND t.task_ordinal=?2"
             ),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
@@ -116,7 +116,7 @@ pub(in crate::local_board) fn linked_commits_for_task(
     let mut rows = statement
         .query(params![
             sql_number(task.plan.get()),
-            sql_number(task.ordinal),
+            sql_number(task.ordinal.get()),
             bound
         ])
         .map_err(sql_error)?;
@@ -263,6 +263,7 @@ fn decode_commit(conn: &Connection, row: &rusqlite::Row<'_>) -> Result<LinkedCom
         .map_err(sql_error)?
         .parse()
         .map_err(BoardError::from)?;
+    let oid_hex = oid.to_hex();
     let mut links = conn
         .prepare(concat!(
             "SELECT p.plan_id,t.task_ordinal FROM commit_plans p ",
@@ -271,7 +272,7 @@ fn decode_commit(conn: &Connection, row: &rusqlite::Row<'_>) -> Result<LinkedCom
         ))
         .map_err(sql_error)?;
     let plans = links
-        .query_map(params![repo_key.as_str(), oid.as_str()], |row| {
+        .query_map(params![repo_key.as_str(), oid_hex.as_str()], |row| {
             Ok((row_number(row, 0)?, row.get::<_, Option<i64>>(1)?))
         })
         .map_err(sql_error)?
@@ -295,7 +296,7 @@ fn decode_commit(conn: &Connection, row: &rusqlite::Row<'_>) -> Result<LinkedCom
         ))
         .map_err(sql_error)?;
     let claim_rows = claim_statement
-        .query_map(params![repo_key.as_str(), oid.as_str()], |row| {
+        .query_map(params![repo_key.as_str(), oid_hex.as_str()], |row| {
             Ok((
                 row_number(row, 0)?,
                 row_number(row, 1)?,

@@ -132,7 +132,7 @@ pub(super) fn require_verdict_author(
                     params![
                         worker_id,
                         sql_number(task.plan.get()),
-                        sql_number(task.ordinal),
+                        sql_number(task.ordinal.get()),
                     ],
                     |row| {
                         Ok((
@@ -181,7 +181,7 @@ pub(super) fn active_worker_id(
             ),
             params![
                 sql_number(task.plan.get()),
-                sql_number(task.ordinal),
+                sql_number(task.ordinal.get()),
                 handle
             ],
             |row| {

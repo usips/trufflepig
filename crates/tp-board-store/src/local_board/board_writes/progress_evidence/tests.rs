@@ -27,7 +27,7 @@ fn write_context(now: i64) -> WriteContext {
 
 fn input(head: Option<&GitOid>, step: Option<ProgressStep>) -> ProgressInput {
     ProgressInput {
-        head: head.copied(),
+        head: head.cloned(),
         step,
         tests: Some(ProgressTests {
             passed: 2,
@@ -59,7 +59,10 @@ fn an_unresolved_head_is_kept_unverified_and_trusted_mismatch_fails() {
     let reported = GitOid::parse(&"a".repeat(40)).unwrap();
     let unverified =
         validation::validate_progress(&input(Some(&reported), None), None, &context).unwrap();
-    assert_eq!(unverified.head_oid.as_deref(), Some(reported.as_str()));
+    assert_eq!(
+        unverified.head_oid.as_deref(),
+        Some(reported.to_hex().as_str())
+    );
     assert_eq!(unverified.head_verified, Some(0));
 
     let verified =

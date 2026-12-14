@@ -26,13 +26,14 @@ pub(super) fn write_lease(cache: &Path) -> Result<WriteLease> {
 pub(super) fn schedule(history: &History) -> Result<()> {
     capacity(history)?;
     let time = tp_index::results::now();
+    let tip = history.tip.to_hex();
     history.conn.execute(
         "INSERT OR IGNORE INTO views(tip,cutoff,created,updated) VALUES(?1,?2,?3,?3)",
-        params![history.tip.as_str(), time - 2 * 365 * 86400, time],
+        params![tip.as_str(), time - 2 * 365 * 86400, time],
     )?;
     history.conn.execute(
         "UPDATE views SET updated=?2 WHERE tip=?1 AND complete=1",
-        params![history.tip.as_str(), time],
+        params![tip.as_str(), time],
     )?;
     Ok(())
 }
@@ -64,11 +65,12 @@ pub(super) fn initialize(conn: &Connection, repository: &GitRepository) -> Resul
 }
 
 pub(super) fn status(history: &History) -> Result<Value> {
+    let tip = history.tip.to_hex();
     let row = history
         .conn
         .query_row(
             "SELECT cutoff,visited,complete,boundary,failure FROM views WHERE tip=?1",
-            [history.tip.as_str()],
+            [tip.as_str()],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -95,13 +97,14 @@ pub(super) fn status(history: &History) -> Result<Value> {
 pub(super) fn index(history: &mut History) -> Result<Value> {
     let _writer = write_lease(&history.cache)?;
     let time = tp_index::results::now();
+    let tip = history.tip.to_hex();
     history.conn.execute(
         "INSERT OR IGNORE INTO views(tip,cutoff,created,updated) VALUES(?1,?2,?3,?3)",
-        params![history.tip.as_str(), time - 2 * 365 * 86400, time],
+        params![tip.as_str(), time - 2 * 365 * 86400, time],
     )?;
     history.conn.execute(
         "UPDATE views SET updated=?2 WHERE tip=?1",
-        params![history.tip.as_str(), time],
+        params![tip.as_str(), time],
     )?;
     let result = index_batch(history);
     if let Err(error) = result {
@@ -112,7 +115,7 @@ pub(super) fn index(history: &mut History) -> Result<Value> {
         };
         history.conn.execute(
             "UPDATE views SET failure=?2,boundary=?2,updated=?3 WHERE tip=?1",
-            params![history.tip.as_str(), category, time],
+            params![tip.as_str(), category, time],
         )?;
     }
     status(history)
@@ -123,9 +126,10 @@ pub(super) fn index(history: &mut History) -> Result<Value> {
     reason = "debt: P98.10 transactional history commit batch indexer"
 )]
 fn index_batch(history: &mut History) -> Result<()> {
+    let tip = history.tip.to_hex();
     let (cutoff, visited, complete): (i64, usize, bool) = history.conn.query_row(
         "SELECT cutoff,visited,complete FROM views WHERE tip=?1",
-        [history.tip.as_str()],
+        [tip.as_str()],
         |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)),
     )?;
     if complete {
@@ -133,14 +137,14 @@ fn index_batch(history: &mut History) -> Result<()> {
     }
     capacity(history)?;
     let start = if visited == 0 {
-        Some(history.tip.to_string())
+        Some(tip.to_string())
     } else {
-        history.conn.query_row("SELECT c.parent FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth=?2",params![history.tip.as_str(),visited as i64-1],|r|r.get::<_,Option<String>>(0))?
+        history.conn.query_row("SELECT c.parent FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth=?2",params![tip.as_str(),visited as i64-1],|r|r.get::<_,Option<String>>(0))?
     };
     let Some(start) = start else {
         history.conn.execute(
             "UPDATE views SET complete=1,boundary='root' WHERE tip=?1",
-            [history.tip.as_str()],
+            [tip.as_str()],
         )?;
         return Ok(());
     };
@@ -186,6 +190,7 @@ fn index_batch(history: &mut History) -> Result<()> {
     } else {
         "root"
     };
+    let last_parent_hex = last_parent.as_ref().map(GitOid::to_hex);
     let tx = history
         .conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -199,9 +204,8 @@ fn index_batch(history: &mut History) -> Result<()> {
             .next()
             .or_else(|| {
                 (index + 1 == total)
-                    .then_some(last_parent.as_ref())
+                    .then_some(last_parent_hex.as_deref())
                     .flatten()
-                    .map(GitOid::as_str)
             });
         let timestamp: i64 = std::str::from_utf8(row[2])?.parse()?;
         let summary = String::from_utf8_lossy(row[3]);
@@ -211,13 +215,13 @@ fn index_batch(history: &mut History) -> Result<()> {
         )?;
         tx.execute(
             "INSERT OR REPLACE INTO traversal VALUES(?1,?2,?3,?4)",
-            params![history.tip.as_str(), depth as i64, oid, timestamp >= cutoff],
+            params![tip.as_str(), depth as i64, oid, timestamp >= cutoff],
         )?;
     }
     tx.execute(
         "UPDATE views SET visited=?2,complete=?3,boundary=?4,updated=?5,failure=NULL WHERE tip=?1",
         params![
-            history.tip.as_str(),
+            tip.as_str(),
             end as i64,
             finished,
             boundary,

@@ -17,18 +17,19 @@ pub(super) fn scoped_hunks(
                 if let Some(side) = side {
                     let bytes = history.repository.blob(&side.blob)?;
                     let span = side.span.validate(bytes.len())?;
-                    let multiplier = if std::str::from_utf8(&bytes[span.start..span.end]).is_ok() {
+                    let slice = &bytes[span.range()];
+                    let multiplier = if std::str::from_utf8(slice).is_ok() {
                         6
                     } else {
                         18
                     };
                     if retained
-                        .reserve((span.end - span.start) * multiplier + 1024)
+                        .reserve((span.end_usize() - span.start_usize()) * multiplier + 1024)
                         .is_err()
                     {
                         break 'hits;
                     }
-                    hunk[name] = json!({"start":span.start,"end":span.end,"text":display_bytes(&bytes[span.start..span.end]),"encoding":if std::str::from_utf8(&bytes[span.start..span.end]).is_ok(){"utf8"}else{"byte-escaped"}});
+                    hunk[name] = json!({"start":span.start,"end":span.end,"text":display_bytes(slice),"encoding":if std::str::from_utf8(slice).is_ok(){"utf8"}else{"byte-escaped"}});
                 }
             }
             hunks.push(hunk);

@@ -102,7 +102,7 @@ fn same_holder_scope_update_preserves_claim_and_emits_no_event() {
                 ),
                 rusqlite::params![
                     i64::try_from(plan.get()).unwrap(),
-                    i64::try_from(task.ordinal).unwrap()
+                    i64::try_from(task.ordinal.get()).unwrap()
                 ],
                 |row| {
                     Ok((
@@ -211,8 +211,8 @@ fn task_activity(
             ),
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(worker_task.ordinal).unwrap(),
-                i64::try_from(other_task.ordinal).unwrap()
+                i64::try_from(worker_task.ordinal.get()).unwrap(),
+                i64::try_from(other_task.ordinal.get()).unwrap()
             ],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -349,7 +349,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claims SET last_active=2 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(worker_task.ordinal).unwrap()
+                i64::try_from(worker_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();
@@ -359,7 +359,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claim_workers SET last_active=1 WHERE plan_id=?1 AND task_ordinal=?2 AND handle='helper' AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(worker_task.ordinal).unwrap()
+                i64::try_from(worker_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();
@@ -369,7 +369,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claims SET last_active=3 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(other_task.ordinal).unwrap()
+                i64::try_from(other_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();
@@ -398,7 +398,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claims SET last_active=2 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(worker_task.ordinal).unwrap()
+                i64::try_from(worker_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();
@@ -408,7 +408,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claim_workers SET last_active=1 WHERE plan_id=?1 AND task_ordinal=?2 AND handle='helper' AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(worker_task.ordinal).unwrap()
+                i64::try_from(worker_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();
@@ -418,7 +418,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
             "UPDATE claims SET last_active=3 WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NULL",
             rusqlite::params![
                 i64::try_from(plan.get()).unwrap(),
-                i64::try_from(other_task.ordinal).unwrap()
+                i64::try_from(other_task.ordinal.get()).unwrap()
             ],
         )
         .unwrap();

@@ -152,10 +152,10 @@ fn read_within(
         };
         if let Some(offset) = offset {
             ensure!(
-                offset >= source.span.start && offset <= source.span.end,
+                offset >= source.span.start_usize() && offset <= source.span.end_usize(),
                 coded!(InvalidCursor, "offset outside original source range")
             );
-            source.span.start = offset;
+            source.span = tp_kernel::identity::ByteSpan::new(offset, source.span.end_usize())?;
         }
         return source::render_owned(source, budget, &metadata);
     }
@@ -360,7 +360,7 @@ fn render_owned_value(mut value: Value, budget: &OutputBudget) -> Result<String>
             let removed = hits.pop().expect("nonempty");
             if let Some(handle) = removed["handle"].as_str() {
                 let parsed: ResultHandle = handle.parse()?;
-                value["next"] = format!("{}@{}", parsed.set, parsed.ordinal - 1).into();
+                value["next"] = format!("{}@{}", parsed.set, parsed.ordinal_usize() - 1).into();
             }
             value["truncated"] = true.into();
             continue;

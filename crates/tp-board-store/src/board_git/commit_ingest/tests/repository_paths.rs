@@ -4,9 +4,10 @@ use super::*;
 fn branch_and_main_and_linked_detached_commits_are_all_scanned() {
     let fixture = GitFixture::new();
     let root = fixture.commit("root");
+    let root_hex = root.to_hex();
     fixture.git(&["checkout", "--quiet", "-b", "other"]);
     let branch = fixture.commit(&linked_message("noncurrent branch"));
-    fixture.git(&["checkout", "--quiet", "--detach", root.as_str()]);
+    fixture.git(&["checkout", "--quiet", "--detach", root_hex.as_str()]);
     let main_detached = fixture.commit(&linked_message("main detached"));
     let worktree = fixture.directory.path().join("linked");
     fixture.git(&[
@@ -15,7 +16,7 @@ fn branch_and_main_and_linked_detached_commits_are_all_scanned() {
         "--quiet",
         "--detach",
         worktree.to_str().unwrap(),
-        root.as_str(),
+        root_hex.as_str(),
     ]);
     fixture.git_in(
         &worktree,
@@ -41,7 +42,11 @@ fn branch_and_main_and_linked_detached_commits_are_all_scanned() {
         )
         .unwrap();
     assert!(report.errors.is_empty(), "{:?}", report.errors);
-    let actual: BTreeSet<_> = backend.linked.iter().map(|commit| commit.oid).collect();
+    let actual: BTreeSet<_> = backend
+        .linked
+        .iter()
+        .map(|commit| commit.oid.clone())
+        .collect();
     assert_eq!(
         actual,
         BTreeSet::from([branch, main_detached, linked_detached])
