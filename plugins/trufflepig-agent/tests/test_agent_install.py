@@ -146,6 +146,40 @@ print(json.dumps({{"hits": [], "truncated": False}}))
         require_router, runtime = self.run_claude_check()
         require_router.assert_called_once_with(runtime, require_schema=True, managed_unit=False)
 
+    def test_build_installs_minimal_binary_without_semantic_features(self):
+        cargo_bin = self.root / "cargo-home/bin"
+        cargo_bin.mkdir(parents=True)
+        capture = self.root / "cargo-args.json"
+        fake_cargo = self.root / "fake-bin/cargo"
+        fake_cargo.parent.mkdir()
+        fake_cargo.write_text(f'''#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+Path(os.environ["CARGO_CAPTURE"]).write_text(json.dumps(sys.argv[1:]))
+target = Path(os.environ["CARGO_HOME"]) / "bin/trufflepig"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text("#!/bin/sh\\nexit 0\\n")
+target.chmod(0o755)
+''')
+        fake_cargo.chmod(0o755)
+        self.env.update(
+            CARGO_HOME=str(self.root / "cargo-home"),
+            CARGO_CAPTURE=str(capture),
+            PATH=f"{fake_cargo.parent}:{self.env['PATH']}",
+        )
+        result = self.install("--build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads(capture.read_text())
+        self.assertEqual(args, ["install", "--path", str(PLUGIN.parents[1]), "--locked"])
+        self.assertNotIn("--features", args)
+        self.assertTrue((self.root / ".local/bin/trufflepig-agent").is_symlink())
+        self.assertFalse((self.root / ".kimi-code").exists())
+
+    def test_uninstall_rejects_build(self):
+        result = self.install("--claude", "--uninstall", "--build")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--uninstall applies only to --claude", result.stderr)
+
     def test_claude_check_requires_unit_ownership_when_the_unit_file_exists(self):
         unit = self.root / "config/systemd/user/trufflepig-system.service"
         unit.parent.mkdir(parents=True)

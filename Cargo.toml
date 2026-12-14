@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
+[[bin]]
+name = "trufflepig"
+path = "src/main.rs"
+
 [workspace]
 members = [
     "crates/tp-board",
@@ -85,6 +89,9 @@ tp-index = { workspace = true, features = ["test-support"] }
 tp-semantic = { workspace = true, features = ["test-support"] }
 
 [features]
+# Default builds are minimal and CPU-only (lexical/structural search, history,
+# and board) with no ONNX Runtime, embeddings, reranker, or GPU dependencies.
+default = []
 semantic = ["tp-index/semantic", "tp-semantic/semantic"]
 semantic-cuda = ["semantic", "tp-semantic/semantic-cuda"]
 

@@ -189,9 +189,23 @@ def require_current_router(runtime: Path, *, allow_absent: bool = False, managed
     raise ValueError(f"router {detail} within {timeout:g}s; {advice}")
 
 
+def install_minimal_binary(repo_root: Path) -> Path:
+    """Build and install the minimal CPU-only trufflepig binary (no semantic/rerank AI)."""
+    if not (repo_root / "Cargo.toml").is_file():
+        raise ValueError(f"--build requires a source checkout containing Cargo.toml at {repo_root}")
+    cargo = shutil.which("cargo")
+    if not cargo:
+        raise ValueError("--build requires cargo on PATH")
+    subprocess.run([cargo, "install", "--path", str(repo_root), "--locked"], check=True)
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    return cargo_home / "bin/trufflepig"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path.home() / ".local/bin")
+    parser.add_argument("--build", action="store_true",
+                        help="build and install the minimal CPU-only trufflepig binary (no semantic/rerank AI)")
     for flag in ("codex", "claude", "gemini", "grok", "kimi", "muse", "kimi-hooks", "omp", "opencode",
                  "systemd", "board", "commands"):
         parser.add_argument(f"--{flag}", action="store_true")
@@ -207,7 +221,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.uninstall:
         if not args.claude or any(getattr(args, name) for name in (
-                "codex", "gemini", "grok", "kimi", "muse", "kimi_hooks", "omp", "opencode",
+                "build", "codex", "gemini", "grok", "kimi", "muse", "kimi_hooks", "omp", "opencode",
                 "systemd", "board", "commands", "project", "check", "steer", "runtime_dir")):
             parser.error("--uninstall applies only to --claude (with optional --bin)")
         settings_path = claude_home() / "settings.json"
@@ -216,7 +230,7 @@ def main() -> int:
             print(f"removed {removed}")
         print(f"removed trufflepig hooks and permission from {settings_path}")
         return 0
-    if not any((args.codex, args.claude, args.gemini, args.grok, args.kimi, args.muse, args.kimi_hooks, args.omp, args.opencode, args.systemd, args.board,
+    if not any((args.build, args.codex, args.claude, args.gemini, args.grok, args.kimi, args.muse, args.kimi_hooks, args.omp, args.opencode, args.systemd, args.board,
                 args.commands, args.project, args.check)):
         args.kimi = args.muse = True
     if args.omp_agent_dir and not args.omp:
@@ -246,7 +260,11 @@ def main() -> int:
         steer = settings.get("steer") if isinstance(settings.get("steer"), dict) else {}
         settings["steer"] = {**steer, **{name: args.steer for name in steer_harnesses}}
     spool = Path(settings["spool_dir"]) if settings.get("spool_dir") else None
+    built_binary = install_minimal_binary(PLUGIN.parents[1]) if args.build else None
     binary = shutil.which("trufflepig")
+    if not binary and built_binary and built_binary.is_file():
+        binary = str(built_binary.absolute())
+        print(f"note: add {built_binary.parent} to PATH so shells find trufflepig", file=sys.stderr)
     if (args.systemd or args.board) and (not binary or not shutil.which("systemctl")):
         raise ValueError("--systemd/--board requires trufflepig and systemctl on PATH")
     if binary:
