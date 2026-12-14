@@ -10,16 +10,16 @@ unavailable or unsupported operations. Optional hooks steer shell searches towar
 
 ## Install
 
-Needs Python 3, `trufflepig` and wrappers on `PATH`. Use `cargo install --path . --locked`;
-keep `--features semantic-cuda` for GPU updates. Before writes, `--board-api-version` must match
-[API](../../docs/board-contract.md#backend-transport-and-deadlines) in 5 s. Existing configured DBs
-or `--board` need [current schema](../../docs/board-contract.md#storage-configuration-and-search).
-Otherwise any `board_error` warns. Managed restarts need that API in one 10 s connect/read deadline.
-Router absence or activation failure rolls back; only unmanaged preflight permits absence.
+Needs Python 3, `trufflepig`, and wrappers on `PATH`. Minimal CPU-only builds need no AI features:
+run `cargo install --path . --locked` or pass `--build` below (GPU: `--features semantic-cuda`).
+Before `--systemd`/`--board` writes, `--board-api-version` must match
+[API](../../docs/board-contract.md#backend-transport-and-deadlines) in 5 s; existing DBs or `--board`
+need [current schema](../../docs/board-contract.md#storage-configuration-and-search) (else `board_error`
+warns). Managed restarts need that API in 10 s; absence or activation failure rolls back.
 
 ```sh
+plugins/trufflepig-agent/install.sh --build --claude --check "$PWD"
 plugins/trufflepig-agent/install.sh --codex --systemd --check "$PWD"
-plugins/trufflepig-agent/install.sh --claude --check "$PWD"
 plugins/trufflepig-agent/install.sh --grok --gemini --opencode --muse --check "$PWD"
 plugins/trufflepig-agent/install.sh --project ~/Source/lunatic
 plugins/trufflepig-agent/install.sh --omp --check "$PWD"

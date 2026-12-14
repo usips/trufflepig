@@ -27,27 +27,38 @@ obsolete paths instead of preserving a bad design.
 
 ## Code organization
 
+- Follow the `rust-standards` skill for new and edited Rust code; repository
+  contracts in `docs/*.md` win where they are stricter or project-specific.
 - Aim for 5–15 files and 3–10 subdirectories per directory; avoid
   directories approaching 50 entries. Keep depth at most seven levels.
   These are organization guides, not reasons to add empty structure.
-- Prefer files under 300 lines; keep them under 1,000. Keep agent guides
-  and documentation files at most 200 lines; split by responsibility.
+- Prefer files under 300 lines; keep them under 1,000, and functions at most
+  100 lines. Keep agent guides and documentation files at most 200 lines;
+  split by responsibility.
 - Use Rust's `xyz.rs` with `xyz/` for child modules, never `mod.rs`.
-  Keep unit tests inline or in the module's `tests.rs` child; do not use
+  Keep unit tests inline or in `xyz/tests.rs` (not `xyz_tests.rs`); do not use
   `#[path]` to relocate modules or put unit tests in the crate's
-  integration-test directory.
+  integration-test directory. Put test scratch under `target/`, never `/tmp`.
 - Use distinct, descriptive file, type, and shared-helper names so an
   agent can find definitions and uses with a repository search. Prefer
   unique basenames apart from conventional entry points and test files;
   avoid generic names such as `Data`, `State`, and `utils`.
 - Wrap reusable domain concepts in structs or newtypes instead of loose
   primitives. Reuse existing wrappers and keep their operations together.
+- Suppress lints with `#[expect(lint, reason = "...")]`, never `#[allow]`.
+  Keep repo `.cargo/config.toml` free of `target-dir`, `rustc-wrapper`, and
+  `[target.*] rustflags` arrays so plain `cargo install` and cross-worktree
+  `sccache` both work.
 
 ## Data and allocation
 
-- Prefer sized, inline representations when the size or bound is known.
-  Keep structs cache-friendly; avoid heap ownership and its `Drop` cost
-  without a concrete need.
+- Follow the `rust-standards` size ladder on hot-path and shared value types:
+  `Copy` only at `<= 32 B` (target `<= 16 B`), pass by `&T` above 32 B, box
+  outlier enum/error variants and cold scanned fields, and pin hot sizes with
+  `const _: () = assert!(size_of::<T>() <= N);` beside the type.
+- Use `NonZero*` for positive IDs so `Option<Id>` is free, `u32` for in-memory
+  indices/offsets, `Box<str>`/`Box<[T]>`/`Arc<str>` for immutable data, and
+  typed enums instead of closed-set strings or multi-bool parameters.
 - When heap allocation is appropriate, predict capacity from available
   input sizes or domain bounds and reserve accordingly; avoid repeated
   growth and speculative oversized buffers. When growth is unavoidable,

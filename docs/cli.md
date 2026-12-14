@@ -1,8 +1,8 @@
 # CLI usage
 
-Install the Linux binary with `cargo install --path . --locked`. Put Cargo's
-binary directory (`$CARGO_HOME/bin`, default `$HOME/.cargo/bin`) on `PATH`;
-`command -v trufflepig` verifies discovery.
+Default Linux builds are minimal and CPU-only (no ONNX, embeddings, reranker, or GPU):
+install via `cargo install --path . --locked` (or `--git https://github.com/usips/trufflepig --locked`).
+Put `$CARGO_HOME/bin` (default `$HOME/.cargo/bin`) on `PATH`; `command -v trufflepig` checks discovery.
 `--root` defaults to the current directory. Without a workspace, root discovery
 does not walk up to Git metadata; use the same root and cache for follow-up reads; configured workspaces route reads to their recorded member.
 For `board`/`feedback` grammar, see the [board CLI contract](board-cli-contract.md); for identity, budgets, and errors, the [board contract](board-contract.md).
@@ -111,7 +111,7 @@ definition as a verified handle read. `--no-cache show 'sym:NAME'` reads current
 an unwritable selected cache triggers that fallback automatically. Filters, ranking,
 import following and owner selection stay the same ([navigation contract](navigation-contract.md)).
 
-A handle is a 32-character result-set ID plus a one-based ordinal. A pagination
+A handle is a 12-hex-character result-set ID plus a one-based ordinal. A pagination
 cursor uses the same set ID and a zero-based next offset. Handles survive restart
 within their retention limits; they never name the latest unrelated query. In a
 workspace, the result set freezes each member owner and generation, so later ranking

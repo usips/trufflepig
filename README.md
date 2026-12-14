@@ -51,16 +51,39 @@ held-out result:
 The external Codebase-Memory study (roughly tenfold lower token use, 2.1-fold
 fewer calls) motivates this work; it is not a Trufflepig result.
 
-## Get started
+## Minimal install
+
+Default builds are minimal and CPU-only: lexical and structural search, handles,
+Git history, and the plan board, with no ONNX Runtime, embeddings, cross-encoder
+reranking, CUDA, or model downloads. Only a standard Linux Rust toolchain and C
+compiler (for bundled SQLite and tree-sitter grammars) are required.
 
 ```sh
+# From this checkout
 cargo install --path . --locked
+
+# Or directly from Git without cloning
+cargo install --git https://github.com/usips/trufflepig --locked
+
 trufflepig --root . --no-daemon index
 trufflepig --root . search 'sym:TokenBucket'
 ```
 
-[Get started](docs/cli.md) · [Design and contracts](docs/DESIGN.md) ·
+To build the minimal binary and wire up agent skills and wrappers in one step
+(no systemd service, board dashboard, or AI features required):
+
+```sh
+plugins/trufflepig-agent/install.sh --build --claude --check "$PWD"
+```
+
+Replace `--claude` with `--codex`, `--gemini`, `--grok`, `--kimi`, `--muse`,
+`--omp`, `--opencode`, or `--commands` (wrappers only). Opt-in semantic
+retrieval and cross-encoder reranking are documented separately in
+[CLI usage](docs/cli.md#optional-semantic-retrieval) and the
+[semantic contract](docs/semantic-contract.md).
+
+[CLI usage](docs/cli.md) · [Design and contracts](docs/DESIGN.md) ·
 [Agent setup](plugins/trufflepig-agent/README.md) for Codex, Claude Code,
-Kimi Code, Muse Code, and omp.
+Gemini/Antigravity, Grok, Kimi Code, MiniMax Code, Muse Code, omp, and OpenCode.
 
 Licensed under [GPLv3 only](LICENSE).

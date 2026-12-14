@@ -6,7 +6,7 @@ assembles evidence, generating no prose. Board writes require no workspace confi
 index; read selection follows the [Project contract](board-projects.md). Grammar, feedback, web
 access, worker evidence, and plan lifecycle/task succession live in the [CLI](board-cli-contract.md),
 [feedback](board-feedback-contract.md), [web](board-web-contract.md), [worker evidence](board-workers.md),
-and [lifecycle](board-lifecycle.md) contracts. Plugin links here use `feat/trufflepig-board` until merge.
+and [lifecycle](board-lifecycle.md) contracts.
 
 ## Identity, references, and authority
 

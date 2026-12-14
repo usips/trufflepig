@@ -52,8 +52,11 @@ Library crates live under `crates/`; each depends only on crates listed before i
 | `tp-board` | plan board, feedback, board web UI and its assets | `tp-core` |
 | `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | all of the above |
 
-The root package forwards `semantic` and `semantic-cuda` to `tp-index` and
-`tp-semantic`. Each library exposes only what other crates use; helpers that
+The root package pins `[[bin]] name = "trufflepig"`, keeps `default = []` so
+default installs stay minimal and CPU-only (zero ONNX Runtime, embedding,
+reranker, or CUDA dependencies), and forwards opt-in `semantic` and
+`semantic-cuda` features to `tp-index` and `tp-semantic`. Each library exposes
+only what other crates use; helpers that
 other crates' tests need sit behind that crate's `test-support` feature, which
 dependents enable through `[dev-dependencies]`. The root `build.rs` hashes every
 workspace source into the build id, and `src/cli/emission.rs:execute` installs
