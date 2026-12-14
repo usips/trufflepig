@@ -86,7 +86,7 @@ fn review_preserves_overlapping_ended_claims_and_other_agents_open_work() {
             summary: EntryText::new("missing evidence").unwrap(),
             body: None,
             plan: Some(plan),
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: None,
         },
     );
@@ -142,7 +142,7 @@ fn review_commits_keep_coauthors_and_links_to_other_plans() {
         &mut board,
         "codex",
         BoardOp::RegisterRepo {
-            registration: RepoRegistration {
+            registration: Box::new(RepoRegistration {
                 root_commits: Vec::new(),
                 registration_error: None,
                 origin_override: None,
@@ -151,7 +151,7 @@ fn review_commits_keep_coauthors_and_links_to_other_plans() {
                 host: "laptop".to_owned(),
                 common_dir: directory.path().to_owned(),
                 plan_id: Some(first),
-            },
+            }),
         },
     );
     let commit = LinkedCommit {

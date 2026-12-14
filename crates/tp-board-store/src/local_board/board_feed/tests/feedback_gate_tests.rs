@@ -14,7 +14,7 @@ fn feedback_outcome_keeps_the_to_whom_gate() {
             summary: EntryText::new("stray report").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: None,
         },
     ) else {

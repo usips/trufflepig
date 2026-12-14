@@ -83,9 +83,11 @@ fn unavailable_or_queue(
     if domain_error(&error) {
         return Err(error);
     }
-    if let BoardCommand::Op(op @ BoardOp::Feedback { .. }) = command {
+    if let BoardCommand::Op(op) = command
+        && matches!(op.as_ref(), BoardOp::Feedback { .. })
+    {
         let actor = config.actor(context.client.as_deref(), context.session.as_deref())?;
-        let mut op = op.clone();
+        let mut op = op.as_ref().clone();
         if let BoardOp::Feedback { metadata, plan, .. } = &mut op {
             let wait = feedback_lookup_wait(deadline);
             if let Ok(Some(registration)) =

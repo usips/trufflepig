@@ -3,6 +3,10 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::super::{
+    DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
+    byte_u32,
+};
 use super::imports;
 use super::names::{Import, join, text};
 use super::php_scopes::{
@@ -23,7 +27,7 @@ pub(super) struct Catalog {
 pub(super) struct Symbol {
     pub definition: usize,
     pub qualified_name: String,
-    pub kind: String,
+    pub kind: DefinitionKind,
     pub scope: Range<usize>,
     pub function_scope: Range<usize>,
     pub resolvable: bool,
@@ -43,7 +47,7 @@ pub(super) fn collect(root: Node<'_>, source: &[u8], result: &mut Extraction) ->
     };
     collect_at(root, source, &mut catalog, result);
     for symbol in &mut catalog.symbols {
-        if symbol.kind == "parameter"
+        if symbol.kind == DefinitionKind::Parameter
             && catalog.uncertain_globals.iter().any(|(scope, name)| {
                 scope == &symbol.function_scope && name == &symbol.qualified_name
             })
@@ -63,10 +67,12 @@ fn collect_at(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
     }
     match node.kind() {
         "namespace_definition" => add_namespace(node, source, catalog, result),
-        "class_declaration" => add_named_type(node, "class", source, catalog, result),
-        "interface_declaration" => add_named_type(node, "interface", source, catalog, result),
-        "trait_declaration" => add_named_type(node, "trait", source, catalog, result),
-        "enum_declaration" => add_named_type(node, "enum", source, catalog, result),
+        "class_declaration" => add_named_type(node, DefinitionKind::Class, source, catalog, result),
+        "interface_declaration" => {
+            add_named_type(node, DefinitionKind::Interface, source, catalog, result)
+        }
+        "trait_declaration" => add_named_type(node, DefinitionKind::Trait, source, catalog, result),
+        "enum_declaration" => add_named_type(node, DefinitionKind::Enum, source, catalog, result),
         "function_definition" => add_function(node, source, catalog, result),
         "method_declaration" => add_method(node, source, catalog, result),
         "namespace_use_clause" => add_import(node, source, catalog, result),
@@ -100,7 +106,7 @@ fn add_namespace(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
         node,
         name,
         spelling,
-        "namespace",
+        DefinitionKind::Namespace,
         None,
         namespace_scope(node, catalog),
         false,
@@ -112,7 +118,7 @@ fn add_namespace(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
 
 fn add_named_type(
     node: Node<'_>,
-    kind: &str,
+    kind: DefinitionKind,
     source: &[u8],
     catalog: &mut Catalog,
     result: &mut Extraction,
@@ -148,7 +154,7 @@ fn add_function(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
         node,
         name,
         text(name, source),
-        "function",
+        DefinitionKind::Function,
         nonempty(container),
         scope,
         false,
@@ -169,7 +175,7 @@ fn add_method(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
         node,
         name,
         text(name, source),
-        "method",
+        DefinitionKind::Method,
         nonempty(&container),
         scope,
         false,
@@ -196,7 +202,7 @@ fn add_import(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
         node,
         node,
         &import.alias,
-        "import",
+        DefinitionKind::Import,
         nonempty(&import.namespace),
         scope,
         false,
@@ -205,32 +211,31 @@ fn add_import(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
         result,
     );
     if let Some(occurrence) = result.occurrences.last_mut() {
-        occurrence.start = import.alias_span.start;
-        occurrence.end = import.alias_span.end;
-        occurrence.name = spelling.to_owned();
+        occurrence.start = byte_u32(import.alias_span.start);
+        occurrence.end = byte_u32(import.alias_span.end);
+        occurrence.name = spelling.into();
     }
     catalog.declarations.push(import.alias_span.clone());
     result.occurrences.push(Occurrence {
-        name: import.target.clone(),
-        start: import.target_span.start,
-        end: import.target_span.end,
-        role: "import".into(),
+        name: import.target.clone().into_boxed_str(),
+        start: byte_u32(import.target_span.start),
+        end: byte_u32(import.target_span.end),
+        role: OccurrenceRole::Import,
         target: None,
-        candidates: Vec::new(),
+        candidates: Box::default(),
         provenance: match import.kind.as_str() {
-            "function" => "php_function_import",
-            "const" => "php_const_import",
-            _ => "php_import",
-        }
-        .into(),
+            "function" => Provenance::PhpFunctionImport,
+            "const" => Provenance::PhpConstImport,
+            _ => Provenance::PhpImport,
+        },
     });
     result.relationships.push(Relationship {
-        source: definition,
+        source: byte_u32(definition),
         target: None,
-        kind: "imports".into(),
-        evidence_start: import.target_span.start,
-        evidence_end: import.target_span.end,
-        provenance: "php_import".into(),
+        kind: RelationshipKind::Imports,
+        evidence_start: byte_u32(import.target_span.start),
+        evidence_end: byte_u32(import.target_span.end),
+        provenance: Provenance::PhpImport,
     });
 }
 
@@ -244,7 +249,7 @@ fn add_property(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
         node,
         name,
         property,
-        "property",
+        DefinitionKind::Property,
         nonempty(&container),
         class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
         false,
@@ -272,7 +277,7 @@ fn add_constant(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
         node,
         name,
         text(name, source),
-        "constant",
+        DefinitionKind::Constant,
         container,
         class_node(node).map_or_else(
             || namespace_scope(node, catalog),
@@ -294,7 +299,7 @@ fn add_enum_case(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
         node,
         name,
         text(name, source),
-        "enum_case",
+        DefinitionKind::EnumCase,
         nonempty(&container),
         class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
         false,
@@ -314,7 +319,7 @@ fn add_parameter(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
         node,
         name,
         name_text,
-        "parameter",
+        DefinitionKind::Parameter,
         None,
         scope.clone(),
         true,
@@ -328,7 +333,7 @@ fn add_parameter(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
             node,
             name,
             name_text.trim_start_matches('$'),
-            "property",
+            DefinitionKind::Property,
             nonempty(&container),
             class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
             false,
@@ -348,7 +353,7 @@ fn add_variable(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
         node,
         node,
         name,
-        "variable",
+        DefinitionKind::Variable,
         None,
         function_scope(node),
         false,
@@ -378,7 +383,7 @@ fn add_definition(
     node: Node<'_>,
     token: Node<'_>,
     spelling: &str,
-    kind: &str,
+    kind: DefinitionKind,
     container: Option<String>,
     scope: Range<usize>,
     resolvable: bool,
@@ -393,35 +398,42 @@ fn add_definition(
     let token_range = token.byte_range();
     let container_name = container.as_deref().unwrap_or("");
     let qualified_name = match kind {
-        "class" | "interface" | "trait" | "enum" | "function" | "method" | "property"
-        | "constant" | "enum_case" => join(container_name, spelling),
+        DefinitionKind::Class
+        | DefinitionKind::Interface
+        | DefinitionKind::Trait
+        | DefinitionKind::Enum
+        | DefinitionKind::Function
+        | DefinitionKind::Method
+        | DefinitionKind::Property
+        | DefinitionKind::Constant
+        | DefinitionKind::EnumCase => join(container_name, spelling),
         _ => spelling.to_owned(),
     };
     let function_scope = function_scope(node);
     result.definitions.push(Definition {
         name: spelling.into(),
-        kind: kind.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        container,
+        kind,
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        container: container.map(String::into_boxed_str),
     });
     result.occurrences.push(Occurrence {
         name: spelling.into(),
-        start: token_range.start,
-        end: token_range.end,
-        role: "declaration".into(),
-        target: Some(definition),
-        candidates: Vec::new(),
-        provenance: "syntax_declaration".into(),
+        start: byte_u32(token_range.start),
+        end: byte_u32(token_range.end),
+        role: OccurrenceRole::Declaration,
+        target: DefIndex::from_usize(definition),
+        candidates: Box::default(),
+        provenance: Provenance::SyntaxDeclaration,
     });
     catalog.declarations.push(token_range.clone());
     catalog.symbols.push(Symbol {
         definition,
         qualified_name,
-        kind: kind.into(),
+        kind,
         scope: scope.clone(),
         function_scope,
-        resolvable: resolvable && result.status == "complete",
+        resolvable: resolvable && result.status == ExtractionStatus::Complete,
     });
     let _ = source;
     definition

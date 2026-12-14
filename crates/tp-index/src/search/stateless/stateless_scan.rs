@@ -44,17 +44,16 @@ pub(super) fn search_root(
     validate_cache_exclusion(&store.root, cache_exclusion)?;
     let mut current = CurrentCoverage::default();
     let needs_path_catalog = !query.path.is_empty();
-    let file_query = !query.regex && query.kind == "file";
+    let file_query = !query.is_regex() && query.kind == "file";
     let filename_only = file_query && query.text.is_empty();
-    let live_regex_only = query.regex && !needs_path_catalog;
+    let live_regex_only = query.is_regex() && !needs_path_catalog;
     let mut prefilter = LiteralPrefilter::for_search(query);
     let mut effective_query = Query {
         text: query.text.clone(),
         path: query.path.clone(),
         language: query.language.clone(),
         kind: query.kind.clone(),
-        exact: query.exact,
-        regex: query.regex,
+        mode: query.mode,
     };
     // A linked worktree stores its Git pointer as a file rather than a directory.
     effective_query.path.exclude(".git");
@@ -79,12 +78,14 @@ pub(super) fn search_root(
         if needs_path_catalog && (!current.complete || current.path_catalog_truncated) {
             // `file:` binding needs the whole catalog; a partial one proves nothing.
             current.complete = false;
-            current.unsearched_lower_bound |= current.path_catalog_truncated;
+            if current.path_catalog_truncated {
+                current.mark_unsearched_lower_bound();
+            }
             current.unsearched_files = current.unsearched_files.max(1);
             return Ok(empty_set(&current, query, options));
         }
         store::current_source::register_paths(&store, paths.iter().map(String::as_str))?;
-        if !query.regex && !filename_only {
+        if !query.is_regex() && !filename_only {
             path_first = populate_current_sources(
                 &store,
                 query,
@@ -116,10 +117,10 @@ pub(super) fn search_root(
         }
         None => run_lanes(&store, &effective_query, cache_exclusion, deadline)?,
     };
-    if query.exact {
+    if query.is_exact() {
         search::rank_definitions(&mut set.hits, origin);
     }
-    if query.regex {
+    if query.is_regex() {
         current = live_coverage(&set, query);
         if needs_path_catalog {
             current.walked_files = paths.len();
@@ -141,8 +142,7 @@ pub(super) fn search_root(
         &mut set,
         &current,
         FollowUp::Search(query),
-        options.semantic_requested,
-        options.rerank_requested,
+        search::RetrievalLanes::from_flags(options.semantic_requested, options.rerank_requested),
     );
     Ok(set)
 }
@@ -215,12 +215,12 @@ fn run_lanes(
 /// Path-lane hits lead in their own order (taking the body run's copy of the
 /// same file when it has one); body-only matches follow.
 fn put_path_hits_first(set: &mut ResultSet, path_hits: Vec<Hit>) {
-    let mut body: HashMap<String, Hit> = HashMap::with_capacity(set.hits.len());
+    let mut body: HashMap<Box<str>, Hit> = HashMap::with_capacity(set.hits.len());
     let mut rest = Vec::with_capacity(set.hits.len());
     let named: std::collections::HashSet<&str> =
-        path_hits.iter().map(|hit| hit.path.as_str()).collect();
+        path_hits.iter().map(|hit| hit.path.as_ref()).collect();
     for hit in std::mem::take(&mut set.hits) {
-        if named.contains(hit.path.as_str()) {
+        if named.contains(hit.path.as_ref()) {
             body.entry(hit.path.clone()).or_insert(hit);
         } else {
             rest.push(hit);
@@ -248,8 +248,8 @@ fn attach_filename_handles(
     let mut retained = Vec::with_capacity(hits.len());
     while let Some(mut hit) = hits.next() {
         if deadline.expired() {
-            let mut remaining = vec![hit.path];
-            remaining.extend(hits.map(|hit| hit.path));
+            let mut remaining = vec![hit.path.into_string()];
+            remaining.extend(hits.map(|hit| hit.path.into_string()));
             current.stop_with_paths(LIMIT_DEADLINE, remaining.len(), &remaining);
             break;
         }
@@ -276,36 +276,41 @@ fn attach_filename_handles(
                 continue;
             }
         };
-        let previously_read = hit.revision.is_some();
+        let previously_read = hit.revision().is_some();
         let next_bytes = if previously_read {
             current.bytes_read
         } else {
             current.bytes_read.saturating_add(bytes.len())
         };
         if next_bytes > MAX_SOURCE_BYTES_FOR_FILENAME_HITS {
-            let mut remaining = vec![hit.path];
-            remaining.extend(hits.map(|hit| hit.path));
+            let mut remaining = vec![hit.path.into_string()];
+            remaining.extend(hits.map(|hit| hit.path.into_string()));
             current.stop_with_paths(LIMIT_BYTES, remaining.len(), &remaining);
             break;
         }
         let revision = tp_kernel::identity::ContentRevision::of(&bytes).to_string();
-        if let Some(expected) = &hit.revision
-            && expected != &revision
+        if let Some(expected) = hit.revision()
+            && expected != revision
         {
             bail!(coded!(
                 StaleSource,
                 "current file changed during stateless search; search again"
             ));
         }
-        hit.revision = Some(revision);
-        let end = if hit.kind == "file" && hit.start == 0 && hit.end == 0 {
+        hit.set_revision(Some(revision));
+        let end = if hit.kind.as_ref() == "file" && hit.start == 0 && hit.end == 0 {
             bytes.len()
         } else {
-            hit.end
+            hit.end_usize()
         };
         hit.handle = crate::source::acquisition::stateless_hit_handle(
-            root, &relative, &bytes, hit.start, end,
-        )?;
+            root,
+            &relative,
+            &bytes,
+            hit.start_usize(),
+            end,
+        )?
+        .into_boxed_str();
         if !previously_read {
             current.read_files = current.read_files.saturating_add(1);
         }
@@ -331,18 +336,20 @@ fn live_coverage(set: &ResultSet, query: &Query) -> CurrentCoverage {
         read_failures,
         walk_failures,
         unsearched_files: 0,
-        unsearched_unknown: walk_failures > 0,
         complete: read_failures == 0 && walk_failures == 0 && !set.truncated,
         ..CurrentCoverage::default()
     };
+    if walk_failures > 0 {
+        current.mark_unsearched_unknown();
+    }
     if set.truncated {
         current.limit = Some(LIMIT_HITS);
-        current.unsearched_unknown = true;
+        current.mark_unsearched_unknown();
     } else if read_failures > 0 || walk_failures > 0 {
         current.limit = Some(LIMIT_SOURCE_FAILURES);
     }
     if !query.kind.is_empty() {
-        current.unsearched_unknown = true;
+        current.mark_unsearched_unknown();
         current.complete = false;
     }
     if let Some(paths) = value["unsearched_paths"].as_array() {
@@ -375,8 +382,7 @@ pub(super) fn empty_set(
         &mut set,
         current,
         FollowUp::Search(query),
-        options.semantic_requested,
-        options.rerank_requested,
+        search::RetrievalLanes::from_flags(options.semantic_requested, options.rerank_requested),
     );
     set
 }
@@ -447,7 +453,7 @@ mod filename_handle_tests {
             &deadline,
         )?;
         assert_eq!(set.hits.len(), 1);
-        assert!(set.hits[0].revision.is_none());
+        assert!(set.hits[0].revision().is_none());
         let mut current = CurrentCoverage {
             complete: false,
             unsearched_files: 1,

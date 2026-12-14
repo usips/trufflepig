@@ -54,10 +54,13 @@ pub fn refs_requires_cross_file_resolution(query: &Query) -> bool {
 
 /// Recomputes `reference_sites` and `reference_files` after current-source updates.
 pub fn update_reference_counts(hits: &[crate::results::Hit], coverage: &mut serde_json::Value) {
-    let sites: usize = hits.iter().map(|hit| hit.repeats.unwrap_or(1)).sum();
+    let sites: usize = hits
+        .iter()
+        .map(|hit| hit.repeats_usize().unwrap_or(1))
+        .sum();
     let files = hits
         .iter()
-        .map(|hit| hit.path.as_str())
+        .map(|hit| hit.path.as_ref())
         .collect::<HashSet<_>>()
         .len();
     coverage["reference_sites"] = sites.into();
@@ -68,9 +71,9 @@ pub fn update_reference_counts(hits: &[crate::results::Hit], coverage: &mut serd
 pub fn reference_hit_tier(hit: &crate::results::Hit) -> u8 {
     if is_test_path(&hit.path) {
         3
-    } else if hit.kind == "declaration" {
+    } else if hit.kind.as_ref() == "declaration" {
         0
-    } else if hit.kind == "import" {
+    } else if hit.kind.as_ref() == "import" {
         2
     } else {
         1
@@ -96,7 +99,7 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         collect_priority_sites(store, query, &name, &paths, max_sites)?;
     let files = sites
         .iter()
-        .map(|site| site.hit.path.as_str())
+        .map(|site| site.hit.path.as_ref())
         .collect::<HashSet<_>>()
         .len();
     coverage["reference_sites"] = sites.len().into();
@@ -241,31 +244,34 @@ fn collapse_site_rows(
         };
         if let Some(&index) = rows.get(&key) {
             let row = &mut hits[index];
-            row.repeats = Some(row.repeats.unwrap_or(1) + 1);
+            let count = row.repeats_usize().unwrap_or(1) + 1;
+            row.set_repeats(Some(count));
             continue;
         }
         let mut hit = site.hit;
-        hit.resolution = Some(
-            if site.target.is_some() {
-                "resolved"
-            } else if !site.candidate_ids.is_empty() {
-                "candidate"
-            } else {
-                "unresolved"
-            }
-            .into(),
-        );
-        hit.target = site
+        let resolution = if site.target.is_some() {
+            "resolved"
+        } else if !site.candidate_ids.is_empty() {
+            "candidate"
+        } else {
+            "unresolved"
+        };
+        let target = site
             .target
             .map(|id| definition_target(store, id))
             .transpose()?;
+        let mut candidates = Vec::with_capacity(site.candidate_ids.len());
         for id in site
             .candidate_ids
             .iter()
             .filter(|id| Some(**id) != site.target)
         {
-            hit.candidates.push(definition_target(store, *id)?);
+            candidates.push(definition_target(store, *id)?);
         }
+        let extras = hit.extras_mut();
+        extras.resolution = Some(resolution.into());
+        extras.target = target;
+        extras.candidates = candidates.into_boxed_slice();
         bytes += serde_json::to_vec(&hit)?.len();
         if bytes > results::MAX_BYTES {
             *truncated = true;
@@ -305,9 +311,9 @@ pub fn reference_summary(coverage: &serde_json::Value) -> Option<String> {
 /// Occurrences on one line collapse only when role and resolution agree.
 #[derive(Eq, Hash, PartialEq)]
 struct SiteKey {
-    path: String,
-    line: usize,
-    role: String,
+    path: Box<str>,
+    line: u32,
+    role: Box<str>,
     target: Option<i64>,
     candidates: Vec<i64>,
 }
@@ -325,8 +331,8 @@ impl Site {
     /// 0 declaration, 1 other code, 2 import, 3 any test site (tests go last
     /// whatever their role). A `use` binding's declaration counts as an import.
     fn tier(&self) -> u8 {
-        let declaration = self.hit.kind == "declaration";
-        let imports = self.hit.kind == "import"
+        let declaration = self.hit.kind.as_ref() == "declaration";
+        let imports = self.hit.kind.as_ref() == "import"
             || declaration && self.target_kind.as_deref() == Some("import");
         if self.in_test_module || is_test_path(&self.hit.path) {
             3

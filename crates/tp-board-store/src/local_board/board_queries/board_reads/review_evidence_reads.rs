@@ -65,7 +65,10 @@ pub(in crate::local_board) fn review(
         base,
         head,
     };
-    Ok(BoardReply::new("local", BoardResult::Review(evidence)))
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::Review(Box::new(evidence)),
+    ))
 }
 
 fn entries_for_open_questions(

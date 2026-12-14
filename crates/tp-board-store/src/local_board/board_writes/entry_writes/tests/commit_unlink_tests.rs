@@ -25,7 +25,7 @@ pub(super) fn unlink_change(reply: BoardReply) -> BoardChange {
     let BoardResult::Change(change) = reply.result else {
         panic!("expected change: {reply:?}")
     };
-    change
+    *change
 }
 
 #[test]

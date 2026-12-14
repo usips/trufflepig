@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Language, Node, ParseOptions, Parser, Query, QueryCursor};
 
-use super::Extraction;
+use super::{Extraction, ExtractionStatus, SourceLanguage};
 
 const REFERENCES: &str = "[(identifier) (implicit_parameter)] @reference";
 
@@ -23,22 +23,22 @@ pub(super) fn extract(source: &[u8]) -> Extraction {
 
 fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     let mut result = Extraction {
-        language: "csharp".into(),
-        status: "complete".into(),
+        language: SourceLanguage::CSharp,
+        status: ExtractionStatus::Complete,
         ..Extraction::default()
     };
     if std::str::from_utf8(source).is_err() {
-        result.status = "invalid_encoding".into();
+        result.status = ExtractionStatus::InvalidEncoding;
         return result;
     }
     if budget.is_zero() {
-        result.status = "cancelled".into();
+        result.status = ExtractionStatus::Cancelled;
         return result;
     }
     let language: Language = tree_sitter_c_sharp::LANGUAGE.into();
     let mut parser = Parser::new();
     if parser.set_language(&language).is_err() {
-        result.status = "incompatible_grammar".into();
+        result.status = ExtractionStatus::IncompatibleGrammar;
         return result;
     }
     let started = Instant::now();
@@ -47,18 +47,18 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     let tree = parser.parse_with_options(&mut |offset, _| &source[offset..], None, Some(options));
     let Some(tree) = tree else {
         parser.reset();
-        result.status = "cancelled".into();
+        result.status = ExtractionStatus::Cancelled;
         return result;
     };
     if tree.root_node().has_error() {
-        result.status = "parse_error".into();
+        result.status = ExtractionStatus::ParseError;
     }
     let Ok(query) = Query::new(&language, REFERENCES) else {
-        result.status = "invalid_query".into();
+        result.status = ExtractionStatus::InvalidQuery;
         return result;
     };
     if !bounded_tree(tree.root_node()) {
-        result.status = "depth_limit".into();
+        result.status = ExtractionStatus::DepthLimit;
         return result;
     }
 

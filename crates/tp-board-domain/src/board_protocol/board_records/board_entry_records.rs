@@ -1,5 +1,5 @@
 //! Entries, inbox events, and mutation addresses.
-use super::{FeedbackRecord, LinkedCommit, ProposalRecord};
+use super::{EntryCapabilities, FeedbackRecord, LinkedCommit, ProposalRecord};
 use crate::board_collections::EntryCursor;
 use crate::board_protocol::{AuthoritySource, ReadScope, ReviewVerdict};
 use crate::{
@@ -65,10 +65,6 @@ pub struct EntryRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "debt: P98.9 pack EntryView capability flags in layout pass"
-)]
 pub struct EntryView {
     pub entry: EntryRecord,
     pub replies: Vec<EntryRecord>,
@@ -81,11 +77,8 @@ pub struct EntryView {
     pub proposal: Option<ProposalRecord>,
     pub feedback: Option<FeedbackRecord>,
     pub linked_commit: Option<LinkedCommit>,
-    pub can_decide: bool,
-    pub can_supersede: bool,
-    pub can_answer: bool,
-    pub can_triage: bool,
-    pub can_close: bool,
+    #[serde(flatten)]
+    pub capabilities: EntryCapabilities,
     pub plan_head_revision: Option<u64>,
 }
 

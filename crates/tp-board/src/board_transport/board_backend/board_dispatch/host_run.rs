@@ -76,7 +76,7 @@ impl BoardHost {
             options,
             context,
             actor.clone(),
-            op,
+            *op,
             registration.as_ref(),
             &deadline,
         )?;
@@ -129,12 +129,12 @@ impl BoardHost {
         let (targets, report) = self.ingest(actor, None, &scan_deadline)?;
         let mut reply = BoardReply::new(
             format!("local:{}", config.db_path.display()),
-            BoardResult::CommitsLinked(CommitLinkResult {
+            BoardResult::CommitsLinked(Box::new(CommitLinkResult {
                 inserted: report.inserted,
                 unknown_plans: report.unknown_plans,
                 unknown_tasks: report.unknown_tasks,
                 unknown_workers: report.unknown_workers,
-            }),
+            })),
         );
         reply.warnings = report.errors;
         let _ = targets;

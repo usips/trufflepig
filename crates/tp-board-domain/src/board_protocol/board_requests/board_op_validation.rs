@@ -38,9 +38,8 @@ impl BoardOp {
                     ));
                 }
             }
-            Self::ClaimTask { task, .. }
-            | Self::WorkerAdd { task, .. }
-            | Self::UnlinkCommit { task, .. } => task.validate()?,
+            Self::ClaimTask { task, .. } | Self::UnlinkCommit { task, .. } => task.validate()?,
+            Self::WorkerAdd(worker) => worker.task.validate()?,
             Self::Propose { base, .. } | Self::Edit { base, .. } | Self::Review { base, .. } => {
                 base.validate()?
             }
@@ -130,26 +129,20 @@ impl BoardOp {
             Self::Pending { limit, .. } if !(1..=200).contains(limit) => {
                 bail!(coded!(InvalidOptions, "pending limit must be 1..200"));
             }
-            Self::WorkerAdd {
-                handle,
-                model,
-                effort,
-                files,
-                ..
-            } => {
-                validate_claim(model, "model")?;
-                if let Some(effort) = effort {
+            Self::WorkerAdd(worker) => {
+                validate_claim(&worker.model, "model")?;
+                if let Some(effort) = &worker.effort {
                     validate_claim(effort, "effort")?;
                 }
-                crate::board_protocol::WorkerHandle::parse(handle.as_str())?;
-                if files.is_empty() || files.len() > WORKER_FILE_LIMIT {
+                crate::board_protocol::WorkerHandle::parse(worker.handle.as_str())?;
+                if worker.files.is_empty() || worker.files.len() > WORKER_FILE_LIMIT {
                     bail!(coded!(
                         InvalidOptions,
                         "worker requires 1..{WORKER_FILE_LIMIT} file paths"
                     ));
                 }
-                let mut unique = std::collections::HashSet::with_capacity(files.len());
-                for file in files {
+                let mut unique = std::collections::HashSet::with_capacity(worker.files.len());
+                for file in &worker.files {
                     if file.trim().is_empty()
                         || file.len() > WORKER_FILE_PATH_LIMIT
                         || file.chars().any(char::is_control)
@@ -186,7 +179,6 @@ impl BoardOp {
             Self::Overview { limit, .. }
             | Self::Attention { limit, .. }
             | Self::History { limit, .. }
-            | Self::Entries { limit, .. }
             | Self::Tasks { limit, .. }
             | Self::DoneTasks { limit, .. }
             | Self::Claims { limit, .. }
@@ -195,26 +187,23 @@ impl BoardOp {
             {
                 bail!(coded!(InvalidOptions, "collection limit must be 1..200"))
             }
-            Self::Entries {
-                after: Some(_),
-                before: Some(_),
-                ..
-            } => {
+            Self::Entries(query) if !(1..=200).contains(&query.limit) => {
+                bail!(coded!(InvalidOptions, "collection limit must be 1..200"))
+            }
+            Self::Entries(query) if query.after.is_some() && query.before.is_some() => {
                 bail!(coded!(
                     InvalidOptions,
                     "entries accepts at most one of after and before"
                 ));
             }
-            Self::Entries {
-                user, host, task, ..
-            } => {
-                if let Some(user) = user {
+            Self::Entries(query) => {
+                if let Some(user) = &query.user {
                     validate_actor_component(user, "user")?;
                 }
-                if let Some(host) = host {
+                if let Some(host) = &query.host {
                     validate_actor_component(host, "host")?;
                 }
-                if let Some(task) = task {
+                if let Some(task) = &query.task {
                     task.validate()?;
                 }
             }
@@ -484,11 +473,11 @@ mod tests {
             summary: EntryText::new(summary).unwrap(),
             body: body.map(|text| EntryText::new(text).unwrap()),
             plan: None,
-            metadata: FeedbackMetadata {
+            metadata: Box::new(FeedbackMetadata {
                 version: "test".into(),
                 cwd: "/workspace".into(),
                 ..FeedbackMetadata::default()
-            },
+            }),
             import_key: None,
         }
     }

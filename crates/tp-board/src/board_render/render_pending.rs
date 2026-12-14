@@ -17,7 +17,7 @@ pub(super) fn render_pending(
         visible.omitted += omitted;
         let next = (visible.omitted > 0).then(|| next_hint(&visible)).flatten();
         let mut candidate = reply.clone();
-        candidate.result = BoardResult::Pending(visible);
+        candidate.result = BoardResult::Pending(Box::new(visible));
         render_complete(
             &candidate,
             &BoardOmitted {

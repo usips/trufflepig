@@ -25,10 +25,10 @@ fn delegator_releases_delegated_claim_by_moving_task() {
                 task,
                 scope: Some(EntryText::new("coder lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("codex").unwrap(),
                     session: "c7".into(),
-                }),
+                })),
             },
         ))
         .unwrap();
@@ -90,10 +90,10 @@ fn foreign_user_delegation_is_rejected() {
                 task,
                 scope: Some(EntryText::new("intruding lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("codex").unwrap(),
                     session: "c7".into(),
-                }),
+                })),
             },
         ))
         .unwrap_err()
@@ -149,10 +149,10 @@ fn reserved_delegate_harnesses_cannot_forge_or_take_over_claims() {
                     task,
                     scope: Some(EntryText::new("forged lane").unwrap()),
                     resume: ClaimResume::No,
-                    delegate: Some(ClaimDelegate {
+                    delegate: Some(Box::new(ClaimDelegate {
                         harness: HarnessLabel::parse(reserved).unwrap(),
                         session: "x".into(),
-                    }),
+                    })),
                 },
             ))
             .unwrap_err()
@@ -166,10 +166,10 @@ fn reserved_delegate_harnesses_cannot_forge_or_take_over_claims() {
                 task,
                 scope: Some(EntryText::new("takeover").unwrap()),
                 resume: ClaimResume::Entry(claimed.entry),
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("human").unwrap(),
                     session: "x".into(),
-                }),
+                })),
             },
         ))
         .unwrap_err()

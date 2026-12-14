@@ -57,12 +57,12 @@ impl BoardBackend for TestBackend {
                     ));
                 }
                 self.linked.extend(commits.iter().cloned());
-                BoardResult::CommitsLinked(CommitLinkResult {
+                BoardResult::CommitsLinked(Box::new(CommitLinkResult {
                     inserted: commits.len() as u64,
                     unknown_plans: self.unknown_plans.clone(),
                     unknown_tasks: Vec::new(),
                     unknown_workers: self.unknown_workers.clone(),
-                })
+                }))
             }
             BoardOp::ForgetRepoPath { .. } => {
                 if self.fail_forget {

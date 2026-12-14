@@ -110,7 +110,7 @@ fn saved_m1_feedback_import_preserves_content_provenance_and_permanent_replay_ke
         panic!("saved fixture is not feedback");
     };
     assert_eq!(feedback[0].kind, *kind);
-    assert_eq!(feedback[0].metadata, *metadata);
+    assert_eq!(feedback[0].metadata, **metadata);
     assert_eq!(
         entry.body.as_str(),
         format!(

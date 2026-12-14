@@ -185,7 +185,7 @@ fn has_open_tasks(conn: &rusqlite::Connection, plan: PlanId) -> Result<bool, Boa
 fn change_reply(ctx: &WriteContext, entry: EntryId, plan: PlanId) -> BoardReply {
     BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             entry,
             seq: ctx.seq,
             plan: Some(plan),
@@ -193,6 +193,6 @@ fn change_reply(ctx: &WriteContext, entry: EntryId, plan: PlanId) -> BoardReply 
             task: None,
             transferred_to: None,
             deduplicated: false,
-        }),
+        })),
     )
 }

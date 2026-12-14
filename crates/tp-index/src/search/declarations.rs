@@ -82,7 +82,7 @@ pub(super) fn declaration_rank(kind: &str) -> u8 {
 /// Whether a definition sits in a test file or inside any `mod tests` scope.
 fn is_test_site(hit: &Hit) -> bool {
     is_test_path(&hit.path)
-        || hit.container.as_deref().is_some_and(|container| {
+        || hit.container().is_some_and(|container| {
             container
                 .split("::")
                 .any(|segment| matches!(segment, "tests" | "test"))
@@ -169,7 +169,7 @@ fn qualified_hits_with_limit(
     let result_cap = max_hits.saturating_add(1);
     while let Some(row) = rows.next()? {
         let hit = hit_rows.read(row)?;
-        let Some(tier) = name.matches(&hit.path, hit.container.as_deref()) else {
+        let Some(tier) = name.matches(&hit.path, hit.container()) else {
             continue;
         };
         match best {

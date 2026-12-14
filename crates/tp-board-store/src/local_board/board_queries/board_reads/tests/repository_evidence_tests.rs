@@ -33,7 +33,7 @@ fn repositories_keep_all_plan_links_each_path_and_the_oldest_plan_boundary() {
             &mut board,
             "codex",
             BoardOp::RegisterRepo {
-                registration: RepoRegistration {
+                registration: Box::new(RepoRegistration {
                     root_commits: Vec::new(),
                     registration_error: None,
                     origin_override: None,
@@ -42,7 +42,7 @@ fn repositories_keep_all_plan_links_each_path_and_the_oldest_plan_boundary() {
                     host: "laptop".to_owned(),
                     common_dir: path.to_owned(),
                     plan_id: Some(plan),
-                },
+                }),
             },
         );
     }

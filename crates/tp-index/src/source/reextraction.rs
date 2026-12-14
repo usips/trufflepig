@@ -25,25 +25,18 @@ pub struct ReextractedDefinition {
 impl ReextractedDefinition {
     /// A live hit for these current bytes, with provenance `reextracted`.
     pub fn hit(&self) -> Hit {
-        Hit {
-            handle: String::new(),
-            path: self.path.clone(),
-            revision: Some(self.revision.to_string()),
-            start: self.span.start_usize(),
-            end: self.span.end_usize(),
-            start_line: self.start_line,
-            end_line: self.end_line,
-            name: self.name.clone(),
-            kind: self.kind.clone(),
-            container: self.container.clone(),
-            provenance: Some("reextracted".into()),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        }
+        Hit::new(
+            self.path.as_str(),
+            self.span.start_usize(),
+            self.span.end_usize(),
+            self.start_line,
+            self.end_line,
+            self.name.as_str(),
+            self.kind.as_str(),
+        )
+        .with_revision(Some(self.revision.to_string()))
+        .with_container(self.container.as_deref())
+        .with_provenance(Some("reextracted"))
     }
 }
 
@@ -71,13 +64,13 @@ pub fn reextract_definition(root: &Path, hit: &Hit) -> Result<Option<Reextracted
         .into_iter()
         .filter(|definition| {
             definition.name == hit.name
-                && (hit.kind.is_empty() || definition.kind == hit.kind)
-                && definition.container.as_deref() == hit.container.as_deref()
+                && (hit.kind.is_empty() || definition.kind == hit.kind.as_ref())
+                && definition.container.as_deref() == hit.container()
         })
         .map(|definition| {
-            let lines = line_span(&bytes, definition.start, definition.end);
+            let lines = line_span(&bytes, definition.start_usize(), definition.end_usize());
             (
-                lines.0.abs_diff(hit.start_line),
+                lines.0.abs_diff(hit.start_line_usize()),
                 definition.start,
                 lines,
                 definition,
@@ -90,11 +83,12 @@ pub fn reextract_definition(root: &Path, hit: &Hit) -> Result<Option<Reextracted
     };
     let ((start_line, end_line), definition) = definition;
     Ok(Some(ReextractedDefinition {
-        path: hit.path.clone(),
-        span: ByteSpan::new(definition.start, definition.end)?.validate(bytes.len())?,
-        name: definition.name,
-        kind: definition.kind,
-        container: definition.container,
+        path: hit.path.as_ref().to_owned(),
+        span: ByteSpan::new(definition.start_usize(), definition.end_usize())?
+            .validate(bytes.len())?,
+        name: definition.name.into_string(),
+        kind: definition.kind.as_str().to_owned(),
+        container: definition.container.map(String::from),
         start_line,
         end_line,
         revision: ContentRevision::of(&bytes),
@@ -122,25 +116,7 @@ mod tests {
     use super::*;
 
     fn hit(name: &str, kind: &str, container: Option<&str>, start_line: usize) -> Hit {
-        Hit {
-            handle: String::new(),
-            path: "lib.rs".into(),
-            revision: None,
-            start: 0,
-            end: 0,
-            start_line,
-            end_line: start_line,
-            name: name.into(),
-            kind: kind.into(),
-            container: container.map(str::to_owned),
-            provenance: None,
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        }
+        Hit::new("lib.rs", 0, 0, start_line, start_line, name, kind).with_container(container)
     }
 
     #[test]
@@ -181,7 +157,7 @@ mod tests {
             "{binary:#}"
         );
         let cancelled = Extraction {
-            status: "cancelled".into(),
+            status: tp_extract::ExtractionStatus::Cancelled,
             ..Extraction::default()
         };
         let error = usable_extraction("lib.rs", cancelled).err().unwrap();
@@ -190,7 +166,7 @@ mod tests {
             "{error:#}"
         );
         let hit = found.hit();
-        assert_eq!(hit.provenance.as_deref(), Some("reextracted"));
-        assert_eq!(hit.revision, Some(found.revision.to_string()));
+        assert_eq!(hit.provenance(), Some("reextracted"));
+        assert_eq!(hit.revision(), Some(found.revision.to_string().as_str()));
     }
 }

@@ -88,9 +88,30 @@ pub fn model_initializations() -> u64 {
 }
 
 #[derive(Clone, Debug)]
-pub struct Embedding(pub [f32; DIMENSIONS]);
+pub struct Embedding(pub Box<[f32; DIMENSIONS]>);
+
+const _: () = assert!(size_of::<Embedding>() == 8);
+const _: () = assert!(size_of::<Option<Embedding>>() == 8);
+
+impl std::ops::Deref for Embedding {
+    type Target = [f32; DIMENSIONS];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 impl Embedding {
+    /// Wraps a heap-allocated embedding vector without placing it on the stack.
+    pub fn from_box(values: Box<[f32; DIMENSIONS]>) -> Self {
+        Self(values)
+    }
+
+    /// Borrows the embedding coordinates as a slice of length [`DIMENSIONS`].
+    pub fn as_slice(&self) -> &[f32] {
+        self.0.as_slice()
+    }
+
     pub fn from_values(values: &[f32]) -> Result<Self> {
         if values.len() != DIMENSIONS || values.iter().any(|v| !v.is_finite()) {
             bail!(coded!(InvalidEmbedding, "expected 768 finite f32 values"));
@@ -103,11 +124,15 @@ impl Embedding {
         if norm <= f64::EPSILON {
             bail!(coded!(InvalidEmbedding, "zero vector"));
         }
-        let mut result = [0.0; DIMENSIONS];
-        for (out, value) in result.iter_mut().zip(values) {
-            *out = (f64::from(*value) / norm) as f32;
-        }
-        Ok(Self(result))
+        let boxed: Box<[f32; DIMENSIONS]> = values
+            .iter()
+            .map(|value| (f64::from(*value) / norm) as f32)
+            .collect::<Box<[f32]>>()
+            .try_into()
+            .map_err(|_| {
+                anyhow::anyhow!(coded!(InvalidEmbedding, "expected 768 finite f32 values"))
+            })?;
+        Ok(Self(boxed))
     }
 
     #[cfg(feature = "semantic")]
@@ -168,5 +193,21 @@ mod tests {
         assert!(Embedding::from_values(&[0.0; DIMENSIONS]).is_err());
         assert!(Embedding::from_values(&[f32::NAN; DIMENSIONS]).is_err());
         assert!(Embedding::from_values(&[1.0; 8]).is_err());
+    }
+
+    #[test]
+    fn embedding_normalizes_and_exposes_boxed_coordinates() {
+        let mut raw = vec![0.0_f32; DIMENSIONS];
+        raw[0] = 3.0;
+        raw[1] = 4.0;
+        let embedding = Embedding::from_values(&raw).unwrap();
+        assert_eq!(embedding.len(), DIMENSIONS);
+        assert_eq!(embedding.as_slice().len(), DIMENSIONS);
+        assert!((embedding[0] - 0.6).abs() < 1e-6);
+        assert!((embedding[1] - 0.8).abs() < 1e-6);
+        assert_eq!(embedding.as_slice()[2], 0.0);
+
+        let wrapped = Embedding::from_box(embedding.0.clone());
+        assert_eq!(wrapped.as_slice(), embedding.as_slice());
     }
 }

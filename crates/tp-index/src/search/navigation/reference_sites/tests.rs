@@ -13,7 +13,7 @@ fn sites(store: &Store, text: &str) -> Vec<String> {
                 hit.path,
                 hit.start_line,
                 hit.kind,
-                hit.resolution.unwrap_or_default()
+                hit.resolution().unwrap_or_default()
             )
         })
         .collect()
@@ -103,7 +103,7 @@ fn refs_prioritize_declarations_before_the_site_cap() {
         fixture(&[("src/a.rs", b"fn caller() { open(); }\nfn open() {}\n")]);
     let found = references_with_limit(&store, &reference_query("open").unwrap(), 1).unwrap();
     assert_eq!(found.hits.len(), 1);
-    assert_eq!(found.hits[0].kind, "declaration");
+    assert_eq!(found.hits[0].kind.as_ref(), "declaration");
     assert_eq!(found.hits[0].start_line, 2);
     assert!(found.truncated);
     assert_eq!(found.coverage["reference_sites"], 1);
@@ -180,7 +180,7 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
     let fresh = references(&store, &reference_query("BuildSupport").unwrap()).unwrap();
     assert!(!fresh.truncated, "{:?}", fresh.coverage);
     assert!(fresh.coverage.get("current_source_unsearched").is_none());
-    let paths: Vec<&str> = fresh.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let paths: Vec<&str> = fresh.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert!(!paths.contains(&"src/remove.rs"), "{paths:?}");
     assert!(!paths.contains(&"src/delete.rs"), "{paths:?}");
     assert_eq!(fresh.coverage["reference_files"], 2, "{:?}", fresh.coverage);
@@ -188,8 +188,8 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
     let keep_lines: Vec<usize> = fresh
         .hits
         .iter()
-        .filter(|hit| hit.path == "src/keep.rs")
-        .map(|hit| hit.start_line)
+        .filter(|hit| hit.path.as_ref() == "src/keep.rs")
+        .map(crate::results::Hit::start_line_usize)
         .collect();
     assert_eq!(keep_lines, [3, 2], "{:?}", fresh.hits);
     let keep_rev = tp_kernel::identity::ContentRevision::of(updated_keep).to_string();
@@ -197,8 +197,8 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
         fresh
             .hits
             .iter()
-            .filter(|hit| hit.path == "src/keep.rs")
-            .all(|hit| hit.revision.as_deref() == Some(keep_rev.as_str()) && !hit.differs)
+            .filter(|hit| hit.path.as_ref() == "src/keep.rs")
+            .all(|hit| hit.revision() == Some(keep_rev.as_str()) && !hit.differs)
     );
     let id = results::save(&store, fresh).unwrap();
     let shown = crate::source::show(

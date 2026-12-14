@@ -160,9 +160,11 @@ where
             && position == 1
             && fusion.settle_home_scope(
                 roots.len() - 1,
-                state,
-                resolved_map,
-                member.worktree.is_some(),
+                member_fusion::HomeScopeInput {
+                    state,
+                    resolved: resolved_map,
+                    worktree: member.worktree.is_some(),
+                },
             )
         {
             queue.extend((0..roots.len()).filter(|&i| i != index));

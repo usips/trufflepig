@@ -19,9 +19,9 @@ fn fixture(source: &str) -> Result<(TempDir, TempDir)> {
 }
 
 fn fake_embedding() -> Embedding {
-    let mut values = [0.0; tp_semantic::DIMENSIONS];
+    let mut values = vec![0.0; tp_semantic::DIMENSIONS];
     values[0] = 1.0;
-    Embedding(values)
+    Embedding::from_values(&values).unwrap()
 }
 
 fn successful_worker()

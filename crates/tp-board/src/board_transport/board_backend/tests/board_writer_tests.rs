@@ -239,14 +239,14 @@ fn ensure_writer_migrates_once_for_router_startup() {
     let database = directory.path().join("board.sqlite3");
     let host = BoardHost::with_config(BoardConfig::for_database(&database));
     assert!(!database.exists());
-    host.ensure_writer(QueryDeadline::start()).unwrap();
+    host.ensure_writer(&QueryDeadline::start()).unwrap();
     let version: i64 = rusqlite::Connection::open(&database)
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, tp_board_store::SCHEMA_VERSION);
     assert!(host.inner.backend.lock().unwrap().is_some());
-    host.ensure_writer(QueryDeadline::start()).unwrap();
+    host.ensure_writer(&QueryDeadline::start()).unwrap();
     assert!(host.inner.backend.lock().unwrap().is_some());
 }
 
@@ -257,7 +257,7 @@ fn ensure_writer_migrates_stale_storage_for_router_startup() {
     tp_board_store::local_board::seed_storage_schema(&database, tp_board_store::SCHEMA_VERSION - 1)
         .unwrap();
     let host = BoardHost::with_config(BoardConfig::for_database(&database));
-    host.ensure_writer(QueryDeadline::start()).unwrap();
+    host.ensure_writer(&QueryDeadline::start()).unwrap();
     let version: i64 = rusqlite::Connection::open(&database)
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))

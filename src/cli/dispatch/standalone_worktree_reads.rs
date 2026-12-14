@@ -73,12 +73,16 @@ pub(super) fn retrieve_read(
             let mut result = search::search_with_session(
                 store,
                 query,
-                options.sem,
-                options.rerank && fallback.is_none(),
-                store.index_cache(),
-                session,
-                &mut trace,
-                deadline,
+                search::SearchSession {
+                    lanes: search::RetrievalLanes::from_flags(
+                        options.sem,
+                        options.rerank && fallback.is_none(),
+                    ),
+                    cache: store.index_cache(),
+                    session,
+                    trace: &mut trace,
+                    deadline,
+                },
             );
             if let (Some(error), Ok(set)) = (preparation_error, &mut result) {
                 set.coverage["semantic_preparation_error"] = error.to_string().into();

@@ -1,6 +1,6 @@
 //! Typed internal facts shared by PHP extraction and store resolution.
 
-use super::Relationship;
+use super::{DefIndex, Provenance, Relationship, RelationshipKind, byte_u32};
 use std::ops::Range;
 
 pub const MARKER_KIND: &str = "__trufflepig_php_marker_v1";
@@ -70,12 +70,12 @@ pub(crate) fn encode(
         matches!(&marker, Marker::Method { .. } | Marker::ParentCall)
     );
     Relationship {
-        source: source_def,
-        target: target_def,
-        kind: MARKER_KIND.to_owned(),
-        evidence_start: span.start,
-        evidence_end: span.end,
-        provenance: encode_payload(marker),
+        source: byte_u32(source_def),
+        target: target_def.and_then(DefIndex::from_usize),
+        kind: RelationshipKind::PhpMarker,
+        evidence_start: byte_u32(span.start),
+        evidence_end: byte_u32(span.end),
+        provenance: Provenance::from_owned(encode_payload(marker)),
     }
 }
 

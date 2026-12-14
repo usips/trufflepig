@@ -64,7 +64,9 @@ pub(super) fn refs_root(
     } else {
         // `file:` binding needs the whole catalog; a partial one proves nothing.
         current.complete = false;
-        current.unsearched_lower_bound |= current.path_catalog_truncated;
+        if current.path_catalog_truncated {
+            current.mark_unsearched_lower_bound();
+        }
         current.unsearched_files = current.unsearched_files.max(1);
     }
     ensure!(
@@ -85,6 +87,11 @@ pub(super) fn refs_root(
     set.coverage["source"] = "current_source_refs".into();
     set.coverage["reference_resolution"] = "name_candidates_in_current_files".into();
     handles::attach_current_handles(&store.root, &mut set, deadline, &mut current)?;
-    coverage::apply(&mut set, &current, FollowUp::Refs(&query), false, false);
+    coverage::apply(
+        &mut set,
+        &current,
+        FollowUp::Refs(&query),
+        search::RetrievalLanes::LexicalOnly,
+    );
     Ok(set)
 }

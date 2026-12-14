@@ -2,6 +2,10 @@ use tree_sitter::Node;
 
 use crate::php_markers::{Marker, encode};
 
+use super::super::{
+    DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
+    byte_u32,
+};
 use super::names::{canonical, final_segment, terminal_name, text};
 use super::php_declarations::Catalog;
 use super::php_scopes::{ancestor, class_node, namespace_at};
@@ -85,41 +89,41 @@ fn observe_type(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut E
     let candidates = if resolved && !placeholder {
         candidates_for_type(&name, catalog)
     } else {
-        Vec::new()
+        Box::default()
     };
     let provenance = if placeholder {
-        "xenforo_generated_placeholder"
+        Provenance::XenforoGeneratedPlaceholder
     } else if resolved {
-        "php_fqcn"
+        Provenance::PhpFqcn
     } else {
-        "php_ambiguous_import"
+        Provenance::PhpAmbiguousImport
     };
     result.occurrences.push(Occurrence {
-        name,
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: "type".into(),
+        name: name.into_boxed_str(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role: OccurrenceRole::Type,
         target: None,
         candidates,
-        provenance: provenance.into(),
+        provenance,
     });
     if let Some((source_definition, kind)) = inheritance_owner(node, catalog) {
         result.relationships.push(Relationship {
-            source: source_definition,
+            source: byte_u32(source_definition),
             target: None,
-            kind: kind.into(),
-            evidence_start: node.start_byte(),
-            evidence_end: node.end_byte(),
-            provenance: "unresolved_inheritance".into(),
+            kind,
+            evidence_start: byte_u32(node.start_byte()),
+            evidence_end: byte_u32(node.end_byte()),
+            provenance: Provenance::UnresolvedInheritance,
         });
     } else if let Some(source_definition) = trait_owner(node, catalog) {
         result.relationships.push(Relationship {
-            source: source_definition,
+            source: byte_u32(source_definition),
             target: None,
-            kind: "uses_trait".into(),
-            evidence_start: node.start_byte(),
-            evidence_end: node.end_byte(),
-            provenance: "unresolved_trait_use".into(),
+            kind: RelationshipKind::UsesTrait,
+            evidence_start: byte_u32(node.start_byte()),
+            evidence_end: byte_u32(node.end_byte()),
+            provenance: Provenance::UnresolvedTraitUse,
         });
     }
 }
@@ -163,30 +167,29 @@ fn observe_call(
             catalog,
         )
     } else {
-        Vec::new()
+        Box::default()
     };
     result.occurrences.push(Occurrence {
-        name,
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: "call".into(),
+        name: name.into_boxed_str(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role: OccurrenceRole::Call,
         target: None,
         candidates,
         provenance: if resolved {
-            "php_call"
+            Provenance::PhpCall
         } else {
-            "php_ambiguous_import"
-        }
-        .into(),
+            Provenance::PhpAmbiguousImport
+        },
     });
     if let Some(source_definition) = owner(expression, catalog) {
         result.relationships.push(Relationship {
-            source: source_definition,
+            source: byte_u32(source_definition),
             target: None,
-            kind: "calls".into(),
-            evidence_start: node.start_byte(),
-            evidence_end: node.end_byte(),
-            provenance: "php_call".into(),
+            kind: RelationshipKind::Calls,
+            evidence_start: byte_u32(node.start_byte()),
+            evidence_end: byte_u32(node.end_byte()),
+            provenance: Provenance::PhpCall,
         });
     }
 }
@@ -227,13 +230,13 @@ fn observe_parent_call(
         && let Some((caller_method, owner_class)) = parent_call_owner(expression, catalog)
     {
         result.occurrences.push(Occurrence {
-            name: text(name, source).to_owned(),
-            start: name.start_byte(),
-            end: name.end_byte(),
-            role: "call".into(),
+            name: text(name, source).into(),
+            start: byte_u32(name.start_byte()),
+            end: byte_u32(name.end_byte()),
+            role: OccurrenceRole::Call,
             target: None,
-            candidates: Vec::new(),
-            provenance: "php_parent_call".into(),
+            candidates: Box::default(),
+            provenance: Provenance::PhpParentCall,
         });
         result.relationships.push(encode(
             caller_method,
@@ -245,13 +248,13 @@ fn observe_parent_call(
     }
 
     result.occurrences.push(Occurrence {
-        name: text(name, source).to_owned(),
-        start: name.start_byte(),
-        end: name.end_byte(),
-        role: "call".into(),
+        name: text(name, source).into(),
+        start: byte_u32(name.start_byte()),
+        end: byte_u32(name.end_byte()),
+        role: OccurrenceRole::Call,
         target: None,
-        candidates: Vec::new(),
-        provenance: "php_parent_call_unresolved".into(),
+        candidates: Box::default(),
+        provenance: Provenance::PhpParentCallUnresolved,
     });
 }
 
@@ -354,12 +357,12 @@ fn observe_member_name(node: Node<'_>, source: &[u8], catalog: &Catalog, result:
     }
     result.occurrences.push(Occurrence {
         name: name.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: "read".into(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role: OccurrenceRole::Read,
         target: None,
-        candidates: Vec::new(),
-        provenance: "php_member_name".into(),
+        candidates: Box::default(),
+        provenance: Provenance::PhpMemberName,
     });
 }
 
@@ -391,21 +394,20 @@ fn observe_constant(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
     let candidates = if resolved {
         candidates_for_constant(&name, catalog)
     } else {
-        Vec::new()
+        Box::default()
     };
     result.occurrences.push(Occurrence {
-        name,
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: "read".into(),
+        name: name.into_boxed_str(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role: OccurrenceRole::Read,
         target: None,
         candidates,
         provenance: if resolved {
-            "php_constant"
+            Provenance::PhpConstant
         } else {
-            "php_ambiguous_import"
-        }
-        .into(),
+            Provenance::PhpAmbiguousImport
+        },
     });
 }
 
@@ -419,35 +421,40 @@ fn observe_variable(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
         .symbols
         .iter()
         .filter(|symbol| {
-            matches!(symbol.kind.as_str(), "parameter" | "variable")
-                && symbol.qualified_name == name
+            matches!(
+                symbol.kind,
+                DefinitionKind::Parameter | DefinitionKind::Variable
+            ) && symbol.qualified_name == name
                 && symbol.function_scope == scope
                 && symbol.scope.contains(&node.start_byte())
         })
         .collect();
-    let candidates: Vec<_> = matching.iter().map(|symbol| symbol.definition).collect();
-    let target = (result.status == "complete"
+    let target = (result.status == ExtractionStatus::Complete
         && matching.len() == 1
-        && matching[0].kind == "parameter"
+        && matching[0].kind == DefinitionKind::Parameter
         && matching[0].resolvable)
-        .then(|| matching[0].definition);
+        .then(|| matching[0].definition)
+        .and_then(DefIndex::from_usize);
+    let candidates: Box<[u32]> = if target.is_some() {
+        Box::default()
+    } else {
+        matching
+            .iter()
+            .map(|symbol| byte_u32(symbol.definition))
+            .collect()
+    };
     result.occurrences.push(Occurrence {
         name: name.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: "read".into(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role: OccurrenceRole::Read,
         target,
-        candidates: if target.is_some() {
-            Vec::new()
-        } else {
-            candidates
-        },
+        candidates,
         provenance: if target.is_some() {
-            "php_local_binding"
+            Provenance::PhpLocalBinding
         } else {
-            "candidate_name"
-        }
-        .into(),
+            Provenance::CandidateName
+        },
     });
 }
 
@@ -587,37 +594,40 @@ fn static_name(node: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
-fn candidates_for_type(name: &str, catalog: &Catalog) -> Vec<usize> {
+fn candidates_for_type(name: &str, catalog: &Catalog) -> Box<[u32]> {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
         .iter()
         .filter(|symbol| {
             matches!(
-                symbol.kind.as_str(),
-                "class" | "interface" | "trait" | "enum"
+                symbol.kind,
+                DefinitionKind::Class
+                    | DefinitionKind::Interface
+                    | DefinitionKind::Trait
+                    | DefinitionKind::Enum
             ) && symbol
                 .qualified_name
                 .trim_start_matches('\\')
                 .eq_ignore_ascii_case(name)
         })
-        .map(|symbol| symbol.definition)
+        .map(|symbol| byte_u32(symbol.definition))
         .take(64)
         .collect()
 }
 
-fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -> Vec<usize> {
+fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -> Box<[u32]> {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
         .iter()
         .filter(|symbol| {
-            if symbol.kind == "function" {
+            if symbol.kind == DefinitionKind::Function {
                 symbol
                     .qualified_name
                     .trim_start_matches('\\')
                     .eq_ignore_ascii_case(name)
-            } else if symbol.kind == "method" {
+            } else if symbol.kind == DefinitionKind::Method {
                 let same_name = final_segment(&symbol.qualified_name).eq_ignore_ascii_case(name);
                 same_name
                     && container.is_none_or(|container| {
@@ -630,32 +640,33 @@ fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -
                 false
             }
         })
-        .map(|symbol| symbol.definition)
+        .map(|symbol| byte_u32(symbol.definition))
         .take(64)
         .collect()
 }
 
-fn candidates_for_constant(name: &str, catalog: &Catalog) -> Vec<usize> {
+fn candidates_for_constant(name: &str, catalog: &Catalog) -> Box<[u32]> {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
         .iter()
         .filter(|symbol| {
-            symbol.kind == "constant" && symbol.qualified_name.trim_start_matches('\\') == name
+            symbol.kind == DefinitionKind::Constant
+                && symbol.qualified_name.trim_start_matches('\\') == name
         })
-        .map(|symbol| symbol.definition)
+        .map(|symbol| byte_u32(symbol.definition))
         .take(64)
         .collect()
 }
 
-fn inheritance_owner(node: Node<'_>, catalog: &Catalog) -> Option<(usize, &'static str)> {
+fn inheritance_owner(node: Node<'_>, catalog: &Catalog) -> Option<(usize, RelationshipKind)> {
     let parent = ancestor(node, &["base_clause", "class_interface_clause"])?;
     let class = class_node(parent)?;
     let source = *catalog.class_definitions.get(&class.start_byte())?;
     let kind = if parent.kind() == "base_clause" {
-        "extends"
+        RelationshipKind::Extends
     } else {
-        "implements"
+        RelationshipKind::Implements
     };
     Some((source, kind))
 }

@@ -170,10 +170,15 @@ fn review_recovery_hint_uses_the_accepted_cli_grammar() {
         .collect::<Vec<_>>();
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = crate::board_grammar::parse(&options, None).unwrap();
-    assert!(
-        matches!(command, crate::board_grammar::BoardCommand::Op(BoardOp::Review { base, agent: Some(agent) })
-        if base == packet.base && agent.as_str() == "codex")
-    );
+    assert!(matches!(
+        command,
+        crate::board_grammar::BoardCommand::Op(op)
+            if matches!(
+                op.as_ref(),
+                BoardOp::Review { base, agent: Some(agent) }
+                    if *base == packet.base && agent.as_str() == "codex"
+            )
+    ));
 }
 
 #[test]

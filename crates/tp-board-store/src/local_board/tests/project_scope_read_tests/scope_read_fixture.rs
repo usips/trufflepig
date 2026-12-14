@@ -106,7 +106,7 @@ impl ScopeFixture {
                     summary: EntryText::new(summary).unwrap(),
                     body: None,
                     plan,
-                    metadata: FeedbackMetadata::default(),
+                    metadata: Box::new(FeedbackMetadata::default()),
                     import_key: None,
                 },
             ))

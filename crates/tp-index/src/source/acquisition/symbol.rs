@@ -102,7 +102,7 @@ pub(crate) fn read_symbol_without_cache(
         first.path, first.start_line, first.end_line
     );
     let mut source = super::acquire_current_path_without_cache(store, &target, None, origin)?;
-    if let Some(expected) = first.revision {
+    if let Some(expected) = first.revision() {
         ensure!(
             expected == source.revision.to_string(),
             coded!(
@@ -135,9 +135,12 @@ fn choose_symbol(
             no_definition(store, query, origin)?
         ));
     }
-    let imports = hits.iter().filter(|hit| hit.kind == "import").count();
+    let imports = hits
+        .iter()
+        .filter(|hit| hit.kind.as_ref() == "import")
+        .count();
     let declarations = hits.len() - imports;
-    let trail = if hits[0].kind == "import" {
+    let trail = if hits[0].kind.as_ref() == "import" {
         crate::search::trace_import(store, &hits[0], query, origin)?
     } else {
         None
@@ -211,7 +214,7 @@ fn no_definition(store: &Store, query: &Query, origin: &InvocationDirectory) -> 
         message.push_str(&format!(" matching {}", filters.join(" ")));
         let unfiltered = Query {
             text: name.clone(),
-            exact: true,
+            mode: crate::search::QueryMode::ExactSymbol,
             ..Query::default()
         };
         let others = crate::search::definitions(store, &unfiltered, origin)?.hits;

@@ -52,7 +52,9 @@ pub(super) fn show_symbol_root(
     store::current_source::register_paths(&store, all_paths.iter().map(String::as_str))?;
     if needs_path_catalog && (!current.complete || current.path_catalog_truncated) {
         current.complete = false;
-        current.unsearched_lower_bound |= current.path_catalog_truncated;
+        if current.path_catalog_truncated {
+            current.mark_unsearched_lower_bound();
+        }
         current.unsearched_files = current.unsearched_files.max(1);
     } else {
         let supplement_paths = all_paths.clone();
@@ -89,7 +91,12 @@ pub(super) fn show_symbol_root(
     );
 
     let mut found = search::definitions(&store, &query, origin)?;
-    coverage::apply(&mut found, &current, FollowUp::Search(&query), false, false);
+    coverage::apply(
+        &mut found,
+        &current,
+        FollowUp::Search(&query),
+        search::RetrievalLanes::LexicalOnly,
+    );
     ensure!(
         found.coverage["complete"] == true,
         coded!(
@@ -134,7 +141,11 @@ fn follow_symbol_imports(
         )?;
         candidates = search::definitions(store, query, origin)?;
     }
-    let Some(import) = candidates.hits.first().filter(|hit| hit.kind == "import") else {
+    let Some(import) = candidates
+        .hits
+        .first()
+        .filter(|hit| hit.kind.as_ref() == "import")
+    else {
         return Ok(());
     };
     for step in 0..=crate::search::IMPORT_HOPS {

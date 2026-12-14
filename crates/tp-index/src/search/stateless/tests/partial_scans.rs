@@ -25,7 +25,7 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
         options(),
         ReadCutoff::after_reads(&deadline, 3),
     )?;
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(
         paths,
         [
@@ -153,7 +153,7 @@ fn literal_prefilter_completes_a_large_tree_extracting_only_matching_files() -> 
             result
                 .hits
                 .iter()
-                .any(|hit| hit.path == "bulk/target_file.rs"),
+                .any(|hit| hit.path.as_ref() == "bulk/target_file.rs"),
             "{text}: {:?}",
             result.hits
         );
@@ -187,7 +187,7 @@ fn file_kind_path_matches_fill_the_page_without_reading_bodies() -> Result<()> {
         &deadline(),
         page_one,
     )?;
-    assert_eq!(result.hits[0].path, "data/manifest.json");
+    assert_eq!(result.hits[0].path.as_ref(), "data/manifest.json");
     assert!(result.hits[0].handle.starts_with("read:path:"));
     let current = &result.coverage["current_source"];
     assert_eq!(current["body_lane"], "skipped");
@@ -207,7 +207,8 @@ fn file_kind_path_matches_fill_the_page_without_reading_bodies() -> Result<()> {
         options(),
     )?;
     assert_eq!(
-        result.hits[0].path, "data/manifest.json",
+        result.hits[0].path.as_ref(),
+        "data/manifest.json",
         "path match leads"
     );
     assert!(
@@ -287,7 +288,7 @@ fn directory_map_outlines_files_and_reports_a_partial_remainder() -> Result<()> 
     let rows: Vec<_> = complete
         .hits
         .iter()
-        .map(|hit| (hit.path.as_str(), hit.kind.as_str(), hit.name.as_str()))
+        .map(|hit| (hit.path.as_ref(), hit.kind.as_ref(), hit.name.as_ref()))
         .collect();
     assert_eq!(
         rows,

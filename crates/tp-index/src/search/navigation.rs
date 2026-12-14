@@ -45,44 +45,19 @@ pub fn context_entry(
         .conn
         .query_row(
             "SELECT revision FROM files WHERE path=?1",
-            [&hit.path],
+            [hit.path.as_ref()],
             |r| r.get(0),
         )
         .optional()?
         .flatten();
-    if current_revision != hit.revision || current_revision.is_none() {
+    if current_revision.as_deref() != hit.revision() || current_revision.is_none() {
         bail!(coded!(
             StaleResult,
             "result source is outside current graph revision; search again"
         ));
     }
     let inheritance = super::inheritance_context::collect(store, hit)?;
-    let mut stmt=store.conn.prepare("SELECT r.kind,r.provenance,f.path,r.start,r.end,r.source,r.target FROM relationships r JOIN files f ON f.id=r.file_id WHERE r.source IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3) OR r.target IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3) ORDER BY f.path,r.start,r.kind,r.source,r.target LIMIT 101")?;
-    let rows = stmt.query_map(params![hit.path, hit.start as i64, hit.end as i64], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, i64>(4)?,
-            r.get::<_, i64>(5)?,
-            r.get::<_, Option<i64>>(6)?,
-        ))
-    })?;
-    let mut direct_edges = Vec::with_capacity(101);
-    for row in rows {
-        let (kind, provenance, path, start, end, source, target) = row?;
-        let resolution = if kind == "inheritance_issue" {
-            "unresolved"
-        } else if kind.ends_with("_candidate") {
-            "candidate"
-        } else if target.is_some() {
-            "resolved"
-        } else {
-            "unresolved"
-        };
-        direct_edges.push(serde_json::json!({"kind":kind,"resolution":resolution,"provenance":provenance,"path":path,"start":start,"end":end,"source":definition_target(store,source)?,"target":target.map(|id|definition_target(store,id)).transpose()?}));
-    }
+    let direct_edges = direct_relationship_edges(store, hit)?;
     let mut edges = Vec::with_capacity(
         inheritance
             .relationships
@@ -121,7 +96,6 @@ pub fn context_entry(
         object.extend(metadata.clone());
         let text = budget.encode(&response)?;
         if budget.fits(&text) {
-            drop(stmt);
             snapshot.commit()?;
             return Ok(text);
         }
@@ -132,8 +106,70 @@ pub fn context_entry(
     }
 }
 
+fn direct_relationship_edges(store: &Store, hit: &Hit) -> Result<Vec<serde_json::Value>> {
+    let mut stmt = store.conn.prepare(
+        "SELECT r.kind,r.provenance,f.path,r.start,r.end,r.source,r.target
+         FROM relationships r JOIN files f ON f.id=r.file_id
+         WHERE r.source IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id
+                            WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3)
+            OR r.target IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id
+                            WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3)
+         ORDER BY f.path,r.start,r.kind,r.source,r.target LIMIT 101",
+    )?;
+    let rows = stmt.query_map(
+        params![hit.path.as_ref(), i64::from(hit.start), i64::from(hit.end)],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+            ))
+        },
+    )?;
+    let mut direct_edges = Vec::with_capacity(101);
+    for row in rows {
+        let (kind, provenance, path, start, end, source, target) = row?;
+        let resolution = if kind == "inheritance_issue" {
+            "unresolved"
+        } else if kind.ends_with("_candidate") {
+            "candidate"
+        } else if target.is_some() {
+            "resolved"
+        } else {
+            "unresolved"
+        };
+        direct_edges.push(serde_json::json!({
+            "kind": kind,
+            "resolution": resolution,
+            "provenance": provenance,
+            "path": path,
+            "start": start,
+            "end": end,
+            "source": definition_target(store, source)?,
+            "target": target.map(|id| definition_target(store, id)).transpose()?,
+        }));
+    }
+    Ok(direct_edges)
+}
+
 pub(super) fn definition_target(store: &Store, id: i64) -> Result<DefinitionTarget> {
-    Ok(store.conn.query_row("SELECT f.path,f.revision,d.start,d.end,d.name FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",[id],|r|Ok(DefinitionTarget{path:r.get(0)?,revision:r.get(1)?,start:r.get::<_,i64>(2)? as usize,end:r.get::<_,i64>(3)? as usize,name:r.get(4)?}))?)
+    Ok(store.conn.query_row(
+        "SELECT f.path,f.revision,d.start,d.end,d.name FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
+        [id],
+        |r| {
+            Ok(DefinitionTarget::new(
+                r.get_ref(0)?.as_str()?,
+                r.get_ref(1)?.as_str()?,
+                r.get::<_, i64>(2)? as usize,
+                r.get::<_, i64>(3)? as usize,
+                r.get_ref(4)?.as_str()?,
+            ))
+        },
+    )?)
 }
 
 #[cfg(test)]

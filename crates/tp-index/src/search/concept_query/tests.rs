@@ -11,7 +11,10 @@ fn identifier(name: &str, qualifier: Option<&str>) -> Option<IdentifierToken> {
 fn paths(input: &str, files: &[(&str, &[u8])]) -> Vec<String> {
     let (_root, cache, store) = fixture(files);
     let set = search(&store, &Query::parse(input).unwrap(), false, cache.path()).unwrap();
-    set.hits.into_iter().map(|hit| hit.path).collect()
+    set.hits
+        .into_iter()
+        .map(|hit| hit.path.into_string())
+        .collect()
 }
 
 #[test]
@@ -112,10 +115,10 @@ fn identifier_kind_filter_ranks_eligible_occurrences_per_file() {
         .hits;
 
     assert_eq!(
-        hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>(),
+        hits.iter().map(|hit| hit.path.as_ref()).collect::<Vec<_>>(),
         ["src/more_uses.rs", "src/first.rs"]
     );
-    assert!(hits.iter().all(|hit| hit.kind == "function"));
+    assert!(hits.iter().all(|hit| hit.kind.as_ref() == "function"));
 }
 
 #[test]
@@ -140,7 +143,7 @@ fn phrase_match_leads_scattered_terms_and_its_line_is_the_snippet() {
         cache.path(),
     )
     .unwrap();
-    let found: Vec<_> = set.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let found: Vec<_> = set.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(
         found,
         [
@@ -149,9 +152,9 @@ fn phrase_match_leads_scattered_terms_and_its_line_is_the_snippet() {
             "src/scatter.rs"
         ]
     );
-    assert_eq!(set.hits[0].provenance.as_deref(), Some("phrase"));
-    let snippet = set.hits[0].snippet.as_ref().unwrap();
-    assert_eq!(snippet.text, "f.write_str(\"unknown item slot\")");
+    assert_eq!(set.hits[0].provenance(), Some("phrase"));
+    let snippet = set.hits[0].snippet().unwrap();
+    assert_eq!(snippet.text.as_ref(), "f.write_str(\"unknown item slot\")");
 
     let literal = search(
         &store,
@@ -160,7 +163,7 @@ fn phrase_match_leads_scattered_terms_and_its_line_is_the_snippet() {
         cache.path(),
     )
     .unwrap();
-    let found: Vec<_> = literal.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let found: Vec<_> = literal.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(
         found,
         ["src/sim/item_slots.rs", "src/sim/tests/item_slots.rs"]

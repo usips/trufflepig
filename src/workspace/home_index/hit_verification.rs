@@ -59,12 +59,12 @@ fn worktree_matches(root: &Path, path: &str, revision: Option<&str>) -> bool {
 
 /// Hits whose provenance records a read from current source bytes.
 fn reads_current_bytes(hit: &Hit) -> bool {
-    hit.provenance.as_deref() == Some("live_regex") || is_reextracted_worktree_hit(hit)
+    hit.provenance() == Some("live_regex") || is_reextracted_worktree_hit(hit)
 }
 
 /// Current-source search candidates keep their ordinary lane after this prefix.
 pub(crate) fn is_reextracted_worktree_hit(hit: &Hit) -> bool {
-    hit.provenance.as_deref().is_some_and(|provenance| {
+    hit.provenance().is_some_and(|provenance| {
         provenance == "reextracted" || provenance.starts_with("worktree_current:")
     })
 }
@@ -78,7 +78,7 @@ pub(crate) struct DifferingFiles {
 impl DifferingFiles {
     /// Whether `hit` shows index bytes its worktree file no longer has.
     pub(crate) fn flags(&self, hit: &Hit) -> bool {
-        !reads_current_bytes(hit) && self.paths.contains(&hit.path)
+        !reads_current_bytes(hit) && self.paths.contains(hit.path.as_ref())
     }
 }
 
@@ -95,15 +95,15 @@ impl ParentFallback {
     ) -> DifferingFiles {
         let mut paths = changed;
         for hit in hits.iter().filter(|hit| !reads_current_bytes(hit)) {
-            if paths.contains(&hit.path) {
+            if paths.contains(hit.path.as_ref()) {
                 continue;
             }
-            let differs = match hashes.check(root, &hit.path, hit.revision.as_deref()) {
+            let differs = match hashes.check(root, &hit.path, hit.revision()) {
                 Some(matches) => !matches,
                 None => self.divergence.contains(&hit.path) || !self.divergence.complete,
             };
             if differs {
-                paths.insert(hit.path.clone());
+                paths.insert(hit.path.as_ref().to_owned());
             }
         }
         DifferingFiles { paths }

@@ -133,7 +133,7 @@ pub(crate) fn mark_worktree_differs(text: String, hits: &[OwnedEntry]) -> String
         .iter()
         .filter(|owned| owned.worktree_differs)
         .filter_map(|owned| match &owned.entry {
-            ResultEntry::LiveSource(hit) => Some(hit.handle.as_str()),
+            ResultEntry::LiveSource(hit) => Some(hit.handle.as_ref()),
             _ => None,
         })
         .collect();

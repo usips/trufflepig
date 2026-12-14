@@ -48,7 +48,7 @@ fn report(session: &str) -> BoardRequest {
                 EntryText::new("Expected the current source; received stale evidence.").unwrap(),
             ),
             plan: None,
-            metadata: FeedbackMetadata {
+            metadata: Box::new(FeedbackMetadata {
                 version: "0.1.0".to_owned(),
                 build_id: Some("1f7e4a2".to_owned()),
                 cwd: "src/board".to_owned(),
@@ -61,7 +61,7 @@ fn report(session: &str) -> BoardRequest {
                     coverage: Some("complete".to_owned()),
                 }],
                 ..FeedbackMetadata::default()
-            },
+            }),
             import_key: Some(FeedbackImportKey::new()),
         },
     )
@@ -71,7 +71,7 @@ fn changed(reply: BoardReply) -> BoardChange {
     let BoardResult::Change(change) = reply.result else {
         panic!("expected change");
     };
-    change
+    *change
 }
 
 #[test]

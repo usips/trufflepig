@@ -40,7 +40,7 @@ pub(super) fn render_task(
     let render = |trim: &TaskTrim| {
         let (visible, omitted) = trimmed_view(view, trim);
         let mut candidate = reply.clone();
-        candidate.result = BoardResult::TaskView(visible);
+        candidate.result = BoardResult::TaskView(Box::new(visible));
         render_complete(&candidate, &omitted, None, None, budget)
     };
 
@@ -98,7 +98,7 @@ pub(super) fn render_task(
 
     let (visible, omitted) = trimmed_view(view, &trim);
     let mut candidate = reply.clone();
-    candidate.result = BoardResult::TaskView(visible);
+    candidate.result = BoardResult::TaskView(Box::new(visible));
     Ok(RenderedBoard {
         text: require_fits(
             render_complete(&candidate, &omitted, None, None, budget)?,

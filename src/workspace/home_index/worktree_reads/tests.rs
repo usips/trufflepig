@@ -104,7 +104,7 @@ impl ParentAnswer {
 }
 
 fn paths(found: &ResultSet) -> Vec<&str> {
-    found.hits.iter().map(|hit| hit.path.as_str()).collect()
+    found.hits.iter().map(|hit| hit.path.as_ref()).collect()
 }
 
 #[test]
@@ -126,12 +126,11 @@ fn parent_answer_replaced_hit_stays_unscored() {
     let replaced = found
         .hits
         .iter()
-        .find(|hit| hit.path == "notes.md")
+        .find(|hit| hit.path.as_ref() == "notes.md")
         .expect("replaced hit kept");
     assert!(
         replaced
-            .provenance
-            .as_deref()
+            .provenance()
             .is_some_and(|provenance| provenance.starts_with("worktree_current:")),
         "{replaced:?}"
     );

@@ -117,7 +117,7 @@ fn selected_hit(store: &Store, path: &str, kind: &str, name: &str) -> (i64, Hit)
     let hit = set
         .hits
         .into_iter()
-        .find(|hit| hit.kind == kind && hit.name == name)
+        .find(|hit| hit.kind.as_ref() == kind && hit.name.as_ref() == name)
         .unwrap_or_else(|| panic!("missing {kind} {name} in {path}"));
     (set.generation, hit)
 }
@@ -233,15 +233,15 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
         .unwrap()
         .hits
         .into_iter()
-        .find(|hit| hit.path == INNER_PHP)
+        .find(|hit| hit.path.as_ref() == INNER_PHP)
         .expect("inner generated-parent occurrence");
-    assert_eq!(placeholder.resolution.as_deref(), Some("candidate"));
-    assert!(placeholder.target.is_none());
+    assert_eq!(placeholder.resolution(), Some("candidate"));
+    assert!(placeholder.target().is_none());
     assert!(
         placeholder
-            .candidates
+            .candidates()
             .iter()
-            .any(|candidate| candidate.path == OUTER_PHP)
+            .any(|candidate| candidate.path.as_ref() == OUTER_PHP)
     );
     let placeholder_json = serde_json::to_value(&placeholder).unwrap();
     assert_eq!(placeholder_json["resolution"], "candidate");
@@ -275,11 +275,11 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
     .unwrap()
     .hits
     .into_iter()
-    .find(|hit| hit.path == "src/Fixture/Orphan.php")
+    .find(|hit| hit.path.as_ref() == "src/Fixture/Orphan.php")
     .expect("missing parent occurrence");
-    assert_eq!(unresolved.resolution.as_deref(), Some("unresolved"));
-    assert!(unresolved.target.is_none());
-    assert!(unresolved.candidates.is_empty());
+    assert_eq!(unresolved.resolution(), Some("unresolved"));
+    assert!(unresolved.target().is_none());
+    assert!(unresolved.candidates().is_empty());
     let unresolved_json = serde_json::to_value(&unresolved).unwrap();
     assert_eq!(unresolved_json["resolution"], "unresolved");
     assert!(unresolved_json.get("target").is_none());
@@ -395,7 +395,7 @@ fn context_rejects_stale_generation_and_source_revision() {
     assert!(stale_generation.to_string().contains("stale_result"));
 
     let mut stale_source = hit;
-    stale_source.revision = Some("old-source-revision".into());
+    stale_source.set_revision(Some("old-source-revision"));
     let stale_source = context_entry(
         &store,
         generation,

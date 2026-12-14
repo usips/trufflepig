@@ -101,25 +101,10 @@ fn workspace_pages_use_absolute_file_locators_and_compact_coverage() -> Result<(
     let root = directory.path().join("member");
     std::fs::create_dir(&root)?;
     let results = open_results(&directory.path().join("cache"))?;
-    let hit = tp_index::results::Hit {
-        handle: String::new(),
-        path: "src%20file.rs".into(),
-        revision: Some("revision".into()),
-        start: 2,
-        end: 8,
-        start_line: 2,
-        end_line: 3,
-        name: "AName".into(),
-        kind: "definition".into(),
-        container: Some("Container".into()),
-        provenance: Some("exact_identifier".into()),
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet: None,
-        differs: false,
-    };
+    let hit = tp_index::results::Hit::new("src%20file.rs", 2, 8, 2, 3, "AName", "definition")
+        .with_revision(Some("revision"))
+        .with_container(Some("Container"))
+        .with_provenance(Some("exact_identifier"));
     let set = WorkspaceSet {
         workspace: "test".into(),
         home: Some("member".into()),

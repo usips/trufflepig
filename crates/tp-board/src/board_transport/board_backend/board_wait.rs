@@ -47,7 +47,7 @@ impl BoardHost {
                 let config = self.config()?;
                 return Ok(BoardReply::new(
                     format!("local:{}", config.db_path.display()),
-                    BoardResult::Inbox(tp_board_domain::board_protocol::InboxReply {
+                    BoardResult::Inbox(Box::new(tp_board_domain::board_protocol::InboxReply {
                         scope: scope.clone(),
                         actor: request.actor.clone(),
                         cursor,
@@ -60,7 +60,7 @@ impl BoardHost {
                         open_omitted_lower_bound: false,
                         query_truncated: false,
                         wait: InboxWait::Timeout,
-                    }),
+                    })),
                 ));
             }
             Err(error) => return Err(error),

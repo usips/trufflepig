@@ -67,7 +67,7 @@ pub(super) fn render_entry(
             proposal.body = PlanText::new(body_lines[..body_count].concat())?;
         }
         let mut candidate = reply.clone();
-        candidate.result = BoardResult::Entry(visible);
+        candidate.result = BoardResult::Entry(Box::new(visible));
         if body_count < body_lines.len() {
             candidate.warnings.push(format!(
                 "proposal body omitted; inspect board show {} -b {}",
@@ -232,7 +232,7 @@ fn render_plan_trim(
     }
     visible.revision.body = PlanText::new(body_lines[..trim.lines].concat())?;
     let mut candidate = reply.clone();
-    candidate.result = BoardResult::Plan(visible);
+    candidate.result = BoardResult::Plan(Box::new(visible));
     let next = (trim.lines < body_lines.len())
         .then(|| format!("board show {} -b 32768", view.revision.id));
     render_complete(

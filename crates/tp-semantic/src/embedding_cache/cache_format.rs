@@ -41,15 +41,18 @@ pub(super) fn manifest_digest() -> String {
     format!("{:x}", Sha256::digest(MODEL_MANIFEST))
 }
 
-pub(super) fn encode(vector: &Embedding) -> Result<[u8; DIMENSIONS * 4]> {
+pub(super) fn encode(vector: &Embedding) -> Result<Box<[u8; DIMENSIONS * 4]>> {
     // Model callers may provide an unnormalized finite output. Normalize only
     // at the write boundary; reads validate persisted bytes before returning.
-    let normalized = Embedding::from_values(&vector.0)?;
-    let mut bytes = [0_u8; DIMENSIONS * 4];
-    for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(normalized.0) {
-        chunk.copy_from_slice(&value.to_le_bytes());
+    let normalized = Embedding::from_values(vector.as_slice())?;
+    let mut bytes = Vec::with_capacity(DIMENSIONS * 4);
+    for value in normalized.iter() {
+        bytes.extend_from_slice(&value.to_le_bytes());
     }
-    Ok(bytes)
+    bytes
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!(coded!(InvalidEmbedding, "encoded vector length mismatch")))
 }
 
 #[expect(
@@ -70,10 +73,14 @@ pub(super) fn decode(
         counters.corrupt_miss();
         return None;
     }
-    let mut values = [0.0; DIMENSIONS];
-    for (value, chunk) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
-        *value = f32::from_le_bytes(*chunk);
-    }
+    let values: Box<[f32; DIMENSIONS]> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect::<Box<[f32]>>()
+        .try_into()
+        .ok()?;
     if validate_values(&values).is_err() {
         counters.corrupt_miss();
         return None;
@@ -87,7 +94,7 @@ pub(super) fn decode(
         counters.provenance_miss();
         return None;
     }
-    Some(Embedding(values))
+    Some(Embedding::from_box(values))
 }
 
 fn validate_values(values: &[f32; DIMENSIONS]) -> Result<()> {

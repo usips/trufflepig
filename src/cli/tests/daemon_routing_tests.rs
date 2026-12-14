@@ -18,9 +18,9 @@ fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()
             Ok(inputs
                 .iter()
                 .map(|_| {
-                    let mut vector = [0.0; DIMENSIONS];
+                    let mut vector = Box::new([0.0; DIMENSIONS]);
                     vector[0] = 1.0;
-                    Ok(Embedding(vector))
+                    Ok(Embedding::from_box(vector))
                 })
                 .collect())
         }),
@@ -74,9 +74,9 @@ fn reconciliation_reschedules_runs_left_by_a_recreated_index() -> anyhow::Result
             Ok(inputs
                 .iter()
                 .map(|_| {
-                    let mut vector = [0.0; DIMENSIONS];
+                    let mut vector = Box::new([0.0; DIMENSIONS]);
                     vector[0] = 1.0;
-                    Ok(Embedding(vector))
+                    Ok(Embedding::from_box(vector))
                 })
                 .collect())
         }),

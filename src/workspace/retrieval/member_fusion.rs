@@ -30,6 +30,14 @@ pub(super) struct MemberFusion {
     first_timeout_phase: Option<&'static str>,
 }
 
+/// Home-member outcome flags passed to [`MemberFusion::settle_home_scope`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HomeScopeInput<'a> {
+    pub state: &'a str,
+    pub resolved: bool,
+    pub worktree: bool,
+}
+
 /// The interleaved result set with what the merged rerank needs per owner.
 pub(super) struct FusedMembers {
     pub set: WorkspaceSet,
@@ -205,20 +213,9 @@ impl MemberFusion {
     }
 
     /// Records the implicit home scope after home answered; returns whether
-    /// the query widens to the other members. `resolved` marks a home answer
-    /// that stands without rows, such as a `map` of an existing empty outline.
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "debt: P98.9 replace home scope bools with typed HomeScopeInput"
-    )]
-    pub fn settle_home_scope(
-        &mut self,
-        other_members: usize,
-        home_state: &str,
-        resolved: bool,
-        home_worktree: bool,
-    ) -> bool {
-        let home_hits = resolved || self.lists.first().is_some_and(|list| list.len() > 0);
+    /// the query widens to the other members.
+    pub fn settle_home_scope(&mut self, other_members: usize, home: HomeScopeInput<'_>) -> bool {
+        let home_hits = home.resolved || self.lists.first().is_some_and(|list| list.len() > 0);
         let incomplete_fallback =
             self.set.coverage.last().is_some_and(|row| {
                 row["issues"]["worktree_reextraction"]["status"] == "incomplete"
@@ -227,15 +224,18 @@ impl MemberFusion {
         let home_state = if incomplete_fallback {
             "incomplete"
         } else {
-            home_state
+            home.state
         };
-        let (scope, widen) = implicit_home_scope(
-            other_members,
-            home_answered,
-            home_hits,
-            home_worktree,
-            home_state,
-        );
+        let outcome = if !home_answered {
+            super::member_scope::HomeOutcome::Unanswered { state: home_state }
+        } else if home_hits {
+            super::member_scope::HomeOutcome::AnsweredWithHits
+        } else if home.worktree {
+            super::member_scope::HomeOutcome::EmptyLinkedWorktree
+        } else {
+            super::member_scope::HomeOutcome::EmptyPrimary
+        };
+        let (scope, widen) = implicit_home_scope(other_members, outcome);
         self.set.scope = Some(scope);
         widen
     }

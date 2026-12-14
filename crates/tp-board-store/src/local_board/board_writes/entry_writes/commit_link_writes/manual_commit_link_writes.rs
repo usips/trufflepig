@@ -46,7 +46,7 @@ pub(in crate::local_board) fn link_commit(
     persist_manual_task_link(tx, &link_ctx, task, commit, plan_entry.entry)?;
     Ok(BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             transferred_to: None,
             entry: plan_entry.entry,
             seq: link_ctx.seq,
@@ -54,7 +54,7 @@ pub(in crate::local_board) fn link_commit(
             revision: None,
             task: Some(task),
             deduplicated: false,
-        }),
+        })),
     ))
 }
 
@@ -81,7 +81,7 @@ fn replay_existing_link(
     };
     Ok(BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             transferred_to: None,
             entry: plan_entry.entry,
             seq,
@@ -89,7 +89,7 @@ fn replay_existing_link(
             revision: None,
             task: Some(task),
             deduplicated,
-        }),
+        })),
     ))
 }
 

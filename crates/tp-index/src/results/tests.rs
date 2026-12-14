@@ -36,7 +36,7 @@ fn handles_survive_interleaving_and_reopening() {
     drop(store);
     let store = Store::open(root.path(), cache.path()).unwrap();
     let (_, hit) = handle(&store, &format!("{id}:1")).unwrap();
-    assert_eq!(hit.name, "alpha");
+    assert_eq!(hit.name.as_ref(), "alpha");
     assert!(
         source::show(&store, &hit.handle, &OutputBudget::new(600).unwrap())
             .unwrap()
@@ -147,8 +147,8 @@ fn pages_are_file_first_while_saved_entries_keep_full_identity() {
     let ResultEntry::LiveSource(stored) = &stored.hits[0] else {
         panic!("expected live source entry")
     };
-    assert_eq!(stored.path, "lib.rs");
-    assert!(stored.revision.is_some());
+    assert_eq!(stored.path.as_ref(), "lib.rs");
+    assert!(stored.revision().is_some());
     assert_eq!(stored.start, 0);
     assert!(stored.end > stored.start);
 }
@@ -190,15 +190,9 @@ fn cache_bytes_and_hit_count_are_bounded() {
 fn candidate_pages_report_omissions_and_allow_larger_replay() {
     let (_root, _cache, store) = fixture();
     let mut set = query(&store, "sym:alpha");
-    let candidate = DefinitionTarget {
-        path: "lib.rs".into(),
-        revision: "f".repeat(64),
-        start: 0,
-        end: 12,
-        name: "alpha".into(),
-    };
-    set.hits[0].candidates = vec![candidate; 64];
-    set.hits[0].resolution = Some("candidate".into());
+    let candidate = DefinitionTarget::new("lib.rs", "f".repeat(64), 0, 12, "alpha");
+    set.hits[0].set_candidates(vec![candidate; 64]);
+    set.hits[0].extras_mut().resolution = Some("candidate".into());
     let id = save(&store, set).unwrap();
     let response = page(&store, &id, 0, 1, &OutputBudget::new(600).unwrap()).unwrap();
     let value: Value = serde_json::from_str(&response).unwrap();
@@ -238,7 +232,7 @@ fn historical_entries_share_cache_and_reject_live_context() {
         &store,
         1,
         serde_json::json!({}),
-        vec![ResultEntry::Change(change)],
+        vec![ResultEntry::Change(Box::new(change))],
         false,
     )
     .unwrap();
@@ -410,7 +404,10 @@ fn lines_more_renders_commit_and_change_entries() {
         &store,
         1,
         serde_json::json!({}),
-        vec![ResultEntry::Commit(commit), ResultEntry::Change(change)],
+        vec![
+            ResultEntry::Commit(Box::new(commit)),
+            ResultEntry::Change(Box::new(change)),
+        ],
         true,
     )
     .unwrap();

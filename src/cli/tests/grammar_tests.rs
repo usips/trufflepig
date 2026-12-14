@@ -439,14 +439,16 @@ fn board_grammar_accepts_current_commands_and_skill_examples() {
         let actual = match command {
             BoardCommand::Ingest => "ingest".into(),
             BoardCommand::Web { .. } => "web".into(),
-            BoardCommand::Op(BoardOp::Feedback { import_key, .. }) => {
-                uuid::Uuid::parse_str(&import_key.unwrap().to_string()).unwrap();
-                "feedback".into()
-            }
-            BoardCommand::Op(op) => serde_json::to_value(op).unwrap()["op"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
+            BoardCommand::Op(op) => match *op {
+                BoardOp::Feedback { import_key, .. } => {
+                    uuid::Uuid::parse_str(&import_key.unwrap().to_string()).unwrap();
+                    "feedback".into()
+                }
+                other => serde_json::to_value(other).unwrap()["op"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            },
         };
         assert_eq!(actual, *expected, "{words:?}");
     }
@@ -486,11 +488,14 @@ fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     ]
     .map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::Post {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected progress evidence");
+    };
+    let BoardOp::Post {
         progress: Some(progress),
         verdict: None,
         ..
-    }) = board_parse(&options, None).unwrap()
+    } = *op
     else {
         panic!("expected progress evidence");
     };
@@ -527,10 +532,13 @@ fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     ]
     .map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::Post {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected review verdict");
+    };
+    let BoardOp::Post {
         verdict: Some(verdict),
         ..
-    }) = board_parse(&options, None).unwrap()
+    } = *op
     else {
         panic!("expected review verdict");
     };
@@ -555,19 +563,16 @@ fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     ]
     .map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::WorkerAdd {
-        role,
-        effort,
-        files,
-        ..
-    }) = board_parse(&options, None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
         panic!("expected worker add");
     };
-    assert_eq!(role, WorkerRole::Code);
-    assert_eq!(effort, None);
+    let BoardOp::WorkerAdd(worker) = *op else {
+        panic!("expected worker add");
+    };
+    assert_eq!(worker.role, WorkerRole::Code);
+    assert_eq!(worker.effort, None);
     assert_eq!(
-        files,
+        worker.files,
         vec!["src/parser.rs".to_owned(), "tests/parser.rs".to_owned()]
     );
 
@@ -584,10 +589,13 @@ fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     let options = parse(&args).unwrap();
     assert!(matches!(
         board_parse(&options, None).unwrap(),
-        BoardCommand::Op(BoardOp::WorkerEnd {
-            state: WorkerEndReason::Failed,
-            ..
-        })
+        BoardCommand::Op(op) if matches!(
+            *op,
+            BoardOp::WorkerEnd {
+                state: WorkerEndReason::Failed,
+                ..
+            }
+        )
     ));
 }
 

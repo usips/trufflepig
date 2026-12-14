@@ -104,13 +104,13 @@ impl BoardHost {
                 reg.context,
                 reg.actor.clone(),
                 BoardOp::RegisterRepo {
-                    registration: proposed,
+                    registration: Box::new(proposed),
                 },
             ),
             reg.deadline,
         ) {
             Ok(reply) => match reply.result {
-                BoardResult::Registered(effective) => *registration = Some(effective),
+                BoardResult::Registered(effective) => *registration = Some(*effective),
                 _ => warnings
                     .push("board_api_mismatch: unexpected repository registration reply".into()),
             },
@@ -182,7 +182,9 @@ impl BoardHost {
             &origin_request(
                 reg.context,
                 reg.actor.clone(),
-                BoardOp::RegisterRepo { registration },
+                BoardOp::RegisterRepo {
+                    registration: Box::new(registration),
+                },
             ),
             reg.deadline,
         ) {

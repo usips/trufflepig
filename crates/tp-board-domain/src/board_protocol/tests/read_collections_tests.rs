@@ -179,18 +179,20 @@ fn entries_rejects_combined_after_and_before_cursors() {
         seq: EventSeq::new(seq),
         entry: EntryId::new(entry).unwrap(),
     };
-    let operation = |after, before| BoardOp::Entries {
-        plan: Some(PlanId::new(1).unwrap()),
-        kind: None,
-        harness: None,
-        user: None,
-        host: None,
-        task: None,
-        references: None,
-        after,
-        before,
-        through: None,
-        limit: 50,
+    let operation = |after, before| {
+        BoardOp::Entries(Box::new(EntriesQuery {
+            plan: Some(PlanId::new(1).unwrap()),
+            kind: None,
+            harness: None,
+            user: None,
+            host: None,
+            task: None,
+            references: None,
+            after,
+            before,
+            through: None,
+            limit: 50,
+        }))
     };
     assert!(
         operation(Some(cursor(1, 1)), Some(cursor(2, 2)))
@@ -284,7 +286,7 @@ fn feedback_pages_round_trip_open_filter_and_snapshot_sequence() {
         next_after: None,
         omitted: 0,
     };
-    let mut reply = BoardReply::new("local", BoardResult::Feedback(page));
+    let mut reply = BoardReply::new("local", BoardResult::Feedback(Box::new(page)));
     reply.snapshot_seq = Some(EventSeq::new(10));
     let encoded = serde_json::to_value(&reply).unwrap();
     assert_eq!(encoded["api"], BOARD_API);

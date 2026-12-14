@@ -164,56 +164,47 @@ fn directory_outline(store: &Store, paths: &BoundPathFilter) -> Result<Vec<Hit>>
         tp_extract::FOREIGN_ITEM_CONTAINER
     ])?;
     let mut hits: Vec<Hit> = Vec::with_capacity(64);
+    let mut current_name = String::with_capacity(DIRECTORY_ROW_NAMES + 12);
     let mut hidden = 0usize;
     while let Some(row) = rows.next()? {
-        let path: String = row.get(0)?;
-        if hits.last().is_none_or(|hit| hit.path != path) {
-            finish_directory_row(hits.last_mut(), hidden);
+        let path = row.get_ref(0)?.as_str()?;
+        if hits.last().is_none_or(|hit| hit.path.as_ref() != path) {
+            finish_directory_row(hits.last_mut(), &mut current_name, hidden);
             hidden = 0;
+            let revision = row.get_ref(1)?.as_str_or_null()?;
             let size = row.get::<_, i64>(2)? as usize;
-            hits.push(Hit {
-                handle: String::new(),
-                path: path.clone(),
-                revision: row.get(1)?,
-                start: 0,
-                end: size,
-                start_line: 1,
-                end_line: row.get::<_, i64>(3)?.max(1) as usize,
-                name: String::new(),
-                kind: "file".into(),
-                container: None,
-                provenance: Some("structural_map".into()),
-                resolution: None,
-                candidates: Vec::new(),
-                target: None,
-                repeats: None,
-                snippet: None,
-                differs: false,
-            });
+            let end_line = row.get::<_, i64>(3)?.max(1) as usize;
+            hits.push(
+                Hit::new(path, 0, size, 1, end_line, "", "file")
+                    .with_revision(revision)
+                    .with_provenance(Some("structural_map")),
+            );
         }
-        let Some(item) = row.get::<_, Option<String>>(4)? else {
+        let Some(item) = row.get_ref(4)?.as_str_or_null()? else {
             continue;
         };
-        let row_hit = hits.last_mut().expect("file row");
-        let separator = if row_hit.name.is_empty() { 0 } else { 2 };
-        if hidden == 0 && row_hit.name.len() + separator + item.len() <= DIRECTORY_ROW_NAMES {
+        let separator = if current_name.is_empty() { 0 } else { 2 };
+        if hidden == 0 && current_name.len() + separator + item.len() <= DIRECTORY_ROW_NAMES {
             if separator > 0 {
-                row_hit.name.push_str(", ");
+                current_name.push_str(", ");
             }
-            row_hit.name.push_str(&item);
+            current_name.push_str(item);
         } else {
             hidden += 1;
         }
     }
-    finish_directory_row(hits.last_mut(), hidden);
+    finish_directory_row(hits.last_mut(), &mut current_name, hidden);
     Ok(hits)
 }
 
-fn finish_directory_row(hit: Option<&mut Hit>, hidden: usize) {
-    if let Some(hit) = hit
-        && hidden > 0
-    {
-        hit.name.push_str(&format!(" +{hidden}"));
+fn finish_directory_row(hit: Option<&mut Hit>, name: &mut String, hidden: usize) {
+    if let Some(hit) = hit {
+        if hidden > 0 {
+            use std::fmt::Write;
+            let _ = write!(name, " +{hidden}");
+        }
+        hit.name = name.as_str().into();
+        name.clear();
     }
 }
 

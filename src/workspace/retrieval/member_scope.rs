@@ -66,38 +66,39 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
     })
 }
 
+/// Outcome of querying the implicit home member before widening.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum HomeOutcome<'a> {
+    Unanswered { state: &'a str },
+    EmptyLinkedWorktree,
+    EmptyPrimary,
+    AnsweredWithHits,
+}
+
 /// Scope of an unselected query after the home member ran, and whether to widen:
 /// `home`, `home (ws:all adds N members)`, `all (no home hits)` (widens), or,
 /// when home did not answer or is a linked worktree,
 /// `home (STATE; ws:all searches N members)`.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "debt: P98.9 replace implicit_home_scope bools with typed HomeOutcome"
-)]
-pub(super) fn implicit_home_scope(
-    others: usize,
-    home_answered: bool,
-    home_hits: bool,
-    home_worktree: bool,
-    home_state: &str,
-) -> (String, bool) {
+pub(super) fn implicit_home_scope(others: usize, outcome: HomeOutcome<'_>) -> (String, bool) {
     let plural = if others == 1 { "" } else { "s" };
     if others == 0 {
-        ("home".to_owned(), false)
-    } else if !home_answered {
-        let state = home_state.replace('_', " ");
-        (
-            format!("home ({state}; ws:all searches {others} member{plural})"),
-            false,
-        )
-    } else if !home_hits && home_worktree {
-        (
+        return ("home".to_owned(), false);
+    }
+    match outcome {
+        HomeOutcome::Unanswered { state } => {
+            let state = state.replace('_', " ");
+            (
+                format!("home ({state}; ws:all searches {others} member{plural})"),
+                false,
+            )
+        }
+        HomeOutcome::EmptyLinkedWorktree => (
             format!("home (linked worktree; ws:all searches {others} member{plural})"),
             false,
-        )
-    } else if !home_hits {
-        ("all (no home hits)".to_owned(), true)
-    } else {
-        (format!("home (ws:all adds {others} member{plural})"), false)
+        ),
+        HomeOutcome::EmptyPrimary => ("all (no home hits)".to_owned(), true),
+        HomeOutcome::AnsweredWithHits => {
+            (format!("home (ws:all adds {others} member{plural})"), false)
+        }
     }
 }

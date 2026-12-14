@@ -26,7 +26,7 @@ fn review(board: &mut LocalBoard, plan: PlanId) -> ReviewEvidence {
         .unwrap()
         .result;
     match result {
-        BoardResult::Review(evidence) => evidence,
+        BoardResult::Review(evidence) => *evidence,
         other => panic!("unexpected {other:?}"),
     }
 }

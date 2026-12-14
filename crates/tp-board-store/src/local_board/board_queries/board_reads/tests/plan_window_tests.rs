@@ -211,7 +211,7 @@ fn plan_view_pages_past_open_extras_from_the_recent_window() {
     let BoardResult::Entries(page) = call(
         &mut board,
         "codex",
-        BoardOp::Entries {
+        BoardOp::Entries(Box::new(tp_board_domain::board_protocol::EntriesQuery {
             plan: Some(plan),
             kind: None,
             harness: None,
@@ -223,7 +223,7 @@ fn plan_view_pages_past_open_extras_from_the_recent_window() {
             before: view.entries_next_before,
             through: None,
             limit: 5,
-        },
+        })),
     ) else {
         panic!("missing entries page")
     };

@@ -36,14 +36,15 @@ pub(super) fn entries(
                     _ if tp_runtime::git_runner::is_resource_limited(&error) => "resource_excluded",
                     _ => "object_unavailable",
                 };
-                let excluded_entry = ResultEntry::Change(tp_index::results::ChangeEntry {
-                    handle: String::new(),
-                    name: file.path.clone(),
-                    status: status.into(),
-                    before: None,
-                    after: None,
-                    correspondence: "unavailable".into(),
-                });
+                let excluded_entry =
+                    ResultEntry::Change(Box::new(tp_index::results::ChangeEntry {
+                        handle: String::new(),
+                        name: file.path.clone(),
+                        status: status.into(),
+                        before: None,
+                        after: None,
+                        correspondence: "unavailable".into(),
+                    }));
                 let charge = staging::entry_charge(&excluded_entry)?;
                 if charge > staging::ENTRY_BYTES.saturating_sub(staged_bytes) {
                     truncated = true;
@@ -54,7 +55,7 @@ pub(super) fn entries(
                 continue;
             }
         };
-        let entry_bytes = staging::entry_charge(&ResultEntry::Change(entry.clone()))?;
+        let entry_bytes = staging::entry_charge(&ResultEntry::Change(Box::new(entry.clone())))?;
         let remaining = staging::ENTRY_BYTES.saturating_sub(staged_bytes) / entry_bytes.max(1);
         if remaining == 0 {
             truncated = true;
@@ -85,10 +86,10 @@ pub(super) fn entries(
                 let mut hunk = entry.clone();
                 hunk.before.as_mut().expect("preimage").span = context_span(&old, change.before);
                 hunk.after.as_mut().expect("postimage").span = context_span(&new, change.after);
-                entries.push(ResultEntry::Change(hunk));
+                entries.push(ResultEntry::Change(Box::new(hunk)));
             }
         } else {
-            entries.push(ResultEntry::Change(entry));
+            entries.push(ResultEntry::Change(Box::new(entry)));
         }
         staged_bytes += entry_bytes * (entries.len() - previous_count);
         if entries.len() >= results::MAX_HITS {

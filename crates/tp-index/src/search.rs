@@ -57,15 +57,72 @@ use std::{
     collections::{BinaryHeap, HashSet},
 };
 
+/// How [`Query::text`] is interpreted across retrieval lanes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum QueryMode {
+    #[default]
+    FreeText,
+    ExactSymbol,
+    Regex,
+}
+
+const _: () = assert!(size_of::<QueryMode>() == 1);
+const _: () = assert!(size_of::<Option<QueryMode>>() == 1);
+
+/// Optional retrieval lanes enabled for a search request.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RetrievalLanes {
+    #[default]
+    LexicalOnly,
+    Semantic,
+    LexicalWithRerank,
+    SemanticWithRerank,
+}
+
+const _: () = assert!(size_of::<RetrievalLanes>() == 1);
+
+impl RetrievalLanes {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "maps two CLI/session boolean flags directly onto the four-variant RetrievalLanes enum"
+    )]
+    pub const fn from_flags(semantic: bool, rerank: bool) -> Self {
+        match (semantic, rerank) {
+            (false, false) => Self::LexicalOnly,
+            (true, false) => Self::Semantic,
+            (false, true) => Self::LexicalWithRerank,
+            (true, true) => Self::SemanticWithRerank,
+        }
+    }
+
+    pub const fn semantic(self) -> bool {
+        matches!(self, Self::Semantic | Self::SemanticWithRerank)
+    }
+
+    pub const fn rerank(self) -> bool {
+        matches!(self, Self::LexicalWithRerank | Self::SemanticWithRerank)
+    }
+}
+
+/// Borrowed execution context for [`search_with_session`].
+pub struct SearchSession<'a> {
+    pub lanes: RetrievalLanes,
+    pub cache: &'a std::path::Path,
+    pub session: &'a mut crate::semantic_runtime::SemanticSession,
+    pub trace: &'a mut telemetry::RetrievalTrace,
+    pub deadline: &'a tp_runtime::query_deadline::QueryDeadline,
+}
+
 #[derive(Default, Debug)]
 pub struct Query {
     pub text: String,
     pub path: PathFilter,
     pub language: String,
     pub kind: String,
-    pub exact: bool,
-    pub regex: bool,
+    pub mode: QueryMode,
 }
+
+const _: () = assert!(size_of::<Query>() <= 128);
 
 impl Query {
     pub fn parse(input: &str) -> Result<Self> {
@@ -87,22 +144,30 @@ impl Query {
         }
         query.text = text.trim().to_owned();
         if let Some(text) = query.text.strip_prefix("sym:") {
-            query.exact = true;
+            query.mode = QueryMode::ExactSymbol;
             query.text = text.to_owned();
         }
         if let Some(text) = query.text.strip_prefix("re:") {
-            query.regex = true;
+            query.mode = QueryMode::Regex;
             query.text = text.to_owned();
         }
-        if query.text.is_empty() && (query.exact || query.regex) {
+        if query.text.is_empty() && query.mode != QueryMode::FreeText {
             bail!(coded!(InvalidQuery, "empty prefixed query"));
         }
         Ok(query)
     }
 
+    pub const fn is_exact(&self) -> bool {
+        matches!(self.mode, QueryMode::ExactSymbol)
+    }
+
+    pub const fn is_regex(&self) -> bool {
+        matches!(self.mode, QueryMode::Regex)
+    }
+
     /// Returns whether free text can use semantic retrieval or reranking.
     pub fn semantic_eligible(&self) -> bool {
-        !self.text.is_empty() && !self.exact && !self.regex
+        !self.text.is_empty() && self.mode == QueryMode::FreeText
     }
 }
 
@@ -116,41 +181,37 @@ pub fn search(
     // Query inference precedes the snapshot. Candidate vectors use source bodies from that snapshot.
     let deadline = tp_runtime::query_deadline::QueryDeadline::start();
     let mut session = crate::semantic_runtime::SemanticSession::default();
+    let mut trace = telemetry::RetrievalTrace::disabled();
     search_with_session(
         store,
         query,
-        semantic,
-        false,
-        cache,
-        &mut session,
-        &mut telemetry::RetrievalTrace::disabled(),
-        &deadline,
+        SearchSession {
+            lanes: RetrievalLanes::from_flags(semantic, false),
+            cache,
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "debt: P98.9 replace semantic/rerank flags and bundle session search options"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "debt: P98.9 replace semantic/rerank bool flags with typed lane policy"
-)]
 pub fn search_with_session(
     store: &Store,
     query: &Query,
-    semantic: bool,
-    rerank: bool,
-    cache: &std::path::Path,
-    session: &mut crate::semantic_runtime::SemanticSession,
-    trace: &mut telemetry::RetrievalTrace,
-    deadline: &tp_runtime::query_deadline::QueryDeadline,
+    options: SearchSession<'_>,
 ) -> Result<ResultSet> {
     use std::time::Instant;
     use telemetry::{Lane, LaneOutcome};
+    let SearchSession {
+        lanes,
+        cache,
+        session,
+        trace,
+        deadline,
+    } = options;
     trace.begin(&store.root);
     let preparation_started = Instant::now();
-    let semantic_enabled = semantic && query.semantic_eligible();
+    let semantic_enabled = lanes.semantic() && query.semantic_eligible();
     let (prepared, semantic_status) = match session.prepare(semantic_enabled, cache, &query.text) {
         Ok(prepared) => (prepared, None),
         Err(error) => {
@@ -162,7 +223,8 @@ pub fn search_with_session(
         trace.query_preparation_us = Some(telemetry::elapsed_us(preparation_started));
     }
     let preparation_us = trace.query_preparation_us;
-    let reranker = (rerank && query.semantic_eligible()).then_some(&*session as &dyn RerankScorer);
+    let reranker =
+        (lanes.rerank() && query.semantic_eligible()).then_some(&*session as &dyn RerankScorer);
     let mut output = search_prepared(
         store,
         query,
@@ -250,7 +312,10 @@ pub fn search_prepared(
     }
     #[cfg(not(feature = "semantic"))]
     let _ = semantic_query;
-    if generation > 0 && store.root == store.index_root() && !query.regex && !query.text.is_empty()
+    if generation > 0
+        && store.root == store.index_root()
+        && !query.is_regex()
+        && !query.text.is_empty()
     {
         current_candidate_reads::recheck(
             store,
@@ -316,7 +381,7 @@ fn run_primary_lanes(
 ) -> Result<(Vec<Hit>, bool)> {
     use std::time::Instant;
     use telemetry::{Lane, LaneOutcome};
-    if query.regex {
+    if query.is_regex() {
         let mut hits = Vec::with_capacity(128);
         let mut truncated = false;
         let started = Instant::now();
@@ -348,19 +413,19 @@ fn run_primary_lanes(
     let exact = concept_query::recorded(trace, Lane::ExactIdentifier, || {
         exact_hits(store, query, paths)
     })?;
-    if !query.exact && !query.text.is_empty() {
+    if !query.is_exact() && !query.text.is_empty() {
         let (lanes, truncated) =
             concept_query::concept_lanes(store, query, paths, concept, exact, trace)?;
         return Ok((fuse_file_lanes(lanes, policy), truncated));
     }
-    if !query.exact && (query.kind.is_empty() || query.kind == "file") {
+    if !query.is_exact() && (query.kind.is_empty() || query.kind == "file") {
         let files = concept_query::recorded(trace, Lane::File, || file_hits(store, query, paths))?;
         let truncated = exact.truncated || files.truncated;
         return Ok((fuse_file_lanes([exact.hits, files.hits], policy), truncated));
     }
     let truncated = exact.truncated;
     let mut hits = exact.hits;
-    if query.exact {
+    if query.is_exact() {
         // `sym:` pages lead with declarations, not imports that share the name.
         rank_definitions(&mut hits, &InvocationDirectory::root());
     }
@@ -396,7 +461,7 @@ pub fn definitions(
 /// re-extraction): path order, then [`declarations::rank_declarations`] (kind
 /// tier, non-test before test, nearest `origin`), stable.
 pub fn rank_definitions(hits: &mut [Hit], origin: &InvocationDirectory) {
-    hits.sort_by(|a, b| (a.path.as_str(), a.start, a.end).cmp(&(b.path.as_str(), b.start, b.end)));
+    hits.sort_by(|a, b| (a.path.as_ref(), a.start, a.end).cmp(&(b.path.as_ref(), b.start, b.end)));
     declarations::rank_declarations(hits, origin);
 }
 
@@ -420,7 +485,7 @@ fn cap_hits(hits: &mut Vec<Hit>, limit: usize) -> LaneHits {
 }
 
 fn exact_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<LaneHits> {
-    if query.exact {
+    if query.is_exact() {
         return declarations::declaration_hits(store, query, paths);
     }
     let mut statement = store.conn.prepare(&format!(
@@ -541,34 +606,17 @@ fn file_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<La
         if score == 0 {
             continue;
         }
+        let provenance = match score {
+            3 => "filename_exact",
+            2 => "filename_tokens",
+            _ => "filename_partial",
+        };
+        let path_box = path.into_boxed_str();
         let candidate = FilenameCandidate {
             score,
-            hit: Hit {
-                handle: String::new(),
-                path: path.clone(),
-                revision,
-                start: 0,
-                end: 0,
-                start_line: 1,
-                end_line: 1,
-                name: path,
-                kind: "file".into(),
-                container: None,
-                provenance: Some(
-                    match score {
-                        3 => "filename_exact",
-                        2 => "filename_tokens",
-                        _ => "filename_partial",
-                    }
-                    .into(),
-                ),
-                resolution: None,
-                candidates: Vec::new(),
-                target: None,
-                repeats: None,
-                snippet: None,
-                differs: false,
-            },
+            hit: Hit::new(path_box.clone(), 0, 0, 1, 1, path_box, "file")
+                .with_revision(revision)
+                .with_provenance(Some(provenance)),
         };
         candidates.push(candidate);
         if candidates.len() > file_ranking::FILE_CANDIDATE_LIMIT {

@@ -53,7 +53,7 @@ impl ParentFallback {
             .filter(|path| query_admits_path(query, paths.as_ref(), path))
             .map(String::as_str)
             .collect();
-        let parent_paths: HashSet<&str> = parent.iter().map(|hit| hit.path.as_str()).collect();
+        let parent_paths: HashSet<&str> = parent.iter().map(|hit| hit.path.as_ref()).collect();
         let remaining = deadline.remaining();
         let recheck_deadline = deadline.capped(remaining.saturating_sub(remaining / 4));
         let cross_file = search::refs_requires_cross_file_resolution(query);
@@ -149,46 +149,47 @@ impl ParentFallback {
         }
 
         for hit in &parent {
-            if selected.contains(&hit.path)
-                || replaced.contains(&hit.path)
-                || unextractable_paths.contains(&hit.path)
-                || unsearched.paths.contains(&hit.path)
+            let hit_path = hit.path.as_ref();
+            if selected.contains(hit_path)
+                || replaced.contains(hit_path)
+                || unextractable_paths.contains(hit_path)
+                || unsearched.paths.contains(hit_path)
             {
                 continue;
             }
-            match hashes.check(root, &hit.path, hit.revision.as_deref()) {
+            match hashes.check(root, hit_path, hit.revision()) {
                 Some(true) => {}
                 Some(false) if cross_file => {
-                    let read = decode_path(&hit.path).and_then(|relative| {
+                    let read = decode_path(hit_path).and_then(|relative| {
                         source::read_contained(root, &relative, source::MAX_READ_BYTES)
                     });
                     match read {
                         Err(error) if path_missing(&error) => {
-                            replaced.insert(hit.path.clone());
+                            replaced.insert(hit_path.to_owned());
                         }
                         Ok(bytes)
                             if !bytes.contains(&0)
                                 && prefilter
                                     .as_mut()
-                                    .is_some_and(|pf| !pf.admits(&hit.path, &bytes)) =>
+                                    .is_some_and(|pf| !pf.admits(hit_path, &bytes)) =>
                         {
-                            replaced.insert(hit.path.clone());
+                            replaced.insert(hit_path.to_owned());
                         }
                         _ => {
-                            unextractable_paths.insert(hit.path.clone());
-                            unsearched.record(&hit.path, "cross_file_refs");
+                            unextractable_paths.insert(hit_path.to_owned());
+                            unsearched.record(hit_path, "cross_file_refs");
                         }
                     }
                 }
                 Some(false) if changed.len() < MAX_RECHECKED_FILES => {
-                    selected.insert(hit.path.clone());
-                    changed.push((hit.path.clone(), None));
+                    selected.insert(hit_path.to_owned());
+                    changed.push((hit_path.to_owned(), None));
                 }
                 Some(false) => {
-                    unsearched.record(&hit.path, "recheck_cap");
+                    unsearched.record(hit_path, "recheck_cap");
                 }
                 None => {
-                    unsearched.record_unknown(&hit.path, "hash_cap");
+                    unsearched.record_unknown(hit_path, "hash_cap");
                     break;
                 }
             }
@@ -249,9 +250,13 @@ impl ParentFallback {
         let mut emitted = HashSet::with_capacity(replaced.len());
         let mut hits = Vec::with_capacity(parent.len());
         for hit in parent {
-            if replaced.contains(&hit.path) {
-                if emitted.insert(hit.path.clone()) {
-                    hits.extend(current_by_path.remove(&hit.path).unwrap_or_default());
+            if replaced.contains(hit.path.as_ref()) {
+                if emitted.insert(hit.path.as_ref().to_owned()) {
+                    hits.extend(
+                        current_by_path
+                            .remove(hit.path.as_ref())
+                            .unwrap_or_default(),
+                    );
                 }
             } else {
                 hits.push(hit);
@@ -266,13 +271,13 @@ impl ParentFallback {
         added.sort_by(|left, right| {
             (
                 search::reference_hit_tier(left),
-                left.path.as_str(),
+                left.path.as_ref(),
                 left.start_line,
                 left.start,
             )
                 .cmp(&(
                     search::reference_hit_tier(right),
-                    right.path.as_str(),
+                    right.path.as_ref(),
                     right.start_line,
                     right.start,
                 ))
@@ -316,13 +321,10 @@ fn current_refs_hits(
     let (mut hits, truncated) =
         search::refs_current_file(store, query, path, bytes, &extraction, deadline)?;
     for hit in &mut hits {
-        let base = hit
-            .provenance
-            .as_deref()
-            .unwrap_or("refs")
-            .strip_prefix("current_source:")
-            .unwrap_or_else(|| hit.provenance.as_deref().unwrap_or("refs"));
-        hit.provenance = Some(format!("worktree_current:{base}"));
+        let current = hit.provenance().unwrap_or("refs");
+        let base = current.strip_prefix("current_source:").unwrap_or(current);
+        let updated = format!("worktree_current:{base}");
+        hit.set_provenance(Some(updated));
     }
     Ok((hits, truncated))
 }

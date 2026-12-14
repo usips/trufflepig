@@ -17,7 +17,7 @@ fn overview_with_recent_done() -> BoardReply {
     };
     BoardReply::new(
         "local",
-        BoardResult::Overview(OverviewReply {
+        BoardResult::Overview(Box::new(OverviewReply {
             plans: vec![PlanOverview {
                 repo_keys: Vec::new(),
                 updated_seq: EventSeq::new(70),
@@ -50,7 +50,7 @@ fn overview_with_recent_done() -> BoardReply {
             after: None,
             through: EventSeq::new(70),
             next_after: None,
-        }),
+        })),
     )
 }
 

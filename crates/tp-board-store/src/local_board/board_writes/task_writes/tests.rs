@@ -36,7 +36,7 @@ fn change(
     let BoardResult::Change(change) = reply.result else {
         panic!("expected change reply");
     };
-    change
+    *change
 }
 
 fn create_plan(board: &mut LocalBoard) -> PlanId {
@@ -471,7 +471,7 @@ fn bound_worker_can_release_its_stale_parent_claim_and_end_all_workers() {
         board
             .handle(&BoardRequest::new(
                 holder.clone(),
-                BoardOp::WorkerAdd {
+                BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
                     task,
                     handle: handle.clone(),
                     role: *role,
@@ -479,7 +479,7 @@ fn bound_worker_can_release_its_stale_parent_claim_and_end_all_workers() {
                     effort: Some("high".to_owned()),
                     scope: EntryText::new("implement a bounded helper").unwrap(),
                     files: vec![format!("src/{}.rs", handle.as_str())],
-                },
+                })),
             ))
             .unwrap();
         let address = WorkerAddress::new(task, handle).unwrap();

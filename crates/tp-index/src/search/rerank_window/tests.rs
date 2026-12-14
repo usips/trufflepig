@@ -33,25 +33,7 @@ impl RerankScorer for FakeScorer {
 }
 
 fn bare_hit(path: &str, kind: &str, start: usize, end: usize) -> Hit {
-    Hit {
-        handle: String::new(),
-        path: path.to_owned(),
-        revision: None,
-        start,
-        end,
-        start_line: 1,
-        end_line: 1,
-        name: path.to_owned(),
-        kind: kind.to_owned(),
-        container: None,
-        provenance: None,
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet: None,
-        differs: false,
-    }
+    Hit::new(path, start, end, 1, 1, path, kind)
 }
 
 #[test]
@@ -75,7 +57,7 @@ fn rerank_reverses_only_the_scored_window() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.clone()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     let expected_head: Vec<_> = (0..32)
         .rev()
         .map(|index| format!("f{index:02}.md"))
@@ -103,7 +85,7 @@ fn rerank_failure_keeps_fused_order() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.clone()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(paths, ["a.md", "b.md"]);
     assert_eq!(result.coverage["rerank_status"], "unavailable");
     assert!(
@@ -130,7 +112,7 @@ fn rerank_score_count_mismatch_keeps_fused_order() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.clone()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(paths, ["a.md", "b.md"]);
     assert_eq!(result.coverage["rerank_status"], "unavailable");
     assert!(
@@ -161,7 +143,7 @@ fn rerank_non_finite_score_sinks_hit_below_scored_ones() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.clone()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(paths, ["c.md", "a.md", "b.md"]);
     assert_eq!(result.coverage["rerank_status"], "ready");
     assert_eq!(result.coverage["rerank_window"], 2);
@@ -244,7 +226,7 @@ fn rerank_leaves_a_hit_without_a_content_row_unscored_below_scored_hits() {
         &mut coverage,
         &mut trace,
     );
-    let paths: Vec<_> = hits.iter().map(|hit| hit.path.clone()).collect();
+    let paths: Vec<_> = hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(paths, ["a.md", "excluded.bin"]);
     assert_eq!(coverage["rerank_status"], "ready");
     assert_eq!(coverage["rerank_window"], 1);
@@ -269,7 +251,7 @@ fn rerank_orders_within_tiers_and_keeps_phrase_hits_first() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    let fused: Vec<_> = fused.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let fused: Vec<_> = fused.hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(fused[0], "a.md");
     // The scorer prefers every non-phrase hit; only `a.md` holds the phrase.
     let scores = fused
@@ -293,8 +275,8 @@ fn rerank_orders_within_tiers_and_keeps_phrase_hits_first() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    assert_eq!(result.hits[0].path, "a.md");
-    assert_eq!(result.hits[0].provenance.as_deref(), Some("phrase"));
+    assert_eq!(result.hits[0].path.as_ref(), "a.md");
+    assert_eq!(result.hits[0].provenance(), Some("phrase"));
     assert_eq!(result.coverage["rerank_window"], 3);
 }
 
@@ -306,12 +288,12 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
         ("src/caller.rs", caller_body),
         ("docs/phrase.md", phrase_body),
     ]);
-    let mut occurrence = bare_hit("src/caller.rs", "call", 0, caller_body.len());
-    occurrence.provenance = Some("identifier_occurrence".to_owned());
-    let mut caller_phrase = bare_hit("src/caller.rs", "call", 0, caller_body.len());
-    caller_phrase.provenance = Some("phrase".to_owned());
-    let mut phrase_only = bare_hit("docs/phrase.md", "region", 0, phrase_body.len());
-    phrase_only.provenance = Some("phrase".to_owned());
+    let occurrence = bare_hit("src/caller.rs", "call", 0, caller_body.len())
+        .with_provenance(Some("identifier_occurrence"));
+    let caller_phrase =
+        bare_hit("src/caller.rs", "call", 0, caller_body.len()).with_provenance(Some("phrase"));
+    let phrase_only =
+        bare_hit("docs/phrase.md", "region", 0, phrase_body.len()).with_provenance(Some("phrase"));
 
     let prior = PathPrior::neutral();
     let policy = FusionPolicy {
@@ -328,9 +310,9 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
         ],
         &policy,
     );
-    assert_eq!(hits[0].path, "src/caller.rs");
-    assert_eq!(hits[0].provenance.as_deref(), Some("phrase"));
-    assert_eq!(hits[1].provenance.as_deref(), Some("phrase"));
+    assert_eq!(hits[0].path.as_ref(), "src/caller.rs");
+    assert_eq!(hits[0].provenance(), Some("phrase"));
+    assert_eq!(hits[1].provenance(), Some("phrase"));
 
     let mut coverage = serde_json::json!({});
     let mut trace = RetrievalTrace::disabled();
@@ -345,8 +327,8 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
         &mut coverage,
         &mut trace,
     );
-    assert_eq!(hits[0].path, "src/caller.rs");
-    assert_eq!(hits[0].provenance.as_deref(), Some("phrase"));
+    assert_eq!(hits[0].path.as_ref(), "src/caller.rs");
+    assert_eq!(hits[0].provenance(), Some("phrase"));
     assert_eq!(coverage["rerank_status"], "ready");
 }
 
@@ -368,15 +350,18 @@ fn a_plain_word_definition_is_not_pinned_above_better_scored_hits() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    assert_eq!(fused.hits[0].path, "src/spawn.rs");
-    assert_eq!(
-        fused.hits[0].provenance.as_deref(),
-        Some("exact_identifier")
-    );
+    assert_eq!(fused.hits[0].path.as_ref(), "src/spawn.rs");
+    assert_eq!(fused.hits[0].provenance(), Some("exact_identifier"));
     let scores = fused
         .hits
         .iter()
-        .map(|hit| if hit.path == "src/queue.rs" { 1.0 } else { 0.0 })
+        .map(|hit| {
+            if hit.path.as_ref() == "src/queue.rs" {
+                1.0
+            } else {
+                0.0
+            }
+        })
         .collect();
     let scorer = FakeScorer::Scores(scores);
     let result = search_prepared(
@@ -389,5 +374,5 @@ fn a_plain_word_definition_is_not_pinned_above_better_scored_hits() {
         &QueryDeadline::start(),
     )
     .unwrap();
-    assert_eq!(result.hits[0].path, "src/queue.rs");
+    assert_eq!(result.hits[0].path.as_ref(), "src/queue.rs");
 }

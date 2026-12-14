@@ -35,19 +35,26 @@ pub struct ChangeEntry {
     pub correspondence: String,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "LiveSource is the hot search variant kept inline; Commit and Change are boxed cold variants"
+)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case")]
 pub enum ResultEntry {
     LiveSource(Hit),
-    Commit(CommitEntry),
-    Change(ChangeEntry),
+    Commit(Box<CommitEntry>),
+    Change(Box<ChangeEntry>),
 }
+
+const _: () = assert!(size_of::<ResultEntry>() <= 104);
+
 impl ResultEntry {
-    pub fn handle_mut(&mut self) -> &mut String {
+    pub fn set_handle(&mut self, handle: String) {
         match self {
-            Self::LiveSource(hit) => &mut hit.handle,
-            Self::Commit(commit) => &mut commit.handle,
-            Self::Change(change) => &mut change.handle,
+            Self::LiveSource(hit) => hit.handle = handle.into_boxed_str(),
+            Self::Commit(commit) => commit.handle = handle,
+            Self::Change(change) => change.handle = handle,
         }
     }
 }

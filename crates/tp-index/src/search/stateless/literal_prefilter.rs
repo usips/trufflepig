@@ -23,10 +23,10 @@ enum PrefilterShape {
 impl LiteralPrefilter {
     /// The prefilter a search query admits; `None` reads every eligible file.
     pub fn for_search(query: &Query) -> Option<Self> {
-        if query.regex || query.text.is_empty() {
+        if query.is_regex() || query.text.is_empty() {
             return None;
         }
-        if query.exact {
+        if query.is_exact() {
             return Self::for_name(&query.text);
         }
         let text = query.text.trim();

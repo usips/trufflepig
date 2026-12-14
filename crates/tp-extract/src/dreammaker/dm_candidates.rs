@@ -15,7 +15,7 @@ impl<'a> DmLookup<'a> {
             bindings: HashMap::new(),
         };
         for (index, definition) in definitions.iter().enumerate() {
-            let name = result.definitions[index].name.as_str();
+            let name = result.definitions[index].name.as_ref();
             let named = lookup.names.entry(name).or_default();
             // One extra entry records truncation without retaining the whole name bucket.
             if named.len() <= MAX_CANDIDATES {
@@ -112,4 +112,63 @@ impl<'a> DmLookup<'a> {
         }
         (candidates, truncated)
     }
+}
+
+pub(super) fn recover_signal_argument(
+    occurrences: &mut Vec<super::Occurrence>,
+    tokens: &[super::DmToken],
+    position: usize,
+) {
+    use super::super::{OccurrenceRole, Provenance, byte_u32};
+    let mut depth = 0usize;
+    let mut argument = 0usize;
+    for token in tokens.iter().skip(position + 1).take(MAX_CANDIDATES) {
+        match token.text.as_str() {
+            "(" => depth += 1,
+            ")" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            "," if depth == 1 => argument += 1,
+            _ if depth == 1 && argument == 1 && (token.quoted || token.identifier()) => {
+                occurrences.push(super::Occurrence {
+                    name: token.text.trim_matches('"').into(),
+                    start: byte_u32(token.start),
+                    end: byte_u32(token.end),
+                    role: OccurrenceRole::Signal,
+                    target: None,
+                    candidates: Box::default(),
+                    provenance: Provenance::DmObservedSignalArgument,
+                });
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "return"
+            | "if"
+            | "else"
+            | "for"
+            | "while"
+            | "switch"
+            | "break"
+            | "continue"
+            | "spawn"
+            | "set"
+            | "var"
+            | "new"
+            | "del"
+            | "in"
+            | "as"
+            | "null"
+            | "TRUE"
+            | "FALSE"
+    )
 }

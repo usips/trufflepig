@@ -24,11 +24,15 @@ pub(super) enum PhpVisibility {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum TraitUseState {
+    #[default]
+    None,
+    Unconditional,
+    Conditional,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "debt: P98.9 replace PhpClassFact booleans with typed fact flags"
-)]
 pub(super) struct PhpClassFact {
     pub(super) definition_id: i64,
     pub(super) file_id: i64,
@@ -39,8 +43,7 @@ pub(super) struct PhpClassFact {
     pub(super) role: PhpClassRole,
     pub(super) complete: bool,
     pub(super) conditional: bool,
-    pub(super) has_trait_use: bool,
-    pub(super) trait_use_conditional: bool,
+    pub(super) trait_use: TraitUseState,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

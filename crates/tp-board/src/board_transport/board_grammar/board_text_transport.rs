@@ -23,7 +23,9 @@ pub(super) struct BoardTextPayload {
 pub fn normalize_args(options: &BoardArguments, body: Option<&str>) -> Result<BoardArguments> {
     let command = parse(options, body)?;
     let mut payload = command_text(options, body)?;
-    if let BoardCommand::Op(BoardOp::Feedback { import_key, .. }) = command {
+    if let BoardCommand::Op(op) = command
+        && let BoardOp::Feedback { import_key, .. } = *op
+    {
         payload.import_key = import_key;
     }
     if options.words.first().map(String::as_str) == Some("feedback")

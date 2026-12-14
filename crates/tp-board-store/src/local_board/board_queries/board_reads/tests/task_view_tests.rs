@@ -54,7 +54,7 @@ fn show_task(board: &mut LocalBoard, task: TaskId) -> tp_board_domain::board_pro
     ) else {
         panic!("expected task detail");
     };
-    view
+    *view
 }
 
 #[test]

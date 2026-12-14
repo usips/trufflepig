@@ -48,7 +48,7 @@ fn collection_dispatch_reports_snapshot_without_registering_reader_actor() {
             through: None,
             limit: 10,
         },
-        BoardOp::Entries {
+        BoardOp::Entries(Box::new(tp_board_domain::board_protocol::EntriesQuery {
             plan: Some(plan),
             kind: None,
             harness: None,
@@ -60,7 +60,7 @@ fn collection_dispatch_reports_snapshot_without_registering_reader_actor() {
             before: None,
             through: None,
             limit: 10,
-        },
+        })),
         BoardOp::Tasks {
             column: None,
             order: TaskOrder::Ordinal,

@@ -34,7 +34,7 @@ fn report() -> BoardRequest {
             summary: EntryText::new("daemon unavailable").unwrap(),
             body: Some(EntryText::new("Tried search; used a source read instead.").unwrap()),
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: Some(new_import_key()),
         },
     )
@@ -75,7 +75,10 @@ impl BoardBackend for ImportBackend {
                 deduplicated: false,
             })
             .clone();
-        Ok(BoardReply::new("test", BoardResult::Change(change)))
+        Ok(BoardReply::new(
+            "test",
+            BoardResult::Change(Box::new(change)),
+        ))
     }
     fn import_feedback(&mut self, request: &BoardRequest) -> Result<BoardReply, BoardError> {
         self.handle(request)

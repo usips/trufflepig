@@ -151,9 +151,10 @@ mod tests {
     fn semantic_no_daemon_reads_cached_query_without_model() -> Result<()> {
         use super::super::{content_key, embedding_cache::EmbeddingCache};
         let directory = tp_test_support::try_scratch_dir()?;
-        let mut values = [0.0; super::super::DIMENSIONS];
+        let mut values = vec![0.0_f32; super::super::DIMENSIONS];
         values[0] = 1.0;
-        EmbeddingCache::open(directory.path())?.put(&content_key("cached"), &Embedding(values))?;
+        let embedding = Embedding::from_values(&values)?;
+        EmbeddingCache::open(directory.path())?.put(&content_key("cached"), &embedding)?;
         let mut session = SemanticSession::new();
         session.set_no_daemon(true);
         assert_eq!(

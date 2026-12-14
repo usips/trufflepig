@@ -51,20 +51,49 @@ fn workspace_config_subtree_does_not_expand_explicit_root() {
         directory.path(),
         "[workspace]\nname='work'\n[members.engine]\npath='engine'\n",
     );
+    let auto_implicit = WorkspaceDiscoveryMode::Auto {
+        root: RootSelection::Implicit,
+    };
+    let auto_explicit = WorkspaceDiscoveryMode::Auto {
+        root: RootSelection::Explicit,
+    };
     assert!(
-        discover(&root.join("src"), None, false, false)
+        discover(&root.join("src"), auto_implicit)
             .unwrap()
             .is_some()
     );
     assert!(
-        discover(&root.join("src"), None, false, true)
+        discover(&root.join("src"), auto_explicit)
             .unwrap()
             .is_none()
     );
-    assert!(discover(&root.join("src"), Some(&path), false, true).is_err());
-    assert!(discover(&root, Some(&path), false, true).unwrap().is_some());
-    assert!(discover(&root, None, true, false).unwrap().is_none());
-    assert!(discover(&root, Some(&path), true, false).is_err());
+    assert!(
+        discover(
+            &root.join("src"),
+            WorkspaceDiscoveryMode::Explicit {
+                path: &path,
+                root: RootSelection::Explicit,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        discover(
+            &root,
+            WorkspaceDiscoveryMode::Explicit {
+                path: &path,
+                root: RootSelection::Explicit,
+            }
+        )
+        .unwrap()
+        .is_some()
+    );
+    assert!(
+        discover(&root, WorkspaceDiscoveryMode::Disabled)
+            .unwrap()
+            .is_none()
+    );
+    assert!(WorkspaceDiscoveryMode::from_cli(Some(&path), true, RootSelection::Implicit).is_err());
 }
 
 #[test]
@@ -82,14 +111,28 @@ fn workspace_config_explicit_selection_precedes_nearest_ancestor() {
     );
     let start = root.join("src");
     assert_eq!(
-        discover(&start, None, false, false).unwrap().unwrap().name,
+        discover(
+            &start,
+            WorkspaceDiscoveryMode::Auto {
+                root: RootSelection::Implicit
+            }
+        )
+        .unwrap()
+        .unwrap()
+        .name,
         "inner"
     );
     assert_eq!(
-        discover(&start, Some(&outer), false, false)
-            .unwrap()
-            .unwrap()
-            .name,
+        discover(
+            &start,
+            WorkspaceDiscoveryMode::Explicit {
+                path: &outer,
+                root: RootSelection::Implicit,
+            }
+        )
+        .unwrap()
+        .unwrap()
+        .name,
         "outer"
     );
 }

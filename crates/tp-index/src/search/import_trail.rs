@@ -68,12 +68,12 @@ pub(crate) fn trace_import_with_target(
         )?
         .hits;
         rank_declarations(&mut hits, origin);
-        if let Some(best) = hits.iter().position(|hit| hit.kind != "import") {
+        if let Some(best) = hits.iter().position(|hit| hit.kind.as_ref() != "import") {
             let declaration = hits.remove(best);
             let key = rank_key(&declaration, origin);
             let ties = hits
                 .into_iter()
-                .filter(|hit| hit.kind != "import" && rank_key(hit, origin) == key)
+                .filter(|hit| hit.kind.as_ref() != "import" && rank_key(hit, origin) == key)
                 .collect();
             return Ok(Some((
                 ImportTrail {
@@ -112,7 +112,7 @@ fn query_name(name: &QualifiedName) -> String {
 
 /// Reads one import row's spelling and resolves its path in the importing module.
 fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedName)>> {
-    let Some(revision) = import.revision.as_deref() else {
+    let Some(revision) = import.revision() else {
         return Ok(None);
     };
     let bytes: Option<Vec<u8>> = store
@@ -123,10 +123,10 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
             |row| row.get(0),
         )
         .optional()?;
-    let Some(bytes) = bytes.filter(|bytes| import.end <= bytes.len()) else {
+    let Some(bytes) = bytes.filter(|bytes| import.end_usize() <= bytes.len()) else {
         return Ok(None);
     };
-    let text = String::from_utf8_lossy(&bytes[import.start..import.end]);
+    let text = String::from_utf8_lossy(&bytes[import.start_usize()..import.end_usize()]);
     let Some((path, _alias)) = import_spelling(&text) else {
         return Ok(None);
     };
@@ -138,7 +138,11 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
          ORDER BY d.start,d.id",
     )?;
     for name in statement.query_map(
-        params![import.path, import.start as i64, import.end as i64],
+        params![
+            import.path.as_ref(),
+            i64::from(import.start),
+            i64::from(import.end)
+        ],
         |row| row.get::<_, String>(0),
     )? {
         module.push(name?);
@@ -146,7 +150,7 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
     let original = QualifiedName::parse_in(&path, &module, &crate_root_segments(&import.path));
     let hop = ImportHop {
         site: format!("{}:{}", import.path, import.start_line),
-        reexport: is_reexport(&bytes[..import.start]),
+        reexport: is_reexport(&bytes[..import.start_usize()]),
         path,
     };
     Ok(Some((hop, original)))

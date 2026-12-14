@@ -7,10 +7,10 @@ fn destructured_javascript_bindings_shadow_outer_values() {
     let usage = extracted
         .occurrences
         .iter()
-        .find(|o| o.name == "value" && o.role == "read")
+        .find(|o| o.name.as_ref() == "value" && o.role == "read")
         .unwrap();
     assert_eq!(
-        extracted.definitions[usage.target.unwrap()].kind,
+        extracted.definitions[usage.target_usize().unwrap()].kind,
         "parameter"
     );
 }
@@ -24,7 +24,7 @@ fn javascript_tdz_and_var_scopes_do_not_resolve_outer_bindings() {
     let read = tdz
         .occurrences
         .iter()
-        .find(|o| o.name == "x" && o.role == "read")
+        .find(|o| o.name.as_ref() == "x" && o.role == "read")
         .unwrap();
     assert!(read.target.is_none());
     let var = extract(
@@ -34,9 +34,9 @@ fn javascript_tdz_and_var_scopes_do_not_resolve_outer_bindings() {
     let read = var
         .occurrences
         .iter()
-        .find(|o| o.name == "x" && o.role == "read")
+        .find(|o| o.name.as_ref() == "x" && o.role == "read")
         .unwrap();
-    assert!(var.definitions[read.target.unwrap()].start > 20);
+    assert!(var.definitions[read.target_usize().unwrap()].start > 20);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn rust_nested_functions_cannot_capture_outer_locals() {
     let reads: Vec<_> = extracted
         .occurrences
         .iter()
-        .filter(|o| o.name == "x" && o.role == "read")
+        .filter(|o| o.name.as_ref() == "x" && o.role == "read")
         .collect();
     assert!(reads[0].target.is_none());
     assert!(reads[1].target.is_some());
@@ -55,9 +55,12 @@ fn rust_nested_functions_cannot_capture_outer_locals() {
 fn locally_shadowed_require_is_visible_as_uncertain() {
     let extracted = extract("a.js", b"function f(require) { return require('./x'); }");
     assert!(
-        extracted.occurrences.iter().any(|o| o.name == "./x"
-            && o.provenance == "shadowed_require_path"
-            && o.target.is_none())
+        extracted
+            .occurrences
+            .iter()
+            .any(|o| o.name.as_ref() == "./x"
+                && o.provenance == "shadowed_require_path"
+                && o.target.is_none())
     );
 }
 
@@ -70,14 +73,18 @@ fn member_function_assignments_do_not_block_hoisted_lexical_functions() {
         let lexical = extracted
             .definitions
             .iter()
-            .position(|definition| definition.name == "refreshWallet" && definition.start == 0)
+            .position(|definition| {
+                definition.name.as_ref() == "refreshWallet" && definition.start == 0
+            })
             .unwrap();
         let call = extracted
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.name == "refreshWallet" && occurrence.role == "call")
+            .find(|occurrence| {
+                occurrence.name.as_ref() == "refreshWallet" && occurrence.role == "call"
+            })
             .unwrap();
-        assert_eq!(call.target, Some(lexical), "{path}");
+        assert_eq!(call.target_usize(), Some(lexical), "{path}");
     }
 }
 
@@ -99,10 +106,12 @@ fn type_and_macro_namespaces_do_not_resolve_to_values() {
         let usage = extracted
             .occurrences
             .iter()
-            .find(|o| o.name == name && o.role == "type")
+            .find(|o| o.name.as_ref() == name && o.role == "type")
             .unwrap();
         assert!(matches!(
-            extracted.definitions[usage.target.unwrap()].kind.as_str(),
+            extracted.definitions[usage.target_usize().unwrap()]
+                .kind
+                .as_str(),
             "type" | "interface"
         ));
     }
@@ -111,6 +120,6 @@ fn type_and_macro_namespaces_do_not_resolve_to_values() {
         macros
             .occurrences
             .iter()
-            .any(|o| o.name == "format" && o.role == "macro" && o.target.is_none())
+            .any(|o| o.name.as_ref() == "format" && o.role == "macro" && o.target.is_none())
     );
 }

@@ -18,7 +18,7 @@ fn php_extensions_route_to_the_php_extractor() {
     let extracted = extract("src/XF.php", b"<?php function refreshDelegation() {}\n");
     assert_eq!(extracted.language, "php");
     assert!(extracted.definitions.iter().any(|definition| {
-        definition.name == "refreshDelegation" && definition.kind == "function"
+        definition.name.as_ref() == "refreshDelegation" && definition.kind == "function"
     }));
 }
 
@@ -30,21 +30,21 @@ fn rust_definitions_and_direct_calls_preserve_original_bytes() {
     let helper = extracted
         .definitions
         .iter()
-        .position(|d| d.name == "helper")
+        .position(|d| d.name.as_ref() == "helper")
         .unwrap();
     assert_eq!(extracted.definitions[helper].start, 3);
     let call = extracted
         .occurrences
         .iter()
-        .find(|o| o.name == "helper" && o.role == "call")
+        .find(|o| o.name.as_ref() == "helper" && o.role == "call")
         .unwrap();
-    assert_eq!(call.target, Some(helper));
-    assert_eq!(&source[call.start..call.end], b"helper");
+    assert_eq!(call.target_usize(), Some(helper));
+    assert_eq!(&source[call.range()], b"helper");
     assert!(
         extracted
             .occurrences
             .iter()
-            .filter(|o| o.name == "value" && o.role == "read")
+            .filter(|o| o.name.as_ref() == "value" && o.role == "read")
             .all(|o| o.target.is_some())
     );
 }
@@ -56,14 +56,14 @@ fn rust_trait_methods_and_guessed_receivers_remain_distinct() {
     let definitions: Vec<_> = extracted
         .definitions
         .iter()
-        .filter(|d| d.name == "run")
+        .filter(|d| d.name.as_ref() == "run")
         .collect();
     assert_eq!(definitions.len(), 4);
     assert_ne!(definitions[2].container, definitions[3].container);
     let call = extracted
         .occurrences
         .iter()
-        .find(|o| o.name == "run" && o.role == "call")
+        .find(|o| o.name.as_ref() == "run" && o.role == "call")
         .unwrap();
     assert_eq!(call.target, None);
     assert_eq!(call.candidates.len(), 4);
@@ -85,7 +85,7 @@ function caller() { const x = 1; { const x = 2; arrow(x); } read("x"); f(1); }
         extracted
             .definitions
             .iter()
-            .filter(|d| d.name == "f")
+            .filter(|d| d.name.as_ref() == "f")
             .count(),
         3
     );
@@ -93,27 +93,27 @@ function caller() { const x = 1; { const x = 2; arrow(x); } read("x"); f(1); }
         extracted
             .definitions
             .iter()
-            .any(|d| d.name == "arrow" && d.kind == "function")
+            .any(|d| d.name.as_ref() == "arrow" && d.kind == "function")
     );
     assert!(
         extracted
             .definitions
             .iter()
-            .any(|d| d.name == "field" && d.kind == "field")
+            .any(|d| d.name.as_ref() == "field" && d.kind == "field")
     );
     assert!(
         extracted
             .occurrences
             .iter()
-            .any(|o| o.name == "read" && o.role == "call" && o.target.is_some())
+            .any(|o| o.name.as_ref() == "read" && o.role == "call" && o.target.is_some())
     );
     assert!(
         extracted
             .occurrences
             .iter()
-            .any(|o| o.name == "node:fs" && o.role == "import_path")
+            .any(|o| o.name.as_ref() == "node:fs" && o.role == "import_path")
     );
-    assert!(extracted.occurrences.iter().any(|o| o.name == "f"
+    assert!(extracted.occurrences.iter().any(|o| o.name.as_ref() == "f"
         && o.role == "call"
         && o.target.is_none()
         && o.candidates.len() == 3));
@@ -135,19 +135,19 @@ return exports
         extracted
             .definitions
             .iter()
-            .any(|d| d.name == "twice" && d.kind == "function")
+            .any(|d| d.name.as_ref() == "twice" && d.kind == "function")
     );
     assert!(
         extracted
             .occurrences
             .iter()
-            .any(|o| o.name == "@shared/thing" && o.role == "require")
+            .any(|o| o.name.as_ref() == "@shared/thing" && o.role == "require")
     );
     assert!(
         extracted
             .occurrences
             .iter()
-            .any(|o| o.name == "twice" && o.role == "call" && o.target.is_some())
+            .any(|o| o.name.as_ref() == "twice" && o.role == "call" && o.target.is_some())
     );
     assert!(
         extracted
@@ -159,7 +159,7 @@ return exports
         extracted
             .occurrences
             .iter()
-            .filter(|o| o.name == "value" && o.role == "read")
+            .filter(|o| o.name.as_ref() == "value" && o.role == "read")
             .all(|o| o.target.is_some())
     );
 }
@@ -170,7 +170,12 @@ fn comments_strings_and_broken_encoding_do_not_create_references() {
         "a.js",
         b"function real() {} // imaginary()\nconst x = 'imaginary'; real();",
     );
-    assert!(!extracted.occurrences.iter().any(|o| o.name == "imaginary"));
+    assert!(
+        !extracted
+            .occurrences
+            .iter()
+            .any(|o| o.name.as_ref() == "imaginary")
+    );
     let invalid = extract("a.rs", b"fn x() {}\xff");
     assert_eq!(invalid.status, "invalid_encoding");
     assert!(invalid.definitions.is_empty());
@@ -196,21 +201,24 @@ fn conditional_definitions_and_late_bindings_never_false_resolve() {
     assert!(
         rust.occurrences
             .iter()
-            .any(|o| o.name == "maybe" && o.role == "call" && o.target.is_none())
+            .any(|o| o.name.as_ref() == "maybe" && o.role == "call" && o.target.is_none())
     );
     let js = extract("a.js", b"let x = 0; function run(x) { return x; } late(); const late = () => 1; const id = arg => arg;");
     assert!(
         js.occurrences
             .iter()
-            .any(|o| o.name == "late" && o.role == "call" && o.target.is_none())
+            .any(|o| o.name.as_ref() == "late" && o.role == "call" && o.target.is_none())
     );
     for name in ["x", "arg"] {
         let reference = js
             .occurrences
             .iter()
-            .find(|o| o.name == name && o.role == "read")
+            .find(|o| o.name.as_ref() == name && o.role == "read")
             .unwrap();
-        assert_eq!(js.definitions[reference.target.unwrap()].kind, "parameter");
+        assert_eq!(
+            js.definitions[reference.target_usize().unwrap()].kind,
+            "parameter"
+        );
     }
 }
 
@@ -222,13 +230,13 @@ fn rust_import_aliases_and_grouped_names_are_bindings() {
             extracted
                 .definitions
                 .iter()
-                .any(|d| d.name == name && d.kind == "import")
+                .any(|d| d.name.as_ref() == name && d.kind == "import")
         );
         assert!(
             extracted
                 .occurrences
                 .iter()
-                .any(|o| o.name == name && o.role == "type" && o.target.is_some())
+                .any(|o| o.name.as_ref() == name && o.role == "type" && o.target.is_some())
         );
     }
 }
@@ -239,15 +247,11 @@ fn luau_static_instance_requires_retain_provenance() {
         "a.luau",
         b"local Module = require(game.ReplicatedStorage.Shared.Module)",
     );
-    assert!(
-        extracted
-            .occurrences
-            .iter()
-            .any(|o| o.name == "game.ReplicatedStorage.Shared.Module"
-                && o.role == "require"
-                && o.provenance == "rojo_instance_path"
-                && o.target.is_none())
-    );
+    assert!(extracted.occurrences.iter().any(|o| o.name.as_ref()
+        == "game.ReplicatedStorage.Shared.Module"
+        && o.role == "require"
+        && o.provenance == "rojo_instance_path"
+        && o.target.is_none()));
 }
 
 #[test]
@@ -258,36 +262,34 @@ fn javascript_member_function_assignments_are_symbols_not_lexical_bindings() {
     let copy = extracted
         .definitions
         .iter()
-        .position(|definition| definition.name == "copyToClipboard")
+        .position(|definition| definition.name.as_ref() == "copyToClipboard")
         .unwrap();
     assert_eq!(extracted.definitions[copy].kind, "function");
-    assert!(
-        source[extracted.definitions[copy].start..extracted.definitions[copy].end]
-            .starts_with(b"window.copyToClipboard")
-    );
+    assert!(source[extracted.definitions[copy].range()].starts_with(b"window.copyToClipboard"));
     let declaration = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "copyToClipboard" && occurrence.role == "declaration")
+        .find(|occurrence| {
+            occurrence.name.as_ref() == "copyToClipboard" && occurrence.role == "declaration"
+        })
         .unwrap();
-    assert_eq!(
-        &source[declaration.start..declaration.end],
-        b"copyToClipboard"
-    );
-    assert_eq!(declaration.target, Some(copy));
+    assert_eq!(&source[declaration.range()], b"copyToClipboard");
+    assert_eq!(declaration.target_usize(), Some(copy));
 
     let recursive_call = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "copyToClipboard" && occurrence.role == "call")
+        .find(|occurrence| {
+            occurrence.name.as_ref() == "copyToClipboard" && occurrence.role == "call"
+        })
         .unwrap();
     assert_eq!(recursive_call.target, None);
-    assert_eq!(recursive_call.candidates, vec![copy]);
+    assert_eq!(recursive_call.candidates.as_ref(), &[copy as u32]);
 
     let arrow = extracted
         .definitions
         .iter()
-        .find(|definition| definition.name == "setColorMode")
+        .find(|definition| definition.name.as_ref() == "setColorMode")
         .unwrap();
     assert_eq!(arrow.kind, "function");
 }

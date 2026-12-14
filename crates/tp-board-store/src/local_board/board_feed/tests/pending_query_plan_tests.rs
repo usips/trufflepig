@@ -199,7 +199,7 @@ fn pending_worker_subject_requires_a_canonical_worker_address() {
     call(
         &mut board,
         "codex",
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle: handle.clone(),
             role: WorkerRole::Code,
@@ -207,7 +207,7 @@ fn pending_worker_subject_requires_a_canonical_worker_address() {
             effort: None,
             scope: EntryText::new("verify worker address lookup").unwrap(),
             files: vec!["src/task.rs".into()],
-        },
+        })),
     );
     call(
         &mut board,

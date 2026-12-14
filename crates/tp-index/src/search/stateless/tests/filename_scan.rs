@@ -35,8 +35,8 @@ fn filter_only_file_lookup_reaches_past_catalog_cap_without_parsing_sources() ->
     )?;
 
     assert_eq!(result.hits.len(), 1);
-    assert_eq!(result.hits[0].path, "a05_baselines.rs");
-    assert_eq!(result.hits[0].kind, "file");
+    assert_eq!(result.hits[0].path.as_ref(), "a05_baselines.rs");
+    assert_eq!(result.hits[0].kind.as_ref(), "file");
     assert!(result.hits[0].handle.starts_with("read:path:"));
     assert_eq!(result.coverage["current_source"]["complete"], true);
     assert_eq!(result.coverage["current_source"]["read_files"], 1);
@@ -76,9 +76,12 @@ fn file_kind_text_query_finds_content_without_a_matching_filename() -> Result<()
         &deadline(),
         options(),
     )?;
-    let hit = result.hits.iter().find(|hit| hit.path == "unrelated.rs");
+    let hit = result
+        .hits
+        .iter()
+        .find(|hit| hit.path.as_ref() == "unrelated.rs");
     let hit = hit.expect("free-text file queries search body content");
-    assert_eq!(hit.kind, "file");
+    assert_eq!(hit.kind.as_ref(), "file");
     assert!(hit.handle.starts_with("read:path:"));
     let store = Store::unpublished(&root, &cache)?;
     let shown = source::show(&store, &hit.handle, &OutputBudget::new(1_000)?)?;

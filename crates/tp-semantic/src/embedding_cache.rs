@@ -392,8 +392,10 @@ where
 
 struct CacheWrite {
     key: String,
-    bytes: [u8; DIMENSIONS * 4],
+    bytes: Box<[u8; DIMENSIONS * 4]>,
 }
+
+const _: () = assert!(size_of::<CacheWrite>() == 32);
 
 fn deduplicate_latest(writes: &mut Vec<CacheWrite>) {
     let mut seen = HashSet::with_capacity(writes.len());
@@ -413,9 +415,11 @@ mod tests {
     use std::thread;
 
     fn vector(axis: usize) -> super::super::Embedding {
-        let mut values = [0.0; DIMENSIONS];
+        let mut values = vec![0.0_f32; DIMENSIONS].into_boxed_slice();
         values[axis] = 1.0;
-        super::super::Embedding(values)
+        super::super::Embedding::from_box(
+            values.try_into().expect("vector length matches DIMENSIONS"),
+        )
     }
 
     #[test]

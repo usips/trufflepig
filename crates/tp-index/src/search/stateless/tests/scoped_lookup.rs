@@ -21,12 +21,9 @@ fn scoped_symbol_lookup_parses_only_selected_files_after_a_large_catalog() -> Re
         &deadline(),
         options(),
     )?;
-    assert!(
-        result
-            .hits
-            .iter()
-            .any(|hit| { hit.path == "src/spec/world_harness.rs" && hit.name == "tick_hz" })
-    );
+    assert!(result.hits.iter().any(|hit| {
+        hit.path.as_ref() == "src/spec/world_harness.rs" && hit.name.as_ref() == "tick_hz"
+    }));
     let current = &result.coverage["current_source"];
     assert_eq!(current["read_files"], 1);
     assert_eq!(current["excluded_files"], 0);

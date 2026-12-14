@@ -12,7 +12,7 @@ fn unlink_grammar_and_wire_carry_only_a_full_oid_and_task() {
     assert_eq!(serde_json::to_value(&op).unwrap(), expected);
     assert_eq!(
         serde_json::from_value::<tp_board_domain::BoardOp>(expected).unwrap(),
-        op
+        *op
     );
     assert_eq!(op.plan_id().unwrap().to_string(), "P7");
     assert!(!op.is_read_only());

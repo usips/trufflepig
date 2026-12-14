@@ -67,12 +67,12 @@ pub(super) fn parse_feedback(
                     .as_deref()
                     .map(str::parse::<PlanId>)
                     .transpose()?,
-                metadata: feedback_metadata(options, payload.steer_mode)?,
+                metadata: Box::new(feedback_metadata(options, payload.steer_mode)?),
                 import_key: Some(import_key),
             }
         }
     };
-    Ok(BoardCommand::Op(op))
+    Ok(BoardCommand::Op(Box::new(op)))
 }
 
 fn feedback_metadata(

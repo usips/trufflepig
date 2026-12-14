@@ -116,6 +116,6 @@ fn commit_tasks_retain_all_valid_links_and_unknown_task_falls_back() {
     );
     assert!(matches!(
         board.handle(&request).unwrap().result,
-        BoardResult::CommitsLinked(CommitLinkResult { inserted: 0, .. })
+        BoardResult::CommitsLinked(ref linked) if linked.inserted == 0
     ));
 }

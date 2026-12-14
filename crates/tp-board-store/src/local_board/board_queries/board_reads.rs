@@ -15,10 +15,11 @@ use crate::local_board::board_writes::task_claims;
 use tp_board_domain::board_actor::BoardRecipient;
 use tp_board_domain::board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey};
 use tp_board_domain::board_protocol::{
-    AuthorityRole, BoardErrorCode, BoardReply, BoardResult, EntryCursor, EntryRecord, EntryState,
-    EntryView, FeedbackMetadata, FeedbackRecord, FeedbackVia, LinkedCommit, PlanLifecycleState,
-    PlanRecord, PlanView, ProposalRecord, ReadScope, RepoRegistration, RepoScanTarget,
-    ReviewEvidence, RevisionDiff, RevisionRecord, RevisionSource, TaskRecord,
+    AuthorityRole, BoardErrorCode, BoardReply, BoardResult, EntryCapabilities, EntryCursor,
+    EntryRecord, EntryState, EntryView, FeedbackMetadata, FeedbackRecord, FeedbackVia,
+    LinkedCommit, PlanLifecycleState, PlanRecord, PlanView, ProposalRecord, ReadScope,
+    RepoRegistration, RepoScanTarget, ReviewEvidence, RevisionDiff, RevisionRecord, RevisionSource,
+    TaskRecord,
 };
 use tp_board_domain::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, ProposalState};
 use tp_kernel::request_context::HarnessLabel;
@@ -54,10 +55,10 @@ pub(in crate::local_board) fn show(
     target: &BoardRef,
 ) -> Result<BoardReply, BoardError> {
     let result = match target {
-        BoardRef::Plan(plan) => BoardResult::Plan(plan_view(tx, ctx, *plan)?),
-        BoardRef::Task(task) => BoardResult::TaskView(task_view(tx, ctx, *task)?),
-        BoardRef::Entry(id) => BoardResult::Entry(entry_view(tx, ctx, *id)?),
-        BoardRef::Revision(id) => BoardResult::Revision(revision(tx, *id)?),
+        BoardRef::Plan(plan) => BoardResult::Plan(Box::new(plan_view(tx, ctx, *plan)?)),
+        BoardRef::Task(task) => BoardResult::TaskView(Box::new(task_view(tx, ctx, *task)?)),
+        BoardRef::Entry(id) => BoardResult::Entry(Box::new(entry_view(tx, ctx, *id)?)),
+        BoardRef::Revision(id) => BoardResult::Revision(Box::new(revision(tx, *id)?)),
         BoardRef::Span(span) => {
             let plan = plan(tx, span.plan)?;
             let end = span.end.map_or(plan.head_revision, |end| end.get());
@@ -67,7 +68,7 @@ pub(in crate::local_board) fn show(
                     "revision range is reversed",
                 ));
             }
-            BoardResult::Diff(RevisionDiff {
+            BoardResult::Diff(Box::new(RevisionDiff {
                 before: revision(
                     tx,
                     PlanRevision {
@@ -79,7 +80,7 @@ pub(in crate::local_board) fn show(
                     tx,
                     PlanRevision::new(span.plan, end).map_err(BoardError::from)?,
                 )?,
-            })
+            }))
         }
         _ => {
             return Err(invalid(

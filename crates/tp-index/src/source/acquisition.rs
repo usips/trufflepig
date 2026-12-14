@@ -175,7 +175,7 @@ pub fn acquire_entry(
                 coded!(InvalidSide, "live sources have no historical side")
             );
             let expected =
-                ContentRevision::parse(hit.revision.as_deref().with_coded_context(|| {
+                ContentRevision::parse(hit.revision().with_coded_context(|| {
                     coded!(SourceExcluded, "no indexed source revision")
                 })?)?;
             let bytes = read_contained(
@@ -191,15 +191,15 @@ pub fn acquire_entry(
                     "source revision changed; search again or use explicit current path coordinates"
                 )
             );
-            let span = if hit.kind == "file" {
+            let span = if hit.kind.as_ref() == "file" {
                 ByteSpan::new(0, bytes.len())?
             } else {
-                ByteSpan::new(hit.start, hit.end)?
+                ByteSpan::new(hit.start_usize(), hit.end_usize())?
             }
             .validate(bytes.len())?;
             Ok(AcquiredSource {
                 bytes,
-                path: hit.path,
+                path: hit.path.into_string(),
                 revision,
                 span,
                 verified: true,

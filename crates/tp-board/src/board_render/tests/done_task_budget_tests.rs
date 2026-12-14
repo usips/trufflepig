@@ -23,7 +23,7 @@ fn done_tasks() -> Vec<TaskRecord> {
 fn done_pages() -> [BoardResult; 2] {
     let plan = PlanId::new(7).unwrap();
     [
-        BoardResult::Tasks(TaskPage {
+        BoardResult::Tasks(Box::new(TaskPage {
             plan,
             column: Some(TaskColumn::Done),
             order: TaskOrder::RecentFirst,
@@ -35,15 +35,15 @@ fn done_pages() -> [BoardResult; 2] {
             next_after: None,
             next_before: None,
             omitted: 0,
-        }),
-        BoardResult::DoneTasks(DoneTasksPage {
+        })),
+        BoardResult::DoneTasks(Box::new(DoneTasksPage {
             scope: ReadScope::All,
             tasks: done_tasks(),
             before: None,
             next_before: None,
             omitted: 0,
             server_now: 1700000000,
-        }),
+        })),
     ]
 }
 
@@ -107,14 +107,14 @@ fn done_task_lines_include_completion_and_continuation() {
     };
     let reply = BoardReply::new(
         "local",
-        BoardResult::DoneTasks(DoneTasksPage {
+        BoardResult::DoneTasks(Box::new(DoneTasksPage {
             scope: ReadScope::All,
             tasks: vec![done_tasks().pop().unwrap()],
             before: None,
             next_before: Some(cursor),
             omitted: 1,
             server_now: 1700000000,
-        }),
+        })),
     );
     let budget = OutputBudget::new(1200)
         .unwrap()

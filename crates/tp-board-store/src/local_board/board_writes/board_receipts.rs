@@ -53,7 +53,7 @@ pub(in crate::local_board) fn read_receipt(
     Ok(BoardReceipt {
         key,
         state: BoardReceiptState::Committed,
-        change: Some(change),
+        change: Some(*change),
     })
 }
 
@@ -98,7 +98,14 @@ pub(in crate::local_board) fn receipt_current(
             let BoardResult::Change(change) = &reply.result else {
                 return Ok(false);
             };
-            structured_task_post_receipt_current(tx, ctx, *task, change.entry, progress, *verdict)
+            structured_task_post_receipt_current(
+                tx,
+                ctx,
+                *task,
+                change.entry,
+                progress.as_deref(),
+                *verdict,
+            )
         }
         BoardOp::Post {
             progress, verdict, ..
@@ -179,7 +186,7 @@ pub(in crate::local_board) fn receipt_current(
             )
             .map_err(sql_error)
         }
-        BoardOp::WorkerAdd { .. } => {
+        BoardOp::WorkerAdd(_) => {
             let BoardResult::Change(change) = &reply.result else {
                 return Ok(false);
             };
@@ -221,7 +228,7 @@ fn structured_task_post_receipt_current(
     ctx: &super::super::WriteContext,
     task: TaskId,
     entry: EntryId,
-    progress: &Option<ProgressInput>,
+    progress: Option<&ProgressInput>,
     verdict: Option<ReviewVerdict>,
 ) -> Result<bool, BoardError> {
     let Some(claim) = super::task_claims::active_claim(tx, task, ctx.now, ctx.claim_ttl_secs)?

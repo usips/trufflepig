@@ -37,7 +37,7 @@ fn common_directory_rekeys_when_unrelated_repository_replaces_content() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: original.clone(),
+                registration: Box::new(original.clone()),
             },
         ))
         .unwrap();
@@ -67,7 +67,7 @@ fn common_directory_rekeys_when_unrelated_repository_replaces_content() {
         .unwrap();
     assert!(matches!(
         link.result,
-        BoardResult::CommitsLinked(CommitLinkResult { inserted: 1, .. })
+        BoardResult::CommitsLinked(ref linked) if linked.inserted == 1
     ));
     std::fs::remove_dir_all(fixture.root.join(".git")).unwrap();
     fixture.git(&["init", "--quiet", "--initial-branch=main"]);
@@ -79,7 +79,7 @@ fn common_directory_rekeys_when_unrelated_repository_replaces_content() {
         .handle(&BoardRequest::new(
             actor,
             BoardOp::RegisterRepo {
-                registration: replacement.clone(),
+                registration: Box::new(replacement.clone()),
             },
         ))
         .unwrap();
@@ -179,7 +179,7 @@ fn disjoint_roots_rekey_starts_without_copied_plan_links() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: original.clone(),
+                registration: Box::new(original.clone()),
             },
         ))
         .unwrap();
@@ -187,7 +187,7 @@ fn disjoint_roots_rekey_starts_without_copied_plan_links() {
         .handle(&BoardRequest::new(
             actor,
             BoardOp::RegisterRepo {
-                registration: replaced.clone(),
+                registration: Box::new(replaced.clone()),
             },
         ))
         .unwrap();

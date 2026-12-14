@@ -3,9 +3,9 @@ use super::*;
 fn definition(name: &str, start: usize, end: usize) -> Definition {
     Definition {
         name: name.into(),
-        kind: "function".into(),
-        start,
-        end,
+        kind: tp_extract::DefinitionKind::Function,
+        start: u32::try_from(start).unwrap(),
+        end: u32::try_from(end).unwrap(),
         container: None,
     }
 }

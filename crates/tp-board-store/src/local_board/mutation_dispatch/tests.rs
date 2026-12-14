@@ -5,8 +5,8 @@ use tp_board_domain::board_actor::{BoardActor, BoardRecipient};
 use tp_board_domain::board_ids::{BoardRef, EntryId, PlanId, TaskId};
 use tp_board_domain::board_protocol::{
     AuthorityRole, AuthoritySource, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult,
-    ClaimResume, ProgressInput, ProgressStep, WorkerAddress, WorkerEndReason, WorkerHandle,
-    WorkerRole,
+    ClaimResume, ProgressInput, ProgressStep, WorkerAddOp, WorkerAddress, WorkerEndReason,
+    WorkerHandle, WorkerRole,
 };
 use tp_board_domain::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle};
 use tp_kernel::request_context::HarnessLabel;
@@ -32,7 +32,7 @@ fn change(reply: BoardReply) -> tp_board_domain::board_protocol::BoardChange {
     let BoardResult::Change(change) = reply.result else {
         panic!("expected mutation receipt");
     };
-    change
+    *change
 }
 
 fn create_plan(board: &mut LocalBoard) -> PlanId {
@@ -178,7 +178,7 @@ fn progress_post(actor: BoardActor, task: TaskId) -> BoardRequest {
             body: EntryText::new("same structured update").unwrap(),
             to: None,
             supersedes: None,
-            progress: Some(ProgressInput {
+            progress: Some(Box::new(ProgressInput {
                 head: None,
                 step: Some(ProgressStep {
                     current: 1,
@@ -187,7 +187,7 @@ fn progress_post(actor: BoardActor, task: TaskId) -> BoardRequest {
                 tests: None,
                 gates: Vec::new(),
                 eta_secs: None,
-            }),
+            })),
             verdict: None,
         },
     )
@@ -320,7 +320,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
     board
         .handle(&BoardRequest::new(
             lead,
-            BoardOp::WorkerAdd {
+            BoardOp::WorkerAdd(Box::new(WorkerAddOp {
                 task: worker_task,
                 handle: handle.clone(),
                 role: WorkerRole::Code,
@@ -328,7 +328,7 @@ fn bound_worker_post_refreshes_only_its_parent_claim() {
                 effort: Some("high".to_owned()),
                 scope: EntryText::new("implement the task").unwrap(),
                 files: vec!["src/example.rs".to_owned()],
-            },
+            })),
         ))
         .unwrap();
     board
@@ -514,7 +514,7 @@ fn worker_add_does_not_replay_after_its_worker_ends() {
     let handle = WorkerHandle::parse("helper").unwrap();
     let add = BoardRequest::new(
         lead.clone(),
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(WorkerAddOp {
             task,
             handle: handle.clone(),
             role: WorkerRole::Code,
@@ -522,7 +522,7 @@ fn worker_add_does_not_replay_after_its_worker_ends() {
             effort: Some("high".to_owned()),
             scope: EntryText::new("implement the task").unwrap(),
             files: vec!["src/example.rs".to_owned()],
-        },
+        })),
     );
     board.handle(&add).unwrap();
     board

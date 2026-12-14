@@ -18,7 +18,7 @@ pub(super) fn attach_current_handles(
     deadline: &QueryDeadline,
     current: &mut CurrentCoverage,
 ) -> Result<()> {
-    let mut by_path: HashMap<String, Vec<usize>> = HashMap::with_capacity(set.hits.len());
+    let mut by_path: HashMap<Box<str>, Vec<usize>> = HashMap::with_capacity(set.hits.len());
     let mut order = Vec::with_capacity(set.hits.len());
     for (index, hit) in set.hits.iter().enumerate() {
         by_path
@@ -40,7 +40,7 @@ pub(super) fn attach_current_handles(
         let indices = &by_path[encoded_path];
         let extracted = indices
             .iter()
-            .any(|&index| set.hits[index].revision.is_some());
+            .any(|&index| set.hits[index].revision().is_some());
         let relative = tp_kernel::path_codec::decode_path(encoded_path)?;
         let bytes = match source::read_contained(root, &relative, source::MAX_READ_BYTES) {
             Ok(bytes) => bytes,
@@ -57,24 +57,25 @@ pub(super) fn attach_current_handles(
         let revision = ContentRevision::of(&bytes).to_string();
         for &index in indices {
             let hit = &mut set.hits[index];
-            match hit.revision.as_deref() {
+            match hit.revision() {
                 Some(expected) if expected != revision => bail!(coded!(
                     StaleSource,
                     "current file changed during stateless search; search again"
                 )),
                 Some(_) => {}
-                None if hit.kind == "file" => hit.revision = Some(revision.clone()),
+                None if hit.kind.as_ref() == "file" => hit.set_revision(Some(revision.as_str())),
                 None => {
                     dropped += 1;
                     continue;
                 }
             }
-            let (start, end) = if hit.kind == "file" && hit.start == 0 && hit.end == 0 {
+            let (start, end) = if hit.kind.as_ref() == "file" && hit.start == 0 && hit.end == 0 {
                 (0, bytes.len())
             } else {
-                (hit.start, hit.end)
+                (hit.start_usize(), hit.end_usize())
             };
-            hit.handle = stateless_hit_handle(root, &relative, &bytes, start, end)?;
+            hit.handle =
+                stateless_hit_handle(root, &relative, &bytes, start, end)?.into_boxed_str();
             verified[index] = true;
         }
     }

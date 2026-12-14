@@ -88,7 +88,8 @@ pub(super) fn lines_result(result: &BoardResult) -> String {
             writeln!(
                 text,
                 "permissions: decide={} supersede={}",
-                view.can_decide, view.can_supersede
+                view.capabilities.can_decide(),
+                view.capabilities.can_supersede()
             )
             .unwrap();
             if let Some(proposal) = &view.proposal {

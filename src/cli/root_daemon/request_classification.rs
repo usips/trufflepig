@@ -45,7 +45,7 @@ pub(crate) fn classify(args: &[String]) -> Result<ClassifiedDaemonRequest> {
         let rerank = !options.no_cache
             && (options.rerank || config.as_ref().is_some_and(|c| c.semantic.rerank))
             && !options.no_rerank;
-        let lane = if query.regex {
+        let lane = if query.is_regex() {
             RequestLane::Regex
         } else if semantic_shape && (semantic || rerank) {
             RequestLane::Semantic
@@ -267,7 +267,7 @@ mod tests {
         .unwrap();
         assert_eq!(selection, Some(WorkspaceSelector::All));
         assert_eq!(words, ["search", "kind:function", "re:needle"]);
-        assert!(Query::parse(&words[1..].join(" ")).unwrap().regex);
+        assert!(Query::parse(&words[1..].join(" ")).unwrap().is_regex());
     }
 
     #[test]

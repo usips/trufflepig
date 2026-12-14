@@ -69,7 +69,7 @@ impl ResultSetStore {
         }
         let mut id = ResultSetId::generate().to_string();
         for (ordinal, hit) in set.hits.iter_mut().enumerate() {
-            *hit.handle_mut() = format!("{id}:{}", ordinal + 1);
+            hit.set_handle(format!("{id}:{}", ordinal + 1));
         }
         let mut payload = serde_json::to_string(&set)?;
         self.ensure_live()?;
@@ -105,7 +105,7 @@ impl ResultSetStore {
         {
             id = ResultSetId::generate().to_string();
             for (ordinal, hit) in set.hits.iter_mut().enumerate() {
-                *hit.handle_mut() = format!("{id}:{}", ordinal + 1);
+                hit.set_handle(format!("{id}:{}", ordinal + 1));
             }
             payload = serde_json::to_string(&set)?;
         }

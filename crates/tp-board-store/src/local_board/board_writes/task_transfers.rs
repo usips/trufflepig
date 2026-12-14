@@ -279,7 +279,7 @@ fn change_reply(
 ) -> BoardReply {
     BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             entry,
             seq: ctx.seq,
             plan: Some(source.plan),
@@ -287,6 +287,6 @@ fn change_reply(
             task: Some(source),
             transferred_to: Some(destination),
             deduplicated: false,
-        }),
+        })),
     )
 }

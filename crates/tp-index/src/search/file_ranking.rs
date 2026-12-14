@@ -47,7 +47,7 @@ pub(crate) enum FileEvidence {
 impl FileEvidence {
     /// Classifies the strongest rerank evidence carried by one actual lane hit.
     pub(crate) fn of(hit: &Hit, policy: &FusionPolicy) -> Self {
-        match hit.provenance.as_deref() {
+        match hit.provenance() {
             _ if policy.identifier_tier && policy.prior.names_exactly(&hit.path) => Self::Named,
             Some("phrase") => Self::Phrase,
             _ if !policy.identifier_tier => Self::Absent,
@@ -93,12 +93,14 @@ where
     I: IntoIterator<Item = L>,
     L: AsRef<[Hit]>,
 {
-    let mut files: BTreeMap<String, FileScore> = BTreeMap::new();
+    let mut files: BTreeMap<Box<str>, FileScore> = BTreeMap::new();
     for (lane_index, lane) in lanes.into_iter().enumerate() {
         let lane = lane.as_ref();
         let mut representatives: BTreeMap<&str, (usize, &Hit)> = BTreeMap::new();
         for (rank, hit) in lane.iter().enumerate() {
-            representatives.entry(&hit.path).or_insert((rank, hit));
+            representatives
+                .entry(hit.path.as_ref())
+                .or_insert((rank, hit));
         }
 
         let mut representatives: Vec<_> = representatives.into_values().collect();
@@ -165,7 +167,7 @@ where
 /// Lane weights: an identifier query's exact declarations ×3, phrase matches
 /// and exact filenames ×2, partial filenames ×0.5, every other lane ×1.
 fn lane_weight(hit: &Hit, policy: &FusionPolicy) -> f64 {
-    match hit.provenance.as_deref() {
+    match hit.provenance() {
         Some("exact_identifier") if policy.identifier_tier && !is_local_kind(&hit.kind) => 3.0,
         Some("phrase" | "filename_exact") => 2.0,
         Some("filename_partial") => 0.5,
@@ -202,25 +204,7 @@ mod tests {
     };
 
     fn hit(path: &str, start: usize, provenance: &str) -> Hit {
-        Hit {
-            handle: String::new(),
-            path: path.into(),
-            revision: None,
-            start,
-            end: start + 1,
-            start_line: 1,
-            end_line: 1,
-            name: path.into(),
-            kind: "region".into(),
-            container: None,
-            provenance: Some(provenance.into()),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        }
+        Hit::new(path, start, start + 1, 1, 1, path, "region").with_provenance(Some(provenance))
     }
 
     #[test]
@@ -236,8 +220,8 @@ mod tests {
             hit("assets/programmable_control.ron", 0, "filename_tokens"),
         ];
         let fused = fuse_search_file_lanes([lexical, filenames], &WEIGHTED);
-        assert_eq!(fused[0].path, "content/control.luau");
-        assert_eq!(fused[0].provenance.as_deref(), Some("lexical"));
+        assert_eq!(fused[0].path.as_ref(), "content/control.luau");
+        assert_eq!(fused[0].provenance(), Some("lexical"));
     }
 
     #[test]
@@ -248,8 +232,8 @@ mod tests {
         duplicate.push(hit("b.rs", 7, "lexical"));
         let fused = fuse_search_file_lanes([duplicate.as_slice()], &UNWEIGHTED);
         assert_eq!(fused.len(), 2);
-        assert_eq!(fused[0].path, "a.rs");
-        assert_eq!(fused[1].path, "b.rs");
+        assert_eq!(fused[0].path.as_ref(), "a.rs");
+        assert_eq!(fused[1].path.as_ref(), "b.rs");
     }
 
     #[test]
@@ -260,11 +244,11 @@ mod tests {
         assert_eq!(
             fused
                 .iter()
-                .map(|hit| hit.path.as_str())
+                .map(|hit| hit.path.as_ref())
                 .collect::<Vec<_>>(),
             ["a.rs", "b.rs"]
         );
-        assert_eq!(fused[0].provenance.as_deref(), Some("exact"));
+        assert_eq!(fused[0].provenance(), Some("exact"));
     }
 
     #[test]
@@ -280,7 +264,7 @@ mod tests {
             ..WEIGHTED
         };
         let fused = fuse_search_file_lanes([lexical.as_slice()], &policy);
-        let paths: Vec<_> = fused.iter().map(|hit| hit.path.as_str()).collect();
+        let paths: Vec<_> = fused.iter().map(|hit| hit.path.as_ref()).collect();
         assert_eq!(
             paths,
             ["src/sim/item_slots.rs", "src/sim/tests.rs", "AGENTS.md"]
@@ -296,7 +280,7 @@ mod tests {
             },
         );
         // tests.rs: 1/62 + 0.7/61 beats item_slots.rs: 1/61.
-        assert_eq!(refused[0].path, "src/sim/tests.rs");
+        assert_eq!(refused[0].path.as_ref(), "src/sim/tests.rs");
     }
 
     #[test]
@@ -326,8 +310,8 @@ mod tests {
             ],
             &policy,
         );
-        assert_eq!(fused[0].path, "crates/core/src/tick_rate.rs");
-        assert_eq!(fused.last().unwrap().path, "src/other.rs");
+        assert_eq!(fused[0].path.as_ref(), "crates/core/src/tick_rate.rs");
+        assert_eq!(fused.last().unwrap().path.as_ref(), "src/other.rs");
     }
 
     #[test]
@@ -353,7 +337,7 @@ mod tests {
             ],
             &policy,
         );
-        let paths: Vec<_> = fused.iter().map(|hit| hit.path.as_str()).collect();
+        let paths: Vec<_> = fused.iter().map(|hit| hit.path.as_ref()).collect();
         assert_eq!(paths, ["src/defs.rs", "src/uses.rs", "src/other.rs"]);
         // Re-fusing with semantic hits keeps the tier through representative provenance.
         let refused = fuse_search_file_lanes(
@@ -363,13 +347,13 @@ mod tests {
                 ..policy
             },
         );
-        assert_eq!(refused[2].path, "src/other.rs");
+        assert_eq!(refused[2].path.as_ref(), "src/other.rs");
         // Without the identifier tier, the same lanes let the filename match lead.
         let untiered = fuse_search_file_lanes(
             [exact.as_slice(), lexical.as_slice(), filenames.as_slice()],
             &WEIGHTED,
         );
-        assert_eq!(untiered[0].path, "src/other.rs");
+        assert_eq!(untiered[0].path.as_ref(), "src/other.rs");
     }
 
     #[test]
@@ -377,7 +361,7 @@ mod tests {
         let phrase = [hit("b.rs", 0, "phrase")];
         let lexical = [hit("a.rs", 0, "lexical"), hit("b.rs", 0, "lexical")];
         let fused = fuse_search_file_lanes([phrase.as_slice(), lexical.as_slice()], &WEIGHTED);
-        assert_eq!(fused[0].path, "b.rs");
-        assert_eq!(fused[0].provenance.as_deref(), Some("phrase"));
+        assert_eq!(fused[0].path.as_ref(), "b.rs");
+        assert_eq!(fused[0].provenance(), Some("phrase"));
     }
 }

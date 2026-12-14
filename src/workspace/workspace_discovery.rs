@@ -9,25 +9,50 @@ use tp_runtime::workspace_config::{
     CONFIG_NAME, RegistryDocument, WorkspaceConfig, read_document, registry_path, resolve_path,
 };
 
+/// Whether the caller pinned `--root` explicitly.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RootSelection {
+    Implicit,
+    Explicit,
+}
+
+/// How workspace discovery resolves `--workspace`, `--no-workspace`, and `--root`.
+#[derive(Clone, Copy, Debug)]
+pub enum WorkspaceDiscoveryMode<'a> {
+    Disabled,
+    Auto { root: RootSelection },
+    Explicit { path: &'a Path, root: RootSelection },
+}
+
+impl<'a> WorkspaceDiscoveryMode<'a> {
+    pub fn from_cli(
+        explicit: Option<&'a Path>,
+        no_workspace: bool,
+        root: RootSelection,
+    ) -> Result<Self> {
+        ensure!(
+            !(no_workspace && explicit.is_some()),
+            "--workspace conflicts with --no-workspace"
+        );
+        Ok(if no_workspace {
+            Self::Disabled
+        } else if let Some(path) = explicit {
+            Self::Explicit { path, root }
+        } else {
+            Self::Auto { root }
+        })
+    }
+}
+
 /// The workspace selected by `--workspace`, the nearest ancestor configuration,
 /// or the registry; `None` outside every workspace or with `--no-workspace`.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "debt: P98.9 replace workspace discover bool flags with WorkspaceDiscoveryMode enum"
-)]
-pub fn discover(
-    start: &Path,
-    explicit: Option<&Path>,
-    no_workspace: bool,
-    explicit_root: bool,
-) -> Result<Option<WorkspaceConfig>> {
-    ensure!(
-        !(no_workspace && explicit.is_some()),
-        "--workspace conflicts with --no-workspace"
-    );
-    if no_workspace {
-        return Ok(None);
-    }
+pub fn discover(start: &Path, mode: WorkspaceDiscoveryMode<'_>) -> Result<Option<WorkspaceConfig>> {
+    let (explicit, root) = match mode {
+        WorkspaceDiscoveryMode::Disabled => return Ok(None),
+        WorkspaceDiscoveryMode::Auto { root } => (None, root),
+        WorkspaceDiscoveryMode::Explicit { path, root } => (Some(path), root),
+    };
+    let explicit_root = root == RootSelection::Explicit;
     let start = resolve_path(start, &std::env::current_dir()?)?;
     if let Some(path) = explicit {
         let config = WorkspaceConfig::load(path)?;

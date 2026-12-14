@@ -4,7 +4,10 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use super::super::bindings::{Binding, text};
-use super::super::{Definition, Extraction, Occurrence};
+use super::super::{
+    DefIndex, Definition, DefinitionKind, Extraction, Occurrence, OccurrenceRole, Provenance,
+    byte_u32,
+};
 use super::csharp_scopes::{
     ancestor, binding_scope, display_name, has_conditional_ancestor, identifier_tokens, join,
 };
@@ -65,7 +68,7 @@ pub(super) fn collect(
                 node,
                 name,
                 &label,
-                "namespace",
+                DefinitionKind::Namespace,
                 container.clone(),
                 2,
                 SymbolVisibility::NonResolvableHoisted,
@@ -77,33 +80,16 @@ pub(super) fn collect(
             child_container = Some(join(container.clone(), label));
             (None, None)
         }
-        "class_declaration" => (Some("class"), node.child_by_field_name("name")),
-        "interface_declaration" => (Some("interface"), node.child_by_field_name("name")),
-        "struct_declaration" => (Some("struct"), node.child_by_field_name("name")),
-        "record_declaration" => (Some("record"), node.child_by_field_name("name")),
-        "enum_declaration" => (Some("enum"), node.child_by_field_name("name")),
-        "delegate_declaration" => (Some("delegate"), node.child_by_field_name("name")),
-        "method_declaration" => (Some("method"), node.child_by_field_name("name")),
-        "constructor_declaration" => (Some("constructor"), node.child_by_field_name("name")),
-        "local_function_statement" => (Some("function"), node.child_by_field_name("name")),
-        "property_declaration" => (Some("property"), node.child_by_field_name("name")),
-        "event_declaration" => (Some("event"), node.child_by_field_name("name")),
-        "enum_member_declaration" => (Some("enum_member"), node.child_by_field_name("name")),
-        "type_parameter" => (Some("type_parameter"), node.child_by_field_name("name")),
-        "parameter" => (Some("parameter"), node.child_by_field_name("name")),
-        "implicit_parameter" => (Some("parameter"), Some(node)),
+        "implicit_parameter" => (Some(DefinitionKind::Parameter), Some(node)),
         "variable_declarator" => {
             let kind = if ancestor(node, "event_field_declaration") {
-                "event"
+                DefinitionKind::Event
             } else if ancestor(node, "field_declaration") {
-                "field"
+                DefinitionKind::Field
             } else {
-                "local"
+                DefinitionKind::Local
             };
             (Some(kind), node.child_by_field_name("name"))
-        }
-        "catch_declaration" | "declaration_expression" => {
-            (Some("local"), node.child_by_field_name("name"))
         }
         "foreach_statement" => {
             if let Some(left) = node.child_by_field_name("left") {
@@ -114,7 +100,7 @@ pub(super) fn collect(
                         node,
                         name,
                         text(name, source),
-                        "local",
+                        DefinitionKind::Local,
                         container.clone(),
                         1,
                         SymbolVisibility::LexicalResolvable,
@@ -127,29 +113,33 @@ pub(super) fn collect(
             }
             (None, None)
         }
-        _ => (None, None),
+        other => match named_declaration_kind(other) {
+            Some(kind) => (Some(kind), node.child_by_field_name("name")),
+            None => (None, None),
+        },
     };
 
     if let (Some(kind), Some(name)) = (kind, name) {
         let display = display_name(name, source);
         let type_symbol = matches!(
             kind,
-            "class"
-                | "interface"
-                | "struct"
-                | "record"
-                | "enum"
-                | "delegate"
-                | "type_parameter"
-                | "namespace"
+            DefinitionKind::Class
+                | DefinitionKind::Interface
+                | DefinitionKind::Struct
+                | DefinitionKind::Record
+                | DefinitionKind::Enum
+                | DefinitionKind::Delegate
+                | DefinitionKind::TypeParameter
+                | DefinitionKind::Namespace
         );
-        let local = matches!(kind, "local" | "parameter");
-        let visibility = if local {
-            SymbolVisibility::LexicalResolvable
-        } else if matches!(kind, "type_parameter" | "function") {
-            SymbolVisibility::HoistedResolvable
-        } else {
-            SymbolVisibility::NonResolvableHoisted
+        let visibility = match kind {
+            DefinitionKind::Local | DefinitionKind::Parameter => {
+                SymbolVisibility::LexicalResolvable
+            }
+            DefinitionKind::TypeParameter | DefinitionKind::Function => {
+                SymbolVisibility::HoistedResolvable
+            }
+            _ => SymbolVisibility::NonResolvableHoisted,
         };
         add_symbol(
             node,
@@ -164,40 +154,11 @@ pub(super) fn collect(
             declarations,
             owners,
         );
-        if matches!(
-            kind,
-            "class"
-                | "interface"
-                | "struct"
-                | "record"
-                | "enum"
-                | "delegate"
-                | "method"
-                | "constructor"
-                | "function"
-                | "property"
-                | "field"
-                | "event"
-        ) {
+        if is_container_kind(kind) {
             child_container = Some(join(container, display));
         }
     }
 
-    if node.kind() == "type_parameter_list" {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            collect(
-                child,
-                source,
-                child_container.clone(),
-                result,
-                bindings,
-                declarations,
-                owners,
-            );
-        }
-        return;
-    }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         collect(
@@ -212,6 +173,45 @@ pub(super) fn collect(
     }
 }
 
+fn named_declaration_kind(node_kind: &str) -> Option<DefinitionKind> {
+    Some(match node_kind {
+        "class_declaration" => DefinitionKind::Class,
+        "interface_declaration" => DefinitionKind::Interface,
+        "struct_declaration" => DefinitionKind::Struct,
+        "record_declaration" => DefinitionKind::Record,
+        "enum_declaration" => DefinitionKind::Enum,
+        "delegate_declaration" => DefinitionKind::Delegate,
+        "method_declaration" => DefinitionKind::Method,
+        "constructor_declaration" => DefinitionKind::Constructor,
+        "local_function_statement" => DefinitionKind::Function,
+        "property_declaration" => DefinitionKind::Property,
+        "event_declaration" => DefinitionKind::Event,
+        "enum_member_declaration" => DefinitionKind::EnumMember,
+        "type_parameter" => DefinitionKind::TypeParameter,
+        "parameter" => DefinitionKind::Parameter,
+        "catch_declaration" | "declaration_expression" => DefinitionKind::Local,
+        _ => return None,
+    })
+}
+
+fn is_container_kind(kind: DefinitionKind) -> bool {
+    matches!(
+        kind,
+        DefinitionKind::Class
+            | DefinitionKind::Interface
+            | DefinitionKind::Struct
+            | DefinitionKind::Record
+            | DefinitionKind::Enum
+            | DefinitionKind::Delegate
+            | DefinitionKind::Method
+            | DefinitionKind::Constructor
+            | DefinitionKind::Function
+            | DefinitionKind::Property
+            | DefinitionKind::Field
+            | DefinitionKind::Event
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "internal C# declaration builder passes borrowed AST and extraction state"
@@ -220,7 +220,7 @@ fn add_symbol(
     node: Node<'_>,
     name: Node<'_>,
     spelling: &str,
-    kind: &str,
+    kind: DefinitionKind,
     container: Option<String>,
     namespaces: u8,
     visibility: SymbolVisibility,
@@ -233,7 +233,7 @@ fn add_symbol(
         return;
     }
     let definition = result.definitions.len();
-    let scope = binding_scope(node, kind);
+    let scope = binding_scope(node, kind.as_str());
     let token = name.byte_range();
     let conditional = has_conditional_ancestor(node);
     let hoisted = !matches!(visibility, SymbolVisibility::LexicalResolvable);
@@ -250,24 +250,29 @@ fn add_symbol(
     });
     result.definitions.push(Definition {
         name: spelling.into(),
-        kind: kind.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        container,
+        kind,
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        container: container.map(String::into_boxed_str),
     });
     result.occurrences.push(Occurrence {
         name: spelling.into(),
-        start: token.start,
-        end: token.end,
-        role: "declaration".into(),
-        target: Some(definition),
-        candidates: Vec::new(),
-        provenance: "syntax_declaration".into(),
+        start: byte_u32(token.start),
+        end: byte_u32(token.end),
+        role: OccurrenceRole::Declaration,
+        target: DefIndex::from_usize(definition),
+        candidates: Box::default(),
+        provenance: Provenance::SyntaxDeclaration,
     });
     declarations.push(token);
     if matches!(
         kind,
-        "method" | "constructor" | "function" | "property" | "field" | "event"
+        DefinitionKind::Method
+            | DefinitionKind::Constructor
+            | DefinitionKind::Function
+            | DefinitionKind::Property
+            | DefinitionKind::Field
+            | DefinitionKind::Event
     ) {
         owners.insert(node.start_byte(), definition);
     }

@@ -109,7 +109,7 @@ fn save_change(store: &Store, identity: HistoricalSource) -> String {
         store,
         0,
         serde_json::json!({}),
-        vec![ResultEntry::Change(change)],
+        vec![ResultEntry::Change(Box::new(change))],
         false,
     )
     .unwrap();

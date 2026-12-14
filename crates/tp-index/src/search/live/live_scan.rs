@@ -111,9 +111,9 @@ pub(super) fn scan_file_matches(
             e.definitions
                 .iter()
                 .filter(|d| {
-                    d.start <= matched.start()
-                        && d.end >= matched.end()
-                        && (query.kind.is_empty() || query.kind == d.kind)
+                    d.start_usize() <= matched.start()
+                        && d.end_usize() >= matched.end()
+                        && (query.kind.is_empty() || d.kind == query.kind.as_str())
                 })
                 .min_by_key(|d| d.end - d.start)
         });
@@ -125,30 +125,29 @@ pub(super) fn scan_file_matches(
             break;
         }
         previous_line = Some(start_line);
-        hits.push(Hit {
-            handle: String::new(),
-            path: path.to_owned(),
-            revision: Some(revision.clone()),
-            start: matched.start(),
-            end: matched.end(),
-            start_line,
-            end_line,
-            name: String::from_utf8_lossy(matched.as_bytes())
-                .chars()
-                .take(96)
-                .collect(),
-            kind: definition
-                .map(|d| d.kind.clone())
-                .unwrap_or_else(|| "region".into()),
-            container: definition.map(|d| d.name.clone()),
-            provenance: Some("live_regex".into()),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: snippets::preview(source, matched.start(), matched.end(), start_line, &[], ""),
-            differs: false,
-        });
+        let name: String = String::from_utf8_lossy(matched.as_bytes())
+            .chars()
+            .take(96)
+            .collect();
+        let kind = definition.map_or("region", |d| d.kind.as_str());
+        let container = definition.map(|d| d.name.as_ref());
+        let snippet =
+            snippets::preview(source, matched.start(), matched.end(), start_line, &[], "");
+        hits.push(
+            Hit::new(
+                path,
+                matched.start(),
+                matched.end(),
+                start_line,
+                end_line,
+                name,
+                kind,
+            )
+            .with_revision(Some(revision.as_str()))
+            .with_container(container)
+            .with_provenance(Some("live_regex"))
+            .with_snippet(snippet),
+        );
     }
     Ok(())
 }

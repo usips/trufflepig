@@ -52,7 +52,7 @@ pub(super) fn render_inbox(
             format!("board inbox --wait{scope_flag}")
         };
         let mut candidate = reply.clone();
-        candidate.result = BoardResult::Inbox(visible);
+        candidate.result = BoardResult::Inbox(Box::new(visible));
         let omitted_open = inbox
             .open_omitted
             .saturating_add(inbox.open.len() - open_count);

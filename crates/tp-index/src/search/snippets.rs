@@ -37,21 +37,29 @@ pub(super) fn attach(store: &Store, terms: &[String], hits: &mut [Hit]) -> Resul
     pending.extend(
         hits.iter_mut()
             .take(SNIPPET_HITS)
-            .filter(|hit| hit.snippet.is_none() && hit.revision.is_some()),
+            .filter(|hit| hit.snippet().is_none() && hit.revision().is_some()),
     );
-    pending.sort_unstable_by(|a, b| a.revision.cmp(&b.revision));
+    pending.sort_unstable_by(|a, b| a.revision().cmp(&b.revision()));
 
     let mut statement = store
         .conn
         .prepare_cached("SELECT bytes FROM contents WHERE revision=?1")?;
-    for group in pending.chunk_by_mut(|a, b| a.revision == b.revision) {
-        let mut rows = statement.query([&group[0].revision])?;
+    for group in pending.chunk_by_mut(|a, b| a.revision() == b.revision()) {
+        let mut rows = statement.query([group[0].revision()])?;
         let Some(row) = rows.next()? else {
             continue;
         };
         let bytes = row.get_ref(0)?.as_blob()?;
         for hit in group {
-            hit.snippet = preview(bytes, hit.start, hit.end, hit.start_line, terms, &hit.name);
+            let snippet = preview(
+                bytes,
+                hit.start_usize(),
+                hit.end_usize(),
+                hit.start_line_usize(),
+                terms,
+                &hit.name,
+            );
+            hit.set_snippet(snippet);
         }
     }
     Ok(())
@@ -136,7 +144,7 @@ fn snippet(line: usize, text: &str) -> Snippet {
     if clean.chars().count() > SNIPPET_CHARS {
         text.push('…');
     }
-    Snippet { line, text }
+    Snippet::new(line, text)
 }
 
 #[cfg(test)]
@@ -144,25 +152,7 @@ mod tests {
     use super::*;
 
     fn hit(revision: Option<String>, start: usize, end: usize, start_line: usize) -> Hit {
-        Hit {
-            handle: String::new(),
-            path: String::new(),
-            revision,
-            start,
-            end,
-            start_line,
-            end_line: start_line,
-            name: String::new(),
-            kind: String::new(),
-            container: None,
-            provenance: None,
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            snippet: None,
-            repeats: None,
-            differs: false,
-        }
+        Hit::new("", start, end, start_line, start_line, "", "").with_revision(revision)
     }
 
     fn revision(store: &Store, path: &str) -> String {
@@ -181,19 +171,19 @@ mod tests {
         let terms = preview_terms("capacity");
         let hit = preview(source, 0, end, 10, &terms, "refill").unwrap();
         assert_eq!(
-            (hit.line, hit.text.as_str()),
+            (hit.line, hit.text.as_ref()),
             (13, "self.tokens = self.capacity;")
         );
         // A named definition previews its signature, not its doc comment.
         let hit = preview(source, 0, end, 10, &[], "refill").unwrap();
         assert_eq!(
-            (hit.line, hit.text.as_str()),
+            (hit.line, hit.text.as_ref()),
             (12, "pub fn refill(&mut self) {")
         );
         let hit = preview(source, 0, end, 10, &preview_terms("refill"), "").unwrap();
         assert_eq!(hit.line, 12);
         let hit = preview(source, 0, end, 10, &preview_terms("zzz"), "").unwrap();
-        assert_eq!(hit.text, "pub fn refill(&mut self) {");
+        assert_eq!(hit.text.as_ref(), "pub fn refill(&mut self) {");
     }
 
     #[test]
@@ -221,7 +211,7 @@ mod tests {
         assert_eq!(terms, ["unknown", "item", "slot"]);
         let hit = preview(source, 0, source.len(), 1, &terms, "slot").unwrap();
         assert_eq!(
-            (hit.line, hit.text.as_str()),
+            (hit.line, hit.text.as_ref()),
             (4, "Err(fault(\"unknown item slot\"))")
         );
         // Equal counts keep the earliest code line.
@@ -250,10 +240,7 @@ mod tests {
         let second_revision = revision(&store, "second.rs");
         let second_line = b"fn alpha() {}\n".len();
         let mut prefilled = hit(Some(second_revision.clone()), 0, second.len(), 1);
-        prefilled.snippet = Some(Snippet {
-            line: 99,
-            text: "already attached".into(),
-        });
+        prefilled.set_snippet(Some(Snippet::new(99, "already attached")));
         let mut hits = vec![
             hit(Some(first_revision.clone()), 0, first.len(), 1),
             hit(Some(second_revision.clone()), 0, second.len(), 1),
@@ -265,12 +252,12 @@ mod tests {
 
         attach(&store, &["alpha".into()], &mut hits).unwrap();
 
-        assert_eq!(hits[0].snippet.as_ref().unwrap().text, "fn alpha() {}");
-        assert_eq!(hits[1].snippet.as_ref().unwrap().text, "fn beta() {}");
-        assert!(hits[2].snippet.is_none());
-        assert_eq!(hits[3].snippet.as_ref().unwrap().text, "fn trailing() {}");
-        assert_eq!(hits[4].snippet.as_ref().unwrap().line, 99);
-        assert!(hits[5].snippet.is_none());
+        assert_eq!(hits[0].snippet().unwrap().text.as_ref(), "fn alpha() {}");
+        assert_eq!(hits[1].snippet().unwrap().text.as_ref(), "fn beta() {}");
+        assert!(hits[2].snippet().is_none());
+        assert_eq!(hits[3].snippet().unwrap().text.as_ref(), "fn trailing() {}");
+        assert_eq!(hits[4].snippet().unwrap().line, 99);
+        assert!(hits[5].snippet().is_none());
     }
 
     #[test]
@@ -284,7 +271,11 @@ mod tests {
 
         attach(&store, &[], &mut hits).unwrap();
 
-        assert!(hits[..SNIPPET_HITS].iter().all(|hit| hit.snippet.is_some()));
-        assert!(hits[SNIPPET_HITS].snippet.is_none());
+        assert!(
+            hits[..SNIPPET_HITS]
+                .iter()
+                .all(|hit| hit.snippet().is_some())
+        );
+        assert!(hits[SNIPPET_HITS].snippet().is_none());
     }
 }

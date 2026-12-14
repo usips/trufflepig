@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
-use super::Extraction;
 use super::bindings::{Binding, function_scope};
+use super::{DefinitionKind, Extraction};
 
 pub(super) struct BindingIndex {
     bindings: Vec<Binding>,
-    names: HashMap<String, Vec<usize>>,
+    names: HashMap<Box<str>, Vec<usize>>,
     tokens: HashMap<usize, usize>,
     owners: HashMap<usize, usize>,
 }
@@ -24,8 +24,11 @@ impl BindingIndex {
                 .or_insert_with(|| Vec::with_capacity(1))
                 .push(index);
             tokens.insert(binding.token.start, index);
-            if matches!(definition.kind.as_str(), "function" | "method") {
-                owners.insert(definition.start, binding.definition);
+            if matches!(
+                definition.kind,
+                DefinitionKind::Function | DefinitionKind::Method
+            ) {
+                owners.insert(definition.start_usize(), binding.definition);
             }
         }
         Self {

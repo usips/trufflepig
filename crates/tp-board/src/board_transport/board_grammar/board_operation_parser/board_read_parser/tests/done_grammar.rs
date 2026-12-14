@@ -43,14 +43,17 @@ fn done_cli_round_trips_plan_project_and_recent_cursor() {
         }
     }
     let args = ["board", "done", "P7", "--after=9:P7.3", "-n2"].map(str::to_owned);
-    let BoardCommand::Op(BoardOp::Tasks {
+    let BoardCommand::Op(op) = board_parse(&parse(&args).unwrap(), None).unwrap() else {
+        panic!("plan Done");
+    };
+    let BoardOp::Tasks {
         plan,
         column,
         order,
         before,
         limit,
         ..
-    }) = board_parse(&parse(&args).unwrap(), None).unwrap()
+    } = *op
     else {
         panic!("plan Done");
     };
@@ -59,9 +62,12 @@ fn done_cli_round_trips_plan_project_and_recent_cursor() {
     assert_eq!(order, TaskOrder::RecentFirst);
     assert_eq!(before.unwrap().id.to_string(), "P7.3");
     assert_eq!(limit, 2);
-    let BoardCommand::Op(BoardOp::DoneTasks { limit, .. }) =
+    let BoardCommand::Op(op) =
         board_parse(&parse(&["board".into(), "done".into()]).unwrap(), None).unwrap()
     else {
+        panic!("board Done");
+    };
+    let BoardOp::DoneTasks { limit, .. } = *op else {
         panic!("board Done");
     };
     assert_eq!(limit, 200);

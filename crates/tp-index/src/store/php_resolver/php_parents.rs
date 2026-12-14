@@ -148,6 +148,13 @@ fn build_class_facts(
             .get(&definition.id)
             .copied()
             .unwrap_or_default();
+        let trait_use = if trait_use_conditional {
+            super::hierarchy_index::TraitUseState::Conditional
+        } else if has_trait_use {
+            super::hierarchy_index::TraitUseState::Unconditional
+        } else {
+            super::hierarchy_index::TraitUseState::None
+        };
         class_completeness.insert(
             definition.id,
             ClassCompleteness {
@@ -166,8 +173,7 @@ fn build_class_facts(
             role,
             complete,
             conditional,
-            has_trait_use,
-            trait_use_conditional,
+            trait_use,
         });
     }
     (classes, class_completeness)
@@ -274,19 +280,15 @@ fn add_parent_candidates(
                 role: PhpClassRole::Unknown,
             });
         let status = parent_status(
-            kind,
-            conditional,
-            stored.file_complete,
-            source_completeness.complete,
-            source_completeness.conditional,
-            source_completeness.role,
-            match kind {
-                ParentKind::Ordinary => canonical.is_some(),
-                ParentKind::Proxy => true,
-                ParentKind::Unknown => false,
+            &ParentStatusInput {
+                kind,
+                conditional,
+                marker_complete: stored.file_complete,
+                source: source_completeness,
+                canonical_name: canonical.as_deref(),
+                candidates_truncated,
+                candidate_class_ids: &candidate_class_ids,
             },
-            candidates_truncated,
-            &candidate_class_ids,
             index,
         );
         index.add_parent_candidate(PhpParentCandidate {
@@ -359,51 +361,42 @@ fn markers(conn: &Connection) -> Result<Vec<StoredMarker>> {
     Ok(markers)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "debt: P98.9 bundle parent_status boolean flags into a typed input struct"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "debt: P98.9 replace parent_status booleans with typed state"
-)]
-fn parent_status(
+struct ParentStatusInput<'a> {
     kind: ParentKind,
     conditional: bool,
     marker_complete: bool,
-    source_class_complete: bool,
-    source_class_conditional: bool,
-    source_class_role: PhpClassRole,
-    has_canonical_name: bool,
+    source: ClassCompleteness,
+    canonical_name: Option<&'a str>,
     candidates_truncated: bool,
-    candidate_class_ids: &[i64],
-    index: &PhpHierarchyIndex,
-) -> PhpParentStatus {
-    if kind == ParentKind::Unknown {
+    candidate_class_ids: &'a [i64],
+}
+
+fn parent_status(input: &ParentStatusInput<'_>, index: &PhpHierarchyIndex) -> PhpParentStatus {
+    if input.kind == ParentKind::Unknown {
         return PhpParentStatus::Unsupported;
     }
-    if conditional || source_class_conditional {
+    if input.conditional || input.source.conditional {
         return PhpParentStatus::Conditional;
     }
-    if !marker_complete || !source_class_complete {
+    if !input.marker_complete || !input.source.complete {
         return PhpParentStatus::Incomplete;
     }
-    if !has_canonical_name {
+    if input.kind == ParentKind::Ordinary && input.canonical_name.is_none() {
         return PhpParentStatus::Unsupported;
     }
-    if source_class_role == PhpClassRole::Unknown {
+    if input.source.role == PhpClassRole::Unknown {
         return PhpParentStatus::Unsupported;
     }
-    if candidates_truncated {
+    if input.candidates_truncated {
         return PhpParentStatus::Incomplete;
     }
-    if candidate_class_ids.is_empty() {
+    if input.candidate_class_ids.is_empty() {
         return PhpParentStatus::Missing;
     }
-    if candidate_class_ids.len() > 1 {
+    if input.candidate_class_ids.len() > 1 {
         return PhpParentStatus::Ambiguous;
     }
-    let Some(parent_class) = index.class_fact(candidate_class_ids[0]) else {
+    let Some(parent_class) = index.class_fact(input.candidate_class_ids[0]) else {
         return PhpParentStatus::Incomplete;
     };
     if parent_class.conditional {

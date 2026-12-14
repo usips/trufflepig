@@ -3,11 +3,13 @@ use crate::store::Store;
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::ResultHandle;
 mod entries;
+mod hit;
 mod page;
 pub mod result_lines;
 mod result_set_store;
 use anyhow::{Result, bail, ensure};
 pub use entries::*;
+pub use hit::{DefinitionTarget, Hit, HitExtras, Snippet};
 pub use page::{largest_fitting, snippet_page};
 pub use page::{more, page};
 pub(crate) use page::{stateless_page, stateless_page_members};
@@ -21,65 +23,6 @@ use std::{
 
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_HITS: usize = 10_000;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DefinitionTarget {
-    pub path: String,
-    pub revision: String,
-    pub start: usize,
-    pub end: usize,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Hit {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub handle: String,
-    pub path: String,
-    pub revision: Option<String>,
-    pub start: usize,
-    pub end: usize,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub name: String,
-    pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub container: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolution: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub candidates: Vec<DefinitionTarget>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<DefinitionTarget>,
-    /// Preview of the most relevant line inside the span, captured at search time.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snippet: Option<Snippet>,
-    /// Sites collapsed into this row (at least 2) when `refs` merges one line's
-    /// identical occurrences; absent otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeats: Option<usize>,
-    /// The hit is from a parent index whose worktree file has changed.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub differs: bool,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde skip_serializing_if requires &bool"
-)]
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
-/// One trimmed source line (at most 120 characters) previewing a hit. It locates
-/// evidence; it is not a verified read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snippet {
-    pub line: usize,
-    pub text: String,
-}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ResultSet {
@@ -112,7 +55,7 @@ pub(crate) fn compact_hit(
     let names = detail.names;
     let mut value = serde_json::Map::new();
     if !hit.handle.is_empty() {
-        value.insert("handle".into(), hit.handle.clone().into());
+        value.insert("handle".into(), hit.handle.as_ref().into());
     }
     if let Some(member) = member {
         value.insert("member".into(), member.into());
@@ -121,29 +64,30 @@ pub(crate) fn compact_hit(
     value.insert("start_line".into(), hit.start_line.into());
     value.insert("end_line".into(), hit.end_line.into());
     if names && concise_name(&hit.name) {
-        value.insert("name".into(), hit.name.clone().into());
+        value.insert("name".into(), hit.name.as_ref().into());
     }
     if detail.snippets
-        && let Some(snippet) = &hit.snippet
+        && let Some(snippet) = hit.snippet()
     {
         value.insert("snippet".into(), serde_json::to_value(snippet)?);
     }
-    if let Some(resolution) = &hit.resolution {
-        value.insert("resolution".into(), resolution.clone().into());
+    if let Some(resolution) = hit.resolution() {
+        value.insert("resolution".into(), resolution.into());
     }
     if let Some(repeats) = hit.repeats {
-        value.insert("repeats".into(), repeats.into());
+        value.insert("repeats".into(), repeats.get().into());
     }
     if hit.differs {
         value.insert("differs".into(), true.into());
     }
-    if let Some(target) = &hit.target {
+    if let Some(target) = hit.target() {
         value.insert("target".into(), compact_target(target, root, names)?);
     }
-    if !hit.candidates.is_empty() {
+    let candidates = hit.candidates();
+    if !candidates.is_empty() {
         value.insert(
             "candidates".into(),
-            hit.candidates
+            candidates
                 .iter()
                 .map(|target| compact_target(target, root, names))
                 .collect::<Result<Vec<_>>>()?
@@ -183,7 +127,7 @@ fn compact_target(target: &DefinitionTarget, root: &Path, names: bool) -> Result
     value.insert("start".into(), target.start.into());
     value.insert("end".into(), target.end.into());
     if names && concise_name(&target.name) {
-        value.insert("name".into(), target.name.clone().into());
+        value.insert("name".into(), target.name.as_ref().into());
     }
     Ok(Value::Object(value))
 }

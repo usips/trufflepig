@@ -171,29 +171,15 @@ fn compact_coverage_preserves_only_present_structured_index_progress() {
 
 #[test]
 fn differing_hit_lines_end_with_differs() {
-    let hit = |handle: &str, differs: bool| OwnedEntry {
-        owner: 0,
-        member_rank: 1,
-        entry: ResultEntry::LiveSource(tp_index::results::Hit {
-            handle: handle.into(),
-            path: "a.rs".into(),
-            revision: None,
-            start: 0,
-            end: 1,
-            start_line: 1,
-            end_line: 1,
-            name: "a".into(),
-            kind: "function".into(),
-            container: None,
-            provenance: None,
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        }),
-        worktree_differs: differs,
+    let hit = |handle: &str, differs: bool| {
+        let mut live = tp_index::results::Hit::new("a.rs", 0, 1, 1, 1, "a", "function");
+        live.handle = handle.into();
+        OwnedEntry {
+            owner: 0,
+            member_rank: 1,
+            entry: ResultEntry::LiveSource(live),
+            worktree_differs: differs,
+        }
     };
     let text = "s:1\tm/a.rs:1-1\ta\n  1: fn a\ns:2\tm/a.rs:1-1\ncoverage: m complete\n";
     assert_eq!(

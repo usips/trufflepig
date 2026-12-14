@@ -10,7 +10,7 @@ fn attention_through(
         .unwrap()
         .result
     {
-        BoardResult::Attention(page) => page,
+        BoardResult::Attention(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }

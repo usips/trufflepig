@@ -20,9 +20,14 @@ fn live_regex_read_and_walk_failures_remain_partial_with_a_hint() -> Result<()> 
         let current = live_coverage(&set, &query);
         assert!(!current.complete);
         assert_eq!(current.limit, Some(LIMIT_SOURCE_FAILURES));
-        assert_eq!(current.unsearched_unknown, walk_failures > 0);
+        assert_eq!(current.unsearched_unknown(), walk_failures > 0);
 
-        coverage::apply(&mut set, &current, FollowUp::Search(&query), false, false);
+        coverage::apply(
+            &mut set,
+            &current,
+            FollowUp::Search(&query),
+            search::RetrievalLanes::LexicalOnly,
+        );
         assert_eq!(set.coverage["complete"], false);
         assert_eq!(set.coverage["absence"], "not_proven");
         assert_eq!(set.coverage["current_source_unsearched"], 1);

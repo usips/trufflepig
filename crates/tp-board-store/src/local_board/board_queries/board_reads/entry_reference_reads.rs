@@ -4,10 +4,11 @@ mod reminder_reads;
 
 use super::recipient_predicates::{actor_origin_from_row, authority_from_row};
 use super::{
-    BoardError, BoardErrorCode, BoardRecipient, Connection, EntryCursor, EntryId, EntryKind,
-    EntryRecord, EntryState, EntryText, EntryView, EventSeq, FeedbackVia, OPEN_QUESTION, Params,
-    PlanId, PlanText, ProposalRecord, ProposalState, ReadScope, WriteContext, actor_from_row,
-    invalid, linked_commit_for_entry, params, plan, row_number, sql_error, sql_number, sqlite_u64,
+    BoardError, BoardErrorCode, BoardRecipient, Connection, EntryCapabilities, EntryCursor,
+    EntryId, EntryKind, EntryRecord, EntryState, EntryText, EntryView, EventSeq, FeedbackVia,
+    OPEN_QUESTION, Params, PlanId, PlanText, ProposalRecord, ProposalState, ReadScope,
+    WriteContext, actor_from_row, invalid, linked_commit_for_entry, params, plan, row_number,
+    sql_error, sql_number, sqlite_u64,
 };
 pub(in crate::local_board) use entry_view_reads::entry_view;
 pub(in crate::local_board) use reminder_reads::open_entries;

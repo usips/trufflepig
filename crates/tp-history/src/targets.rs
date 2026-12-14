@@ -23,14 +23,15 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
         let (_, entry) = results::entry(store, value)?;
         return Ok(Selection::Target(Box::new(match entry {
             ResultEntry::LiveSource(hit) => Target {
-                path: hit.path,
-                revision: hit.revision,
+                path: hit.path.as_ref().to_owned(),
+                revision: hit.revision().map(str::to_owned),
                 commit: None,
-                symbol: (!matches!(hit.kind.as_str(), "file" | "source_region"))
-                    .then_some(hit.name),
-                span: Some(ByteSpan::new(hit.start, hit.end)?),
+                symbol: (!matches!(hit.kind.as_ref(), "file" | "source_region"))
+                    .then(|| hit.name.as_ref().to_owned()),
+                span: Some(ByteSpan::new(hit.start_usize(), hit.end_usize())?),
             },
             ResultEntry::Change(change) => {
+                let change = *change;
                 let side = change.after.or(change.before).with_coded_context(|| {
                     coded!(HistoryUnavailable, "change has no readable side")
                 })?;
@@ -54,25 +55,16 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
     if let Some(name) = value.strip_prefix("sym:") {
         let mut query = store.conn.prepare("SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.name=?1 ORDER BY f.path,d.start")?;
         let rows = query.query_map([name], |r| {
-            Ok(Hit {
-                handle: String::new(),
-                path: r.get(0)?,
-                revision: r.get(1)?,
-                start: r.get::<_, i64>(2)? as usize,
-                end: r.get::<_, i64>(3)? as usize,
-                start_line: 0,
-                end_line: 0,
-                name: r.get(4)?,
-                kind: r.get(5)?,
-                container: r.get(6)?,
-                provenance: None,
-                resolution: None,
-                candidates: Vec::new(),
-                target: None,
-                repeats: None,
-                snippet: None,
-                differs: false,
-            })
+            let path: String = r.get(0)?;
+            let revision: Option<String> = r.get(1)?;
+            let start = r.get::<_, i64>(2)? as usize;
+            let end = r.get::<_, i64>(3)? as usize;
+            let name: String = r.get(4)?;
+            let kind: String = r.get(5)?;
+            let container: Option<String> = r.get(6)?;
+            Ok(Hit::new(path, start, end, 0, 0, name, kind)
+                .with_revision(revision)
+                .with_container(container))
         })?;
         let mut hits = Vec::with_capacity(16);
         let mut retained = super::staging::StagingBudget::new(super::staging::ENTRY_BYTES);
@@ -92,11 +84,11 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
         }
         let hit = &hits[0];
         return Ok(Selection::Target(Box::new(Target {
-            path: hit.path.clone(),
-            revision: hit.revision.clone(),
+            path: hit.path.as_ref().to_owned(),
+            revision: hit.revision().map(str::to_owned),
             commit: None,
             symbol: Some(name.into()),
-            span: Some(ByteSpan::new(hit.start, hit.end)?),
+            span: Some(ByteSpan::new(hit.start_usize(), hit.end_usize())?),
         })));
     }
     let path = value.strip_prefix("path:").unwrap_or(value).to_owned();

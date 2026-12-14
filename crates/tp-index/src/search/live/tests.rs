@@ -171,7 +171,7 @@ fn timeout_between_matching_files_returns_error_after_partial_hit() {
             .contains("scan incomplete; discarded 1 partial hits")
     );
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].path, "a.rs");
+    assert_eq!(hits[0].path.as_ref(), "a.rs");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn clock_expiry_after_the_last_match_does_not_reject_a_completed_scan() {
     assert!(clock_expired_after_match);
     assert!(deadline.time_expired());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].path, "only.rs");
+    assert_eq!(hits[0].path.as_ref(), "only.rs");
     assert_eq!(coverage["live_checked_files"], 1);
     assert!(!truncated);
 }

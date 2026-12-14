@@ -137,11 +137,11 @@ fn published_definitions_match(
         .iter()
         .map(|definition| {
             (
-                definition.start,
-                definition.end,
-                definition.name.clone(),
-                definition.kind.clone(),
-                definition.container.clone(),
+                definition.start_usize(),
+                definition.end_usize(),
+                definition.name.as_ref().to_owned(),
+                definition.kind.as_str().to_owned(),
+                definition.container.as_deref().map(str::to_owned),
             )
         })
         .collect();

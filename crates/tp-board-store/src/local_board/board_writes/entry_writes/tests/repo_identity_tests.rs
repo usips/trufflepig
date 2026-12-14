@@ -33,7 +33,7 @@ fn common_directory_keeps_plan_links_when_root_set_extends() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: original.clone(),
+                registration: Box::new(original.clone()),
             },
         ))
         .unwrap();
@@ -63,7 +63,7 @@ fn common_directory_keeps_plan_links_when_root_set_extends() {
         .unwrap();
     assert!(matches!(
         link.result,
-        BoardResult::CommitsLinked(CommitLinkResult { inserted: 1, .. })
+        BoardResult::CommitsLinked(ref linked) if linked.inserted == 1
     ));
     fixture.git(&["switch", "--orphan", "new-root"]);
     fixture.commit("additional root");
@@ -73,7 +73,7 @@ fn common_directory_keeps_plan_links_when_root_set_extends() {
         .handle(&BoardRequest::new(
             actor,
             BoardOp::RegisterRepo {
-                registration: extended,
+                registration: Box::new(extended),
             },
         ))
         .unwrap();
@@ -114,7 +114,7 @@ fn common_directory_keeps_identity_when_fetch_extends_root_set() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: original.clone(),
+                registration: Box::new(original.clone()),
             },
         ))
         .unwrap();
@@ -131,7 +131,7 @@ fn common_directory_keeps_identity_when_fetch_extends_root_set() {
         .handle(&BoardRequest::new(
             actor,
             BoardOp::RegisterRepo {
-                registration: extended,
+                registration: Box::new(extended),
             },
         ))
         .unwrap();
@@ -159,7 +159,7 @@ fn common_directory_keeps_first_identity_when_root_set_expands() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: first.clone(),
+                registration: Box::new(first.clone()),
             },
         ))
         .unwrap();
@@ -170,7 +170,7 @@ fn common_directory_keeps_first_identity_when_root_set_expands() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: orphan,
+                registration: Box::new(orphan),
             },
         ))
         .unwrap();
@@ -185,7 +185,7 @@ fn common_directory_keeps_first_identity_when_root_set_expands() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: expanded,
+                registration: Box::new(expanded),
             },
         ))
         .unwrap();
@@ -200,7 +200,7 @@ fn common_directory_keeps_first_identity_when_root_set_expands() {
         .handle(&BoardRequest::new(
             actor.clone(),
             BoardOp::RegisterRepo {
-                registration: conflicting,
+                registration: Box::new(conflicting),
             },
         ))
         .unwrap_err();
@@ -212,7 +212,7 @@ fn common_directory_keeps_first_identity_when_root_set_expands() {
         .handle(&BoardRequest::new(
             actor,
             BoardOp::RegisterRepo {
-                registration: restored,
+                registration: Box::new(restored),
             },
         ))
         .unwrap();

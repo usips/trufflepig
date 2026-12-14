@@ -56,10 +56,13 @@ fn board_transport_preserves_markdown_body_text_flags_and_feedback_key() {
     assert_eq!(first, second);
     assert!(matches!(
         first,
-        BoardCommand::Op(BoardOp::Feedback {
-            import_key: Some(_),
-            ..
-        })
+        BoardCommand::Op(op) if matches!(
+            *op,
+            BoardOp::Feedback {
+                import_key: Some(_),
+                ..
+            }
+        )
     ));
 }
 
@@ -164,7 +167,7 @@ fn claim_resume_accepts_an_optional_entry_target() {
         scope,
         resume: ClaimResume::Entry(entry),
         ..
-    } = op
+    } = *op
     else {
         panic!("expected an explicit entry resume: {op:?}")
     };
@@ -175,7 +178,7 @@ fn claim_resume_accepts_an_optional_entry_target() {
     let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
         panic!("expected op")
     };
-    let BoardOp::ClaimTask { scope, resume, .. } = op else {
+    let BoardOp::ClaimTask { scope, resume, .. } = *op else {
         panic!("expected claim op")
     };
     assert_eq!(resume, ClaimResume::Idle);
@@ -193,12 +196,15 @@ fn claim_resume_value_requires_equals_and_leaves_positionals_alone() {
     // Scope words after a bare `--resume` stay scope; nothing is eaten.
     let args = ["board", "claim", "P7.3", "--resume", "fresh", "scope"].map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::ClaimTask {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected claim op")
+    };
+    let BoardOp::ClaimTask {
         task,
         scope,
         resume,
         ..
-    }) = board_parse(&options, None).unwrap()
+    } = *op
     else {
         panic!("expected claim op")
     };
@@ -208,9 +214,10 @@ fn claim_resume_value_requires_equals_and_leaves_positionals_alone() {
     // Flag-before-target: the task ref is not eaten as the resume value.
     let args = ["board", "claim", "--resume", "P7.3"].map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::ClaimTask { task, resume, .. }) =
-        board_parse(&options, None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected claim op")
+    };
+    let BoardOp::ClaimTask { task, resume, .. } = *op else {
         panic!("expected claim op")
     };
     assert_eq!(task.to_string(), "P7.3");
@@ -222,7 +229,10 @@ fn claim_resume_value_requires_equals_and_leaves_positionals_alone() {
     let forwarded = normalize_args(&options, None).unwrap();
     let routed = parse(&forwarded).unwrap();
     assert_eq!(board_parse(&routed, None).unwrap(), command);
-    let BoardCommand::Op(BoardOp::ClaimTask { resume, .. }) = command else {
+    let BoardCommand::Op(op) = command else {
+        panic!("expected claim op")
+    };
+    let BoardOp::ClaimTask { resume, .. } = *op else {
         panic!("expected claim op")
     };
     assert_eq!(
@@ -247,9 +257,10 @@ fn claim_resume_space_form_entry_token_points_at_equals_form() {
     assert!(error.contains("use --resume=E5"), "{error}");
     let args = ["board", "claim", "P7.3", "--resume=E5"].map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::ClaimTask { scope, resume, .. }) =
-        board_parse(&options, None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected claim op")
+    };
+    let BoardOp::ClaimTask { scope, resume, .. } = *op else {
         panic!("expected claim op")
     };
     assert_eq!(
@@ -286,7 +297,7 @@ fn claim_for_delegates_to_a_session_under_the_caller() {
     let BoardOp::ClaimTask {
         delegate: Some(delegate),
         ..
-    } = op
+    } = *op
     else {
         panic!("expected a delegated claim: {op:?}")
     };
@@ -333,7 +344,8 @@ fn board_inbox_all_scope_survives_router_normalization() {
     assert_eq!(board_parse(&routed, None).unwrap(), command);
     assert!(matches!(
         command,
-        tp_board::board_grammar::BoardCommand::Op(
+        tp_board::board_grammar::BoardCommand::Op(op) if matches!(
+            *op,
             tp_board_domain::board_protocol::BoardOp::Inbox {
                 scope: ReadScope::All,
                 ..
@@ -350,8 +362,10 @@ fn board_text_is_always_raw_and_payload_is_separate() {
     let raw =
         r#"{"text":"decoded title","body":"injected body","import_key":null,"steer_mode":null}"#;
     let options = parse(&["board".into(), "new".into(), format!("--board-text={raw}")]).unwrap();
-    let BoardCommand::Op(BoardOp::New { title, body, .. }) = board_parse(&options, None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_parse(&options, None).unwrap() else {
+        panic!("expected plan creation");
+    };
+    let BoardOp::New { title, body, .. } = *op else {
         panic!("expected plan creation");
     };
     assert_eq!(title.as_str(), raw);

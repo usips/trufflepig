@@ -22,14 +22,10 @@ impl BoardHost {
     /// router calls this after binding but before accepting connections, so
     /// waiting clients queue while status never races migration; request paths
     /// call it lazily, and starters ignore failure to keep serving.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "debt: P98.9 public BoardHost::ensure_writer takes QueryDeadline by value"
-    )]
-    pub fn ensure_writer(&self, deadline: QueryDeadline) -> Result<()> {
-        check_deadline(&deadline)?;
+    pub fn ensure_writer(&self, deadline: &QueryDeadline) -> Result<()> {
+        check_deadline(deadline)?;
         let config = self.config()?;
-        let mut backend = lock_before(&self.inner.backend, &deadline, "writer")?;
+        let mut backend = lock_before(&self.inner.backend, deadline, "writer")?;
         if backend.is_none() {
             *backend = Some(LocalBoard::open_with_timeout(
                 &config,
@@ -105,7 +101,7 @@ impl BoardHost {
                     {
                         return Err(error.into());
                     }
-                    self.ensure_writer(deadline.clone())?;
+                    self.ensure_writer(deadline)?;
                     LocalBoard::open_read_with_timeout(
                         &config,
                         deadline.cap(Duration::from_secs(5)),

@@ -81,7 +81,7 @@ fn add_worker(
     call(
         fixture,
         manager,
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle,
             role: WorkerRole::Code,
@@ -89,7 +89,7 @@ fn add_worker(
             effort: Some("xhigh".into()),
             scope: EntryText::new("implement the assigned files").unwrap(),
             files: vec!["crates/tp-board/src/lib.rs".into()],
-        },
+        })),
     );
     address
 }
@@ -183,7 +183,7 @@ fn assert_claim_end_provenance(
     let reply = call(
         fixture,
         actor,
-        BoardOp::Entries {
+        BoardOp::Entries(Box::new(tp_board_domain::board_protocol::EntriesQuery {
             plan: Some(claim_ref.plan),
             kind: Some(EntryKind::Claim),
             harness: None,
@@ -195,7 +195,7 @@ fn assert_claim_end_provenance(
             before: None,
             through: Some(bye.seq),
             limit: 50,
-        },
+        })),
     );
     let BoardResult::Entries(page) = reply.result else {
         panic!("expected task entries");
@@ -313,7 +313,7 @@ fn child_worker_bye_does_not_end_the_lead_claim() {
     call(
         &fixture,
         &lead,
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle,
             role: WorkerRole::Code,
@@ -321,7 +321,7 @@ fn child_worker_bye_does_not_end_the_lead_claim() {
             effort: Some("xhigh".into()),
             scope: EntryText::new("worker scope").unwrap(),
             files: vec!["crates/tp-board/src/lib.rs".into()],
-        },
+        })),
     );
 
     let child = config.actor(Some("claude"), Some("child-session")).unwrap();

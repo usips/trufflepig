@@ -7,7 +7,7 @@ use std::{
 };
 
 fn read_command() -> BoardCommand {
-    BoardCommand::Op(BoardOp::Projects)
+    BoardCommand::Op(Box::new(BoardOp::Projects))
 }
 
 #[test]
@@ -64,9 +64,9 @@ fn local_board_read_deadline_preserves_claim_cancellation() {
 #[test]
 fn local_board_write_and_ingest_keep_the_incoming_deadline() {
     let commands = [
-        BoardCommand::Op(BoardOp::AcknowledgeInbox {
+        BoardCommand::Op(Box::new(BoardOp::AcknowledgeInbox {
             rendered_through: tp_board_domain::board_ids::EventSeq::new(1),
-        }),
+        })),
         BoardCommand::Ingest,
     ];
 

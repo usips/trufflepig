@@ -2,7 +2,7 @@
 //! stopped early, and the scoped follow-up command an incomplete page suggests.
 use crate::{
     results::{MAX_HITS, ResultSet},
-    search::Query,
+    search::{Query, QueryMode, RetrievalLanes},
 };
 use serde_json::{Value, json};
 
@@ -20,11 +20,16 @@ pub(super) const LIMIT_PARSE_FAILURE: &str = "parse_failure";
 /// Most unsearched paths sampled into coverage responses.
 pub(super) const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
+/// Precision of `CurrentCoverage::unsearched_files`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum UnsearchedPrecision {
+    #[default]
+    Exact,
+    LowerBound,
+    Unknown,
+}
+
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "debt: P98.9 replace CurrentCoverage booleans with typed coverage state"
-)]
 pub(super) struct CurrentCoverage {
     pub walked_files: usize,
     pub read_files: usize,
@@ -37,8 +42,7 @@ pub(super) struct CurrentCoverage {
     pub walk_failures: usize,
     pub parse_failures: usize,
     pub unsearched_files: usize,
-    pub unsearched_lower_bound: bool,
-    pub unsearched_unknown: bool,
+    pub unsearched_precision: UnsearchedPrecision,
     pub path_catalog_truncated: bool,
     pub prefilter_bytes: usize,
     pub bytes_read: usize,
@@ -68,8 +72,7 @@ impl Default for CurrentCoverage {
             walk_failures: 0,
             parse_failures: 0,
             unsearched_files: 0,
-            unsearched_lower_bound: false,
-            unsearched_unknown: false,
+            unsearched_precision: UnsearchedPrecision::Exact,
             path_catalog_truncated: false,
             prefilter_bytes: 0,
             bytes_read: 0,
@@ -85,6 +88,23 @@ impl Default for CurrentCoverage {
 }
 
 impl CurrentCoverage {
+    pub(super) fn mark_unsearched_lower_bound(&mut self) {
+        if self.unsearched_precision == UnsearchedPrecision::Exact {
+            self.unsearched_precision = UnsearchedPrecision::LowerBound;
+        }
+    }
+
+    pub(super) fn mark_unsearched_unknown(&mut self) {
+        self.unsearched_precision = UnsearchedPrecision::Unknown;
+    }
+
+    pub(super) const fn unsearched_lower_bound(&self) -> bool {
+        matches!(self.unsearched_precision, UnsearchedPrecision::LowerBound)
+    }
+
+    pub(super) const fn unsearched_unknown(&self) -> bool {
+        matches!(self.unsearched_precision, UnsearchedPrecision::Unknown)
+    }
     /// Records one unsearched path and reason, bounded to [`UNSEARCHED_PATH_SAMPLE`].
     pub(super) fn record_unsearched_path(&mut self, path: &str, reason: &str) {
         if self.unsearched_paths.len() >= UNSEARCHED_PATH_SAMPLE {
@@ -120,15 +140,15 @@ impl CurrentCoverage {
     }
 
     /// Records a stop along with up to [`UNSEARCHED_PATH_SAMPLE`] remaining paths.
-    pub(super) fn stop_with_paths(
+    pub(super) fn stop_with_paths<S: AsRef<str>>(
         &mut self,
         limit: &'static str,
         unsearched: usize,
-        remaining: &[String],
+        remaining: &[S],
     ) {
-        self.stop(limit, unsearched, remaining.first().map(String::as_str));
+        self.stop(limit, unsearched, remaining.first().map(AsRef::as_ref));
         for path in remaining.iter().take(UNSEARCHED_PATH_SAMPLE) {
-            self.record_unsearched_path(path, limit);
+            self.record_unsearched_path(path.as_ref(), limit);
         }
     }
 
@@ -149,8 +169,8 @@ impl CurrentCoverage {
             "walk_failures": self.walk_failures,
             "parse_failures": self.parse_failures,
             "unsearched_files": self.unsearched_files,
-            "unsearched_lower_bound": self.unsearched_lower_bound,
-            "unsearched_unknown": self.unsearched_unknown,
+            "unsearched_lower_bound": self.unsearched_lower_bound(),
+            "unsearched_unknown": self.unsearched_unknown(),
             "path_catalog_truncated": self.path_catalog_truncated,
             "prefilter_bytes": self.prefilter_bytes,
             "bytes_read": self.bytes_read,
@@ -182,21 +202,18 @@ impl FollowUp<'_> {
     fn requires_parsed_syntax(self) -> bool {
         match self {
             Self::Refs(_) | Self::Map => true,
-            Self::Search(query) => query.exact || (!query.kind.is_empty() && query.kind != "file"),
+            Self::Search(query) => {
+                query.is_exact() || (!query.kind.is_empty() && query.kind != "file")
+            }
         }
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "debt: P98.9 replace semantic/rerank bool flags with typed lane policy"
-)]
 pub(super) fn apply(
     set: &mut ResultSet,
     current: &CurrentCoverage,
     follow_up: FollowUp<'_>,
-    semantic_requested: bool,
-    rerank_requested: bool,
+    lanes: RetrievalLanes,
 ) {
     let structural = follow_up.requires_parsed_syntax();
     let parse_unsearched = if structural {
@@ -226,7 +243,7 @@ pub(super) fn apply(
         .limit
         .or_else(|| (structural && current.parse_failures > 0).then_some(LIMIT_PARSE_FAILURE))
         .or_else(|| (current.oversized_unsearched > 0).then_some(LIMIT_OVERSIZED));
-    let complete = current.complete && unsearched == 0 && !current.unsearched_unknown;
+    let complete = current.complete && unsearched == 0 && !current.unsearched_unknown();
     set.generation = 0;
     set.coverage["endpoint"] = "stateless_current_source".into();
     set.coverage["complete"] = complete.into();
@@ -259,11 +276,11 @@ pub(super) fn apply(
     };
     let eligible = query.is_some_and(Query::semantic_eligible);
     let status = if eligible { "unavailable" } else { "skipped" };
-    if eligible || semantic_requested {
+    if eligible || lanes.semantic() {
         set.coverage["semantic_status"] = status.into();
         set.coverage["semantic_reason"] = "stateless current-source mode".into();
     }
-    if rerank_requested {
+    if lanes.rerank() {
         set.coverage["rerank_status"] = status.into();
         set.coverage["rerank_reason"] = "stateless current-source mode".into();
     }
@@ -278,7 +295,7 @@ fn follow_up_hint(
 ) -> Option<(String, Option<String>)> {
     let limit = limit?;
     let searched = current.read_files.saturating_add(current.prefiltered_files);
-    let unsearched = if current.unsearched_lower_bound {
+    let unsearched = if current.unsearched_lower_bound() {
         format!("{}+", current.unsearched_files)
     } else {
         current.unsearched_files.to_string()
@@ -356,12 +373,10 @@ fn narrower_scope<'a>(parent: &'a str, query: &Query) -> &'a str {
 /// `query` rewritten with its `file:` values replaced by `directory/`.
 fn scoped_query(query: &Query, directory: &str) -> String {
     let mut words = Vec::with_capacity(4 + query.path.excludes().len());
-    let prefix = if query.exact {
-        "sym:"
-    } else if query.regex {
-        "re:"
-    } else {
-        ""
+    let prefix = match query.mode {
+        QueryMode::ExactSymbol => "sym:",
+        QueryMode::Regex => "re:",
+        QueryMode::FreeText => "",
     };
     if !query.text.is_empty() {
         words.push(format!("{prefix}{}", query.text));

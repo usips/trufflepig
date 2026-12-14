@@ -16,11 +16,11 @@ pub(in crate::store) fn insert_facts(
     for definition in &extraction.definitions {
         ids.push(definitions.insert(params![
             file_id,
-            definition.name,
-            definition.kind,
-            definition.start as i64,
-            definition.end as i64,
-            definition.container
+            definition.name.as_ref(),
+            definition.kind.as_str(),
+            i64::from(definition.start),
+            i64::from(definition.end),
+            definition.container.as_deref()
         ])?);
     }
     let mut occurrences = tx.prepare_cached(
@@ -28,38 +28,41 @@ pub(in crate::store) fn insert_facts(
     )?;
     let mut candidates = String::new();
     for occurrence in &extraction.occurrences {
-        let target = occurrence.target.and_then(|index| ids.get(index)).copied();
+        let target = occurrence
+            .target_usize()
+            .and_then(|index| ids.get(index))
+            .copied();
         candidate_json(&ids, &occurrence.candidates, &mut candidates);
         occurrences.execute(params![
             file_id,
-            occurrence.name,
-            occurrence.start as i64,
-            occurrence.end as i64,
-            occurrence.role,
+            occurrence.name.as_ref(),
+            i64::from(occurrence.start),
+            i64::from(occurrence.end),
+            occurrence.role.as_str(),
             target,
             candidates,
-            occurrence.provenance
+            occurrence.provenance.as_str()
         ])?;
     }
     let mut relationships = tx.prepare_cached(
         "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
     )?;
     for relationship in &extraction.relationships {
-        let Some(source) = ids.get(relationship.source) else {
+        let Some(source) = ids.get(relationship.source_usize()) else {
             continue;
         };
         let target = relationship
-            .target
+            .target_usize()
             .and_then(|index| ids.get(index))
             .copied();
         relationships.execute(params![
             source,
             target,
-            relationship.kind,
+            relationship.kind.as_str(),
             file_id,
-            relationship.evidence_start as i64,
-            relationship.evidence_end as i64,
-            relationship.provenance
+            i64::from(relationship.evidence_start),
+            i64::from(relationship.evidence_end),
+            relationship.provenance.as_str()
         ])?;
     }
     Ok(())
@@ -81,11 +84,14 @@ pub(in crate::store) fn insert_module_definition(
 
 /// Writes up to 64 resolved candidate ids as a JSON array into `buffer`;
 /// readers parse the column as JSON, so an empty set is `[]`.
-fn candidate_json(ids: &[i64], indexes: &[usize], buffer: &mut String) {
+fn candidate_json(ids: &[i64], indexes: &[u32], buffer: &mut String) {
     use std::fmt::Write;
     buffer.clear();
     buffer.push('[');
-    let resolved = indexes.iter().filter_map(|index| ids.get(*index)).take(64);
+    let resolved = indexes
+        .iter()
+        .filter_map(|&index| ids.get(index as usize))
+        .take(64);
     for (position, id) in resolved.enumerate() {
         if position > 0 {
             buffer.push(',');
@@ -107,7 +113,7 @@ mod tests {
         candidate_json(&[10, 20], &[1, 7, 0], &mut buffer);
         assert_eq!(buffer, "[20,10]");
         let ids: Vec<i64> = (0..100).collect();
-        let indexes: Vec<usize> = (0..100).collect();
+        let indexes: Vec<u32> = (0..100).collect();
         candidate_json(&ids, &indexes, &mut buffer);
         assert_eq!(serde_json::from_str::<Vec<i64>>(&buffer).unwrap().len(), 64);
     }

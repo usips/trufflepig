@@ -40,7 +40,10 @@ pub(in crate::local_board) fn link_commits(
     result.unknown_plans.dedup();
     result.unknown_tasks.sort_unstable();
     result.unknown_tasks.dedup();
-    Ok(BoardReply::new("local", BoardResult::CommitsLinked(result)))
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::CommitsLinked(Box::new(result)),
+    ))
 }
 
 fn link_one_commit(

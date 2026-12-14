@@ -322,7 +322,7 @@ impl MemberSearch<'_> {
             trace,
             &self.request.deadline,
         )?;
-        if command.query.exact {
+        if command.query.is_exact() {
             // `sym:` namesakes nearest the invocation directory come first.
             search::rank_definitions(&mut found.hits, origin);
         }

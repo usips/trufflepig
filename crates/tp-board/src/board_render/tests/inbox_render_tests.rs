@@ -4,7 +4,7 @@ use super::*;
 fn budget_truncated_inbox_acknowledges_only_the_visible_prefix() {
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let budget = OutputBudget::new(800).unwrap().with_format(format);
-        let reply = BoardReply::new("local:/board", BoardResult::Inbox(inbox(true)));
+        let reply = BoardReply::new("local:/board", BoardResult::Inbox(Box::new(inbox(true))));
         let rendered = render_reply(&reply, &budget).unwrap();
         let last = rendered.acknowledge_seq.unwrap().get();
         assert!((11..22).contains(&last));
@@ -28,7 +28,7 @@ fn budget_truncated_inbox_acknowledges_only_the_visible_prefix() {
 #[test]
 fn explicit_inbox_reads_and_open_only_reminders_do_not_acknowledge() {
     let budget = OutputBudget::new(800).unwrap();
-    let reread = BoardReply::new("local", BoardResult::Inbox(inbox(false)));
+    let reread = BoardReply::new("local", BoardResult::Inbox(Box::new(inbox(false))));
     assert!(
         render_reply(&reread, &budget)
             .unwrap()
@@ -38,7 +38,7 @@ fn explicit_inbox_reads_and_open_only_reminders_do_not_acknowledge() {
     let mut reminders = inbox(true);
     reminders.events.clear();
     reminders.scanned_through = reminders.cursor;
-    let reply = BoardReply::new("local", BoardResult::Inbox(reminders));
+    let reply = BoardReply::new("local", BoardResult::Inbox(Box::new(reminders)));
     assert!(
         render_reply(&reply, &budget)
             .unwrap()
@@ -54,7 +54,7 @@ fn oversized_first_event_fails_without_skipping_to_smaller_events() {
     for event in feed.events.iter_mut().skip(1) {
         event.summary = EntryText::new("small").unwrap();
     }
-    let reply = BoardReply::new("local", BoardResult::Inbox(feed));
+    let reply = BoardReply::new("local", BoardResult::Inbox(Box::new(feed)));
     let error = render_reply(&reply, &OutputBudget::new(150).unwrap()).unwrap_err();
     assert!(error.to_string().starts_with("budget_too_small:"));
 }
@@ -73,7 +73,7 @@ fn open_evidence_truncation_is_disclosed_without_driving_the_cursor() {
         })
         .collect();
     let rendered = render_reply(
-        &BoardReply::new("local", BoardResult::Inbox(feed)),
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
         &OutputBudget::new(800).unwrap(),
     )
     .unwrap();
@@ -99,8 +99,11 @@ fn busy_inbox_uses_the_wire_state_name_in_lines() {
     let budget = OutputBudget::new(800)
         .unwrap()
         .with_format(OutputFormat::Lines);
-    let rendered =
-        render_reply(&BoardReply::new("local", BoardResult::Inbox(feed)), &budget).unwrap();
+    let rendered = render_reply(
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
+        &budget,
+    )
+    .unwrap();
     assert!(rendered.text.contains("wait=busy\n"));
 }
 
@@ -116,7 +119,7 @@ fn fresh_events_fit_before_oversized_reminders() {
         feed.open[0].body = EntryText::new("large unresolved evidence ".repeat(150)).unwrap();
         feed.open_omitted = 23;
         let rendered = render_reply(
-            &BoardReply::new("local", BoardResult::Inbox(feed)),
+            &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
             &OutputBudget::new(600).unwrap().with_format(format),
         )
         .unwrap();
@@ -140,8 +143,11 @@ fn capped_reminder_count_discloses_its_lower_bound_in_text() {
     let mut feed = inbox(true);
     feed.open_omitted = 180;
     feed.open_omitted_lower_bound = true;
-    let rendered =
-        render_reply(&BoardReply::new("local", BoardResult::Inbox(feed)), &budget).unwrap();
+    let rendered = render_reply(
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
+        &budget,
+    )
+    .unwrap();
     assert!(
         rendered.text.contains("lower bound"),
         "capped text output discloses the bound: {text}",
@@ -149,8 +155,11 @@ fn capped_reminder_count_discloses_its_lower_bound_in_text() {
     );
     let mut feed = inbox(true);
     feed.open_omitted = 3;
-    let rendered =
-        render_reply(&BoardReply::new("local", BoardResult::Inbox(feed)), &budget).unwrap();
+    let rendered = render_reply(
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
+        &budget,
+    )
+    .unwrap();
     assert!(!rendered.text.contains("lower bound"));
 }
 
@@ -160,7 +169,7 @@ fn complete_empty_inbox_acknowledges_scan_without_claiming_rendered_events() {
     feed.events.clear();
     feed.open.clear();
     feed.scanned_through = EventSeq::new(42);
-    let reply = BoardReply::new("local", BoardResult::Inbox(feed.clone()));
+    let reply = BoardReply::new("local", BoardResult::Inbox(Box::new(feed.clone())));
     let rendered = render_reply(&reply, &OutputBudget::new(600).unwrap()).unwrap();
     assert_eq!(rendered.acknowledge_seq, Some(EventSeq::new(42)));
     let value: serde_json::Value = serde_json::from_str(&rendered.text).unwrap();
@@ -168,7 +177,7 @@ fn complete_empty_inbox_acknowledges_scan_without_claiming_rendered_events() {
     assert_eq!(value["result"]["data"]["scanned_through"], 42);
     feed.advancing = false;
     let rendered = render_reply(
-        &BoardReply::new("local", BoardResult::Inbox(feed)),
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
         &OutputBudget::new(600).unwrap(),
     )
     .unwrap();
@@ -185,7 +194,7 @@ fn query_truncated_inbox_acknowledges_only_actual_events() {
     feed.query_truncated = true;
     feed.open.clear();
     let rendered = render_reply(
-        &BoardReply::new("local", BoardResult::Inbox(feed)),
+        &BoardReply::new("local", BoardResult::Inbox(Box::new(feed))),
         &OutputBudget::new(800).unwrap(),
     )
     .unwrap();

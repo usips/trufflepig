@@ -34,7 +34,7 @@ fn live_regex_exclusions_preserve_complete_zero_and_positive_coverage() -> Resul
         options(),
     )?;
     assert_eq!(present.hits.len(), 1);
-    assert_eq!(present.hits[0].path, "accepted.rs");
+    assert_eq!(present.hits[0].path.as_ref(), "accepted.rs");
     assert_eq!(present.coverage["complete"], true);
     assert_eq!(present.coverage["current_source"]["complete"], true);
     assert_eq!(present.coverage["current_source"]["excluded_files"], 1);

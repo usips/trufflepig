@@ -189,10 +189,10 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     )?;
     let ids = stmt.query_map(
         params![
-            hit.path,
-            hit.revision,
-            hit.start as i64,
-            hit.end as i64,
+            hit.path.as_ref(),
+            hit.revision(),
+            i64::from(hit.start),
+            i64::from(hit.end),
             MAX_VISITED as i64 + 1
         ],
         |row| row.get::<_, i64>(0),
@@ -207,7 +207,12 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     }
     drop(stmt);
 
-    for (target_count, target) in hit.target.iter().chain(hit.candidates.iter()).enumerate() {
+    for (target_count, target) in hit
+        .target()
+        .into_iter()
+        .chain(hit.candidates().iter())
+        .enumerate()
+    {
         if target_count == MAX_SEED_WORK || seeds.work == MAX_SEED_WORK {
             seeds.truncated = true;
             break;
@@ -231,10 +236,10 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     )?;
     let rows = stmt.query_map(
         params![
-            hit.path,
-            hit.revision,
-            hit.start as i64,
-            hit.end as i64,
+            hit.path.as_ref(),
+            hit.revision(),
+            i64::from(hit.start),
+            i64::from(hit.end),
             MAX_SEED_WORK as i64 + 1
         ],
         |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?)),
@@ -267,11 +272,11 @@ fn target_definition_ids(store: &Store, target: &DefinitionTarget) -> Result<Vec
     )?;
     let ids = stmt.query_map(
         params![
-            target.path,
-            target.revision,
-            target.start as i64,
-            target.end as i64,
-            target.name,
+            target.path.as_ref(),
+            target.revision.as_ref(),
+            i64::from(target.start),
+            i64::from(target.end),
+            target.name.as_ref(),
             MAX_VISITED as i64 + 1
         ],
         |row| row.get::<_, i64>(0),

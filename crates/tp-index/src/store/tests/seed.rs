@@ -65,7 +65,7 @@ fn plant_marker(member_cache: &Path) {
     let mut extraction: Extraction = serde_json::from_str(&facts).unwrap();
     extraction.definitions.push(Definition {
         name: "seeded_marker".into(),
-        kind: "function".into(),
+        kind: tp_extract::DefinitionKind::Function,
         start: 0,
         end: 2,
         container: None,

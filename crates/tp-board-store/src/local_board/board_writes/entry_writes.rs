@@ -84,7 +84,7 @@ pub(in crate::local_board) fn hello(
         .map_err(sql_error)?;
     Ok(BoardReply::new(
         "local",
-        BoardResult::Session(SessionRecord {
+        BoardResult::Session(Box::new(SessionRecord {
             actor: ctx.actor.clone(),
             model: Some(model.to_owned()),
             effort: effort.map(str::to_owned),
@@ -92,7 +92,7 @@ pub(in crate::local_board) fn hello(
             first_seen,
             last_seen,
             worker: worker.cloned(),
-        }),
+        })),
     ))
 }
 

@@ -6,7 +6,7 @@ fn change(reply: BoardReply) -> BoardChange {
     let BoardResult::Change(change) = reply.result else {
         panic!("change result: {reply:?}")
     };
-    change
+    *change
 }
 
 fn manual_request(actor: BoardActor, task: TaskId) -> BoardRequest {

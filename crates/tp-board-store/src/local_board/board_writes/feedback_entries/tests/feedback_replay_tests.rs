@@ -81,7 +81,7 @@ fn populated_m1_feedback_uuid_replay_survives_schema_and_dedupe_upgrade() {
             summary: EntryText::new("M1 report").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: Some(key),
         },
     );

@@ -18,11 +18,13 @@ pub(super) fn apply_mutation(
         BoardOp::TaskCreate { plan, .. } | BoardOp::CarveClaim { plan, .. } => {
             board_writes::plan_lifecycle::require_open(tx, *plan)?;
         }
-        BoardOp::TaskMove { task, .. }
-        | BoardOp::ClaimTask { task, .. }
-        | BoardOp::WorkerAdd { task, .. } => {
+        BoardOp::TaskMove { task, .. } | BoardOp::ClaimTask { task, .. } => {
             board_writes::plan_lifecycle::require_open(tx, task.plan)?;
             board_writes::task_transfers::require_current(tx, *task)?;
+        }
+        BoardOp::WorkerAdd(worker) => {
+            board_writes::plan_lifecycle::require_open(tx, worker.task.plan)?;
+            board_writes::task_transfers::require_current(tx, worker.task)?;
         }
         BoardOp::Propose { base, .. } | BoardOp::Edit { base, .. } => {
             board_writes::plan_lifecycle::require_open(tx, base.plan)?;
@@ -64,31 +66,23 @@ pub(super) fn apply_mutation(
             body,
             to.as_ref(),
             *supersedes,
-            progress.as_ref(),
+            progress.as_deref(),
             verdict.as_ref(),
             request.trusted_head.as_ref(),
         ),
         BoardOp::Grant { .. } => write_grant(tx, ctx, &request.op),
         BoardOp::Revoke { .. } => write_revoke(tx, ctx, &request.op),
         BoardOp::Bye => board_writes::task_claims::bye(tx, ctx),
-        BoardOp::WorkerAdd {
-            task,
-            handle,
-            role,
-            model,
-            effort,
-            scope,
-            files,
-        } => board_writes::task_claims::add_worker(
+        BoardOp::WorkerAdd(worker) => board_writes::task_claims::add_worker(
             tx,
             ctx,
-            *task,
-            handle,
-            *role,
-            model,
-            effort.as_deref(),
-            scope,
-            files,
+            worker.task,
+            &worker.handle,
+            worker.role,
+            &worker.model,
+            worker.effort.as_deref(),
+            &worker.scope,
+            &worker.files,
         ),
         BoardOp::WorkerEnd {
             worker,
@@ -133,7 +127,7 @@ pub(super) fn apply_mutation(
             *task,
             scope.as_ref(),
             *resume,
-            delegate.as_ref(),
+            delegate.as_deref(),
         ),
         BoardOp::CarveClaim {
             plan,
@@ -181,7 +175,7 @@ pub(super) fn apply_mutation(
         | BoardOp::Attention { .. }
         | BoardOp::Feed { .. }
         | BoardOp::History { .. }
-        | BoardOp::Entries { .. }
+        | BoardOp::Entries(_)
         | BoardOp::Tasks { .. }
         | BoardOp::DoneTasks { .. }
         | BoardOp::Claims { .. } => unreachable!("read operations use query-only dispatch"),

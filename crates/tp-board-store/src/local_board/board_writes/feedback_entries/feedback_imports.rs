@@ -38,7 +38,7 @@ pub(in crate::local_board) fn imported_reply(
         )?;
         Ok(BoardReply::new(
             "local",
-            BoardResult::Change(BoardChange {
+            BoardResult::Change(Box::new(BoardChange {
                 transferred_to: None,
                 entry: entry.id,
                 seq: entry.seq,
@@ -46,7 +46,7 @@ pub(in crate::local_board) fn imported_reply(
                 revision: None,
                 task: None,
                 deduplicated: true,
-            }),
+            })),
         ))
     })
     .transpose()

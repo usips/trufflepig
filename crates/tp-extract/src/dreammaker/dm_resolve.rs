@@ -1,11 +1,21 @@
-use super::dm_candidates::DmLookup;
+use super::super::{
+    DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
+    boxed_u32_slice, byte_u32,
+};
+use super::dm_candidates::{DmLookup, keyword, recover_signal_argument};
 use super::{DmDefinition, DmEvidence, Extraction, MAX_FACTS, Occurrence, Relationship};
 use std::collections::HashMap;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.9 DreamMaker reference resolution pass"
-)]
+struct ResolveContext<'a> {
+    result: &'a Extraction,
+    definitions: &'a [DmDefinition],
+    lookup: DmLookup<'a>,
+    parents: &'a HashMap<String, String>,
+    complete: bool,
+    includes: bool,
+    base_count: usize,
+}
+
 pub(super) fn resolve(
     result: &mut Extraction,
     definitions: &[DmDefinition],
@@ -13,244 +23,272 @@ pub(super) fn resolve(
     parents: &HashMap<String, String>,
     includes: bool,
 ) {
-    let complete = result.status == "recovered";
-    let base_count =
-        result.definitions.len() + result.occurrences.len() + result.relationships.len();
-    let lookup = DmLookup::new(result, definitions);
-    let mut fact_limit = false;
-    let mut occurrences = Vec::new();
-    let mut relationships = Vec::new();
-    let mut prior_procedures = HashMap::with_capacity(definitions.len());
-    for (index, definition) in definitions.iter().enumerate() {
-        if base_count + occurrences.len() + relationships.len() + 2 > MAX_FACTS {
-            fact_limit = true;
-            break;
+    let (occurrences, relationships, fact_limit) = {
+        let context = ResolveContext {
+            result,
+            definitions,
+            lookup: DmLookup::new(result, definitions),
+            parents,
+            complete: result.status == ExtractionStatus::Recovered,
+            includes,
+            base_count: result.definitions.len()
+                + result.occurrences.len()
+                + result.relationships.len(),
+        };
+        let mut occurrences = Vec::new();
+        let mut relationships = Vec::new();
+        let mut fact_limit = resolve_overrides(&context, &mut occurrences, &mut relationships);
+        if !fact_limit {
+            fact_limit = resolve_sites(&context, evidence, &mut occurrences, &mut relationships);
         }
-        if !matches!(result.definitions[index].kind.as_str(), "proc" | "verb") {
+        (occurrences, relationships, fact_limit)
+    };
+    result.occurrences.extend(occurrences);
+    result.relationships.extend(relationships);
+    if fact_limit {
+        result.status = ExtractionStatus::RecoveredIncomplete;
+    }
+    if result.status != ExtractionStatus::Recovered {
+        for occurrence in &mut result.occurrences {
+            occurrence.target = None;
+            occurrence
+                .provenance
+                .append_suffix(";incomplete-extraction");
+        }
+        for relationship in &mut result.relationships {
+            relationship.target = None;
+            relationship
+                .provenance
+                .append_suffix(";incomplete-extraction");
+        }
+    }
+}
+
+fn resolve_overrides(
+    context: &ResolveContext<'_>,
+    occurrences: &mut Vec<Occurrence>,
+    relationships: &mut Vec<Relationship>,
+) -> bool {
+    let mut prior_procedures = HashMap::with_capacity(context.definitions.len());
+    for (index, definition) in context.definitions.iter().enumerate() {
+        if context.base_count + occurrences.len() + relationships.len() + 2 > MAX_FACTS {
+            return true;
+        }
+        if !matches!(
+            context.result.definitions[index].kind,
+            DefinitionKind::Proc | DefinitionKind::Verb
+        ) {
             continue;
         }
         if let Some(previous) = prior_procedures.insert(definition.path.as_str(), index) {
-            let target = (complete
-                && !includes
+            let target = (context.complete
+                && !context.includes
                 && !definition.conditional
-                && !definitions[previous].conditional)
-                .then_some(previous);
+                && !context.definitions[previous].conditional)
+                .then_some(previous)
+                .and_then(DefIndex::from_usize);
             occurrences.push(Occurrence {
-                name: result.definitions[index].name.clone(),
-                start: definition.name_start,
-                end: definition.name_end,
-                role: "override".into(),
+                name: context.result.definitions[index].name.clone(),
+                start: byte_u32(definition.name_start),
+                end: byte_u32(definition.name_end),
+                role: OccurrenceRole::Override,
                 target,
-                candidates: vec![previous],
-                provenance: "dm-recovery:same-type-override-order".into(),
+                candidates: Box::from([byte_u32(previous)]),
+                provenance: Provenance::DmSameTypeOverrideOrder,
             });
             relationships.push(Relationship {
-                source: index,
+                source: byte_u32(index),
                 target,
-                kind: "override".into(),
-                evidence_start: definition.name_start,
-                evidence_end: definition.name_end,
-                provenance: "dm-recovery:same-type-override-order".into(),
+                kind: RelationshipKind::Override,
+                evidence_start: byte_u32(definition.name_start),
+                evidence_end: byte_u32(definition.name_end),
+                provenance: Provenance::DmSameTypeOverrideOrder,
             });
         }
     }
-    'sites: for site in evidence {
+    false
+}
+
+fn resolve_sites(
+    context: &ResolveContext<'_>,
+    evidence: Vec<DmEvidence>,
+    occurrences: &mut Vec<Occurrence>,
+    relationships: &mut Vec<Relationship>,
+) -> bool {
+    for site in evidence {
         let tokens = &site.tokens;
         for (position, token) in tokens.iter().enumerate() {
-            if base_count + occurrences.len() + relationships.len() + 3 > MAX_FACTS {
-                fact_limit = true;
-                break 'sites;
+            if context.base_count + occurrences.len() + relationships.len() + 3 > MAX_FACTS {
+                return true;
             }
             let next = tokens.get(position + 1).map(|t| t.text.as_str());
-            let previous = position
-                .checked_sub(1)
-                .and_then(|n| tokens.get(n))
-                .map(|t| t.text.as_str());
             if token.text == "."
                 && next == Some(".")
                 && tokens.get(position + 2).is_some_and(|t| t.text == "(")
             {
                 if let Some(owner) = site.procedure {
-                    let (candidates, truncated) =
-                        lookup.parent_candidates(owner, definitions, result, parents);
-                    let target = candidates.last().copied().filter(|&i| {
-                        complete
-                            && !truncated
-                            && !includes
-                            && !site.conditional
-                            && !definitions[owner].conditional
-                            && !definitions[i].conditional
-                            && definitions[i].path == definitions[owner].path
-                            && i < owner
-                            && candidates.iter().all(|&n| !definitions[n].conditional)
-                    });
-                    let provenance = if target.is_some() {
-                        "dm-recovery:same-type-override-order"
-                    } else {
-                        "dm-recovery:parent;project-order-or-inheritance-unverified"
-                    };
-                    let provenance = annotate_truncation(provenance, truncated);
-                    occurrences.push(Occurrence {
-                        name: "..".into(),
-                        start: token.start,
-                        end: tokens[position + 1].end,
-                        role: "parent_call".into(),
-                        target,
-                        candidates,
-                        provenance: provenance.clone(),
-                    });
-                    relationships.push(Relationship {
-                        source: owner,
-                        target,
-                        kind: "parent_call".into(),
-                        evidence_start: token.start,
-                        evidence_end: tokens[position + 1].end,
-                        provenance,
-                    });
+                    resolve_parent_call(
+                        context,
+                        &site,
+                        owner,
+                        token.start,
+                        tokens[position + 1].end,
+                        occurrences,
+                        relationships,
+                    );
                 }
                 continue;
             }
             if !token.identifier() || keyword(&token.text) {
                 continue;
             }
-            let (candidates, mut truncated) = lookup.candidates(&token.text);
-            let binding =
-                if complete && !site.conditional && !matches!(previous, Some("." | ":" | "/")) {
-                    let (binding, limited) =
-                        lookup.binding(site.procedure, &token.text, token.start, definitions);
-                    truncated |= limited;
-                    binding
-                } else {
-                    None
-                };
-            let call = next == Some("(");
-            let signal = matches!(
-                token.text.as_str(),
-                "SEND_SIGNAL" | "RegisterSignal" | "UnregisterSignal"
-            );
-            let macro_reference = candidates
-                .iter()
-                .any(|&i| result.definitions[i].kind == "macro");
-            let role = if signal {
-                "signal_call"
-            } else if call {
-                "call"
-            } else if macro_reference {
-                "macro_reference"
-            } else {
-                "reference"
-            };
-            let provenance = if binding.is_some() {
-                "dm-recovery:lexical-binding"
-            } else if signal {
-                "dm-recovery:observed-signal-pattern"
-            } else {
-                "dm-recovery:name-candidates;preprocessor-not-evaluated"
-            };
-            let provenance = annotate_truncation(provenance, truncated);
-            occurrences.push(Occurrence {
-                name: token.text.clone(),
-                start: token.start,
-                end: token.end,
-                role: role.into(),
-                target: binding,
-                candidates,
-                provenance: provenance.clone(),
-            });
-            if call && let Some(owner) = site.procedure {
-                relationships.push(Relationship {
-                    source: owner,
-                    target: binding,
-                    kind: role.into(),
-                    evidence_start: token.start,
-                    evidence_end: token.end,
-                    provenance,
-                });
-            }
-            if signal {
-                recover_signal_argument(&mut occurrences, tokens, position);
-            }
+            resolve_identifier(context, &site, position, occurrences, relationships);
         }
     }
-    result.occurrences.extend(occurrences);
-    result.relationships.extend(relationships);
-    if fact_limit {
-        result.status = "recovered_incomplete".into();
-    }
-    if result.status != "recovered" {
-        for occurrence in &mut result.occurrences {
-            occurrence.target = None;
-            occurrence.provenance.push_str(";incomplete-extraction");
-        }
-        for relationship in &mut result.relationships {
-            relationship.target = None;
-            relationship.provenance.push_str(";incomplete-extraction");
-        }
-    }
+    false
 }
 
-fn annotate_truncation(provenance: &str, truncated: bool) -> String {
-    if truncated {
-        format!("{provenance};candidates-truncated")
-    } else {
-        provenance.into()
-    }
-}
-
-fn recover_signal_argument(
+fn resolve_parent_call(
+    context: &ResolveContext<'_>,
+    site: &DmEvidence,
+    owner: usize,
+    start: usize,
+    end: usize,
     occurrences: &mut Vec<Occurrence>,
-    tokens: &[super::DmToken],
-    position: usize,
+    relationships: &mut Vec<Relationship>,
 ) {
-    let mut depth = 0usize;
-    let mut argument = 0usize;
-    for token in tokens.iter().skip(position + 1).take(super::MAX_CANDIDATES) {
-        match token.text.as_str() {
-            "(" => depth += 1,
-            ")" => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    break;
-                }
-            }
-            "," if depth == 1 => argument += 1,
-            _ if depth == 1 && argument == 1 && (token.quoted || token.identifier()) => {
-                occurrences.push(Occurrence {
-                    name: token.text.trim_matches('"').into(),
-                    start: token.start,
-                    end: token.end,
-                    role: "signal".into(),
-                    target: None,
-                    candidates: Vec::new(),
-                    provenance: "dm-recovery:observed-signal-argument".into(),
-                });
-                break;
-            }
-            _ => {}
+    let (candidates, truncated) = context.lookup.parent_candidates(
+        owner,
+        context.definitions,
+        context.result,
+        context.parents,
+    );
+    let target = candidates
+        .last()
+        .copied()
+        .filter(|&i| {
+            context.complete
+                && !truncated
+                && !context.includes
+                && !site.conditional
+                && !context.definitions[owner].conditional
+                && !context.definitions[i].conditional
+                && context.definitions[i].path == context.definitions[owner].path
+                && i < owner
+                && candidates
+                    .iter()
+                    .all(|&n| !context.definitions[n].conditional)
+        })
+        .and_then(DefIndex::from_usize);
+    let base = if target.is_some() {
+        Provenance::DmSameTypeOverrideOrder
+    } else {
+        Provenance::DmParentUnverified
+    };
+    let provenance = annotate_truncation(base, truncated);
+    occurrences.push(Occurrence {
+        name: "..".into(),
+        start: byte_u32(start),
+        end: byte_u32(end),
+        role: OccurrenceRole::ParentCall,
+        target,
+        candidates: boxed_u32_slice(&candidates),
+        provenance: provenance.clone(),
+    });
+    relationships.push(Relationship {
+        source: byte_u32(owner),
+        target,
+        kind: RelationshipKind::ParentCall,
+        evidence_start: byte_u32(start),
+        evidence_end: byte_u32(end),
+        provenance,
+    });
+}
+
+fn resolve_identifier(
+    context: &ResolveContext<'_>,
+    site: &DmEvidence,
+    position: usize,
+    occurrences: &mut Vec<Occurrence>,
+    relationships: &mut Vec<Relationship>,
+) {
+    let tokens = &site.tokens;
+    let token = &tokens[position];
+    let next = tokens.get(position + 1).map(|t| t.text.as_str());
+    let previous = position
+        .checked_sub(1)
+        .and_then(|n| tokens.get(n))
+        .map(|t| t.text.as_str());
+    let (candidates, mut truncated) = context.lookup.candidates(&token.text);
+    let binding =
+        if context.complete && !site.conditional && !matches!(previous, Some("." | ":" | "/")) {
+            let (binding, limited) = context.lookup.binding(
+                site.procedure,
+                &token.text,
+                token.start,
+                context.definitions,
+            );
+            truncated |= limited;
+            binding
+        } else {
+            None
         }
+        .and_then(DefIndex::from_usize);
+    let call = next == Some("(");
+    let signal = matches!(
+        token.text.as_str(),
+        "SEND_SIGNAL" | "RegisterSignal" | "UnregisterSignal"
+    );
+    let macro_reference = candidates
+        .iter()
+        .any(|&i| context.result.definitions[i].kind == DefinitionKind::Macro);
+    let (role, rel_kind) = if signal {
+        (OccurrenceRole::SignalCall, RelationshipKind::SignalCall)
+    } else if call {
+        (OccurrenceRole::Call, RelationshipKind::Call)
+    } else if macro_reference {
+        (
+            OccurrenceRole::MacroReference,
+            RelationshipKind::MacroReference,
+        )
+    } else {
+        (OccurrenceRole::Reference, RelationshipKind::Reference)
+    };
+    let base = if binding.is_some() {
+        Provenance::DmLexicalBinding
+    } else if signal {
+        Provenance::DmObservedSignalPattern
+    } else {
+        Provenance::DmNameCandidatesNoPreproc
+    };
+    let provenance = annotate_truncation(base, truncated);
+    occurrences.push(Occurrence {
+        name: token.text.as_str().into(),
+        start: byte_u32(token.start),
+        end: byte_u32(token.end),
+        role,
+        target: binding,
+        candidates: boxed_u32_slice(&candidates),
+        provenance: provenance.clone(),
+    });
+    if call && let Some(owner) = site.procedure {
+        relationships.push(Relationship {
+            source: byte_u32(owner),
+            target: binding,
+            kind: rel_kind,
+            evidence_start: byte_u32(token.start),
+            evidence_end: byte_u32(token.end),
+            provenance,
+        });
+    }
+    if signal {
+        recover_signal_argument(occurrences, tokens, position);
     }
 }
 
-fn keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "return"
-            | "if"
-            | "else"
-            | "for"
-            | "while"
-            | "switch"
-            | "break"
-            | "continue"
-            | "spawn"
-            | "set"
-            | "var"
-            | "new"
-            | "del"
-            | "in"
-            | "as"
-            | "null"
-            | "TRUE"
-            | "FALSE"
-    )
+fn annotate_truncation(mut provenance: Provenance, truncated: bool) -> Provenance {
+    if truncated {
+        provenance.append_suffix(";candidates-truncated");
+    }
+    provenance
 }

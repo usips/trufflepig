@@ -71,14 +71,14 @@ pub(in crate::local_board) fn feedback_page(
     }
     Ok(BoardReply::new(
         "local",
-        BoardResult::Feedback(FeedbackPage {
+        BoardResult::Feedback(Box::new(FeedbackPage {
             open_only,
             omitted: total.saturating_sub(feedback.len()),
             feedback,
             after,
             through,
             next_after,
-        }),
+        })),
     ))
 }
 

@@ -14,21 +14,23 @@ fn diff_and_later_pages_preserve_preimage_identity() {
         &store,
         1,
         json!({}),
-        vec![ResultEntry::Change(tp_index::results::ChangeEntry {
-            handle: String::new(),
-            name: "alpha".into(),
-            status: "modified".into(),
-            before: Some(HistoricalSource {
-                repository: encode_path(&root.path().join(".git")),
-                commit: oid.clone(),
-                blob: oid.clone(),
-                revision,
-                path: "a.rs".into(),
-                span: tp_kernel::identity::ByteSpan::new(10, 40).unwrap(),
-            }),
-            after: None,
-            correspondence: "exact".into(),
-        })],
+        vec![ResultEntry::Change(Box::new(
+            tp_index::results::ChangeEntry {
+                handle: String::new(),
+                name: "alpha".into(),
+                status: "modified".into(),
+                before: Some(HistoricalSource {
+                    repository: encode_path(&root.path().join(".git")),
+                    commit: oid.clone(),
+                    blob: oid.clone(),
+                    revision,
+                    path: "a.rs".into(),
+                    span: tp_kernel::identity::ByteSpan::new(10, 40).unwrap(),
+                }),
+                after: None,
+                correspondence: "exact".into(),
+            },
+        ))],
         false,
     )
     .unwrap();
@@ -99,25 +101,11 @@ fn saved_handles_preserve_identity_and_report_unresolved_handles() {
         &store,
         1,
         json!({}),
-        vec![ResultEntry::LiveSource(tp_index::results::Hit {
-            handle: String::new(),
-            path: "lib.rs".into(),
-            revision: Some(revision.clone()),
-            start: 3,
-            end: 8,
-            start_line: 1,
-            end_line: 1,
-            name: "alpha".into(),
-            kind: "function".into(),
-            container: None,
-            provenance: Some("exact_identifier".into()),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        })],
+        vec![ResultEntry::LiveSource(
+            tp_index::results::Hit::new("lib.rs", 3, 8, 1, 1, "alpha", "function")
+                .with_revision(Some(revision.as_str()))
+                .with_provenance(Some("exact_identifier")),
+        )],
         false,
     )
     .unwrap();
@@ -159,25 +147,10 @@ fn source_entry(rank: usize) -> ResolvedEntry {
         owner_root: "/repo".into(),
         member: None,
         member_rank: rank,
-        entry: ResultEntry::LiveSource(tp_index::results::Hit {
-            handle: String::new(),
-            path: format!("src/{rank}.rs"),
-            revision: Some("saved-revision".into()),
-            start: 0,
-            end: 4,
-            start_line: 1,
-            end_line: 1,
-            name: "saved".into(),
-            kind: "function".into(),
-            container: None,
-            provenance: None,
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        }),
+        entry: ResultEntry::LiveSource(
+            tp_index::results::Hit::new(format!("src/{rank}.rs"), 0, 4, 1, 1, "saved", "function")
+                .with_revision(Some("saved-revision")),
+        ),
     }
 }
 
@@ -309,14 +282,14 @@ fn commit_handles_and_malformed_values_have_no_source_loss() {
             owner_root: "/repo".into(),
             member: None,
             member_rank: 1,
-            entry: ResultEntry::Commit(tp_index::results::CommitEntry {
+            entry: ResultEntry::Commit(Box::new(tp_index::results::CommitEntry {
                 handle: String::new(),
                 repository: "/repo/.git".into(),
                 commit: oid.clone(),
                 parent: None,
                 summary: "change".into(),
                 committer_time: 0,
-            }),
+            })),
         })
     };
 

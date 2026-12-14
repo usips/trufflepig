@@ -36,7 +36,7 @@ impl SemanticAdmissionFallback {
         let query_text = options.words[1..].join(" ");
         let query = Query::parse(&query_text)?;
         ensure!(
-            query.semantic_eligible() && !query.regex && !query_text.starts_with("refs:"),
+            query.semantic_eligible() && !query.is_regex() && !query_text.starts_with("refs:"),
             "semantic_fallback_requires_free_text_search"
         );
         ensure!(

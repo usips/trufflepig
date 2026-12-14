@@ -54,7 +54,7 @@ pub(super) fn insert(
             .definition
             .map(|index| {
                 let definition = &definitions[index];
-                (definition.name.as_str(), definition.kind.as_str())
+                (definition.name.as_ref(), definition.kind.as_str())
             })
             .unwrap_or((path, "file"));
         let body = String::from_utf8_lossy(&source[region.start..region.end]);
@@ -142,14 +142,16 @@ fn valid_definition_spans(source: &[u8], definitions: &[Definition]) -> Vec<Defi
         .iter()
         .enumerate()
         .filter_map(|(definition, value)| {
-            (value.start < value.end
-                && value.end <= source.len()
-                && is_utf8_boundary(source, value.start)
-                && is_utf8_boundary(source, value.end))
+            let start = value.start_usize();
+            let end = value.end_usize();
+            (start < end
+                && end <= source.len()
+                && is_utf8_boundary(source, start)
+                && is_utf8_boundary(source, end))
             .then_some(DefinitionSpan {
                 definition,
-                start: value.start,
-                end: value.end,
+                start,
+                end,
             })
         })
         .collect();

@@ -82,7 +82,7 @@ fn assert_nested_claim_end_entry(
     let end_page = call(
         &setup.fixture,
         &setup.nested_lead,
-        BoardOp::Entries {
+        BoardOp::Entries(Box::new(tp_board_domain::board_protocol::EntriesQuery {
             plan: Some(setup.nested_plan),
             kind: Some(EntryKind::Claim),
             harness: None,
@@ -94,7 +94,7 @@ fn assert_nested_claim_end_entry(
             before: None,
             through: Some(lead_bye_seq),
             limit: 50,
-        },
+        })),
     );
     let BoardResult::Entries(page) = end_page.result else {
         panic!("expected nested task entries");

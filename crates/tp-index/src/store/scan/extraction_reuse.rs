@@ -78,7 +78,7 @@ fn limit_facts(extraction: &mut Extraction) {
         extraction.definitions.clear();
         extraction.occurrences.clear();
         extraction.relationships.clear();
-        extraction.status = "fact_limit".into();
+        extraction.status = tp_extract::ExtractionStatus::FactLimit;
     }
 }
 

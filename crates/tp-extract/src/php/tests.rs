@@ -8,7 +8,7 @@ fn definition<'a>(extraction: &'a Extraction, name: &str, kind: &str) -> &'a Def
     extraction
         .definitions
         .iter()
-        .find(|definition| definition.name == name && definition.kind == kind)
+        .find(|definition| definition.name.as_ref() == name && definition.kind == kind)
         .unwrap_or_else(|| panic!("missing {kind} definition {name}"))
 }
 
@@ -24,15 +24,15 @@ fn occurrence<'a>(
         .iter()
         .find(|occurrence| {
             occurrence.role == role
-                && occurrence.name == name
-                && source.get(occurrence.start..occurrence.end) == Some(token)
+                && occurrence.name.as_ref() == name
+                && source.get(occurrence.range()) == Some(token)
         })
         .unwrap_or_else(|| panic!("missing {role} occurrence {name} at {token:?}"))
 }
 
-fn source_span(source: &[u8], start: usize, end: usize) -> &[u8] {
+fn source_span(source: &[u8], start: u32, end: u32) -> &[u8] {
     source
-        .get(start..end)
+        .get(start as usize..end as usize)
         .expect("span must point into source bytes")
 }
 
@@ -46,7 +46,7 @@ fn definition_index(
         .definitions
         .iter()
         .position(|definition| {
-            definition.name == name
+            definition.name.as_ref() == name
                 && definition.kind == kind
                 && definition.container.as_deref() == container
         })
@@ -65,8 +65,8 @@ fn marker_relationship<'a>(
         .relationships
         .iter()
         .find(|relationship| {
-            relationship.source == source_definition
-                && relationship.target == target_definition
+            relationship.source_usize() == source_definition
+                && relationship.target_usize() == target_definition
                 && source_span(
                     source,
                     relationship.evidence_start,
@@ -130,7 +130,7 @@ function helper($input) { $local = $input; return $local; }
         .definitions
         .iter()
         .find(|definition| {
-            definition.name == "read"
+            definition.name.as_ref() == "read"
                 && definition.kind == "method"
                 && definition.container.as_deref() == Some("Acme\\Store\\Service")
         })
@@ -156,14 +156,14 @@ function helper($input) { $local = $input; return $local; }
     let copy_index = extracted
         .definitions
         .iter()
-        .position(|definition| definition.name == "$copy" && definition.kind == "variable")
+        .position(|definition| definition.name.as_ref() == "$copy" && definition.kind == "variable")
         .expect("local variable definition");
     let copy_read = occurrence(&extracted, source, b"$copy", "read", "$copy");
     assert_eq!(copy_read.target, None);
-    assert!(copy_read.candidates.contains(&copy_index));
+    assert!(copy_read.candidates.contains(&(copy_index as u32)));
     let record_read = occurrence(&extracted, source, b"$record", "read", "$record");
     assert_eq!(
-        extracted.definitions[record_read.target.unwrap()].kind,
+        extracted.definitions[record_read.target_usize().unwrap()].kind,
         "parameter"
     );
     let parameter = definition(&extracted, "$record", "parameter");
@@ -176,7 +176,7 @@ function helper($input) { $local = $input; return $local; }
         extracted
             .occurrences
             .iter()
-            .all(|occurrence| source.get(occurrence.start..occurrence.end).is_some())
+            .all(|occurrence| source.get(occurrence.range()).is_some())
     );
 }
 
@@ -210,7 +210,7 @@ namespace App {
             .iter()
             .find(|occurrence| {
                 occurrence.role == "import"
-                    && occurrence.name == target
+                    && occurrence.name.as_ref() == target
                     && occurrence.provenance == provenance
             })
             .unwrap_or_else(|| panic!("missing import {target} with {provenance}"));
@@ -224,10 +224,9 @@ namespace App {
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.role == "type"
-                && source.get(occurrence.start..occurrence.end) == Some(&b"Tile"[..])
+            occurrence.role == "type" && source.get(occurrence.range()) == Some(&b"Tile"[..])
         })
-        .map(|occurrence| occurrence.name.as_str())
+        .map(|occurrence| occurrence.name.as_ref())
         .collect();
     assert_eq!(
         tile_targets,
@@ -314,8 +313,8 @@ $cast = (int) FLAG;
         .iter()
         .filter(|occurrence| {
             occurrence.role == "read"
-                && occurrence.name == "App\\FLAG"
-                && source.get(occurrence.start..occurrence.end) == Some(&b"FLAG"[..])
+                && occurrence.name.as_ref() == "App\\FLAG"
+                && source.get(occurrence.range()) == Some(&b"FLAG"[..])
         })
         .collect();
     assert_eq!(flag_reads.len(), 2);
@@ -325,8 +324,7 @@ $cast = (int) FLAG;
             .all(|read| read.provenance == "php_constant")
     );
     assert!(!extracted.occurrences.iter().any(|occurrence| {
-        occurrence.role == "type"
-            && source.get(occurrence.start..occurrence.end) == Some(&b"FLAG"[..])
+        occurrence.role == "type" && source.get(occurrence.range()) == Some(&b"FLAG"[..])
     }));
 }
 
@@ -348,17 +346,19 @@ class Child extends Base implements Contract {
     let base_index = extracted
         .definitions
         .iter()
-        .position(|definition| definition.name == "Base" && definition.kind == "class")
+        .position(|definition| definition.name.as_ref() == "Base" && definition.kind == "class")
         .expect("Base definition");
     let base_reference = occurrence(&extracted, source, b"Base", "type", "Acme\\Base");
     assert_eq!(base_reference.target, None);
-    assert!(base_reference.candidates.contains(&base_index));
+    assert!(base_reference.candidates.contains(&(base_index as u32)));
     assert_eq!(base_reference.provenance, "php_fqcn");
 
     let trait_index = extracted
         .definitions
         .iter()
-        .position(|definition| definition.name == "AddsMethods" && definition.kind == "trait")
+        .position(|definition| {
+            definition.name.as_ref() == "AddsMethods" && definition.kind == "trait"
+        })
         .expect("AddsMethods definition");
     let trait_reference = occurrence(
         &extracted,
@@ -368,16 +368,16 @@ class Child extends Base implements Contract {
         "Acme\\AddsMethods",
     );
     assert_eq!(trait_reference.target, None);
-    assert!(trait_reference.candidates.contains(&trait_index));
+    assert!(trait_reference.candidates.contains(&(trait_index as u32)));
 
     let child_index = extracted
         .definitions
         .iter()
-        .position(|definition| definition.name == "Child" && definition.kind == "class")
+        .position(|definition| definition.name.as_ref() == "Child" && definition.kind == "class")
         .expect("Child definition");
     for kind in ["extends", "implements", "uses_trait"] {
         assert!(extracted.relationships.iter().any(|relationship| {
-            relationship.source == child_index
+            relationship.source_usize() == child_index
                 && relationship.kind == kind
                 && relationship.target.is_none()
         }));
@@ -387,8 +387,7 @@ class Child extends Base implements Contract {
         .occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.role == "call"
-                && source.get(occurrence.start..occurrence.end) == Some(&b"inherited"[..])
+            occurrence.role == "call" && source.get(occurrence.range()) == Some(&b"inherited"[..])
         })
         .expect("method call occurrence");
     assert_eq!(call.provenance, "php_call");
@@ -424,7 +423,7 @@ abstract class Child extends Base {
         .relationships
         .iter()
         .find(|relationship| {
-            relationship.source == child_index
+            relationship.source_usize() == child_index
                 && relationship.target.is_none()
                 && php_markers::decode(relationship)
                     == Some(Marker::Class {
@@ -438,8 +437,8 @@ abstract class Child extends Base {
         .position(|window| window == b"abstract class Child extends Base {")
         .expect("Child declaration prefix");
     let class_end = source.iter().rposition(|byte| *byte == b'}').unwrap() + 1;
-    assert_eq!(class_marker.evidence_start, class_start);
-    assert_eq!(class_marker.evidence_end, class_end);
+    assert_eq!(class_marker.evidence_start_usize(), class_start);
+    assert_eq!(class_marker.evidence_end_usize(), class_end);
     assert!(
         source_span(
             source,
@@ -550,10 +549,10 @@ if ($enabled) {
         conditional: true,
     };
     assert!(decoded_markers(&extracted).any(|(relationship, marker)| {
-        relationship.source == class_index && marker == class_marker
+        relationship.source_usize() == class_index && marker == class_marker
     }));
     assert!(decoded_markers(&extracted).any(|(relationship, marker)| {
-        relationship.source == class_index
+        relationship.source_usize() == class_index
             && source_span(
                 source,
                 relationship.evidence_start,
@@ -567,7 +566,7 @@ if ($enabled) {
                 }
     }));
     assert!(decoded_markers(&extracted).any(|(relationship, marker)| {
-        relationship.source == class_index
+        relationship.source_usize() == class_index
             && source_span(
                 source,
                 relationship.evidence_start,
@@ -578,8 +577,8 @@ if ($enabled) {
 
     let method_index = definition_index(&extracted, "maybe", "method", Some("Acme\\Conditional"));
     assert!(decoded_markers(&extracted).any(|(relationship, marker)| {
-        relationship.source == method_index
-            && relationship.target == Some(class_index)
+        relationship.source_usize() == method_index
+            && relationship.target_usize() == Some(class_index)
             && source_span(
                 source,
                 relationship.evidence_start,
@@ -636,7 +635,7 @@ namespace Extension {
         (second_index, ParentKind::Ordinary, "Vendor\\Two\\Base"),
     ] {
         assert!(extracted.relationships.iter().any(|relationship| {
-            relationship.source == class_index
+            relationship.source_usize() == class_index
                 && relationship.target.is_none()
                 && source_span(
                     source,
@@ -792,7 +791,7 @@ class Child extends Base {
     ));
     let outer_index = definition_index(&extracted, "outer", "method", Some("Acme\\Child"));
     assert!(!decoded_markers(&extracted).any(|(relationship, marker)| {
-        relationship.source == outer_index && marker == Marker::ParentCall
+        relationship.source_usize() == outer_index && marker == Marker::ParentCall
     }));
     assert!(!decoded_markers(&extracted).any(|(_, marker)| marker == Marker::ParentCall));
 
@@ -830,7 +829,7 @@ fn global_declaration_keeps_parameter_reads_unresolved() {
         .occurrences
         .iter()
         .rev()
-        .find(|occurrence| occurrence.role == "read" && occurrence.name == "$param")
+        .find(|occurrence| occurrence.role == "read" && occurrence.name.as_ref() == "$param")
         .expect("read after global declaration");
     assert_eq!(read.target, None);
 }

@@ -28,10 +28,10 @@ pub(super) fn parse_board(
     let words = &options.words;
     let verb = words.get(1).map(String::as_str).unwrap_or("inbox");
     if let Some(op) = board_read_parser::parse_read(options, payload)? {
-        return Ok(BoardCommand::Op(op));
+        return Ok(BoardCommand::Op(Box::new(op)));
     }
     if let Some(op) = super::board_v10_parser::parse_v10(options, payload, verb)? {
-        return Ok(BoardCommand::Op(op));
+        return Ok(BoardCommand::Op(Box::new(op)));
     }
     let op = match verb {
         "web" => {
@@ -187,7 +187,7 @@ pub(super) fn parse_board(
             )
         )),
     };
-    Ok(BoardCommand::Op(op))
+    Ok(BoardCommand::Op(Box::new(op)))
 }
 
 fn parse_inbox(options: &BoardArguments, index: usize) -> Result<BoardCommand> {
@@ -204,9 +204,9 @@ fn parse_inbox(options: &BoardArguments, index: usize) -> Result<BoardCommand> {
         .get(index)
         .map(|value| value.parse::<EventSeq>())
         .transpose()?;
-    Ok(BoardCommand::Op(BoardOp::Inbox {
+    Ok(BoardCommand::Op(Box::new(BoardOp::Inbox {
         scope: ReadScope::All,
         after,
         limit: options.limit,
-    }))
+    })))
 }

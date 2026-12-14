@@ -30,7 +30,7 @@ type DeclarationKey<'a> = (&'a str, &'a str, Option<&'a str>);
 fn key(definition: &Definition) -> DeclarationKey<'_> {
     (
         &definition.name,
-        &definition.kind,
+        definition.kind.as_str(),
         definition.container.as_deref(),
     )
 }
@@ -60,7 +60,7 @@ fn position(offsets: &[usize], start: usize) -> (usize, usize) {
 
 fn content<'a>(source: &'a [u8], definition: &Definition) -> Option<&'a [u8]> {
     source
-        .get(definition.start..definition.end)
+        .get(definition.range())
         .filter(|bytes| !bytes.is_empty())
 }
 
@@ -78,7 +78,7 @@ pub fn correspond_declarations(
         .iter()
         .map(|definition| MatchFact {
             key: key(definition),
-            start: definition.start,
+            start: definition.start_usize(),
             content: content(before, definition),
         })
         .collect();
@@ -87,7 +87,7 @@ pub fn correspond_declarations(
         .iter()
         .map(|definition| MatchFact {
             key: key(definition),
-            start: definition.start,
+            start: definition.start_usize(),
             content: content(after, definition),
         })
         .collect();
@@ -96,7 +96,8 @@ pub fn correspond_declarations(
         &after_facts,
         &line_offsets(before),
         &line_offsets(after),
-        before_extraction.status == "complete" && after_extraction.status == "complete",
+        before_extraction.status == tp_extract::ExtractionStatus::Complete
+            && after_extraction.status == tp_extract::ExtractionStatus::Complete,
         diff,
     )
 }

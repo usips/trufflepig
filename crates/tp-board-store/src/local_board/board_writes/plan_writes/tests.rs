@@ -35,7 +35,7 @@ fn database() -> (tempfile::TempDir, LocalBoard) {
 
 fn call(board: &mut LocalBoard, actor: BoardActor, op: BoardOp) -> BoardChange {
     match board.handle(&BoardRequest::new(actor, op)).unwrap().result {
-        BoardResult::Change(change) => change,
+        BoardResult::Change(change) => *change,
         other => panic!("unexpected {other:?}"),
     }
 }

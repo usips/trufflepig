@@ -21,7 +21,7 @@ fn v12_adds_nullable_receipt_actor_without_rewriting_evidence() {
     let stored_reply = serde_json::to_string(&BoardReply {
         api: 11,
         backend: "local".into(),
-        result: BoardResult::Change(BoardChange {
+        result: BoardResult::Change(Box::new(BoardChange {
             entry: EntryId::new(1).unwrap(),
             seq: EventSeq::new(41),
             plan: None,
@@ -29,7 +29,7 @@ fn v12_adds_nullable_receipt_actor_without_rewriting_evidence() {
             task: None,
             transferred_to: None,
             deduplicated: false,
-        }),
+        })),
         snapshot_seq: None,
         warnings: Vec::new(),
     })

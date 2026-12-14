@@ -3,7 +3,11 @@ use crate::search::{Query, search, tests::fixture};
 fn paths(query: &str, files: &[(&str, &[u8])]) -> Vec<String> {
     let (_root, cache, store) = fixture(files);
     let set = search(&store, &Query::parse(query).unwrap(), false, cache.path()).unwrap();
-    let mut paths: Vec<_> = set.hits.into_iter().map(|hit| hit.path).collect();
+    let mut paths: Vec<_> = set
+        .hits
+        .into_iter()
+        .map(|hit| hit.path.into_string())
+        .collect();
     paths.sort();
     paths.dedup();
     paths
@@ -138,7 +142,7 @@ fn single_file_resolution_names_exactly_one_indexed_path() {
     for value in ["./crates/server/src/script/host.rs", "script/host.rs"] {
         let set = crate::search::map(&store, value).unwrap();
         assert!(
-            set.hits.iter().any(|hit| hit.name == "serve"),
+            set.hits.iter().any(|hit| hit.name.as_ref() == "serve"),
             "{value}: {:?}",
             set.hits
         );
@@ -183,7 +187,7 @@ fn map_prefix_uses_the_same_path_filter() {
     assert!(
         set.hits
             .iter()
-            .all(|hit| hit.path == "crates/server/src/script/host.rs")
+            .all(|hit| hit.path.as_ref() == "crates/server/src/script/host.rs")
     );
 }
 

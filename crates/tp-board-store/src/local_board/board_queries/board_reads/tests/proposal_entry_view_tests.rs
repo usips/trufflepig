@@ -28,7 +28,7 @@ fn show_entry_recovers_full_large_proposal_and_keeps_decided_evidence() {
         panic!("missing entry view");
     };
     assert_eq!(view.proposal.as_ref().unwrap().body.as_str(), body);
-    assert!(view.can_decide);
+    assert!(view.capabilities.can_decide());
     assert_eq!(view.plan_head_revision, Some(1));
     call(
         &mut board,
@@ -52,8 +52,8 @@ fn show_entry_recovers_full_large_proposal_and_keeps_decided_evidence() {
         decided.proposal.as_ref().unwrap().state,
         ProposalState::Accepted
     );
-    assert!(!decided.can_decide);
-    assert!(decided.can_supersede);
+    assert!(!decided.capabilities.can_decide());
+    assert!(decided.capabilities.can_supersede());
     let question = post(
         &mut board,
         "claude",
@@ -79,5 +79,5 @@ fn show_entry_recovers_full_large_proposal_and_keeps_decided_evidence() {
     };
     assert_eq!(question.replies[0].id, answer);
     assert!(question.backrefs.iter().any(|entry| entry.id == answer));
-    assert!(!question.can_answer);
+    assert!(!question.capabilities.can_answer());
 }

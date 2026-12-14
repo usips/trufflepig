@@ -17,15 +17,18 @@ fn observed(query: &str) -> (crate::results::ResultSet, RetrievalTrace) {
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
     let mut trace = RetrievalTrace::default();
+    let mut session = SemanticSession::default();
+    let deadline = QueryDeadline::start();
     let result = search::search_with_session(
         &store,
         &Query::parse(query).unwrap(),
-        false,
-        false,
-        cache.path(),
-        &mut SemanticSession::default(),
-        &mut trace,
-        &QueryDeadline::start(),
+        search::SearchSession {
+            lanes: search::RetrievalLanes::LexicalOnly,
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     )
     .unwrap();
     (result, trace)
@@ -45,11 +48,11 @@ fn retrieval_observations_preserve_lane_rank_and_preimage() {
     assert_eq!(trace.generation, Some(result.generation));
     let exact = &trace.lanes[0].candidates[0];
     assert_eq!(exact.original_rank, 1);
-    assert_eq!(exact.path, result.hits[0].path);
-    assert_eq!(exact.revision, result.hits[0].revision);
+    assert_eq!(exact.path.as_str(), result.hits[0].path.as_ref());
+    assert_eq!(exact.revision.as_deref(), result.hits[0].revision());
     assert_eq!(
         (exact.start, exact.end),
-        (result.hits[0].start, result.hits[0].end)
+        (result.hits[0].start_usize(), result.hits[0].end_usize())
     );
     assert!(
         trace
@@ -106,7 +109,7 @@ fn retrieval_observations_report_bounded_identity_loss() {
 #[test]
 fn retrieval_observations_bound_serialized_metadata() {
     let (mut result, _) = observed("sym:alpha");
-    result.hits[0].path = "a\\\"".repeat(2048);
+    result.hits[0].path = "a\\\"".repeat(2048).into_boxed_str();
     let hits = vec![result.hits[0].clone(); 128];
     let mut trace = RetrievalTrace::default();
     for lane in [
@@ -133,15 +136,18 @@ fn retrieval_observations_retain_failed_lane_without_error_text() {
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
     let mut trace = RetrievalTrace::default();
+    let mut session = SemanticSession::default();
+    let deadline = QueryDeadline::start();
     let result = search::search_with_session(
         &store,
         &Query::parse("re:[private-pattern").unwrap(),
-        false,
-        false,
-        cache.path(),
-        &mut SemanticSession::default(),
-        &mut trace,
-        &QueryDeadline::start(),
+        search::SearchSession {
+            lanes: search::RetrievalLanes::LexicalOnly,
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     );
     assert!(result.is_err());
     assert_eq!(trace.lanes.len(), 1);
@@ -162,15 +168,18 @@ fn retrieval_observations_identify_semantic_preparation_failure() {
     let mut store = Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
     let mut trace = RetrievalTrace::default();
+    let mut session = SemanticSession::default();
+    let deadline = QueryDeadline::start();
     let result = search::search_with_session(
         &store,
         &Query::parse("private-query").unwrap(),
-        true,
-        false,
-        cache.path(),
-        &mut SemanticSession::default(),
-        &mut trace,
-        &QueryDeadline::start(),
+        search::SearchSession {
+            lanes: search::RetrievalLanes::Semantic,
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     );
     assert_eq!(result.unwrap().coverage["semantic_status"], "unavailable");
     let semantic = trace

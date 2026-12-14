@@ -90,25 +90,17 @@ fn acquire_path_with_storage(
         }
         PathResultStorage::BestEffort => {
             let (start_line, end_line) = super::super::line_span(&bytes, start, end);
-            let hit = Hit {
-                handle: String::new(),
-                path: encoded_path.clone(),
-                revision: Some(revision_text.clone()),
+            let hit = Hit::new(
+                encoded_path.as_str(),
                 start,
                 end,
                 start_line,
                 end_line,
-                name: encoded_path.clone(),
-                kind: "source_read".into(),
-                container: None,
-                provenance: Some("explicit_path_read".into()),
-                resolution: None,
-                candidates: Vec::new(),
-                target: None,
-                repeats: None,
-                snippet: None,
-                differs: false,
-            };
+                encoded_path.as_str(),
+                "source_read",
+            )
+            .with_revision(Some(revision_text.as_str()))
+            .with_provenance(Some("explicit_path_read"));
             let generation = store.generation()?;
             match results::save_entries(
                 store,

@@ -167,7 +167,7 @@ fn paths(set: &WorkspaceSet) -> Vec<String> {
     set.hits
         .iter()
         .map(|entry| match &entry.entry {
-            ResultEntry::LiveSource(hit) => hit.path.clone(),
+            ResultEntry::LiveSource(hit) => hit.path.as_ref().to_owned(),
             _ => unreachable!(),
         })
         .collect()
@@ -303,8 +303,8 @@ fn a_hit_replaced_from_current_source_stays_unscored() {
     let ResultEntry::LiveSource(hit) = &mut workspace.fused.set.hits[0].entry else {
         unreachable!()
     };
-    hit.revision = Some("0".repeat(64));
-    let replaced = hit.path.clone();
+    hit.set_revision(Some("0".repeat(64)));
+    let replaced = hit.path.as_ref().to_owned();
     let scorer = RecordingScorer::default();
     let outcome = rerank(&mut workspace, &scorer, &QueryDeadline::start());
     assert_eq!(

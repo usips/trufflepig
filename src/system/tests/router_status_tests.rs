@@ -48,7 +48,7 @@ fn router_status_reports_migrated_schema_after_startup_migration() {
         .unwrap();
     let config = tp_board_store::BoardConfig::for_database(&database);
     let board = tp_board::BoardHost::with_config(config);
-    board.ensure_writer(QueryDeadline::start()).unwrap();
+    board.ensure_writer(&QueryDeadline::start()).unwrap();
     let router = SystemRouter {
         runtime: Some(directory.path().join("runtime")),
         cache_base: None,

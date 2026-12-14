@@ -52,7 +52,7 @@ fn projects_grammar_accepts_a_registry_read_without_a_target() {
     let options = parse(&["board".into(), "projects".into()]).unwrap();
     assert!(matches!(
         board_parse(&options, None).unwrap(),
-        BoardCommand::Op(BoardOp::Projects)
+        BoardCommand::Op(op) if matches!(op.as_ref(), BoardOp::Projects)
     ));
     let options = parse(&["board".into(), "projects".into(), "W1".into()]).unwrap();
     assert!(

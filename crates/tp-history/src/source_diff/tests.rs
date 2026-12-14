@@ -1,5 +1,5 @@
 use super::*;
-use tp_extract::{Definition, Extraction};
+use tp_extract::{Definition, DefinitionKind, Extraction, ExtractionStatus};
 use tp_runtime::line_diff::diff_sources;
 
 fn declarations(before: &[u8], after: &[u8]) -> Vec<DeclarationCorrespondence> {
@@ -51,14 +51,14 @@ fn incomplete_extraction_cannot_prove_deletion_or_addition() {
     let before = b"fn present() {}\n";
     let extraction = tp_extract::extract("a.rs", before);
     for status in [
-        "parse_error",
-        "cancelled",
-        "recovered",
-        "recovered_incomplete",
-        "invalid_encoding",
+        ExtractionStatus::ParseError,
+        ExtractionStatus::Cancelled,
+        ExtractionStatus::Recovered,
+        ExtractionStatus::RecoveredIncomplete,
+        ExtractionStatus::InvalidEncoding,
     ] {
         let incomplete = Extraction {
-            status: status.into(),
+            status,
             ..Extraction::default()
         };
         let rows = correspond_declarations(
@@ -100,10 +100,10 @@ fn matching_names_without_positional_or_content_evidence_stay_uncertain() {
     let before = b"old\nanchor\n";
     let after = b"anchor\nnew\n";
     let extraction = |start, end| Extraction {
-        status: "complete".into(),
+        status: ExtractionStatus::Complete,
         definitions: vec![Definition {
             name: "same".into(),
-            kind: "function".into(),
+            kind: DefinitionKind::Function,
             start,
             end,
             container: None,

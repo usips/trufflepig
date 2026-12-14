@@ -153,7 +153,7 @@ fn replay_unlink(
     }
     Ok(Some(BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             transferred_to: None,
             entry: EntryId::new(sqlite_u64(entry)?).map_err(BoardError::from)?,
             seq: EventSeq::new(sqlite_u64(seq)?),
@@ -161,7 +161,7 @@ fn replay_unlink(
             revision: None,
             task: Some(task),
             deduplicated: true,
-        }),
+        })),
     )))
 }
 

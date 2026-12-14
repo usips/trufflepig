@@ -40,7 +40,7 @@ fn progress_and_verdict_are_bound_to_their_entry_kinds() {
         body: EntryText::new("note").unwrap(),
         to: None,
         supersedes: None,
-        progress: Some(ProgressInput::default()),
+        progress: Some(Box::new(ProgressInput::default())),
         verdict: None,
     };
     assert!(progress_on_note.validate().is_err());
@@ -220,14 +220,16 @@ fn link_commit_wire_carries_only_the_oid_and_task() {
 
 #[test]
 fn worker_file_limits_are_64_paths_of_1024_bytes_on_the_wire() {
-    let worker_add = |files: Vec<String>| BoardOp::WorkerAdd {
-        task: TaskId::new(PlanId::new(1).unwrap(), 1).unwrap(),
-        handle: WorkerHandle::parse("helper").unwrap(),
-        role: WorkerRole::Code,
-        model: "worker-model".to_owned(),
-        effort: None,
-        scope: EntryText::new("implement the assigned files").unwrap(),
-        files,
+    let worker_add = |files: Vec<String>| {
+        BoardOp::WorkerAdd(Box::new(WorkerAddOp {
+            task: TaskId::new(PlanId::new(1).unwrap(), 1).unwrap(),
+            handle: WorkerHandle::parse("helper").unwrap(),
+            role: WorkerRole::Code,
+            model: "worker-model".to_owned(),
+            effort: None,
+            scope: EntryText::new("implement the assigned files").unwrap(),
+            files,
+        }))
     };
     let distinct = |count: usize| -> Vec<String> {
         (0..count)

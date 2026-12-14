@@ -126,7 +126,7 @@ impl WriteContext {
     ) -> BoardReply {
         BoardReply::new(
             "local",
-            BoardResult::Change(BoardChange {
+            BoardResult::Change(Box::new(BoardChange {
                 entry,
                 seq,
                 plan,
@@ -134,7 +134,7 @@ impl WriteContext {
                 task,
                 transferred_to: None,
                 deduplicated: false,
-            }),
+            })),
         )
     }
 }

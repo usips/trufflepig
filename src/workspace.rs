@@ -38,12 +38,17 @@ pub fn resolve(options: &Arguments) -> Result<Option<WorkspaceConfig>> {
         .root
         .canonicalize()
         .with_coded_context(|| coded!(InvalidRoot, "cannot resolve workspace home"))?;
-    let config = workspace_discovery::discover(
-        &start,
+    let root = if options.explicit_root {
+        workspace_discovery::RootSelection::Explicit
+    } else {
+        workspace_discovery::RootSelection::Implicit
+    };
+    let mode = workspace_discovery::WorkspaceDiscoveryMode::from_cli(
         options.workspace.as_deref(),
         options.no_workspace,
-        options.explicit_root,
+        root,
     )?;
+    let config = workspace_discovery::discover(&start, mode)?;
     if let (Some(config), Some(cache)) = (&config, &options.cache) {
         let base = workspace_config::resolve_path(cache, &std::env::current_dir()?)?;
         ensure!(

@@ -1,6 +1,6 @@
 use super::super::hierarchy_index::{
     PhpClassFact, PhpClassKind, PhpClassRole, PhpHierarchyIndex, PhpMethodFact, PhpParentCandidate,
-    PhpParentKind, PhpParentStatus, PhpVisibility,
+    PhpParentKind, PhpParentStatus, PhpVisibility, TraitUseState,
 };
 use super::{ParentLookup, ParentLookupIssueKind, lookup_parent_method};
 
@@ -16,8 +16,7 @@ fn class_fact(id: i64, name: &str) -> PhpClassFact {
         role: PhpClassRole::Ordinary,
         complete: true,
         conditional: false,
-        has_trait_use: false,
-        trait_use_conditional: false,
+        trait_use: TraitUseState::None,
     }
 }
 
@@ -281,7 +280,7 @@ fn ambiguous_method_declarations_block_ancestor_fallback() {
 #[test]
 fn trait_use_blocks_only_when_the_class_has_no_own_method() {
     let mut trait_user = class_fact(2, "TraitUser");
-    trait_user.has_trait_use = true;
+    trait_user.trait_use = TraitUseState::Unconditional;
     let hierarchy_with_method = index(
         &[
             class_fact(1, "Caller"),

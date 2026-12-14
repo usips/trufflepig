@@ -160,7 +160,7 @@ pub(super) fn concept_lanes(
 fn relabeled(lane: Result<LaneHits>, provenance: &str) -> Result<LaneHits> {
     let mut lane = lane?;
     for hit in &mut lane.hits {
-        hit.provenance = Some(provenance.to_owned());
+        hit.set_provenance(Some(provenance));
     }
     Ok(lane)
 }

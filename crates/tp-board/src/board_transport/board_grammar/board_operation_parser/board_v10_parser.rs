@@ -9,7 +9,7 @@ use tp_board_domain::{
     board_ids::{BoardRef, EntryId},
     board_protocol::{
         BoardOp, GateStatus, ProgressGateInput, ProgressInput, ProgressStep, ProgressTests,
-        ReviewVerdict, WorkerAddress, WorkerHandle,
+        ReviewVerdict, WorkerAddOp, WorkerAddress, WorkerHandle,
     },
     board_vocabulary::{AuthorityRole, EntryKind, EntryText, WorkerEndReason, WorkerRole},
 };
@@ -92,7 +92,7 @@ fn parse_post(options: &BoardArguments, payload: &BoardTextPayload) -> Result<Bo
             .as_deref()
             .map(str::parse::<EntryId>)
             .transpose()?,
-        progress,
+        progress: progress.map(Box::new),
         verdict,
     })
 }
@@ -271,7 +271,7 @@ fn parse_worker(options: &BoardArguments, payload: &BoardTextPayload) -> Result<
                 .map(str::trim)
                 .map(str::to_owned)
                 .collect();
-            Ok(BoardOp::WorkerAdd {
+            Ok(BoardOp::WorkerAdd(Box::new(WorkerAddOp {
                 task,
                 handle,
                 role,
@@ -279,7 +279,7 @@ fn parse_worker(options: &BoardArguments, payload: &BoardTextPayload) -> Result<
                 effort,
                 scope,
                 files,
-            })
+            })))
         }
         Some("end") => {
             check_flags(options, &["text"])?;

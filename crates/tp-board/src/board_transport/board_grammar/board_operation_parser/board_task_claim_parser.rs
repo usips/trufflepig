@@ -91,7 +91,8 @@ pub(super) fn parse_claim(options: &BoardArguments, payload: &BoardTextPayload) 
                 .for_value
                 .as_deref()
                 .map(ClaimDelegate::parse)
-                .transpose()?;
+                .transpose()?
+                .map(Box::new);
             Ok(BoardOp::ClaimTask {
                 task,
                 scope,

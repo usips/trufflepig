@@ -88,7 +88,7 @@ fn feed(board: &mut LocalBoard, after: Option<EventSeq>, limit: usize) -> InboxR
             limit,
         },
     ) {
-        BoardResult::Inbox(inbox) => inbox,
+        BoardResult::Inbox(inbox) => *inbox,
         other => panic!("unexpected {other:?}"),
     }
 }
@@ -103,7 +103,7 @@ fn scoped_feed(board: &mut LocalBoard, scope: ReadScope, limit: usize) -> InboxR
             limit,
         },
     ) {
-        BoardResult::Inbox(inbox) => inbox,
+        BoardResult::Inbox(inbox) => *inbox,
         other => panic!("unexpected {other:?}"),
     }
 }

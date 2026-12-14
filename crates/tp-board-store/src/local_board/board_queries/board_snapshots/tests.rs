@@ -158,10 +158,10 @@ fn delegated_holder_refresh_receipt_belongs_to_holder_not_event_author() {
                 task,
                 scope: Some(EntryText::new("delegated scope").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: holder.harness.clone(),
                     session: holder.session.clone(),
-                }),
+                })),
             },
         ))
         .unwrap();

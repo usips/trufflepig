@@ -20,25 +20,28 @@ fn transfer_and_lifecycle_notes_survive_cli_forwarding() {
             board_parse(&crate::board_test_support::round_trip(&forwarded), None).unwrap(),
             original
         );
-        match original {
-            BoardCommand::Op(BoardOp::TaskTransfer {
+        let BoardCommand::Op(op) = original else {
+            panic!("unexpected command: {original:?}");
+        };
+        match *op {
+            BoardOp::TaskTransfer {
                 task,
                 destination,
                 note,
-            }) => {
+            } => {
                 assert_eq!(task.to_string(), "P7.3");
                 assert_eq!(destination.to_string(), "P8");
                 assert_eq!(note.as_str(), "Preserve the trail");
             }
-            BoardCommand::Op(BoardOp::PlanClose { plan, note }) => {
+            BoardOp::PlanClose { plan, note } => {
                 assert_eq!(plan.to_string(), "P7");
                 assert_eq!(note.as_str(), "Implementation complete");
             }
-            BoardCommand::Op(BoardOp::PlanReopen { plan, note }) => {
+            BoardOp::PlanReopen { plan, note } => {
                 assert_eq!(plan.to_string(), "P7");
                 assert_eq!(note.as_str(), "Follow-up work");
             }
-            other => panic!("unexpected command: {other:?}"),
+            other => panic!("unexpected op: {other:?}"),
         }
     }
 }
@@ -107,7 +110,7 @@ fn accept_notes_stay_optional_and_reject_reasons_survive_cli_forwarding() {
     let accept_options = crate::board_test_support::parse_board_arguments(&accept_args).unwrap();
     assert!(matches!(
         board_parse(&accept_options, None).unwrap(),
-        BoardCommand::Op(BoardOp::Accept { note: None, .. })
+        BoardCommand::Op(op) if matches!(op.as_ref(), BoardOp::Accept { note: None, .. })
     ));
 
     for (args, expected_reason) in [
@@ -138,11 +141,14 @@ fn accept_notes_stay_optional_and_reject_reasons_survive_cli_forwarding() {
             board_parse(&crate::board_test_support::round_trip(&forwarded), None).unwrap(),
             original
         );
-        match original {
-            BoardCommand::Op(BoardOp::Reject { reason, .. }) => {
+        let BoardCommand::Op(op) = original else {
+            panic!("unexpected command: {original:?}");
+        };
+        match *op {
+            BoardOp::Reject { reason, .. } => {
                 assert_eq!(reason.as_str(), expected_reason);
             }
-            other => panic!("unexpected command: {other:?}"),
+            other => panic!("unexpected op: {other:?}"),
         }
     }
 }

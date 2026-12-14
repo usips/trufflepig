@@ -180,11 +180,11 @@ impl RetrievalTrace {
         for (i, hit) in hits.take(MAX_LANE_IDENTITIES).enumerate() {
             let identity = RankedSourceIdentity {
                 original_rank: i + 1,
-                path: hit.path.clone(),
-                revision: hit.revision.clone(),
-                start: hit.start,
-                end: hit.end,
-                kind: hit.kind.clone(),
+                path: hit.path.as_ref().to_owned(),
+                revision: hit.revision().map(str::to_owned),
+                start: hit.start_usize(),
+                end: hit.end_usize(),
+                kind: hit.kind.as_ref().to_owned(),
             };
             let bytes = serde_json::to_vec(&identity)
                 .map(|bytes| bytes.len() + 1)

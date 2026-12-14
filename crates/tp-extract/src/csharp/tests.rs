@@ -46,7 +46,7 @@ namespace BTCPay.Server { public partial class Invoice {} }
         extracted
             .definitions
             .iter()
-            .filter(|definition| definition.name == "Invoice" && definition.kind == "class")
+            .filter(|definition| definition.name.as_ref() == "Invoice" && definition.kind == "class")
             .count(),
         2,
         "partial declarations stay distinct"
@@ -65,29 +65,31 @@ namespace BTCPay.Server { public partial class Invoice {} }
             extracted
                 .definitions
                 .iter()
-                .any(|definition| definition.name == name && definition.kind == kind),
+                .any(|definition| definition.name.as_ref() == name && definition.kind == kind),
             "missing {kind} {name}"
         );
     }
     let class = extracted
         .definitions
         .iter()
-        .find(|definition| definition.name == "Invoice" && definition.kind == "class")
+        .find(|definition| definition.name.as_ref() == "Invoice" && definition.kind == "class")
         .unwrap();
     assert_eq!(class.container.as_deref(), Some("BTCPay.Server"));
-    assert!(source[class.start..class.end].starts_with(b"public partial class Invoice"));
+    assert!(source[class.range()].starts_with(b"public partial class Invoice"));
     let partial_type_references: Vec<_> = extracted
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.name == "Invoice" && occurrence.role == "type")
+        .filter(|occurrence| occurrence.name.as_ref() == "Invoice" && occurrence.role == "type")
         .collect();
     assert!(!partial_type_references.is_empty());
     let partial_definitions: Vec<_> = extracted
         .definitions
         .iter()
         .enumerate()
-        .filter(|(_, definition)| definition.name == "Invoice" && definition.kind == "class")
-        .map(|(index, _)| index)
+        .filter(|(_, definition)| {
+            definition.name.as_ref() == "Invoice" && definition.kind == "class"
+        })
+        .map(|(index, _)| index as u32)
         .collect();
     assert!(partial_type_references.iter().all(|occurrence| {
         occurrence.target.is_none()
@@ -98,20 +100,20 @@ namespace BTCPay.Server { public partial class Invoice {} }
     let local = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "local" && occurrence.role == "declaration")
+        .find(|occurrence| occurrence.name.as_ref() == "local" && occurrence.role == "declaration")
         .unwrap();
-    assert_eq!(&source[local.start..local.end], b"local");
+    assert_eq!(&source[local.range()], b"local");
     assert!(extracted.definitions.iter().any(|definition| {
-        definition.name == "Save"
+        definition.name.as_ref() == "Save"
             && definition.container.as_deref() == Some("BTCPay.Server.Invoice")
     }));
     let lambda_read = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "input" && occurrence.role == "read")
+        .find(|occurrence| occurrence.name.as_ref() == "input" && occurrence.role == "read")
         .unwrap();
     assert_eq!(
-        extracted.definitions[lambda_read.target.unwrap()].kind,
+        extracted.definitions[lambda_read.target_usize().unwrap()].kind,
         "parameter"
     );
 }
@@ -131,7 +133,7 @@ class Store : Base {
     let inheritance = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "Base" && occurrence.role == "type")
+        .find(|occurrence| occurrence.name.as_ref() == "Base" && occurrence.role == "type")
         .unwrap();
     assert_eq!(inheritance.target, None);
     assert_eq!(inheritance.candidates.len(), 1);
@@ -140,7 +142,7 @@ class Store : Base {
     let saves: Vec<_> = extracted
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.name == "Save" && occurrence.role == "call")
+        .filter(|occurrence| occurrence.name.as_ref() == "Save" && occurrence.role == "call")
         .collect();
     assert_eq!(saves.len(), 2);
     assert!(saves.iter().all(|occurrence| occurrence.target.is_none()));
@@ -152,14 +154,14 @@ class Store : Base {
     let inherited_call = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "Inherited" && occurrence.role == "call")
+        .find(|occurrence| occurrence.name.as_ref() == "Inherited" && occurrence.role == "call")
         .unwrap();
     assert_eq!(inherited_call.target, None);
     assert!(!inherited_call.candidates.is_empty());
     let external = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "Run" && occurrence.role == "call")
+        .find(|occurrence| occurrence.name.as_ref() == "Run" && occurrence.role == "call")
         .unwrap();
     assert_eq!(external.target, None);
 }
@@ -190,7 +192,7 @@ fn foreach_binding_is_visible_only_inside_its_body() {
     let items: Vec<_> = extracted
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.name == "item" && occurrence.role == "read")
+        .filter(|occurrence| occurrence.name.as_ref() == "item" && occurrence.role == "read")
         .collect();
     assert_eq!(items.len(), 3);
     assert_eq!(
@@ -222,7 +224,7 @@ fn conditional_definitions_do_not_resolve_outside_preprocessor_branches() {
     let reference = extracted
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.name == "maybe" && occurrence.role == "read")
+        .find(|occurrence| occurrence.name.as_ref() == "maybe" && occurrence.role == "read")
         .unwrap();
     assert_eq!(reference.target, None);
     assert!(!reference.candidates.is_empty());

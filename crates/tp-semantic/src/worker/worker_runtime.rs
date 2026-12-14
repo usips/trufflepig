@@ -46,10 +46,37 @@ impl scheduler::RootIdent for QueuedConnection {
     }
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "debt: P98.9 replace WorkerRuntime bool flags with typed lane state enum"
-)]
+/// Lifecycle state of the embedding executor lane.
+/// Makes impossible combinations (loading while loaded, executing while unloaded)
+/// unrepresentable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EmbedLaneState {
+    Unloaded,
+    Loading,
+    Idle,
+    Executing,
+}
+
+impl EmbedLaneState {
+    fn is_loaded(self) -> bool {
+        matches!(self, Self::Idle | Self::Executing)
+    }
+
+    fn is_executing(self) -> bool {
+        matches!(self, Self::Executing)
+    }
+
+    fn can_dispatch(self) -> bool {
+        matches!(self, Self::Unloaded | Self::Idle)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WorkerLifecycle {
+    Running,
+    Stopping,
+}
+
 pub(super) struct WorkerRuntime {
     config: InferenceConfig,
     cache: PathBuf,
@@ -59,15 +86,13 @@ pub(super) struct WorkerRuntime {
     background_roots: HashSet<String>,
     last_used: Option<Instant>,
     last_activity: Instant,
-    loading: bool,
-    engine_loaded: bool,
+    embed_state: EmbedLaneState,
     load_error: Option<String>,
     load_retry: LoadRetry,
-    active: bool,
     executor_send: Sender<ExecutorCommand>,
     executor_receive: Receiver<ExecutorEvent>,
     rerank_lane: RerankLane,
-    stopping: bool,
+    lifecycle: WorkerLifecycle,
 }
 
 pub(super) struct RunningConnection {
@@ -117,22 +142,24 @@ impl WorkerRuntime {
             background_roots: HashSet::new(),
             last_used: None,
             last_activity: Instant::now(),
-            loading: false,
-            engine_loaded: false,
+            embed_state: EmbedLaneState::Unloaded,
             load_error: None,
             load_retry: LoadRetry::default(),
-            active: false,
             executor_send,
             executor_receive,
             rerank_lane,
-            stopping: false,
+            lifecycle: WorkerLifecycle::Running,
         }
+    }
+
+    fn is_running(&self) -> bool {
+        self.lifecycle == WorkerLifecycle::Running
     }
 
     pub(super) fn run(&mut self, socket: &WorkerSocket) -> Result<()> {
         let (parsed_send, parsed_receive) = mpsc::channel();
         let frame_readers = Arc::new(AtomicUsize::new(0));
-        while !self.stopping {
+        while self.is_running() {
             let mut did_work = false;
             while let Ok((stream, request)) = parsed_receive.try_recv() {
                 did_work = true;
@@ -180,21 +207,20 @@ impl WorkerRuntime {
                 self.last_activity = Instant::now();
                 did_work = true;
             }
-            if !self.stopping
-                && !self.active
-                && (!self.loading || self.engine_loaded)
+            if self.is_running()
+                && self.embed_state.can_dispatch()
                 && let Some(item) = self.scheduler.pop()
             {
                 did_work = true;
                 self.process(item);
             }
-            if !self.stopping {
+            if self.is_running() {
                 did_work = self.rerank_lane.poll() || did_work;
             }
             self.unload_idle();
             self.rerank_lane.unload_idle();
             if self.should_idle_exit(Instant::now()) {
-                self.stopping = true;
+                self.lifecycle = WorkerLifecycle::Stopping;
             }
             if !did_work {
                 thread::sleep(ACCEPT_SLEEP);
@@ -236,7 +262,7 @@ impl WorkerRuntime {
                     &mut stream,
                     &WorkerReply::Status(Box::new(WorkerStatus::not_running(&self.config))),
                 );
-                self.stopping = true;
+                self.lifecycle = WorkerLifecycle::Stopping;
             }
             WorkerCommand::Embed {
                 class,
@@ -350,12 +376,17 @@ impl WorkerRuntime {
             }
             return;
         }
-        if !self.engine_loaded {
-            if !self.loading {
+        match self.embed_state {
+            EmbedLaneState::Unloaded => {
                 self.start_loader(now);
+                self.scheduler.push(class, item);
+                return;
             }
-            self.scheduler.push(class, item);
-            return;
+            EmbedLaneState::Loading => {
+                self.scheduler.push(class, item);
+                return;
+            }
+            EmbedLaneState::Idle | EmbedLaneState::Executing => {}
         }
         let inflight = item.ticket.begin();
         let connection = RunningConnection {
@@ -363,13 +394,13 @@ impl WorkerRuntime {
             stream: item.stream,
             inflight,
         };
-        self.active = true;
+        self.embed_state = EmbedLaneState::Executing;
         if self
             .executor_send
             .send(ExecutorCommand::Execute(connection))
             .is_err()
         {
-            self.active = false;
+            self.embed_state = EmbedLaneState::Idle;
             if class == RequestClass::Background {
                 self.background_roots.remove(&root_id);
             }
@@ -382,7 +413,7 @@ impl WorkerRuntime {
         let Some(idle_unload) = self.config.idle_unload() else {
             return;
         };
-        if self.scheduler.pending() != 0 || self.loading || self.active || !self.engine_loaded {
+        if self.scheduler.pending() != 0 || self.embed_state != EmbedLaneState::Idle {
             return;
         }
         if self
@@ -390,7 +421,7 @@ impl WorkerRuntime {
             .is_some_and(|used| used.elapsed() >= idle_unload)
         {
             let _ = self.executor_send.send(ExecutorCommand::Unload);
-            self.engine_loaded = false;
+            self.embed_state = EmbedLaneState::Unloaded;
             self.last_used = None;
         }
     }
@@ -401,9 +432,7 @@ impl WorkerRuntime {
         let Some(idle_unload) = self.config.idle_unload() else {
             return false;
         };
-        if self.engine_loaded
-            || self.loading
-            || self.active
+        if self.embed_state != EmbedLaneState::Unloaded
             || self.scheduler.pending() != 0
             || !self.rerank_lane.is_idle_unloaded()
         {
@@ -415,13 +444,13 @@ impl WorkerRuntime {
     /// Starts loading a configured embedder on the executor thread so the first
     /// query need not pay for a cold start within its 500 ms deadline.
     pub(super) fn start_eager_load(&mut self, now: Instant) {
-        if self.config.model_dir.is_some() && !self.loading && !self.engine_loaded {
+        if self.config.model_dir.is_some() && self.embed_state == EmbedLaneState::Unloaded {
             self.start_loader(now);
         }
     }
 
     fn start_loader(&mut self, now: Instant) {
-        self.loading = true;
+        self.embed_state = EmbedLaneState::Loading;
         if self
             .executor_send
             .send(ExecutorCommand::Load {
@@ -435,8 +464,7 @@ impl WorkerRuntime {
     }
 
     fn record_load_failure(&mut self, error: String, now: Instant) {
-        self.loading = false;
-        self.engine_loaded = false;
+        self.embed_state = EmbedLaneState::Unloaded;
         self.load_error = Some(error);
         self.load_retry.failed(now);
     }
@@ -445,8 +473,7 @@ impl WorkerRuntime {
         loop {
             match self.executor_receive.try_recv() {
                 Ok(ExecutorEvent::Loaded(Ok(()))) => {
-                    self.loading = false;
-                    self.engine_loaded = true;
+                    self.embed_state = EmbedLaneState::Idle;
                     self.load_retry.succeeded();
                     self.load_error = None;
                     let now = Instant::now();
@@ -463,7 +490,9 @@ impl WorkerRuntime {
                         inflight,
                         result,
                     } = *completed;
-                    self.active = false;
+                    if self.embed_state == EmbedLaneState::Executing {
+                        self.embed_state = EmbedLaneState::Idle;
+                    }
                     let now = Instant::now();
                     self.last_used = Some(now);
                     self.last_activity = now;
@@ -484,8 +513,13 @@ impl WorkerRuntime {
                     if now_ms() < deadline_ms {
                         match result {
                             Ok(values) => {
-                                let values =
-                                    values.into_iter().map(|value| value.0.to_vec()).collect();
+                                let values = values
+                                    .into_iter()
+                                    .map(|value| {
+                                        let boxed: Box<[f32]> = value.0;
+                                        boxed.into_vec()
+                                    })
+                                    .collect();
                                 let _ =
                                     write_reply(&mut stream, &WorkerReply::Embeddings { values });
                             }
@@ -500,7 +534,9 @@ impl WorkerRuntime {
                     drop(inflight);
                 }
                 Ok(ExecutorEvent::Unloaded) => {
-                    self.engine_loaded = false;
+                    if self.embed_state.is_loaded() {
+                        self.embed_state = EmbedLaneState::Unloaded;
+                    }
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
@@ -508,20 +544,17 @@ impl WorkerRuntime {
     }
 
     fn status(&self, handshake_match: bool) -> WorkerStatus {
-        let state = if self.loading {
-            WorkerState::Loading
-        } else if self.engine_loaded {
-            WorkerState::Ready
-        } else {
-            WorkerState::Loading
+        let state = match self.embed_state {
+            EmbedLaneState::Unloaded | EmbedLaneState::Loading => WorkerState::Loading,
+            EmbedLaneState::Idle | EmbedLaneState::Executing => WorkerState::Ready,
         };
         let rerank = self.rerank_lane.status_fields();
         WorkerStatus {
             state,
             provider: self.config.provider.to_string(),
             gpu_uuid: self.config.gpu_uuid.clone(),
-            pending: self.scheduler.pending() + usize::from(self.active),
-            loaded: self.engine_loaded,
+            pending: self.scheduler.pending() + usize::from(self.embed_state.is_executing()),
+            loaded: self.embed_state.is_loaded(),
             config_fingerprint: self.handshake.config.clone(),
             model_fingerprint: self.handshake.model.clone(),
             handshake_match,
@@ -637,7 +670,7 @@ mod tests {
         let (send, commands) = mpsc::channel();
         runtime.executor_receive = receive;
         runtime.executor_send = send;
-        runtime.loading = true;
+        runtime.embed_state = EmbedLaneState::Loading;
         events.send(ExecutorEvent::Loaded(Ok(()))).unwrap();
         runtime.poll_executor();
         (runtime, commands)
@@ -648,7 +681,7 @@ mod tests {
         let (mut runtime, commands) = loaded_runtime(InferenceConfig::default());
         runtime.last_used = Some(Instant::now() - Duration::from_secs(24 * 60 * 60));
         runtime.unload_idle();
-        assert!(runtime.engine_loaded);
+        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
         assert!(commands.try_recv().is_err());
     }
 
@@ -661,7 +694,7 @@ mod tests {
         assert!(runtime.last_used.is_some());
         runtime.last_used = Some(Instant::now() - Duration::from_secs(600));
         runtime.unload_idle();
-        assert!(!runtime.engine_loaded);
+        assert_eq!(runtime.embed_state, EmbedLaneState::Unloaded);
         assert!(matches!(commands.try_recv(), Ok(ExecutorCommand::Unload)));
         assert!(!runtime.should_idle_exit(Instant::now()));
         runtime.last_activity = Instant::now() - Duration::from_secs(1200);
@@ -676,7 +709,7 @@ mod tests {
         let (send, commands) = mpsc::channel();
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
-        assert!(!runtime.loading);
+        assert_eq!(runtime.embed_state, EmbedLaneState::Unloaded);
         assert!(commands.try_recv().is_err());
 
         let config = InferenceConfig {
@@ -689,7 +722,7 @@ mod tests {
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
         runtime.start_eager_load(Instant::now());
-        assert!(runtime.loading);
+        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
         assert!(matches!(
             commands.try_recv(),
             Ok(ExecutorCommand::Load { .. })
@@ -707,7 +740,7 @@ mod tests {
         let (send, commands) = mpsc::channel();
         runtime.executor_receive = receive;
         runtime.executor_send = send;
-        runtime.loading = true;
+        runtime.embed_state = EmbedLaneState::Loading;
 
         events
             .send(ExecutorEvent::Loaded(
@@ -726,7 +759,7 @@ mod tests {
 
         let (item, _peer) = queued_query(&config);
         runtime.process_at(item, retry_at);
-        assert!(runtime.loading);
+        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
         assert!(matches!(
             commands.try_recv(),
             Ok(ExecutorCommand::Load { .. })
@@ -742,5 +775,42 @@ mod tests {
         let status = runtime.status(true);
         assert!(status.loaded);
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn embed_lane_state_tracks_execution_and_ignores_stale_unload_while_loading() {
+        let config = InferenceConfig::default();
+        let (mut runtime, commands) = loaded_runtime(config.clone());
+        let (events, receive) = mpsc::channel();
+        runtime.executor_receive = receive;
+
+        let (item, _peer) = queued_query(&config);
+        runtime.process_at(item, Instant::now());
+        assert_eq!(runtime.embed_state, EmbedLaneState::Executing);
+        assert_eq!(runtime.status(true).pending, 1);
+        assert!(!runtime.embed_state.can_dispatch());
+
+        let Ok(ExecutorCommand::Execute(running)) = commands.try_recv() else {
+            panic!("expected Execute command");
+        };
+        let mut raw = vec![0.0_f32; crate::DIMENSIONS];
+        raw[0] = 1.0;
+        let embedding = Embedding::from_values(&raw).unwrap();
+        events
+            .send(ExecutorEvent::Completed(Box::new(CompletedEmbed {
+                request: running.request,
+                stream: running.stream,
+                inflight: running.inflight,
+                result: Ok(vec![embedding]),
+            })))
+            .unwrap();
+        runtime.poll_executor();
+        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
+        assert_eq!(runtime.status(true).pending, 0);
+
+        runtime.embed_state = EmbedLaneState::Loading;
+        events.send(ExecutorEvent::Unloaded).unwrap();
+        runtime.poll_executor();
+        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
     }
 }

@@ -212,7 +212,7 @@ fn task_budget_keeps_primary_records_and_trims_nested_worker_details_first() {
             actor: Some(actor()),
         })
         .collect();
-    let reply = BoardReply::new("local", BoardResult::TaskView(task));
+    let reply = BoardReply::new("local", BoardResult::TaskView(Box::new(task)));
     let budget = OutputBudget::new(800).unwrap();
     let rendered = render_reply(&reply, &budget).unwrap();
     let value: serde_json::Value = serde_json::from_str(&rendered.text).unwrap();
@@ -266,7 +266,7 @@ fn task_budget_keeps_primary_records_and_trims_nested_worker_details_first() {
 
 #[test]
 fn task_lines_show_progress_ages_sources_system_vendor_and_commit_attribution() {
-    let reply = BoardReply::new("local", BoardResult::TaskView(detailed_task()));
+    let reply = BoardReply::new("local", BoardResult::TaskView(Box::new(detailed_task())));
     let budget = OutputBudget::new(5000)
         .unwrap()
         .with_format(OutputFormat::Lines);
@@ -310,7 +310,7 @@ fn inbox_event_lines_show_origin_authority_and_system_vendor() {
     });
     event.authority = Some(AuthoritySource::Reporter);
     event.vendor = AgentVendor::System;
-    let reply = BoardReply::new("local", BoardResult::Inbox(inbox));
+    let reply = BoardReply::new("local", BoardResult::Inbox(Box::new(inbox)));
     let budget = OutputBudget::new(5000)
         .unwrap()
         .with_format(OutputFormat::Lines);
@@ -346,14 +346,14 @@ fn pending_budget_keeps_generation_and_counts_omitted_notices() {
         .collect::<Vec<_>>();
     let reply = BoardReply::new(
         "local",
-        BoardResult::Pending(PendingReply {
+        BoardResult::Pending(Box::new(PendingReply {
             notices,
             after: None,
             through: EventSeq::new(30),
             server_now: 200,
             generation: "generation-42".into(),
             omitted: 3,
-        }),
+        })),
     );
     let budget = OutputBudget::new(350).unwrap();
     let rendered = render_reply(&reply, &budget).unwrap();
@@ -388,14 +388,14 @@ fn render_pending_json(
 ) -> Result<serde_json::Value, anyhow::Error> {
     let reply = BoardReply::new(
         "local",
-        BoardResult::Pending(PendingReply {
+        BoardResult::Pending(Box::new(PendingReply {
             notices,
             after: after.map(EventSeq::new),
             through: EventSeq::new(30),
             server_now: 200,
             generation: "generation-42".into(),
             omitted,
-        }),
+        })),
     );
     let rendered = render_reply(&reply, budget)?;
     Ok(serde_json::from_str(&rendered.text).unwrap())
@@ -451,14 +451,14 @@ fn pending_lines_show_a_notice_without_one_payload_as_invalid() {
     };
     let reply = BoardReply::new(
         "local",
-        BoardResult::Pending(PendingReply {
+        BoardResult::Pending(Box::new(PendingReply {
             notices: vec![notice],
             after: None,
             through: EventSeq::new(30),
             server_now: 200,
             generation: "generation-42".into(),
             omitted: 0,
-        }),
+        })),
     );
     let budget = OutputBudget::new(5000)
         .unwrap()
@@ -524,7 +524,7 @@ fn plan_lines_render_grant_rows_and_manage_permission() {
         claim_ttl_secs: 600,
         sections_without_tasks: Vec::new(),
     };
-    let reply = BoardReply::new("local", BoardResult::Plan(plan_view));
+    let reply = BoardReply::new("local", BoardResult::Plan(Box::new(plan_view)));
     let budget = OutputBudget::new(2000)
         .unwrap()
         .with_format(OutputFormat::Lines);

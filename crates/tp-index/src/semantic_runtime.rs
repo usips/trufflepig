@@ -122,9 +122,10 @@ mod tests {
             cache.path(),
         )?;
         assert!(
-            result.hits.iter().any(|hit| {
-                hit.path == "source.rs" && hit.provenance.as_deref() == Some("phrase")
-            })
+            result
+                .hits
+                .iter()
+                .any(|hit| hit.path.as_ref() == "source.rs" && hit.provenance() == Some("phrase"))
         );
         assert_eq!(result.coverage["semantic_status"], "unavailable");
         Ok(())

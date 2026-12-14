@@ -54,7 +54,7 @@ pub(super) fn render_plan(
     )?;
     let revision = match &reply.result {
         BoardResult::Plan(view) => &view.revision,
-        BoardResult::Revision(revision) => revision,
+        BoardResult::Revision(revision) => revision.as_ref(),
         _ => return Err(invalid("plan rendering returned no revision")),
     };
     let rendered = plan_markup::render(revision.body.as_str());
@@ -137,7 +137,7 @@ pub(super) fn proposal_diff(
     let BoardResult::Revision(before) = &base.result else {
         return Err(invalid("proposal base revision is unavailable"));
     };
-    let mut proposed = before.clone();
+    let mut proposed = before.as_ref().clone();
     proposed.body = proposal.body.clone();
     let diff = build_ssot_diff(before, &proposed);
     let snapshot_seq = entry

@@ -7,7 +7,10 @@ pub(super) fn symbol_entries(
     target: &Target,
 ) -> Result<Vec<ResultEntry>> {
     let (entry, _, _) = symbol_correspondence(history, entry, target)?;
-    Ok(entry.into_iter().map(ResultEntry::Change).collect())
+    Ok(entry
+        .into_iter()
+        .map(|entry| ResultEntry::Change(Box::new(entry)))
+        .collect())
 }
 
 pub(super) fn symbol_correspondence(
@@ -60,10 +63,10 @@ pub(super) fn symbol_correspondence(
         .definitions
         .iter()
         .position(|d| {
-            Some(&d.name) == target.symbol.as_ref()
+            Some(d.name.as_ref()) == target.symbol.as_deref()
                 && target
                     .span
-                    .is_some_and(|s| s.start_usize() == d.start && s.end_usize() == d.end)
+                    .is_some_and(|s| s.start == d.start && s.end == d.end)
         })
         .with_coded_context(|| {
             coded!(
@@ -86,7 +89,7 @@ pub(super) fn symbol_correspondence(
         })?;
     let preimage = row.before.map(|i| &before.definitions[i]);
     let prior_span = preimage
-        .map(|d| ByteSpan::new(d.start, d.end))
+        .map(|d| ByteSpan::new(d.start_usize(), d.end_usize()))
         .transpose()?;
     let prior_revision = preimage.map(|_| blake3::hash(&old).to_hex().to_string());
     if row.relation == source_diff::DeclarationRelation::Unchanged {
@@ -108,7 +111,7 @@ pub(super) fn symbol_correspondence(
     }
     if let Some(source) = &mut entry.after {
         let d = &after.definitions[selected];
-        source.span = ByteSpan::new(d.start, d.end)?;
+        source.span = ByteSpan::new(d.start_usize(), d.end_usize())?;
     }
     Ok((Some(entry), prior_span, prior_revision))
 }

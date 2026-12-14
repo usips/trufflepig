@@ -13,7 +13,7 @@ fn view(board: &mut LocalBoard, actor: BoardActor, entry: EntryId) -> EntryView 
     else {
         panic!("expected entry detail");
     };
-    view
+    *view
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn entry_feedback_detail_preserves_metadata_and_shared_management_authority() {
                     summary: EntryText::new("missing detail").unwrap(),
                     body: Some(EntryText::new("reproduction steps").unwrap()),
                     plan: linked_plan,
-                    metadata: metadata.clone(),
+                    metadata: Box::new(metadata.clone()),
                     import_key: Some(tp_board_domain::board_vocabulary::FeedbackImportKey::new()),
                 },
             ))
@@ -68,12 +68,12 @@ fn entry_feedback_detail_preserves_metadata_and_shared_management_authority() {
         let owner_view = view(&mut board, human.clone(), change.entry);
         assert_eq!(owner_view.feedback.as_ref().unwrap().metadata, metadata);
         assert_eq!(owner_view.entry.via, Some(FeedbackVia::Outbox));
-        assert!(owner_view.can_triage && owner_view.can_close);
+        assert!(owner_view.capabilities.can_triage() && owner_view.capabilities.can_close());
         assert!(owner_view.linked_commit.is_none());
         let reporter_view = view(&mut board, reporter.clone(), change.entry);
-        assert!(reporter_view.can_triage && reporter_view.can_close);
+        assert!(reporter_view.capabilities.can_triage() && reporter_view.capabilities.can_close());
         let foreign_view = view(&mut board, foreign.clone(), change.entry);
-        assert!(!foreign_view.can_triage && !foreign_view.can_close);
+        assert!(!foreign_view.capabilities.can_triage() && !foreign_view.capabilities.can_close());
         assert_eq!(foreign_view.feedback.as_ref().unwrap().metadata, metadata);
         board
             .handle(&BoardRequest::new(
@@ -85,7 +85,7 @@ fn entry_feedback_detail_preserves_metadata_and_shared_management_authority() {
             ))
             .unwrap();
         let triaged = view(&mut board, human.clone(), change.entry);
-        assert!(!triaged.can_triage && triaged.can_close);
+        assert!(!triaged.capabilities.can_triage() && triaged.capabilities.can_close());
         assert_eq!(
             triaged.feedback.as_ref().unwrap().state,
             tp_board_domain::board_vocabulary::FeedbackState::Triaged

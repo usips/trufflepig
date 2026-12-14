@@ -78,23 +78,24 @@ pub(super) fn stage(
             && file.published.as_ref().is_some_and(|published| {
                 published.revision == file.revision && published.status != "cancelled"
             });
-        let extraction = extraction.facts;
+        let (language, status) = extraction.language_and_status(&file);
         refresh.note(&file);
         tally.file(
             &file.path,
             file.read_status,
             file.length,
             file.revision.as_deref(),
-            &extraction.status,
+            status,
             file.revision.is_some(),
         );
-        let file_id = insert_file(&transaction, &file, &extraction)?;
+        let file_id = insert_file(&transaction, &file, language, status)?;
         if !stable {
             transaction
                 .prepare_cached("INSERT INTO restaged(file_id) VALUES(?1)")?
                 .execute([file_id])?;
         }
-        let Some(revision) = file.revision.as_deref() else {
+        let (Some(revision), Some(extraction)) = (file.revision.as_deref(), extraction.facts)
+        else {
             continue;
         };
         let loaded;
@@ -150,8 +151,17 @@ pub(super) fn stage(
 
 /// A file's facts and whether durable facts served them unchanged.
 struct FileExtraction {
-    facts: Extraction,
+    facts: Option<Extraction>,
     served: bool,
+}
+
+impl FileExtraction {
+    fn language_and_status(&self, file: &ObservedFile) -> (&'static str, &'static str) {
+        self.facts.as_ref().map_or_else(
+            || (tp_extract::language(&file.path), file.read_status),
+            |facts| (facts.language.as_str(), facts.status.as_str()),
+        )
+    }
 }
 
 fn file_extraction(
@@ -161,11 +171,16 @@ fn file_extraction(
     checkpoint: Option<&mut IndexCheckpoint>,
 ) -> Result<FileExtraction> {
     let mut checkpoint = checkpoint;
-    let revision = file.revision.as_deref();
+    let Some(revision) = file.revision.as_deref() else {
+        return Ok(FileExtraction {
+            facts: None,
+            served: true,
+        });
+    };
     if let Some(checkpoint) = checkpoint.as_deref_mut()
         && let Some(facts) = checkpoint.extraction(
             &file.path,
-            revision,
+            Some(revision),
             file.read_status,
             file.length,
             cache_version,
@@ -173,21 +188,10 @@ fn file_extraction(
     {
         checkpoint.reused_file(&file.path)?;
         return Ok(FileExtraction {
-            facts,
+            facts: Some(facts),
             served: true,
         });
     }
-    let Some(revision) = revision else {
-        let facts = Extraction {
-            language: tp_extract::language(&file.path).to_owned(),
-            status: file.read_status.to_owned(),
-            ..Extraction::default()
-        };
-        return Ok(FileExtraction {
-            facts,
-            served: true,
-        });
-    };
     let (facts, served) = match &file.source {
         FileSource::Read(source) => {
             cached_extraction(previous, &file.path, revision, source, cache_version)?
@@ -214,10 +218,18 @@ fn file_extraction(
             )?;
         }
     }
-    Ok(FileExtraction { facts, served })
+    Ok(FileExtraction {
+        facts: Some(facts),
+        served,
+    })
 }
 
-fn insert_file(tx: &Transaction<'_>, file: &ObservedFile, extraction: &Extraction) -> Result<i64> {
+fn insert_file(
+    tx: &Transaction<'_>,
+    file: &ObservedFile,
+    language: &str,
+    status: &str,
+) -> Result<i64> {
     let [size, mtime, ctime, inode, device] = FileStat::columns(file.stat.as_ref());
     tx.prepare_cached(
         "INSERT INTO files(path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device)
@@ -226,8 +238,8 @@ fn insert_file(tx: &Transaction<'_>, file: &ObservedFile, extraction: &Extractio
     .execute(params![
         file.path,
         file.revision,
-        extraction.language,
-        extraction.status,
+        language,
+        status,
         file.length as i64,
         size,
         mtime,

@@ -1,10 +1,10 @@
 //! Actionable entry detail views, backreference pages, and proposal metadata.
 
 use super::{
-    BoardError, BoardErrorCode, Connection, EntryCursor, EntryId, EntryKind, EntryRecord,
-    EntryState, EntryView, OPEN_QUESTION, PlanId, PlanText, ProposalRecord, ProposalState,
-    WriteContext, entries, entry, invalid, linked_commit_for_entry, plan, row_number, sql_error,
-    sql_number, sqlite_u64,
+    BoardError, BoardErrorCode, Connection, EntryCapabilities, EntryCursor, EntryId, EntryKind,
+    EntryRecord, EntryState, EntryView, OPEN_QUESTION, PlanId, PlanText, ProposalRecord,
+    ProposalState, WriteContext, entries, entry, invalid, linked_commit_for_entry, plan,
+    row_number, sql_error, sql_number, sqlite_u64,
 };
 
 struct BackrefPage {
@@ -81,11 +81,12 @@ pub(in crate::local_board) fn entry_view(
         proposal,
         feedback,
         linked_commit,
-        can_decide,
-        can_supersede,
-        can_answer,
-        can_triage,
-        can_close,
+        capabilities: EntryCapabilities::NONE
+            .with_decide(can_decide)
+            .with_supersede(can_supersede)
+            .with_answer(can_answer)
+            .with_triage(can_triage)
+            .with_close(can_close),
         plan_head_revision,
     })
 }

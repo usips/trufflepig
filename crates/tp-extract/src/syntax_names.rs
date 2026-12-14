@@ -1,35 +1,40 @@
+use super::DefinitionKind;
 use tree_sitter::Node;
 
-pub(super) fn declaration(node: Node<'_>) -> Option<(&str, Node<'_>)> {
+pub(super) fn declaration(node: Node<'_>) -> Option<(DefinitionKind, Node<'_>)> {
     let mut kind = match node.kind() {
         "function_item"
         | "function_declaration"
         | "generator_function_declaration"
         | "function_signature"
-        | "function_signature_item" => "function",
-        "method_definition" | "method_signature" | "abstract_method_signature" => "method",
-        "struct_item" => "struct",
-        "enum_item" => "enum",
-        "trait_item" => "trait",
-        "mod_item" => "module",
-        "class_declaration" | "abstract_class_declaration" => "class",
-        "interface_declaration" => "interface",
-        "type_item" | "type_alias_declaration" | "type_definition" => "type",
-        "const_item" | "static_item" => "constant",
-        "field_declaration" | "public_field_definition" | "property_signature" => "field",
-        "enum_variant" => "variant",
-        "macro_definition" => "macro",
-        "import_specifier" | "namespace_import" => "import",
+        | "function_signature_item" => DefinitionKind::Function,
+        "method_definition" | "method_signature" | "abstract_method_signature" => {
+            DefinitionKind::Method
+        }
+        "struct_item" => DefinitionKind::Struct,
+        "enum_item" => DefinitionKind::Enum,
+        "trait_item" => DefinitionKind::Trait,
+        "mod_item" => DefinitionKind::Module,
+        "class_declaration" | "abstract_class_declaration" => DefinitionKind::Class,
+        "interface_declaration" => DefinitionKind::Interface,
+        "type_item" | "type_alias_declaration" | "type_definition" => DefinitionKind::Type,
+        "const_item" | "static_item" => DefinitionKind::Constant,
+        "field_declaration" | "public_field_definition" | "property_signature" => {
+            DefinitionKind::Field
+        }
+        "enum_variant" => DefinitionKind::Variant,
+        "macro_definition" => DefinitionKind::Macro,
+        "import_specifier" | "namespace_import" => DefinitionKind::Import,
         "variable_declarator" => {
             let value = node.child_by_field_name("value");
             if value.is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) {
-                "function"
+                DefinitionKind::Function
             } else {
-                "variable"
+                DefinitionKind::Variable
             }
         }
-        "let_declaration" => "variable",
-        "parameter" | "required_parameter" | "optional_parameter" => "parameter",
+        "let_declaration" => DefinitionKind::Variable,
+        "parameter" | "required_parameter" | "optional_parameter" => DefinitionKind::Parameter,
         "assignment_expression" => {
             let left = node.child_by_field_name("left")?;
             let value = node.child_by_field_name("right")?;
@@ -39,11 +44,12 @@ pub(super) fn declaration(node: Node<'_>) -> Option<(&str, Node<'_>)> {
                 return None;
             }
             let property = left.child_by_field_name("property")?;
-            return (property.kind() == "property_identifier").then_some(("function", property));
+            return (property.kind() == "property_identifier")
+                .then_some((DefinitionKind::Function, property));
         }
         _ => return None,
     };
-    if kind == "function"
+    if kind == DefinitionKind::Function
         && node.parent().is_some_and(|parent| {
             parent.kind() == "declaration_list"
                 && parent
@@ -51,7 +57,7 @@ pub(super) fn declaration(node: Node<'_>) -> Option<(&str, Node<'_>)> {
                     .is_some_and(|owner| matches!(owner.kind(), "impl_item" | "trait_item"))
         })
     {
-        kind = "method";
+        kind = DefinitionKind::Method;
     }
     let name = node
         .child_by_field_name("alias")

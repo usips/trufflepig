@@ -168,9 +168,9 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         name: "resolver_revision_cache_probe".into(),
         start: 0,
         end: 1,
-        role: "cache_reuse_probe".into(),
+        role: tp_extract::OccurrenceRole::Reference,
         target: None,
-        candidates: Vec::new(),
+        candidates: Box::default(),
         provenance: "test_fixture".into(),
     });
     fixture
@@ -215,7 +215,7 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         .store
         .conn
         .query_row(
-            "SELECT count(*) FROM occurrences o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='cache_reuse_probe' AND o.name='resolver_revision_cache_probe'",
+            "SELECT count(*) FROM occurrences o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='reference' AND o.provenance='test_fixture' AND o.name='resolver_revision_cache_probe'",
             [CHILD_PATH],
             |row| row.get(0),
         )

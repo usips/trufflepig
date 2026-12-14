@@ -56,5 +56,5 @@ fn show_revisions_and_ranges_preserves_ssot_and_proposal_state() {
     ) else {
         panic!("missing revision")
     };
-    assert_eq!(first, diff.before);
+    assert_eq!(*first, diff.before);
 }

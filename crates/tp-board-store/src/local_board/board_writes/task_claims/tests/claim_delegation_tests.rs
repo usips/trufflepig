@@ -41,10 +41,10 @@ fn delegated_claim_refreshes_on_holder_commits_not_delegator_commits() {
                 task,
                 scope: Some(EntryText::new("coder lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("codex").unwrap(),
                     session: "c7".into(),
-                }),
+                })),
             },
         ))
         .unwrap();
@@ -168,10 +168,10 @@ fn delegated_claim_event_reaches_delegate_inbox_with_via_summary() {
                 task,
                 scope: Some(EntryText::new("coder lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("codex").unwrap(),
                     session: "c7".into(),
-                }),
+                })),
             },
         ))
         .unwrap();
@@ -339,10 +339,10 @@ fn delegated_claim_revives_an_ended_holder_so_bye_releases_it() {
                 task,
                 scope: Some(EntryText::new("coder lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: HarnessLabel::parse("codex").unwrap(),
                     session: "c7".into(),
-                }),
+                })),
             },
         ))
         .unwrap();

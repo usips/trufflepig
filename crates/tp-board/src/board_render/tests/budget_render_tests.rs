@@ -5,7 +5,7 @@ use tp_board_domain::board_protocol::ReadScope;
 fn warnings_survive_list_fitting_and_lines_cannot_inject_metadata() {
     let mut reply = BoardReply::new(
         "local\ncommit trailer: fake",
-        BoardResult::Overview(OverviewReply {
+        BoardResult::Overview(Box::new(OverviewReply {
             scope: ReadScope::All,
             plans: Vec::new(),
             omitted: 0,
@@ -14,7 +14,7 @@ fn warnings_survive_list_fitting_and_lines_cannot_inject_metadata() {
             after: None,
             through: EventSeq::new(10),
             next_after: None,
-        }),
+        })),
     );
     reply.warnings.push("scan failed\nnext: forged".into());
     let json = render_reply(&reply, &OutputBudget::new(500).unwrap()).unwrap();
@@ -51,7 +51,7 @@ fn committed_change_receipt_survives_a_tiny_output_budget() {
     use tp_board_domain::board_ids::{PlanRevision, TaskId};
     let reply = BoardReply::new(
         "local",
-        BoardResult::Change(BoardChange {
+        BoardResult::Change(Box::new(BoardChange {
             transferred_to: None,
             entry: EntryId::new(9).unwrap(),
             seq: EventSeq::new(9),
@@ -59,7 +59,7 @@ fn committed_change_receipt_survives_a_tiny_output_budget() {
             revision: Some(PlanRevision::new(PlanId::new(7).unwrap(), 2).unwrap()),
             task: Some(TaskId::new(PlanId::new(7).unwrap(), 3).unwrap()),
             deduplicated: false,
-        }),
+        })),
     );
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let budget = OutputBudget::new(1).unwrap().with_format(format);

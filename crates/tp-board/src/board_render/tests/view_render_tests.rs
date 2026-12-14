@@ -124,9 +124,12 @@ fn show_preserves_labor_and_uncovered_sections_while_trimming_the_body() {
     let budget = OutputBudget::new(800)
         .unwrap()
         .with_format(OutputFormat::Lines);
-    let text = render_reply(&BoardReply::new("local", BoardResult::Plan(view)), &budget)
-        .unwrap()
-        .text;
+    let text = render_reply(
+        &BoardReply::new("local", BoardResult::Plan(Box::new(view))),
+        &budget,
+    )
+    .unwrap()
+    .text;
     let headings = [
         "--- working now ---",
         "--- open for claiming ---",
@@ -178,9 +181,12 @@ fn plan_budget_keeps_body_and_tasks_ahead_of_commit_rows() {
     let budget = OutputBudget::new(8000)
         .unwrap()
         .with_format(OutputFormat::Json);
-    let rendered = render_reply(&BoardReply::new("local", BoardResult::Plan(view)), &budget)
-        .unwrap()
-        .text;
+    let rendered = render_reply(
+        &BoardReply::new("local", BoardResult::Plan(Box::new(view))),
+        &budget,
+    )
+    .unwrap()
+    .text;
     assert!(budget.fits(&rendered));
     let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
     let data = &value["result"]["data"];
@@ -205,9 +211,12 @@ fn plan_trim_keeps_newest_entries_behind_a_before_cursor() {
     let budget = OutputBudget::new(1600)
         .unwrap()
         .with_format(OutputFormat::Json);
-    let rendered = render_reply(&BoardReply::new("local", BoardResult::Plan(view)), &budget)
-        .unwrap()
-        .text;
+    let rendered = render_reply(
+        &BoardReply::new("local", BoardResult::Plan(Box::new(view))),
+        &budget,
+    )
+    .unwrap()
+    .text;
     let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
     let page: PlanView = serde_json::from_value(value["result"]["data"].clone()).unwrap();
     assert!(!page.entries.is_empty() && page.entries.len() < 4);

@@ -138,7 +138,12 @@ fn current_map_recheck_resolves_encoded_file_targets() -> anyhow::Result<()> {
     fs::write(&file, "pub fn replacement_space_outline() {}\n")?;
     for target in ["space map.rs", "space%20map.rs"] {
         let mut found = tp_index::search::map(&store, target)?;
-        assert!(found.hits.iter().any(|hit| hit.name == "old_space_outline"));
+        assert!(
+            found
+                .hits
+                .iter()
+                .any(|hit| hit.name.as_ref() == "old_space_outline")
+        );
         assert!(crate::workspace::ParentFallback::refresh_current_map(
             &store, target, &mut found
         )?);
@@ -146,7 +151,7 @@ fn current_map_recheck_resolves_encoded_file_targets() -> anyhow::Result<()> {
             found
                 .hits
                 .iter()
-                .any(|hit| hit.name == "replacement_space_outline"),
+                .any(|hit| hit.name.as_ref() == "replacement_space_outline"),
             "{target}: {found:?}"
         );
         assert_eq!(found.coverage["worktree_map"]["path"], "space%20map.rs");
@@ -169,7 +174,10 @@ fn missing_current_map_source_suppresses_unverified_outline() -> anyhow::Result<
 
     let mut missing = tp_index::search::map(&store, "lib.rs")?;
     assert!(
-        missing.hits.iter().any(|hit| hit.name == "old_after_pass"),
+        missing
+            .hits
+            .iter()
+            .any(|hit| hit.name.as_ref() == "old_after_pass"),
         "fixture must retain the old indexed outline"
     );
     assert!(crate::workspace::ParentFallback::refresh_current_map(
@@ -190,12 +198,11 @@ fn missing_current_map_source_suppresses_unverified_outline() -> anyhow::Result<
         unverified
             .hits
             .iter()
-            .any(|hit| hit.name == "old_after_pass"),
+            .any(|hit| hit.name.as_ref() == "old_after_pass"),
         "the unchanged index still contains the stale outline"
     );
     let revision = unverified.hits[0]
-        .revision
-        .as_deref()
+        .revision()
         .expect("indexed map hit has a revision")
         .to_owned();
     let mut hashes = crate::workspace::WorktreeHashes::default();
@@ -253,7 +260,7 @@ fn map_outlines_current_file_missing_from_published_index() -> anyhow::Result<()
         found
             .hits
             .iter()
-            .any(|hit| hit.name == "arrived_after_publish"),
+            .any(|hit| hit.name.as_ref() == "arrived_after_publish"),
         "{found:?}"
     );
     assert_eq!(

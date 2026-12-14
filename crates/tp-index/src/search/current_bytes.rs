@@ -57,16 +57,15 @@ pub fn refs_file(
         path: super::PathFilter::default(),
         language: query.language.clone(),
         kind: query.kind.clone(),
-        exact: false,
-        regex: false,
+        mode: super::QueryMode::FreeText,
     };
     let mut result = super::references(&current, &single_query)?;
     for hit in &mut result.hits {
-        if let Some(provenance) = &mut hit.provenance {
-            *provenance = format!("current_source:{provenance}");
-        } else {
-            hit.provenance = Some("current_source:refs".into());
-        }
+        let provenance = match hit.provenance() {
+            Some(provenance) => format!("current_source:{provenance}"),
+            None => "current_source:refs".to_owned(),
+        };
+        hit.set_provenance(Some(provenance));
     }
     Ok((result.hits, result.truncated))
 }
@@ -85,22 +84,20 @@ pub fn semantic_representative(
             extraction
                 .definitions
                 .iter()
-                .find(|definition| definition.kind == query.kind)?,
+                .find(|definition| definition.kind == query.kind.as_str())?,
         )
     };
     let revision = ContentRevision::of(bytes).to_string();
-    let (start, end, name, kind, container) = definition.map_or_else(
-        || (0, 0, path.to_owned(), "file".to_owned(), None),
-        |definition| {
+    let (start, end, name, kind, container) =
+        definition.map_or((0, 0, path, "file", None), |definition| {
             (
-                definition.start,
-                definition.end,
-                definition.name.clone(),
-                definition.kind.clone(),
-                definition.container.clone(),
+                definition.start_usize(),
+                definition.end_usize(),
+                definition.name.as_ref(),
+                definition.kind.as_str(),
+                definition.container.as_deref(),
             )
-        },
-    );
+        });
     let (start_line, end_line) = source::line_span(bytes, start, end);
     let snippet = super::snippets::preview(
         bytes,
@@ -108,27 +105,15 @@ pub fn semantic_representative(
         end,
         start_line,
         &super::snippets::preview_terms(&query.text),
-        &name,
-    );
-    Some(Hit {
-        handle: String::new(),
-        path: path.to_owned(),
-        revision: Some(revision),
-        start,
-        end,
-        start_line,
-        end_line,
         name,
-        kind,
-        container,
-        provenance: Some("semantic_unverified".into()),
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet,
-        differs: false,
-    })
+    );
+    Some(
+        Hit::new(path, start, end, start_line, end_line, name, kind)
+            .with_revision(Some(revision))
+            .with_container(container)
+            .with_provenance(Some("semantic_unverified"))
+            .with_snippet(snippet),
+    )
 }
 
 #[cfg(test)]
@@ -143,10 +128,9 @@ mod tests {
         let hit = semantic_representative(&query, "src/lib.rs", bytes, &extraction).unwrap();
         let revision = ContentRevision::of(bytes).to_string();
 
-        assert_eq!(hit.revision.as_deref(), Some(revision.as_str()));
+        assert_eq!(hit.revision(), Some(revision.as_str()));
         assert!(
-            hit.snippet
-                .as_ref()
+            hit.snippet()
                 .is_some_and(|snippet| snippet.text.contains("CurrentSemanticName"))
         );
     }

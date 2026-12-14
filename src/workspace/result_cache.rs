@@ -288,7 +288,7 @@ impl WorkspaceResults {
         set.truncated |= set.hits.len() > results::MAX_HITS;
         set.hits.truncate(results::MAX_HITS);
         for (index, hit) in set.hits.iter_mut().enumerate() {
-            *hit.entry.handle_mut() = format!("{id}:{}", index + 1);
+            hit.entry.set_handle(format!("{id}:{}", index + 1));
         }
         refresh_retained_counts(&mut set);
         let mut payload = serde_json::to_string(&set)?;
@@ -329,7 +329,7 @@ impl WorkspaceResults {
         {
             id = ResultSetId::generate().to_string();
             for (index, hit) in set.hits.iter_mut().enumerate() {
-                *hit.entry.handle_mut() = format!("{id}:{}", index + 1);
+                hit.entry.set_handle(format!("{id}:{}", index + 1));
             }
             payload = serde_json::to_string(&set)?;
         }

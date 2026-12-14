@@ -61,12 +61,12 @@ impl LocalBoard {
         let mut reply = match &request.op {
             BoardOp::Receipt { key } => BoardReply::new(
                 "local",
-                BoardResult::Receipt(board_writes::board_receipts::read_receipt(
+                BoardResult::Receipt(Box::new(board_writes::board_receipts::read_receipt(
                     &tx,
                     *key,
                     ctx.actor_id,
                     ctx.now,
-                )?),
+                )?)),
             ),
             BoardOp::Inbox {
                 after,
@@ -121,31 +121,19 @@ impl LocalBoard {
                 through,
                 limit,
             } => collection_reads::history(&tx, *plan, *after, *through, *limit)?,
-            BoardOp::Entries {
-                plan,
-                kind,
-                harness,
-                user,
-                host,
-                task,
-                references,
-                after,
-                before,
-                through,
-                limit,
-            } => collection_reads::entries_page(
+            BoardOp::Entries(query) => collection_reads::entries_page(
                 &tx,
-                *plan,
-                *kind,
-                harness.as_ref(),
-                user.as_deref(),
-                host.as_deref(),
-                *task,
-                *references,
-                *after,
-                *before,
-                *through,
-                *limit,
+                query.plan,
+                query.kind,
+                query.harness.as_ref(),
+                query.user.as_deref(),
+                query.host.as_deref(),
+                query.task,
+                query.references,
+                query.after,
+                query.before,
+                query.through,
+                query.limit,
             )?,
             BoardOp::Tasks {
                 plan,

@@ -59,7 +59,7 @@ fn pending(board: &mut LocalBoard, harness: &str, after: EventSeq) -> PendingRep
             limit: 20,
         },
     ) {
-        BoardResult::Pending(reply) => reply,
+        BoardResult::Pending(reply) => *reply,
         other => panic!("unexpected {other:?}"),
     }
 }
@@ -155,7 +155,7 @@ fn open_task_questions_follow_the_current_holder_and_remain_with_the_owner() {
     call(
         &mut board,
         "codex",
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle: handle.clone(),
             role: WorkerRole::Code,
@@ -163,7 +163,7 @@ fn open_task_questions_follow_the_current_holder_and_remain_with_the_owner() {
             effort: None,
             scope: EntryText::new("answer the task question").unwrap(),
             files: vec!["src/task.rs".into()],
-        },
+        })),
     );
     call(
         &mut board,
@@ -279,7 +279,7 @@ fn pending_pages_new_addressed_events_before_old_open_question_reminders() {
             limit: 1,
         },
     ) {
-        BoardResult::Pending(reply) => reply,
+        BoardResult::Pending(reply) => *reply,
         other => panic!("unexpected {other:?}"),
     };
     assert_eq!(first.notices.len(), 1);
@@ -294,7 +294,7 @@ fn pending_pages_new_addressed_events_before_old_open_question_reminders() {
             limit: 1,
         },
     ) {
-        BoardResult::Pending(reply) => reply,
+        BoardResult::Pending(reply) => *reply,
         other => panic!("unexpected {other:?}"),
     };
     assert_eq!(second.notices.len(), 1);
@@ -310,7 +310,7 @@ fn pending_pages_new_addressed_events_before_old_open_question_reminders() {
             limit: 1,
         },
     ) {
-        BoardResult::Pending(reply) => reply,
+        BoardResult::Pending(reply) => *reply,
         other => panic!("unexpected {other:?}"),
     };
     assert_eq!(reminders.notices.len(), 1);
@@ -336,7 +336,7 @@ fn explicit_task_question_recipients_override_dynamic_task_routing() {
     call(
         &mut board,
         "codex",
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle: handle.clone(),
             role: WorkerRole::Code,
@@ -344,7 +344,7 @@ fn explicit_task_question_recipients_override_dynamic_task_routing() {
             effort: None,
             scope: EntryText::new("worker scope").unwrap(),
             files: vec!["src/task.rs".into()],
-        },
+        })),
     );
     call(
         &mut board,
@@ -418,7 +418,7 @@ fn lead_with_bound_worker(board: &mut LocalBoard) -> (TaskId, WorkerAddress) {
     call(
         board,
         "codex",
-        BoardOp::WorkerAdd {
+        BoardOp::WorkerAdd(Box::new(tp_board_domain::board_protocol::WorkerAddOp {
             task,
             handle,
             role: WorkerRole::Code,
@@ -426,7 +426,7 @@ fn lead_with_bound_worker(board: &mut LocalBoard) -> (TaskId, WorkerAddress) {
             effort: None,
             scope: EntryText::new("worker scope").unwrap(),
             files: vec!["src/task.rs".into()],
-        },
+        })),
     );
     call(
         board,

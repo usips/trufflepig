@@ -41,14 +41,14 @@ pub(in crate::local_board) fn feed(
     };
     Ok(BoardReply::new(
         "local",
-        BoardResult::Feed(EventPage {
+        BoardResult::Feed(Box::new(EventPage {
             plan,
             scope: scope.clone(),
             events,
             after,
             through,
             next_after,
-        }),
+        })),
     ))
 }
 
@@ -101,13 +101,13 @@ pub(in crate::local_board) fn history(
     };
     Ok(BoardReply::new(
         "local",
-        BoardResult::History(HistoryPage {
+        BoardResult::History(Box::new(HistoryPage {
             plan,
             revisions,
             after,
             through,
             next_after,
-        }),
+        })),
     ))
 }
 
@@ -217,7 +217,7 @@ pub(in crate::local_board) fn entries_page(
     };
     Ok(BoardReply::new(
         "local",
-        BoardResult::Entries(EntriesPage {
+        BoardResult::Entries(Box::new(EntriesPage {
             plan,
             references,
             entries,
@@ -225,7 +225,7 @@ pub(in crate::local_board) fn entries_page(
             through,
             next_after,
             next_before,
-        }),
+        })),
     ))
 }
 

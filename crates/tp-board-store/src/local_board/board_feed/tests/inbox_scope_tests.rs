@@ -128,7 +128,7 @@ fn inbox_scope_keeps_repo_news_addressed_messages_and_own_feedback_outcomes() {
             summary: EntryText::new("my report").unwrap(),
             body: None,
             plan: None,
-            metadata: tp_board_domain::board_protocol::FeedbackMetadata::default(),
+            metadata: Box::new(tp_board_domain::board_protocol::FeedbackMetadata::default()),
             import_key: None,
         },
     ) else {

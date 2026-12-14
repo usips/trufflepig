@@ -121,7 +121,7 @@ fn tasks(
     .unwrap()
     .result
     {
-        BoardResult::Tasks(page) => page,
+        BoardResult::Tasks(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }
@@ -135,7 +135,7 @@ fn overview(
         .unwrap()
         .result
     {
-        BoardResult::Overview(page) => page,
+        BoardResult::Overview(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }

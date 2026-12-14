@@ -39,14 +39,10 @@ fn entry_prefix_preserves_metadata_and_recomputes_cursors() {
         proposal: None,
         feedback: Some(feedback.clone()),
         linked_commit: Some(linked_commit.clone()),
-        can_decide: false,
-        can_supersede: false,
-        can_answer: false,
-        can_triage: true,
-        can_close: false,
+        capabilities: EntryCapabilities::NONE.with_triage(true),
         plan_head_revision: Some(1),
     };
-    let mut reply = BoardReply::new("local", BoardResult::Entry(view));
+    let mut reply = BoardReply::new("local", BoardResult::Entry(Box::new(view)));
     reply.snapshot_seq = Some(EventSeq::new(120));
     let budget = OutputBudget::new(2000).unwrap();
     let rendered = render_reply(&reply, &budget).unwrap();

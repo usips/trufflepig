@@ -3,6 +3,7 @@ mod error_classification_tests;
 mod op_validation_tests;
 mod read_collections_tests;
 mod request_validation_tests;
+mod wire_layout_tests;
 
 use super::*;
 use crate::{

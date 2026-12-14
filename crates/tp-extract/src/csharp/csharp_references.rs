@@ -5,7 +5,10 @@ use tree_sitter::Node;
 
 use super::super::binding_index::BindingIndex;
 use super::super::bindings::text;
-use super::super::{Extraction, Occurrence, Relationship};
+use super::super::{
+    DefIndex, Extraction, ExtractionStatus, Occurrence, OccurrenceRole, Provenance, Relationship,
+    RelationshipKind, boxed_u32_slice, byte_u32,
+};
 use super::csharp_scopes::ancestor;
 
 pub(super) fn observe(
@@ -27,13 +30,13 @@ pub(super) fn observe(
     let import = ancestor(node, "using_directive") || ancestor(node, "extern_alias_directive");
     let call = call_name(node);
     let role = if import {
-        "import"
+        OccurrenceRole::Import
     } else if call {
-        "call"
+        OccurrenceRole::Call
     } else if type_reference(node) || inherited {
-        "type"
+        OccurrenceRole::Type
     } else {
-        "read"
+        OccurrenceRole::Read
     };
     let name = text(node, source);
     if name.is_empty() {
@@ -43,37 +46,38 @@ pub(super) fn observe(
         || ancestor(node, "alias_qualified_name")
         || ancestor(node, "member_access_expression")
         || ancestor(node, "member_binding_expression");
-    let namespace = if role == "type" { 2 } else { 1 };
+    let namespace = if role == OccurrenceRole::Type { 2 } else { 1 };
     let (mut target, candidates, limited) = bindings.resolve(name, node, namespace);
-    if qualified || inherited || import || result.status != "complete" {
+    if qualified || inherited || import || result.status != ExtractionStatus::Complete {
         target = None;
     }
+    let target = target.and_then(DefIndex::from_usize);
     let provenance = if inherited {
-        "unresolved_inheritance"
+        Provenance::UnresolvedInheritance
     } else if target.is_some() {
         if call {
-            "direct_lexical_call"
+            Provenance::DirectLexicalCall
         } else {
-            "lexical_binding"
+            Provenance::LexicalBinding
         }
     } else if limited {
-        "candidate_name_truncated"
+        Provenance::CandidateNameTruncated
     } else if candidates.is_empty() {
-        "observed_syntax"
+        Provenance::ObservedSyntax
     } else {
-        "candidate_name"
+        Provenance::CandidateName
     };
     if call {
         let mut parent = node.parent();
         while let Some(ancestor) = parent {
             if let Some(source_definition) = owners.get(&ancestor.start_byte()) {
                 result.relationships.push(Relationship {
-                    source: *source_definition,
+                    source: byte_u32(*source_definition),
                     target,
-                    kind: "calls".into(),
-                    evidence_start: node.start_byte(),
-                    evidence_end: node.end_byte(),
-                    provenance: provenance.into(),
+                    kind: RelationshipKind::Calls,
+                    evidence_start: byte_u32(node.start_byte()),
+                    evidence_end: byte_u32(node.end_byte()),
+                    provenance: provenance.clone(),
                 });
                 break;
             }
@@ -82,16 +86,16 @@ pub(super) fn observe(
     }
     result.occurrences.push(Occurrence {
         name: name.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        role: role.into(),
+        start: byte_u32(node.start_byte()),
+        end: byte_u32(node.end_byte()),
+        role,
         target,
         candidates: if target.is_some() {
-            Vec::new()
+            Box::default()
         } else {
-            candidates
+            boxed_u32_slice(&candidates)
         },
-        provenance: provenance.into(),
+        provenance,
     });
 }
 

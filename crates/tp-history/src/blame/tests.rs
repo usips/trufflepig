@@ -83,25 +83,8 @@ fn blame_published_dirty_and_staged_buffers_preserve_line_coordinates() {
 fn blame_rejects_stale_live_handles_and_moved_head() {
     let (root, _cache, mut store, history) = fixture();
     let bytes = std::fs::read(root.path().join("a.rs")).unwrap();
-    let hit = Hit {
-        handle: String::new(),
-        path: "a.rs".into(),
-        revision: Some(blake3::hash(&bytes).to_hex().to_string()),
-        start: 0,
-        end: 16,
-        start_line: 1,
-        end_line: 1,
-        name: "original".into(),
-        kind: "function".into(),
-        container: None,
-        provenance: None,
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet: None,
-        differs: false,
-    };
+    let hit = Hit::new("a.rs", 0, 16, 1, 1, "original", "function")
+        .with_revision(Some(blake3::hash(&bytes).to_hex().to_string()));
     let id = results::save_entries(
         &store,
         store.generation().unwrap(),
@@ -145,7 +128,7 @@ fn blame_historical_target_uses_its_own_commit_and_span() {
     let (root, _cache, mut store, history) = fixture();
     let commit = history.tip.clone();
     let blob = GitOid::parse(&git(root.path(), &["rev-parse", "HEAD:a.rs"])).unwrap();
-    let entry = ResultEntry::Change(ChangeEntry {
+    let entry = ResultEntry::Change(Box::new(ChangeEntry {
         handle: String::new(),
         name: "second".into(),
         status: "modified".into(),
@@ -161,7 +144,7 @@ fn blame_historical_target_uses_its_own_commit_and_span() {
             span: ByteSpan::new(17, 31).unwrap(),
         }),
         correspondence: "path".into(),
-    });
+    }));
     let id = results::save_entries(
         &store,
         store.generation().unwrap(),

@@ -19,10 +19,10 @@ fn committed_outbox_aliases_remain_idempotent_after_manual_dedupe_expiry() {
             summary: EntryText::new("The router was unavailable").unwrap(),
             body: Some(EntryText::new("Tried board; queued the report.").unwrap()),
             plan: None,
-            metadata: FeedbackMetadata {
+            metadata: Box::new(FeedbackMetadata {
                 version: "acceptance".into(),
                 ..FeedbackMetadata::default()
-            },
+            }),
             import_key: Some(tp_board_domain::board_vocabulary::FeedbackImportKey::new()),
         },
     );

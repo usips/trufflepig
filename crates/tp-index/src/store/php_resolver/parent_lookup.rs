@@ -150,21 +150,24 @@ pub(super) fn lookup_parent_method(
             continue;
         }
 
-        if class.trait_use_conditional {
-            add_issue(
-                &mut result,
-                Some(current.class_id),
-                ParentLookupIssueKind::ConditionalTraitUse,
-            );
-            continue;
-        }
-        if class.has_trait_use {
-            add_issue(
-                &mut result,
-                Some(current.class_id),
-                ParentLookupIssueKind::TraitUse,
-            );
-            continue;
+        match class.trait_use {
+            super::hierarchy_index::TraitUseState::Conditional => {
+                add_issue(
+                    &mut result,
+                    Some(current.class_id),
+                    ParentLookupIssueKind::ConditionalTraitUse,
+                );
+                continue;
+            }
+            super::hierarchy_index::TraitUseState::Unconditional => {
+                add_issue(
+                    &mut result,
+                    Some(current.class_id),
+                    ParentLookupIssueKind::TraitUse,
+                );
+                continue;
+            }
+            super::hierarchy_index::TraitUseState::None => {}
         }
 
         enqueue_parents(

@@ -136,12 +136,10 @@ impl BoardClientTransport {
     ) -> Result<String> {
         match self.run_prepared_inner(request, transport) {
             Err(error)
-                if matches!(
-                    request.command,
-                    BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
-                ) && error
-                    .chain()
-                    .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
+                if is_feedback_command(request.command)
+                    && error
+                        .chain()
+                        .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
             {
                 failed_request(request, transport, RequestDispatch::Preflight, error)
             }
@@ -332,7 +330,7 @@ fn failed_request(
 ) -> Result<String> {
     let board_request_attempted = dispatch == RequestDispatch::Dispatched;
     if let Some(timeout) = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(&error)
-        && matches!(request.command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op, BoardOp::Feedback { .. }))
+        && matches!(request.command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op.as_ref(), BoardOp::Feedback { .. }))
     {
         if !board_request_attempted {
             return Err(BoardPreflightTimeout {
@@ -363,10 +361,7 @@ fn failed_request(
         }
         .into());
     }
-    if matches!(
-        request.command,
-        BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
-    ) {
+    if is_feedback_command(request.command) {
         let config = (transport.load)()?;
         crate::unavailable_or_queue(
             request.command,
@@ -387,7 +382,7 @@ fn board_admission_retry_after_ms(command: &BoardCommand, error: &anyhow::Error)
     let BoardCommand::Op(op) = command else {
         return None;
     };
-    if op.is_read_only() || matches!(op, BoardOp::Feedback { .. }) {
+    if op.is_read_only() || matches!(op.as_ref(), BoardOp::Feedback { .. }) {
         return None;
     }
 
@@ -530,7 +525,7 @@ fn request_receipt_key(
     }
     let config = load()?;
     let actor = config.actor(context.client.as_deref(), context.session.as_deref())?;
-    let mut request = BoardRequest::new(actor, op.clone());
+    let mut request = BoardRequest::new(actor, op.as_ref().clone());
     request.origin = context.origin.clone();
     if options.board.agent_model.is_some() || options.board.agent_effort.is_some() {
         request.claims = Some(AgentClaims {
@@ -589,10 +584,7 @@ fn local_reply(
         .runtime
         .is_some_and(tp_runtime::daemon_transport::running)
     {
-        if matches!(
-            request.command,
-            BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
-        ) {
+        if is_feedback_command(request.command) {
             check_deadline(transport.deadline)?;
             let config = (transport.load)()?;
             check_deadline(transport.deadline)?;
@@ -685,10 +677,7 @@ fn run_local(
         Ok(reply) => Ok(reply),
         Err(error)
             if local_access::is_storage_access_failure(&error)
-                && !matches!(
-                    request.command,
-                    BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
-                ) =>
+                && !is_feedback_command(request.command) =>
         {
             Err(local_access::storage_access_advice(
                 &error,
@@ -706,6 +695,10 @@ fn run_local(
             error,
         ),
     }
+}
+
+fn is_feedback_command(command: &BoardCommand) -> bool {
+    matches!(command, BoardCommand::Op(op) if matches!(op.as_ref(), BoardOp::Feedback { .. }))
 }
 
 #[cfg(test)]

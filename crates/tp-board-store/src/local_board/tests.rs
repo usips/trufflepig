@@ -48,7 +48,7 @@ fn new_plan(board: &mut LocalBoard, author: BoardActor, title: &str) -> BoardCha
     let BoardResult::Change(change) = reply.result else {
         panic!("new plan result");
     };
-    change
+    *change
 }
 
 #[test]

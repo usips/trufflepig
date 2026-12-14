@@ -43,7 +43,7 @@ fn call(board: &mut LocalBoard, op: BoardOp) -> BoardChange {
         .unwrap()
         .result
     {
-        BoardResult::Change(change) => change,
+        BoardResult::Change(change) => *change,
         other => panic!("unexpected {other:?}"),
     }
 }

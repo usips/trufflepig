@@ -1,4 +1,103 @@
-use super::{Definition, DmDefinition, DmToken, Extraction};
+use super::super::{DefinitionKind, OccurrenceRole, Provenance, RelationshipKind, byte_u32};
+use super::{
+    Definition, DmDefinition, DmEvidence, DmExtractState, DmLine, DmToken, Extraction, Occurrence,
+    Relationship,
+};
+
+pub(super) fn handle_directive(state: &mut DmExtractState, line: &DmLine) {
+    let tokens = &line.tokens;
+    let directive = tokens.get(1).map(|t| t.text.as_str()).unwrap_or("");
+    match directive {
+        "if" | "ifdef" | "ifndef" => state.conditional_depth += 1,
+        "endif" => state.conditional_depth = state.conditional_depth.saturating_sub(1),
+        "include" => {
+            state.includes = true;
+            if let Some(path) = tokens.get(2) {
+                state.result.occurrences.push(Occurrence {
+                    name: path.text.trim_matches('"').into(),
+                    start: byte_u32(path.start),
+                    end: byte_u32(path.end),
+                    role: OccurrenceRole::Include,
+                    target: None,
+                    candidates: Box::default(),
+                    provenance: Provenance::DmInclude,
+                });
+            }
+        }
+        "define" => {
+            if let Some(name) = tokens.get(2).filter(|t| t.identifier()) {
+                add_definition(
+                    &mut state.result,
+                    &mut state.definitions,
+                    name,
+                    line.end,
+                    DefinitionKind::Macro,
+                    name.text.clone(),
+                    None,
+                    state.conditional_depth > 0,
+                    None,
+                );
+            }
+        }
+        _ => {}
+    }
+    if matches!(directive, "if" | "ifdef" | "ifndef" | "define" | "undef") {
+        state.evidence.push(DmEvidence {
+            tokens: tokens
+                .iter()
+                .skip(2 + usize::from(directive == "define"))
+                .cloned()
+                .collect(),
+            procedure: None,
+            conditional: true,
+        });
+    }
+}
+
+pub(super) fn handle_parent_type(
+    state: &mut DmExtractState,
+    tokens: &[DmToken],
+    conditional: bool,
+) {
+    let Some(eq) = tokens.iter().position(|t| t.text == "=") else {
+        return;
+    };
+    let parent = tokens[eq + 1..]
+        .iter()
+        .take_while(|t| t.identifier() || t.text == "/")
+        .map(|t| t.text.as_str())
+        .collect::<String>();
+    if parent.starts_with('/') {
+        let parent_end = tokens[eq + 1..]
+            .iter()
+            .take_while(|t| t.identifier() || t.text == "/")
+            .last()
+            .map_or(tokens[eq + 1].end, |token| token.end);
+        state.result.occurrences.push(Occurrence {
+            name: parent.as_str().into(),
+            start: byte_u32(tokens[eq + 1].start),
+            end: byte_u32(parent_end),
+            role: OccurrenceRole::ParentType,
+            target: None,
+            candidates: Box::default(),
+            provenance: Provenance::DmExplicitParentTypeNoPreproc,
+        });
+        if let Some(owner) = state.frames.last().and_then(|frame| frame.definition) {
+            state.result.relationships.push(Relationship {
+                source: byte_u32(owner),
+                target: None,
+                kind: RelationshipKind::Inheritance,
+                evidence_start: byte_u32(tokens[eq + 1].start),
+                evidence_end: byte_u32(parent_end),
+                provenance: Provenance::DmExplicitParentType,
+            });
+        }
+        if !conditional {
+            let base = state.frames.last().map(|f| f.path.as_str()).unwrap_or("");
+            state.parents.insert(base.to_owned(), parent);
+        }
+    }
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -9,7 +108,7 @@ pub(super) fn add_definition(
     definitions: &mut Vec<DmDefinition>,
     token: &DmToken,
     end: usize,
-    kind: &str,
+    kind: DefinitionKind,
     path: String,
     container: Option<String>,
     conditional: bool,
@@ -17,11 +116,11 @@ pub(super) fn add_definition(
 ) -> usize {
     let index = result.definitions.len();
     result.definitions.push(Definition {
-        name: token.text.clone(),
-        kind: kind.into(),
-        start: token.start,
-        end,
-        container,
+        name: token.text.as_str().into(),
+        kind,
+        start: byte_u32(token.start),
+        end: byte_u32(end),
+        container: container.map(String::into_boxed_str),
     });
     definitions.push(DmDefinition {
         path,
@@ -34,11 +133,11 @@ pub(super) fn add_definition(
     index
 }
 
-pub(super) fn declaration<'a>(
-    tokens: &'a [DmToken],
+pub(super) fn declaration(
+    tokens: &[DmToken],
     base: &str,
     in_proc: bool,
-) -> Option<(String, usize, usize, &'a str)> {
+) -> Option<(String, usize, usize, DefinitionKind)> {
     let absolute = tokens.first()?.text == "/";
     let mut index = usize::from(absolute);
     let mut parts = Vec::with_capacity(8);
@@ -82,17 +181,21 @@ pub(super) fn declaration<'a>(
         return None;
     }
     let kind = if namespace {
-        "namespace"
+        DefinitionKind::Namespace
     } else if variable {
-        if in_proc { "binding" } else { "field" }
+        if in_proc {
+            DefinitionKind::Binding
+        } else {
+            DefinitionKind::Field
+        }
     } else if callable {
         if parts.iter().any(|(s, _)| *s == "verb") || base.ends_with("/verb") {
-            "verb"
+            DefinitionKind::Verb
         } else {
-            "proc"
+            DefinitionKind::Proc
         }
     } else {
-        "type"
+        DefinitionKind::Type
     };
     let mut path = if absolute {
         String::new()
@@ -136,7 +239,7 @@ pub(super) fn recover_parameters(
                 definitions,
                 name,
                 name.end,
-                "parameter",
+                DefinitionKind::Parameter,
                 path,
                 Some(definitions[owner].path.clone()),
                 conditional,

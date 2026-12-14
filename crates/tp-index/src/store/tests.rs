@@ -52,11 +52,11 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
     let lock = std::fs::read(tp_test_support::repo_root().join("Cargo.lock")).unwrap();
     let old_version = i64::from_le_bytes(blake3::hash(&lock).as_bytes()[..8].try_into().unwrap());
     let stale = tp_extract::Extraction {
-        language: "text".into(),
-        status: "complete".into(),
+        language: tp_extract::SourceLanguage::Text,
+        status: tp_extract::ExtractionStatus::Complete,
         definitions: vec![tp_extract::Definition {
             name: "StaleFact".into(),
-            kind: "class".into(),
+            kind: tp_extract::DefinitionKind::Class,
             start: 0,
             end: 1,
             container: None,
@@ -64,8 +64,8 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
         ..tp_extract::Extraction::default()
     };
     let old_php_lexical_only = tp_extract::Extraction {
-        language: "text".into(),
-        status: "lexical_only".into(),
+        language: tp_extract::SourceLanguage::Text,
+        status: tp_extract::ExtractionStatus::LexicalOnly,
         ..tp_extract::Extraction::default()
     };
     for (path, bytes, facts) in [

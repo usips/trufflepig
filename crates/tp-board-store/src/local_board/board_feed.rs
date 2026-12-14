@@ -143,7 +143,7 @@ pub(super) fn inbox(
         board_reads::open_entries(tx, ctx, scope, limit.min(20), latest)?;
     Ok(BoardReply::new(
         "local",
-        BoardResult::Inbox(InboxReply {
+        BoardResult::Inbox(Box::new(InboxReply {
             actor: ctx.actor.clone(),
             cursor,
             scanned_through,
@@ -156,7 +156,7 @@ pub(super) fn inbox(
             latest,
             advancing: after.is_none(),
             wait: InboxWait::None,
-        }),
+        })),
     ))
 }
 
@@ -230,14 +230,14 @@ pub(super) fn pending(
         .saturating_sub(notices.len());
     Ok(BoardReply::new(
         "local",
-        BoardResult::Pending(PendingReply {
+        BoardResult::Pending(Box::new(PendingReply {
             notices,
             after,
             through,
             server_now: ctx.now,
             generation,
             omitted,
-        }),
+        })),
     ))
 }
 

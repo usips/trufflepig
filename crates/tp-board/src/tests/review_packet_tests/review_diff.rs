@@ -27,12 +27,12 @@ fn adjacent_diff_context_contains_only_unchanged_lines() {
 fn insertion_diff_header_counts_the_context_it_displays() {
     let reply = tp_board_domain::board_protocol::BoardReply::new(
         "local",
-        tp_board_domain::board_protocol::BoardResult::Diff(
+        tp_board_domain::board_protocol::BoardResult::Diff(Box::new(
             tp_board_domain::board_protocol::RevisionDiff {
                 before: revision(1, "A\nB\n"),
                 after: revision(2, "A\nX\nB\n"),
             },
-        ),
+        )),
     );
     let budget = OutputBudget::new(500)
         .unwrap()

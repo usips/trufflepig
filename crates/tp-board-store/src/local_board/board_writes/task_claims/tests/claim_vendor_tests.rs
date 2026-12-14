@@ -99,10 +99,10 @@ fn delegated_vendor_records_use_each_evidence_actor() {
                 task,
                 scope: Some(EntryText::new("coder lane").unwrap()),
                 resume: ClaimResume::No,
-                delegate: Some(ClaimDelegate {
+                delegate: Some(Box::new(ClaimDelegate {
                     harness: coder.harness.clone(),
                     session: coder.session.clone(),
-                }),
+                })),
             },
         ))
         .unwrap();

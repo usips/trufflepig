@@ -61,12 +61,12 @@ fn recheck_with_current_search(
     let mut semantic_unverified = 0;
     for hit in hits.iter() {
         check_recheck_deadline(deadline)?;
-        let Some(revision) = hit.revision.as_deref() else {
+        let Some(revision) = hit.revision() else {
             continue;
         };
         let Some(bytes) = load_changed_source(
             store,
-            hit.path.as_str(),
+            hit.path.as_ref(),
             revision,
             &mut checked,
             &mut replacements,
@@ -75,7 +75,7 @@ fn recheck_with_current_search(
             continue;
         };
         if reextracted == MAX_REEXTRACTED_FILES {
-            unverified.record(hit.path.as_str(), "recheck_cap");
+            unverified.record(hit.path.as_ref(), "recheck_cap");
             continue;
         }
         reextracted += 1;
@@ -84,8 +84,7 @@ fn recheck_with_current_search(
                 let (mut current, incomplete) =
                     current_search(store, query, &hit.path, &bytes, &extraction, deadline)?;
                 let semantic = hits.iter().any(|candidate| {
-                    candidate.path == hit.path
-                        && candidate.provenance.as_deref() == Some("semantic")
+                    candidate.path == hit.path && candidate.provenance() == Some("semantic")
                 });
                 if semantic {
                     semantic_unverified += 1;
@@ -98,7 +97,7 @@ fn recheck_with_current_search(
                 Ok((current, incomplete))
             });
         record_reextract_outcome(
-            hit.path.as_str(),
+            hit.path.as_ref(),
             current,
             truncated,
             &mut replacements,
@@ -175,12 +174,12 @@ fn recheck_references_with_current(
     let mut reextracted = 0;
     for hit in hits.iter() {
         check_recheck_deadline(deadline)?;
-        let Some(revision) = hit.revision.as_deref() else {
+        let Some(revision) = hit.revision() else {
             continue;
         };
         let Some(bytes) = load_changed_source(
             store,
-            hit.path.as_str(),
+            hit.path.as_ref(),
             revision,
             &mut checked,
             &mut replacements,
@@ -191,15 +190,15 @@ fn recheck_references_with_current(
         if let Some(prefilter) = prefilter.as_mut()
             && !prefilter.admits(&hit.path, &bytes)
         {
-            replacements.insert(hit.path.clone(), Vec::new());
+            replacements.insert(hit.path.as_ref().to_owned(), Vec::new());
             continue;
         }
         if cross_file {
-            unverified.record(hit.path.as_str(), "cross_file_refs");
+            unverified.record(hit.path.as_ref(), "cross_file_refs");
             continue;
         }
         if reextracted == MAX_REEXTRACTED_FILES {
-            unverified.record(hit.path.as_str(), "recheck_cap");
+            unverified.record(hit.path.as_ref(), "recheck_cap");
             continue;
         }
         reextracted += 1;
@@ -208,7 +207,7 @@ fn recheck_references_with_current(
                 current_refs(store, query, &hit.path, &bytes, &extraction, deadline)
             });
         record_reextract_outcome(
-            hit.path.as_str(),
+            hit.path.as_ref(),
             current,
             truncated,
             &mut replacements,
@@ -335,11 +334,11 @@ fn apply_hit_replacements(
     let mut replaced = HashSet::with_capacity(replacements.len());
     let mut current_hits = Vec::with_capacity(hits.len());
     for mut hit in std::mem::take(hits) {
-        if let Some(current) = replacements.remove(&hit.path) {
+        if let Some(current) = replacements.remove(hit.path.as_ref()) {
             replaced.insert(hit.path);
             current_hits.extend(current);
         } else if !replaced.contains(&hit.path) {
-            hit.differs |= unverified.contains(&hit.path);
+            hit.differs |= unverified.contains(hit.path.as_ref());
             current_hits.push(hit);
         }
     }

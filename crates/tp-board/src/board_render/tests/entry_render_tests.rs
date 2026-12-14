@@ -33,17 +33,15 @@ fn entry_drill_keeps_large_proposal_before_long_reverse_references() {
             result_revision: None,
             stale_base: false,
         }),
-        can_decide: true,
-        can_supersede: true,
-        can_answer: false,
-        can_triage: false,
-        can_close: false,
+        capabilities: EntryCapabilities::NONE
+            .with_decide(true)
+            .with_supersede(true),
         plan_head_revision: Some(1),
     };
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let budget = OutputBudget::new(32768).unwrap().with_format(format);
         let rendered = render_reply(
-            &BoardReply::new("local", BoardResult::Entry(view.clone())),
+            &BoardReply::new("local", BoardResult::Entry(Box::new(view.clone()))),
             &budget,
         )
         .unwrap();
@@ -71,7 +69,7 @@ fn entry_drill_keeps_large_proposal_before_long_reverse_references() {
             assert!(rendered.text.contains("omitted: replies="));
         }
         let short = render_reply(
-            &BoardReply::new("local", BoardResult::Entry(view.clone())),
+            &BoardReply::new("local", BoardResult::Entry(Box::new(view.clone()))),
             &OutputBudget::new(600).unwrap().with_format(format),
         )
         .unwrap();

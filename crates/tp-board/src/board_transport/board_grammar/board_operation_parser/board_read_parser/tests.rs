@@ -1,16 +1,21 @@
 mod done_grammar;
 
+use crate::board_grammar::{BoardArguments, BoardCommand, parse as board_parse};
 use crate::board_test_support::parse_board_arguments as parse;
+use tp_board_domain::board_protocol::BoardOp;
+
+fn parse_op(options: &BoardArguments) -> BoardOp {
+    let BoardCommand::Op(op) = board_parse(options, None).unwrap() else {
+        panic!("expected board operation");
+    };
+    *op
+}
 
 #[test]
 fn pending_grammar_builds_a_bounded_notice_cursor() {
-    use crate::board_grammar::{BoardCommand, parse as board_parse};
-    use tp_board_domain::board_protocol::BoardOp;
-
     let args = ["board", "pending", "0"].map(str::to_owned);
     let options = parse(&args).unwrap();
-    let BoardCommand::Op(BoardOp::Pending { after, limit }) = board_parse(&options, None).unwrap()
-    else {
+    let BoardOp::Pending { after, limit } = parse_op(&options) else {
         panic!("expected pending notices");
     };
     assert_eq!(after.unwrap().get(), 0);
@@ -22,8 +27,8 @@ fn pending_grammar_builds_a_bounded_notice_cursor() {
 
 #[test]
 fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets() {
-    use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-    use tp_board_domain::board_protocol::{BoardOp, EntryCursor, OverviewCursor};
+    use crate::board_grammar::normalize_args;
+    use tp_board_domain::board_protocol::{EntryCursor, OverviewCursor};
     let examples = [
         vec!["board", "show"],
         vec!["board", "show", "--after=12:P7", "--through=90", "-n3"],
@@ -62,12 +67,12 @@ fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets(
         );
     }
     let args = ["board", "attention", "--after=12:E512", "--through=90"].map(str::to_owned);
-    let BoardCommand::Op(BoardOp::Attention {
+    let BoardOp::Attention {
         after,
         through,
         limit,
         ..
-    }) = board_parse(&parse(&args).unwrap(), None).unwrap()
+    } = parse_op(&parse(&args).unwrap())
     else {
         panic!("attention");
     };
@@ -81,9 +86,7 @@ fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets(
     assert_eq!(through.unwrap().get(), 90);
     assert_eq!(limit, 200);
     let bare = parse(&["board".into(), "show".into()]).unwrap();
-    let BoardCommand::Op(BoardOp::Overview { limit, scope, .. }) =
-        board_parse(&bare, None).unwrap()
-    else {
+    let BoardOp::Overview { limit, scope, .. } = parse_op(&bare) else {
         panic!("overview");
     };
     assert_eq!(limit, 200);
@@ -96,9 +99,9 @@ fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets(
         "--through=90".into(),
     ])
     .unwrap();
-    let BoardCommand::Op(BoardOp::Overview {
+    let BoardOp::Overview {
         after, active_only, ..
-    }) = board_parse(&continuation, None).unwrap()
+    } = parse_op(&continuation)
     else {
         panic!("overview continuation");
     };
@@ -111,8 +114,7 @@ fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets(
     );
     assert!(!active_only);
     let global = parse(&["board".into(), "show".into(), "--all".into()]).unwrap();
-    let BoardCommand::Op(BoardOp::Overview { scope, .. }) = board_parse(&global, None).unwrap()
-    else {
+    let BoardOp::Overview { scope, .. } = parse_op(&global) else {
         panic!("overview --all");
     };
     assert!(global.board.all);
@@ -153,9 +155,10 @@ fn receipt_grammar_requires_a_full_hexadecimal_request_key() {
 
     let key = "ab".repeat(32);
     let args = ["board", "receipt", &key].map(str::to_owned);
-    let BoardCommand::Op(BoardOp::Receipt { key: parsed }) =
-        board_parse(&parse(&args).unwrap(), None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_parse(&parse(&args).unwrap(), None).unwrap() else {
+        panic!("expected receipt lookup");
+    };
+    let BoardOp::Receipt { key: parsed } = *op else {
         panic!("expected receipt lookup");
     };
     assert_eq!(parsed.to_string(), key);
@@ -188,9 +191,12 @@ fn board_search_round_trip_preserves_raw_query_and_plan_scope() {
     .map(str::to_owned);
     let options = parse(&args).unwrap();
     let forwarded = normalize_args(&options, None).unwrap();
-    let BoardCommand::Op(BoardOp::Search { query, plan, limit }) =
+    let BoardCommand::Op(op) =
         board_parse(&crate::board_test_support::round_trip(&forwarded), None).unwrap()
     else {
+        panic!("search");
+    };
+    let BoardOp::Search { query, plan, limit } = *op else {
         panic!("search");
     };
     assert_eq!(query, "\"parser scope\" OR feedback");

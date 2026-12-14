@@ -18,6 +18,7 @@ mod board_repo_records;
 mod board_search_records;
 mod board_task_records;
 mod board_worker_records;
+mod entry_capabilities;
 
 pub use board_entry_records::{
     BoardChange, EntryRecord, EntryState, EntryView, EventRecord, FeedbackVia, InboxReply,
@@ -40,6 +41,7 @@ pub use board_repo_records::{
 pub use board_search_records::{BoardSearchHit, BoardSearchReply, BoardSearchSource};
 pub use board_task_records::TaskView;
 pub use board_worker_records::{WORKER_FILE_LIMIT, WORKER_FILE_PATH_LIMIT, WorkerRecord};
+pub use entry_capabilities::EntryCapabilities;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,42 +95,40 @@ impl BoardReply {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", content = "data", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "debt: P98.9 box large BoardResult variants in layout pass"
-)]
 pub enum BoardResult {
-    Session(SessionRecord),
+    Session(Box<SessionRecord>),
     Bye(ByeReply),
-    Inbox(InboxReply),
+    Inbox(Box<InboxReply>),
     Cursor(EventSeq),
-    Plan(PlanView),
-    Entry(EntryView),
+    Plan(Box<PlanView>),
+    Entry(Box<EntryView>),
     Search(BoardSearchReply),
-    Revision(RevisionRecord),
-    Diff(RevisionDiff),
-    Change(BoardChange),
-    Receipt(BoardReceipt),
-    Review(ReviewEvidence),
-    Overview(OverviewReply),
-    Attention(AttentionReply),
-    Feed(EventPage),
-    History(HistoryPage),
-    Entries(EntriesPage),
-    Tasks(TaskPage),
-    TaskView(TaskView),
-    DoneTasks(DoneTasksPage),
-    Claims(ClaimPage),
-    Pending(PendingReply),
-    Feedback(FeedbackPage),
+    Revision(Box<RevisionRecord>),
+    Diff(Box<RevisionDiff>),
+    Change(Box<BoardChange>),
+    Receipt(Box<BoardReceipt>),
+    Review(Box<ReviewEvidence>),
+    Overview(Box<OverviewReply>),
+    Attention(Box<AttentionReply>),
+    Feed(Box<EventPage>),
+    History(Box<HistoryPage>),
+    Entries(Box<EntriesPage>),
+    Tasks(Box<TaskPage>),
+    TaskView(Box<TaskView>),
+    DoneTasks(Box<DoneTasksPage>),
+    Claims(Box<ClaimPage>),
+    Pending(Box<PendingReply>),
+    Feedback(Box<FeedbackPage>),
     Repositories(Vec<RepoScanTarget>),
     Projects(Vec<ProjectRecord>),
-    Registered(RepoRegistration),
-    CommitsLinked(CommitLinkResult),
+    Registered(Box<RepoRegistration>),
+    CommitsLinked(Box<CommitLinkResult>),
     Queued { import_key: FeedbackImportKey },
     ScanRecorded,
     RepoPathForgotten,
 }
+
+const _: () = assert!(size_of::<BoardResult>() <= 40);
 
 /// What `bye` did to the caller's agent session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

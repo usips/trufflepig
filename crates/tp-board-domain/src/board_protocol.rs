@@ -22,17 +22,18 @@ pub use board_records::{
     BoardChange, BoardReceipt, BoardReceiptState, BoardReply, BoardResult, BoardSearchHit,
     BoardSearchReply, BoardSearchSource, ByeOutcome, ByeReply, COAUTHOR_LIMIT, ClaimEndReason,
     ClaimRecord, CommitClaimBasis, CommitClaimLink, CommitCoauthor, CommitLinkResult,
-    CommitPlanLink, EntryRecord, EntryState, EntryView, EventRecord, FeedbackMetadata,
-    FeedbackRecord, FeedbackVia, GrantRecord, GrantSource, InboxReply, InboxWait, LINK_LIMIT,
-    LinkedCommit, ManualCommitLink, PendingNotice, PendingNoticeKind, PendingNoticeReason,
-    PendingReply, PlanLifecycleState, PlanRecord, PlanView, ProjectMemberRecord, ProjectRecord,
-    ProposalRecord, RecentCall, RepoRegistration, RepoScanTarget, ReviewEvidence, RevisionDiff,
-    RevisionRecord, RevisionSource, SessionRecord, TaskRecord, TaskView, WORKER_FILE_LIMIT,
-    WORKER_FILE_PATH_LIMIT, WORKER_REF_LIMIT, WorkerRecord,
+    CommitPlanLink, EntryCapabilities, EntryRecord, EntryState, EntryView, EventRecord,
+    FeedbackMetadata, FeedbackRecord, FeedbackVia, GrantRecord, GrantSource, InboxReply, InboxWait,
+    LINK_LIMIT, LinkedCommit, ManualCommitLink, PendingNotice, PendingNoticeKind,
+    PendingNoticeReason, PendingReply, PlanLifecycleState, PlanRecord, PlanView,
+    ProjectMemberRecord, ProjectRecord, ProposalRecord, RecentCall, RepoRegistration,
+    RepoScanTarget, ReviewEvidence, RevisionDiff, RevisionRecord, RevisionSource, SessionRecord,
+    TaskRecord, TaskView, WORKER_FILE_LIMIT, WORKER_FILE_PATH_LIMIT, WORKER_REF_LIMIT,
+    WorkerRecord,
 };
 pub use board_requests::{
     AgentClaims, BoardOp, BoardRequest, BoardRequestKey, ClaimDelegate, ClaimResume,
-    DoneTasksPeriod, DoneTasksTimeRange, ReadScope,
+    DoneTasksPeriod, DoneTasksTimeRange, EntriesQuery, ReadScope, WorkerAddOp,
 };
 pub use board_verdict::ReviewVerdict;
 

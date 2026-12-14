@@ -68,7 +68,7 @@ pub(in crate::local_board) fn overview(
     }
     Ok(BoardReply::new(
         "local",
-        BoardResult::Overview(OverviewReply {
+        BoardResult::Overview(Box::new(OverviewReply {
             omitted: page.total.saturating_sub(plans.len()),
             plans,
             scope: scope.clone(),
@@ -77,7 +77,7 @@ pub(in crate::local_board) fn overview(
             after,
             through,
             next_after: page.next_after,
-        }),
+        })),
     ))
 }
 
@@ -323,7 +323,7 @@ pub(in crate::local_board) fn attention(
     let rebase_needed = stale_proposal_entries(conn, ctx, &entries, through)?;
     Ok(BoardReply::new(
         "local",
-        BoardResult::Attention(AttentionReply {
+        BoardResult::Attention(Box::new(AttentionReply {
             actor: ctx.actor.clone(),
             entries_omitted: total.saturating_sub(entries.len()),
             entries,
@@ -337,7 +337,7 @@ pub(in crate::local_board) fn attention(
             through,
             next_after,
             claims_next_after,
-        }),
+        })),
     ))
 }
 

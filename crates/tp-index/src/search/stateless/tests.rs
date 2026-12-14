@@ -91,7 +91,7 @@ fn current_search_matches_exact_file_filter_and_uses_cache_free_handles() -> Res
         options(),
     )?;
     assert_eq!(result.hits.len(), 1);
-    assert_eq!(result.hits[0].path, "src/current.rs");
+    assert_eq!(result.hits[0].path.as_ref(), "src/current.rs");
     assert!(result.hits[0].handle.starts_with("read:path:"));
     assert!(!cache.exists());
 
@@ -147,7 +147,7 @@ fn current_map_outlines_only_the_requested_current_file() -> Result<()> {
     )?;
 
     let first = map_path(&root, &cache, "src/map.rs", &deadline())?;
-    let names: Vec<_> = first.hits.iter().map(|hit| hit.name.as_str()).collect();
+    let names: Vec<_> = first.hits.iter().map(|hit| hit.name.as_ref()).collect();
     assert!(names.contains(&"CurrentMap"));
     assert!(names.contains(&"current_outline"));
     assert!(
@@ -160,8 +160,18 @@ fn current_map_outlines_only_the_requested_current_file() -> Result<()> {
 
     fs::write(root.join("src/map.rs"), "pub fn changed_outline() {}\n")?;
     let second = map_path(&root, &cache, "src/map.rs", &deadline())?;
-    assert!(second.hits.iter().any(|hit| hit.name == "changed_outline"));
-    assert!(!second.hits.iter().any(|hit| hit.name == "current_outline"));
+    assert!(
+        second
+            .hits
+            .iter()
+            .any(|hit| hit.name.as_ref() == "changed_outline")
+    );
+    assert!(
+        !second
+            .hits
+            .iter()
+            .any(|hit| hit.name.as_ref() == "current_outline")
+    );
     assert!(!cache.exists());
     Ok(())
 }

@@ -29,13 +29,13 @@ pub(crate) fn entry_line(entry: &ResultEntry, member: Option<&str>, detail: HitD
             // File-first regions are named after their path, and a regex hit's name
             // is the matched text its snippet already shows; repeating either is noise.
             let previewed = detail.snippets
-                && hit.snippet.is_some()
-                && hit.provenance.as_deref() == Some("live_regex");
+                && hit.snippet().is_some()
+                && hit.provenance() == Some("live_regex");
             if names && concise_name(&hit.name) && hit.name != hit.path && !previewed {
                 line.push('\t');
                 line.push_str(&hit.name);
             }
-            if let Some(resolution) = &hit.resolution {
+            if let Some(resolution) = hit.resolution() {
                 let _ = write!(line, "\tresolution={resolution}");
             }
             if let Some(repeats) = hit.repeats {
@@ -45,7 +45,7 @@ pub(crate) fn entry_line(entry: &ResultEntry, member: Option<&str>, detail: HitD
                 line.push_str("\tdiffers");
             }
             if detail.snippets
-                && let Some(snippet) = &hit.snippet
+                && let Some(snippet) = hit.snippet()
             {
                 let _ = write!(line, "\n  {}: {}", snippet.line, snippet.text);
             }
@@ -274,28 +274,10 @@ mod tests {
     use serde_json::json;
 
     fn hit(name: &str) -> ResultEntry {
-        ResultEntry::LiveSource(Hit {
-            handle: "000000000000:1".into(),
-            path: "src/a%20b.rs".into(),
-            revision: None,
-            start: 0,
-            end: 10,
-            start_line: 3,
-            end_line: 9,
-            name: name.into(),
-            kind: "function".into(),
-            container: None,
-            provenance: None,
-            resolution: None,
-            candidates: vec![],
-            target: None,
-            repeats: None,
-            snippet: Some(crate::results::Snippet {
-                line: 4,
-                text: "fn run() {".into(),
-            }),
-            differs: false,
-        })
+        let mut hit = Hit::new("src/a%20b.rs", 0, 10, 3, 9, name, "function")
+            .with_snippet(Some(crate::results::Snippet::new(4, "fn run() {")));
+        hit.handle = "000000000000:1".into();
+        ResultEntry::LiveSource(hit)
     }
 
     fn named(names: bool) -> HitDetail {

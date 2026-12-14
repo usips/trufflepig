@@ -93,7 +93,7 @@ pub(in crate::local_board) fn register_repo(
     }
     Ok(BoardReply::new(
         "local",
-        BoardResult::Registered(registration.clone()),
+        BoardResult::Registered(Box::new(registration.clone())),
     ))
 }
 

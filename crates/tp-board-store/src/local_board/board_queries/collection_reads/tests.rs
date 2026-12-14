@@ -155,7 +155,7 @@ fn entries(
     .unwrap()
     .result
     {
-        BoardResult::Entries(page) => page,
+        BoardResult::Entries(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }
@@ -231,7 +231,7 @@ fn feedback(
         .unwrap()
         .result
     {
-        BoardResult::Feedback(page) => page,
+        BoardResult::Feedback(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }
@@ -281,7 +281,7 @@ fn attention_page(
     .unwrap()
     .result
     {
-        BoardResult::Attention(page) => page,
+        BoardResult::Attention(page) => *page,
         other => panic!("unexpected {other:?}"),
     }
 }

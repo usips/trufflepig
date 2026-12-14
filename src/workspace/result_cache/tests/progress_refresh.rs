@@ -65,14 +65,14 @@ fn retain_real_progress(
 }
 
 fn change(name: &str) -> ResultEntry {
-    ResultEntry::Change(ChangeEntry {
+    ResultEntry::Change(Box::new(ChangeEntry {
         handle: String::new(),
         name: name.into(),
         status: "modified".into(),
         before: None,
         after: None,
         correspondence: "exact".into(),
-    })
+    }))
 }
 
 fn open_results(cache: &Path, deadline: &QueryDeadline) -> Result<WorkspaceResults> {

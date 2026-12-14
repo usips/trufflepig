@@ -291,7 +291,7 @@ fn indexed_body(store: &Store, hit: &Hit) -> Result<Option<String>> {
     };
     let body: Option<Vec<u8>> = statement
         .query_row(
-            rusqlite::params![hit.path, start, end, hit.revision],
+            rusqlite::params![hit.path.as_ref(), start, end, hit.revision()],
             |row| row.get(0),
         )
         .optional()?;

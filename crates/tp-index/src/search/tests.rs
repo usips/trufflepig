@@ -20,7 +20,7 @@ pub(super) fn fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, tempfile::
 fn excluded_files_remain_visible_and_do_not_break_search() {
     let (_root, cache, store) = fixture(&[("lib.rs", b"fn hello() {}"), ("data.bin", b"\0binary")]);
     let set = search(&store, &Query::parse("hello").unwrap(), false, cache.path()).unwrap();
-    assert!(set.hits.iter().any(|h| h.name == "hello"));
+    assert!(set.hits.iter().any(|h| h.name.as_ref() == "hello"));
     let set = search(
         &store,
         &Query::parse("data.bin").unwrap(),
@@ -29,7 +29,7 @@ fn excluded_files_remain_visible_and_do_not_break_search() {
     )
     .unwrap();
     assert_eq!(set.hits.len(), 1);
-    assert_eq!(set.hits[0].revision, None);
+    assert_eq!(set.hits[0].revision(), None);
     let id = results::save(&store, set).unwrap();
     assert!(
         source::show(&store, &format!("{id}:1"), &OutputBudget::new(600).unwrap())
@@ -58,10 +58,10 @@ fn lexical_ranking_keeps_source_bodies_out_of_sort_records() {
     let lane = lexical_hits(&store, &query, &paths, "\"needle\"").unwrap();
     assert_eq!(lane.hits.len(), 1);
     let hit = &lane.hits[0];
-    assert_eq!(hit.path, path);
+    assert_eq!(hit.path.as_ref(), path.as_str());
     assert_eq!(
-        (hit.start_line, hit.end_line),
-        source::line_span(body.as_bytes(), hit.start, hit.end)
+        (hit.start_line_usize(), hit.end_line_usize()),
+        source::line_span(body.as_bytes(), hit.start_usize(), hit.end_usize())
     );
 }
 
@@ -124,8 +124,8 @@ class RefreshDelegation
     )
     .unwrap();
     assert_eq!(class.hits.len(), 1, "{:?}", class.hits);
-    assert_eq!(class.hits[0].path, "src/Job/RefreshDelegation.php");
-    assert_eq!(class.hits[0].kind, "class");
+    assert_eq!(class.hits[0].path.as_ref(), "src/Job/RefreshDelegation.php");
+    assert_eq!(class.hits[0].kind.as_ref(), "class");
 
     let method = search(
         &store,
@@ -135,12 +135,12 @@ class RefreshDelegation
     )
     .unwrap();
     assert_eq!(method.hits.len(), 1, "{:?}", method.hits);
-    assert_eq!(method.hits[0].kind, "method");
+    assert_eq!(method.hits[0].kind.as_ref(), "method");
 
     let outline = map(&store, "src/Job/RefreshDelegation.php").unwrap();
     for name in ["RefreshDelegation", "run", "refreshQueuedJobs"] {
         assert!(
-            outline.hits.iter().any(|hit| hit.name == name),
+            outline.hits.iter().any(|hit| hit.name.as_ref() == name),
             "{name}: {:?}",
             outline.hits
         );
@@ -177,8 +177,8 @@ fn csharp_and_javascript_index_search_and_navigation_contracts() {
         )
         .unwrap();
         assert_eq!(set.hits.len(), 1, "lang:{alias}: {:?}", set.hits);
-        assert_eq!(set.hits[0].path, "wallet.js");
-        assert_eq!(set.hits[0].kind, "function");
+        assert_eq!(set.hits[0].path.as_ref(), "wallet.js");
+        assert_eq!(set.hits[0].kind.as_ref(), "function");
     }
 
     for alias in ["cs", "c#", "csharp"] {
@@ -193,11 +193,20 @@ fn csharp_and_javascript_index_search_and_navigation_contracts() {
             !set.hits.is_empty(),
             "lang:{alias} returned no Wallet definitions"
         );
-        assert!(set.hits.iter().all(|hit| hit.path == "Wallet.cs"));
-        assert_eq!(set.hits[0].kind, "record", "lang:{alias}: {:?}", set.hits);
+        assert!(set.hits.iter().all(|hit| hit.path.as_ref() == "Wallet.cs"));
+        assert_eq!(
+            set.hits[0].kind.as_ref(),
+            "record",
+            "lang:{alias}: {:?}",
+            set.hits
+        );
     }
 
-    let csharp_map = map(&store, "Wallet.cs").unwrap();
+    assert_csharp_and_javascript_maps_and_navigation(&store, cache.path());
+}
+
+fn assert_csharp_and_javascript_maps_and_navigation(store: &Store, cache: &std::path::Path) {
+    let csharp_map = map(store, "Wallet.cs").unwrap();
     for (name, kind) in [
         ("Shop", "namespace"),
         ("Wallet", "record"),
@@ -211,51 +220,63 @@ fn csharp_and_javascript_index_search_and_navigation_contracts() {
             csharp_map
                 .hits
                 .iter()
-                .any(|hit| hit.name == name && hit.kind == kind),
+                .any(|hit| hit.name.as_ref() == name && hit.kind.as_ref() == kind),
             "missing {kind} {name} from map: {:?}",
             csharp_map.hits
         );
     }
-    let js_map = map(&store, "wallet.js").unwrap();
-    assert!(js_map.hits.iter().any(|hit| hit.name == "refreshWallet"));
-    assert!(js_map.hits.iter().any(|hit| hit.name == "copyToClipboard"));
+    let js_map = map(store, "wallet.js").unwrap();
+    assert!(
+        js_map
+            .hits
+            .iter()
+            .any(|hit| hit.name.as_ref() == "refreshWallet")
+    );
+    assert!(
+        js_map
+            .hits
+            .iter()
+            .any(|hit| hit.name.as_ref() == "copyToClipboard")
+    );
 
     let budget = OutputBudget::new(4000).unwrap();
-    let shown = source::show(&store, "sym:Wallet lang:c#", &budget).unwrap();
+    let shown = source::show(store, "sym:Wallet lang:c#", &budget).unwrap();
     assert!(shown.contains("public record Wallet"), "{shown}");
     let factory = search(
-        &store,
+        store,
         &Query::parse("sym:WalletFactory lang:c#").unwrap(),
         false,
-        cache.path(),
+        cache,
     )
     .unwrap();
-    assert_eq!(factory.hits[0].kind, "class", "{:?}", factory.hits);
-    assert!(factory.hits.iter().any(|hit| hit.kind == "constructor"));
-    let shown = source::show(&store, "sym:copyToClipboard lang:js", &budget).unwrap();
+    assert_eq!(factory.hits[0].kind.as_ref(), "class", "{:?}", factory.hits);
+    assert!(
+        factory
+            .hits
+            .iter()
+            .any(|hit| hit.kind.as_ref() == "constructor")
+    );
+    let shown = source::show(store, "sym:copyToClipboard lang:js", &budget).unwrap();
     assert!(
         shown.contains("window.copyToClipboard = async function"),
         "{shown}"
     );
-    let shown = source::show(&store, "sym:WalletFactory lang:c#", &budget).unwrap();
+    let shown = source::show(store, "sym:WalletFactory lang:c#", &budget).unwrap();
     assert!(
         shown.contains("public sealed class WalletFactory"),
         "{shown}"
     );
 
-    let js_references = references(&store, &reference_query("findWallet").unwrap()).unwrap();
-    assert!(
-        js_references
-            .hits
-            .iter()
-            .any(|hit| { hit.path == "wallet.js" && hit.kind == "call" && hit.target.is_some() })
-    );
-    let csharp_references = references(&store, &reference_query("Wallet").unwrap()).unwrap();
+    let js_references = references(store, &reference_query("findWallet").unwrap()).unwrap();
+    assert!(js_references.hits.iter().any(|hit| {
+        hit.path.as_ref() == "wallet.js" && hit.kind.as_ref() == "call" && hit.target().is_some()
+    }));
+    let csharp_references = references(store, &reference_query("Wallet").unwrap()).unwrap();
     assert!(
         csharp_references
             .hits
             .iter()
-            .any(|hit| hit.path == "Wallet.cs")
+            .any(|hit| hit.path.as_ref() == "Wallet.cs")
     );
 }
 
@@ -270,7 +291,7 @@ fn live_regex_finds_new_files_and_refuses_old_graph() {
         cache.path(),
     )
     .unwrap();
-    assert_eq!(set.hits[0].path, "new.rs");
+    assert_eq!(set.hits[0].path.as_ref(), "new.rs");
     let id = results::save(&store, set).unwrap();
     assert!(
         context(&store, &format!("{id}:1"), &OutputBudget::new(600).unwrap())
@@ -295,7 +316,7 @@ fn escaped_file_handles_read_current_contents() {
     let path = set
         .hits
         .iter()
-        .find(|h| h.kind == "file")
+        .find(|h| h.kind.as_ref() == "file")
         .unwrap()
         .path
         .clone();
@@ -303,7 +324,7 @@ fn escaped_file_handles_read_current_contents() {
     assert!(path.contains("%0A"));
     let id = results::save(&store, set).unwrap();
     let set = results::load(&store, &id).unwrap();
-    let hit = set.hits.iter().find(|h| h.kind == "file").unwrap();
+    let hit = set.hits.iter().find(|h| h.kind.as_ref() == "file").unwrap();
     let budget = OutputBudget::new(600).unwrap();
     assert!(
         source::show(&store, &hit.handle, &budget)
@@ -350,8 +371,8 @@ fn repeated_regions_in_one_file_cannot_hide_other_files() {
         cache.path(),
     )
     .unwrap();
-    assert!(set.hits.iter().any(|hit| hit.path == "crowded.rs"));
-    assert!(set.hits.iter().any(|hit| hit.path == "other.rs"));
+    assert!(set.hits.iter().any(|hit| hit.path.as_ref() == "crowded.rs"));
+    assert!(set.hits.iter().any(|hit| hit.path.as_ref() == "other.rs"));
 }
 
 #[test]
@@ -368,7 +389,7 @@ fn filename_basename_match_ranks_before_partial_path_match() {
         cache.path(),
     )
     .unwrap();
-    assert_eq!(set.hits[0].path, "content/airlock.dm");
+    assert_eq!(set.hits[0].path.as_ref(), "content/airlock.dm");
 }
 
 #[test]
@@ -388,7 +409,7 @@ fn exact_and_regex_queries_retain_same_file_occurrences() {
         exact
             .hits
             .iter()
-            .filter(|hit| hit.path == "defs.rs")
+            .filter(|hit| hit.path.as_ref() == "defs.rs")
             .count(),
         2
     );
@@ -399,8 +420,8 @@ fn exact_and_regex_queries_retain_same_file_occurrences() {
             .unwrap()
             .hits
             .iter()
-            .filter(|hit| hit.path == "matches.txt")
-            .map(|hit| hit.start_line)
+            .filter(|hit| hit.path.as_ref() == "matches.txt")
+            .map(Hit::start_line_usize)
             .collect()
     };
     assert_eq!(lines("re:target"), [1, 2, 3]);
@@ -419,12 +440,12 @@ fn filter_only_queries_and_reference_identities_are_useful() {
         cache.path(),
     )
     .unwrap();
-    assert!(set.hits.iter().any(|h| h.name == "alpha"));
+    assert!(set.hits.iter().any(|h| h.name.as_ref() == "alpha"));
     let set = references(&store, &reference_query("alpha").unwrap()).unwrap();
-    let call = set.hits.iter().find(|h| h.kind == "call").unwrap();
-    assert_eq!(call.resolution.as_deref(), Some("resolved"));
-    assert_eq!(call.target.as_ref().unwrap().path, "lib.rs");
-    assert_eq!(call.target.as_ref().unwrap().name, "alpha");
+    let call = set.hits.iter().find(|h| h.kind.as_ref() == "call").unwrap();
+    assert_eq!(call.resolution(), Some("resolved"));
+    assert_eq!(call.target().unwrap().path.as_ref(), "lib.rs");
+    assert_eq!(call.target().unwrap().name.as_ref(), "alpha");
 }
 
 #[test]
@@ -434,15 +455,17 @@ fn rerank_gate_excludes_exact_and_regex_queries() {
     for text in ["sym:marker", "re:marker"] {
         let query = Query::parse(text).unwrap();
         let mut trace = telemetry::RetrievalTrace::disabled();
+        let deadline = QueryDeadline::start();
         let result = search_with_session(
             &store,
             &query,
-            false,
-            true,
-            cache.path(),
-            &mut session,
-            &mut trace,
-            &QueryDeadline::start(),
+            SearchSession {
+                lanes: RetrievalLanes::LexicalWithRerank,
+                cache: cache.path(),
+                session: &mut session,
+                trace: &mut trace,
+                deadline: &deadline,
+            },
         )
         .unwrap();
         assert!(
@@ -460,32 +483,41 @@ fn filter_only_queries_skip_semantic_preparation_and_reranking() {
     session.set_no_daemon(true);
     let mut trace = telemetry::RetrievalTrace::default();
     let filter_only = Query::parse("kind:file file:lib.rs").unwrap();
+    let deadline = QueryDeadline::start();
     let filtered = search_with_session(
         &store,
         &filter_only,
-        true,
-        true,
-        cache.path(),
-        &mut session,
-        &mut trace,
-        &QueryDeadline::start(),
+        SearchSession {
+            lanes: RetrievalLanes::SemanticWithRerank,
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     )
     .unwrap();
     assert!(filtered.coverage.get("semantic_status").is_none());
     assert!(filtered.coverage.get("rerank_status").is_none());
     assert!(trace.query_preparation_us.is_none());
-    assert!(filtered.hits.iter().any(|hit| hit.path == "lib.rs"));
+    assert!(
+        filtered
+            .hits
+            .iter()
+            .any(|hit| hit.path.as_ref() == "lib.rs")
+    );
 
     let file_concept = Query::parse("authentication flow kind:file file:lib.rs").unwrap();
+    let deadline = QueryDeadline::start();
     let concept = search_with_session(
         &store,
         &file_concept,
-        true,
-        true,
-        cache.path(),
-        &mut session,
-        &mut trace,
-        &QueryDeadline::start(),
+        SearchSession {
+            lanes: RetrievalLanes::SemanticWithRerank,
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     )
     .unwrap();
     assert!(concept.coverage.get("semantic_status").is_some());
@@ -504,8 +536,8 @@ fn exact_search_lists_declarations_before_imports_of_the_name() {
         cache.path(),
     )
     .unwrap();
-    assert_eq!(set.hits[0].path, "z.rs", "{:?}", set.hits);
-    assert_eq!(set.hits[0].kind, "struct");
+    assert_eq!(set.hits[0].path.as_ref(), "z.rs", "{:?}", set.hits);
+    assert_eq!(set.hits[0].kind.as_ref(), "struct");
 }
 
 #[test]
@@ -544,7 +576,7 @@ fn map_of_one_file_lists_its_functions_and_a_prefix_lists_one_row_per_file() {
             .unwrap()
             .hits
             .into_iter()
-            .map(|hit| hit.name)
+            .map(|hit| hit.name.into_string())
             .collect()
     };
     assert_eq!(names("src/lib.rs"), ["Bucket", "refill"]);

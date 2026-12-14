@@ -201,7 +201,7 @@ fn attention_pages_each_open_task_question_once_across_cursors() {
             panic!("attention");
         };
         seen.extend(attention_ids(&next));
-        page = next;
+        page = *next;
     }
     assert_eq!(seen, vec![id(3), id(4), id(5)]);
 }

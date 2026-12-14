@@ -72,34 +72,37 @@ pub(super) fn function_scope(node: Node<'_>) -> Range<usize> {
 fn add_binding(
     node: Node<'_>,
     name: Node<'_>,
-    kind: &str,
+    kind: super::DefinitionKind,
     container: Option<&str>,
     source: &[u8],
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
 ) {
+    use super::{DefinitionKind, SourceLanguage};
     let name_text = text(name, source);
     if name_text.is_empty() {
         return;
     }
     let hoisted = matches!(
         kind,
-        "function"
-            | "struct"
-            | "enum"
-            | "trait"
-            | "type"
-            | "constant"
-            | "module"
-            | "class"
-            | "interface"
-            | "macro"
+        DefinitionKind::Function
+            | DefinitionKind::Struct
+            | DefinitionKind::Enum
+            | DefinitionKind::Trait
+            | DefinitionKind::Type
+            | DefinitionKind::Constant
+            | DefinitionKind::Module
+            | DefinitionKind::Class
+            | DefinitionKind::Interface
+            | DefinitionKind::Macro
     ) && node.kind() != "variable_declarator"
-        && result.language != "luau";
-    let is_var = matches!(result.language.as_str(), "javascript" | "typescript")
-        && node
-            .parent()
-            .is_some_and(|parent| parent.kind() == "variable_declaration");
+        && result.language != SourceLanguage::Luau;
+    let is_var = matches!(
+        result.language,
+        SourceLanguage::JavaScript | SourceLanguage::TypeScript
+    ) && node
+        .parent()
+        .is_some_and(|parent| parent.kind() == "variable_declaration");
     let scope = if is_var {
         function_scope(node)
     } else {
@@ -112,39 +115,47 @@ fn add_binding(
         ) || parent.kind() == "member_expression"
             && parent.child_by_field_name("property") == Some(name)
     });
-    let resolvable = !matches!(kind, "method" | "field" | "variant")
-        && !member_property
+    let resolvable = !matches!(
+        kind,
+        DefinitionKind::Method | DefinitionKind::Field | DefinitionKind::Variant
+    ) && !member_property
         && !conditional(node, source);
     bindings.push(Binding {
         definition: result.definitions.len(),
         token: name.byte_range(),
-        visible: if hoisted || is_var || kind == "parameter" {
+        visible: if hoisted || is_var || kind == DefinitionKind::Parameter {
             scope.start
-        } else if kind == "function" {
+        } else if kind == DefinitionKind::Function {
             node.start_byte()
         } else {
             node.end_byte()
         },
         scope,
         resolvable,
-        blocks_before: matches!(result.language.as_str(), "javascript" | "typescript")
-            && !member_property,
-        function_boundary: (result.language == "rust" && matches!(kind, "variable" | "parameter"))
-            .then(|| function_scope(node).start),
+        blocks_before: matches!(
+            result.language,
+            SourceLanguage::JavaScript | SourceLanguage::TypeScript
+        ) && !member_property,
+        function_boundary: (result.language == SourceLanguage::Rust
+            && matches!(kind, DefinitionKind::Variable | DefinitionKind::Parameter))
+        .then(|| function_scope(node).start),
         namespaces: match kind {
-            "type" | "trait" | "interface" => 2,
-            "struct" | "enum" | "class" | "module" => 3,
-            "macro" => 4,
-            "import" => 7,
+            DefinitionKind::Type | DefinitionKind::Trait | DefinitionKind::Interface => 2,
+            DefinitionKind::Struct
+            | DefinitionKind::Enum
+            | DefinitionKind::Class
+            | DefinitionKind::Module => 3,
+            DefinitionKind::Macro => 4,
+            DefinitionKind::Import => 7,
             _ => 1,
         },
     });
     result.definitions.push(Definition {
         name: name_text.into(),
-        kind: kind.into(),
-        start: node.start_byte(),
-        end: node.end_byte(),
-        container: container.map(str::to_owned),
+        kind,
+        start: super::byte_u32(node.start_byte()),
+        end: super::byte_u32(node.end_byte()),
+        container: container.map(Into::into),
     });
 }
 
@@ -171,6 +182,7 @@ pub(super) fn collect(
         owned_container = Some(impl_header_container(node, source));
     }
     if let Some((kind, name)) = declaration(node) {
+        use super::DefinitionKind;
         let mut names = Vec::with_capacity(4);
         name_tokens(name, &mut names);
         for token in names {
@@ -178,7 +190,14 @@ pub(super) fn collect(
         }
         if matches!(
             kind,
-            "function" | "method" | "class" | "struct" | "enum" | "trait" | "module" | "interface"
+            DefinitionKind::Function
+                | DefinitionKind::Method
+                | DefinitionKind::Class
+                | DefinitionKind::Struct
+                | DefinitionKind::Enum
+                | DefinitionKind::Trait
+                | DefinitionKind::Module
+                | DefinitionKind::Interface
         ) {
             owned_container = Some(match container {
                 Some(parent) => format!("{parent}::{}", text(name, source)),
@@ -187,6 +206,24 @@ pub(super) fn collect(
             static_container = None;
         }
     }
+    collect_secondary_bindings(node, source, container, result, bindings);
+    let next_container = owned_container
+        .as_deref()
+        .or(static_container)
+        .or(container);
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect(child, source, next_container, result, bindings);
+    }
+}
+
+fn collect_secondary_bindings(
+    node: Node<'_>,
+    source: &[u8],
+    container: Option<&str>,
+    result: &mut Extraction,
+    bindings: &mut Vec<Binding>,
+) {
     if node.kind() == "variable_list" && ancestor_kind(node, "variable_declaration") {
         let mut cursor = node.walk();
         for name in node.children_by_field_name("name", &mut cursor) {
@@ -195,7 +232,7 @@ pub(super) fn collect(
                 add_binding(
                     declaration,
                     name,
-                    "variable",
+                    super::DefinitionKind::Variable,
                     container,
                     source,
                     result,
@@ -209,14 +246,30 @@ pub(super) fn collect(
             .child_by_field_name("name")
             .filter(|n| n.kind() == "identifier")
     {
-        add_binding(node, name, "field", container, source, result, bindings);
+        add_binding(
+            node,
+            name,
+            super::DefinitionKind::Field,
+            container,
+            source,
+            result,
+            bindings,
+        );
     }
     if node.kind() == "identifier"
         && node
             .parent()
             .is_some_and(|parent| matches!(parent.kind(), "import_clause" | "namespace_import"))
     {
-        add_binding(node, node, "import", container, source, result, bindings);
+        add_binding(
+            node,
+            node,
+            super::DefinitionKind::Import,
+            container,
+            source,
+            result,
+            bindings,
+        );
     }
     if matches!(
         node.kind(),
@@ -229,21 +282,21 @@ pub(super) fn collect(
         let mut names = Vec::with_capacity(4);
         name_tokens(node, &mut names);
         for name in names {
-            add_binding(node, name, "parameter", container, source, result, bindings);
+            add_binding(
+                node,
+                name,
+                super::DefinitionKind::Parameter,
+                container,
+                source,
+                result,
+                bindings,
+            );
         }
     }
     if node.kind() == "use_declaration"
         && let Some(argument) = node.child_by_field_name("argument")
     {
         collect_use(argument, source, container, result, bindings);
-    }
-    let next_container = owned_container
-        .as_deref()
-        .or(static_container)
-        .or(container);
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect(child, source, next_container, result, bindings);
     }
 }
 
@@ -297,7 +350,15 @@ fn collect_use(
         _ => None,
     };
     if let Some(name) = name {
-        add_binding(node, name, "import", container, source, result, bindings);
+        add_binding(
+            node,
+            name,
+            super::DefinitionKind::Import,
+            container,
+            source,
+            result,
+            bindings,
+        );
     } else if let Some(list) = node.child_by_field_name("list") {
         collect_use(list, source, container, result, bindings);
     } else if node.kind() == "use_list" {

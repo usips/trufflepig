@@ -318,7 +318,7 @@ mod tests {
             seen.push(batch.len());
             Ok(batch
                 .iter()
-                .map(|_| Ok(Embedding([1.0; tp_semantic::DIMENSIONS])))
+                .map(|_| Ok(Embedding::from_values(&vec![1.0; tp_semantic::DIMENSIONS]).unwrap()))
                 .collect())
         });
         let inputs = (0..17).map(|_| input(1)).collect::<Vec<_>>();

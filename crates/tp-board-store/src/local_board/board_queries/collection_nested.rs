@@ -138,7 +138,7 @@ pub(in crate::local_board) fn tasks_page(
     } else {
         task_window(conn, plan, after, ceiling, through, limit, selection.column)?
     };
-    Ok(BoardReply::new("local", BoardResult::Tasks(page)))
+    Ok(BoardReply::new("local", BoardResult::Tasks(Box::new(page))))
 }
 
 pub(in crate::local_board) fn done_tasks_page(
@@ -164,14 +164,14 @@ pub(in crate::local_board) fn done_tasks_page(
     )?;
     Ok(BoardReply::new(
         "local",
-        BoardResult::DoneTasks(DoneTasksPage {
+        BoardResult::DoneTasks(Box::new(DoneTasksPage {
             scope: scope.clone(),
             tasks: recent.tasks,
             before,
             next_before: recent.next_before,
             omitted: recent.omitted,
             server_now,
-        }),
+        })),
     ))
 }
 

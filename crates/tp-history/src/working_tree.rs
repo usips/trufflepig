@@ -120,25 +120,27 @@ pub(super) fn since_uncommitted(
                 if entries.len() + usize::from(before.is_some()) + usize::from(after.is_some()) > results::MAX_HITS { truncated = true; break; }
                 if let Some(span) = before {
                     let file = old_file.expect("preimage span has tree file");
-                    retain_entry(&mut entries, &mut entry_bytes, entry_cost + status.len() + correspondence.len(), ResultEntry::Change(ChangeEntry {
+                    retain_entry(&mut entries, &mut entry_bytes, entry_cost + status.len() + correspondence.len(), ResultEntry::Change(Box::new(ChangeEntry {
                         handle: String::new(), name: path.clone(), status: status.clone(),
                         before: Some(HistoricalSource { repository: repository.clone(), commit: revision.clone(), blob: file.oid.clone(), revision: ContentRevision::of(old.as_deref().expect("preimage content")), path: path.clone(), span }),
                         after: None, correspondence: correspondence.clone(),
-                    }))?;
+                    })))?;
                 }
                 if let Some(span) = after {
                     let bytes = new.as_deref().expect("postimage span has content");
-                    retain_entry(&mut entries, &mut entry_bytes, entry_cost + correspondence.len(), ResultEntry::LiveSource(Hit {
-                        handle: String::new(), path: path.clone(), revision: current.and_then(|(revision, _)| revision.clone()),
-                        start: span.start_usize(), end: span.end_usize(),
-                        start_line: line_number(bytes, span.start_usize()), end_line: line_number(bytes, span.end_usize().saturating_sub(1).max(span.start_usize())),
-                        name: path.clone(), kind: "source_region".into(), container: None,
-                        provenance: Some(format!("published_generation:{}:after", publication.generation)),
-                        resolution: Some(correspondence), candidates: Vec::new(), target: None,
-                        repeats: None,
-                        snippet: None,
-                        differs: false,
-                    }))?;
+                    let hit = Hit::new(
+                        path.as_str(),
+                        span.start_usize(),
+                        span.end_usize(),
+                        line_number(bytes, span.start_usize()),
+                        line_number(bytes, span.end_usize().saturating_sub(1).max(span.start_usize())),
+                        path.as_str(),
+                        "source_region",
+                    )
+                    .with_revision(current.and_then(|(revision, _)| revision.as_deref()))
+                    .with_provenance(Some(format!("published_generation:{}:after", publication.generation)))
+                    .with_resolution(Some(correspondence));
+                    retain_entry(&mut entries, &mut entry_bytes, entry_cost + hit.resolution().map_or(0, str::len), ResultEntry::LiveSource(hit))?;
                 }
             }
         }
@@ -208,23 +210,24 @@ fn changed_spans(
             if !left
                 .into_iter()
                 .chain(right)
-                .any(|definition| Some(&definition.name) == target.symbol.as_ref())
+                .any(|definition| Some(definition.name.as_ref()) == target.symbol.as_deref())
             {
                 continue;
             }
             // A selected occurrence remains distinct when its name has duplicates.
             if target.span.is_some_and(|span| {
-                !left.into_iter().chain(right).any(|definition| {
-                    definition.start == span.start_usize() && definition.end == span.end_usize()
-                })
+                !left
+                    .into_iter()
+                    .chain(right)
+                    .any(|definition| definition.start == span.start && definition.end == span.end)
             }) {
                 continue;
             }
             let before = left
-                .map(|definition| ByteSpan::new(definition.start, definition.end))
+                .map(|definition| ByteSpan::new(definition.start_usize(), definition.end_usize()))
                 .transpose()?;
             let after = right
-                .map(|definition| ByteSpan::new(definition.start, definition.end))
+                .map(|definition| ByteSpan::new(definition.start_usize(), definition.end_usize()))
                 .transpose()?;
             if selected.len() == results::MAX_HITS {
                 truncated = true;
@@ -278,12 +281,12 @@ fn line_number(bytes: &[u8], offset: usize) -> usize {
 }
 
 fn unavailable(path: &str, status: &str) -> ResultEntry {
-    ResultEntry::Change(ChangeEntry {
+    ResultEntry::Change(Box::new(ChangeEntry {
         handle: String::new(),
         name: path.into(),
         status: status.into(),
         before: None,
         after: None,
         correspondence: "unavailable".into(),
-    })
+    }))
 }

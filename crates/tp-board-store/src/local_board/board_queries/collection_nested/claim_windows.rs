@@ -33,9 +33,9 @@ pub(in crate::local_board) fn claims_page(
 ) -> Result<BoardReply, BoardError> {
     Ok(BoardReply::new(
         "local",
-        BoardResult::Claims(claim_window(
+        BoardResult::Claims(Box::new(claim_window(
             conn, ctx, plan, own_stale, scope, after, through, limit,
-        )?),
+        )?)),
     ))
 }
 

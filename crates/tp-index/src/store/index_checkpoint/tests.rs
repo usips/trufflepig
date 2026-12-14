@@ -533,7 +533,7 @@ fn committed_extraction_survives_mark_seen_failure_and_bounded_retry() {
     let path = tp_kernel::path_codec::encode_path(Path::new("sample.rs"));
     let revision = blake3::hash(source).to_hex().to_string();
     let mut extraction = tp_extract::extract(&path, source);
-    extraction.status = "recovered".to_owned();
+    extraction.status = tp_extract::ExtractionStatus::Recovered;
     let budget = QueryDeadline::start();
     let mut checkpoint = IndexCheckpoint::open(&store.conn, &root, &cache, Some(&budget)).unwrap();
     checkpoint.begin_pass().unwrap();

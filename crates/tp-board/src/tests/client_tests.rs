@@ -23,9 +23,10 @@ fn captured_body_survives_file_changes_between_retries() {
     let prepared_options = crate::board_test_support::round_trip(&prepared);
     let replay = prepare_client(&prepared_options).unwrap();
     let replay_options = crate::board_test_support::round_trip(&replay);
-    let BoardCommand::Op(BoardOp::New { body, .. }) =
-        board_grammar::parse(&replay_options, None).unwrap()
-    else {
+    let BoardCommand::Op(op) = board_grammar::parse(&replay_options, None).unwrap() else {
+        panic!("expected a new plan");
+    };
+    let BoardOp::New { body, .. } = *op else {
         panic!("expected a new plan");
     };
     assert_eq!(body.as_str(), "- captured plan\n");

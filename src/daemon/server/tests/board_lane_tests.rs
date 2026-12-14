@@ -42,7 +42,7 @@ fn parked_inbox_waiters_leave_board_workers_for_writes() {
     );
     let host = tp_board::BoardHost::with_config(config);
     // Create storage first so concurrent waiters never race its migration.
-    host.ensure_writer(QueryDeadline::after(Duration::from_secs(5)))
+    host.ensure_writer(&QueryDeadline::after(Duration::from_secs(5)))
         .unwrap();
     let served = board_router(host.clone());
     let wait = ["--format", "lines", "board", "inbox", "--wait", "--all"];

@@ -7,7 +7,7 @@ fn dm_nested_types_procedures_verbs_and_bindings() {
     let activate = output
         .definitions
         .iter()
-        .position(|d| d.name == "activate")
+        .position(|d| d.name.as_ref() == "activate")
         .unwrap();
     assert_eq!(
         output.definitions[activate].container.as_deref(),
@@ -17,19 +17,28 @@ fn dm_nested_types_procedures_verbs_and_bindings() {
         output
             .definitions
             .iter()
-            .any(|d| d.name == "inspect" && d.kind == "verb")
+            .any(|d| d.name.as_ref() == "inspect" && d.kind == "verb")
     );
     for name in ["value", "copy"] {
-        let reference = output.occurrences.iter().find(|o| o.name == name).unwrap();
-        assert_eq!(output.definitions[reference.target.unwrap()].name, name);
+        let reference = output
+            .occurrences
+            .iter()
+            .find(|o| o.name.as_ref() == name)
+            .unwrap();
+        assert_eq!(
+            output.definitions[reference.target_usize().unwrap()]
+                .name
+                .as_ref(),
+            name
+        );
     }
     let call = output
         .occurrences
         .iter()
-        .find(|o| o.name == "activate")
+        .find(|o| o.name.as_ref() == "activate")
         .unwrap();
     assert_eq!(call.target, None);
-    assert_eq!(call.candidates, vec![activate]);
+    assert_eq!(call.candidates.as_ref(), &[activate as u32]);
 }
 
 #[test]
@@ -39,19 +48,19 @@ fn dm_preserves_bom_crlf_invalid_bytes_and_ignores_fake_headers() {
     let definition = output
         .definitions
         .iter()
-        .find(|d| d.name == "real")
+        .find(|d| d.name.as_ref() == "real")
         .unwrap();
     assert_eq!(
-        &source[definition.start..definition.start + 11],
+        &source[definition.start_usize()..definition.start_usize() + 11],
         b"/obj/real()"
     );
     assert!(!output.definitions.iter().any(|d| d.name.contains("fake")));
     let reference = output
         .occurrences
         .iter()
-        .find(|o| o.name == "text")
+        .find(|o| o.name.as_ref() == "text")
         .unwrap();
-    assert_eq!(&source[reference.start..reference.end], b"text");
+    assert_eq!(&source[reference.range()], b"text");
     assert!(reference.target.is_some());
 }
 
@@ -62,15 +71,15 @@ fn dm_braces_and_multiline_strings_preserve_scope() {
         output
             .definitions
             .iter()
-            .any(|d| d.name == "activate" && d.container.as_deref() == Some("/obj/widget"))
+            .any(|d| d.name.as_ref() == "activate" && d.container.as_deref() == Some("/obj/widget"))
     );
     assert!(
         output
             .definitions
             .iter()
-            .any(|d| d.name == "inspect" && d.kind == "verb")
+            .any(|d| d.name.as_ref() == "inspect" && d.kind == "verb")
     );
-    assert!(!output.definitions.iter().any(|d| d.name == "fake"));
+    assert!(!output.definitions.iter().any(|d| d.name.as_ref() == "fake"));
 }
 
 #[test]
@@ -81,12 +90,12 @@ fn dm_same_type_override_parent_is_ordered_but_conditional_is_ambiguous() {
         .iter()
         .find(|o| o.role == "parent_call")
         .unwrap();
-    assert_eq!(parent.target, Some(0));
+    assert_eq!(parent.target_usize(), Some(0));
     assert!(
         output
             .occurrences
             .iter()
-            .any(|o| o.role == "override" && o.target == Some(0))
+            .any(|o| o.role == "override" && o.target_usize() == Some(0))
     );
     let conditional = extract(
         b"#ifdef FEATURE\n/obj/proc/run()\n\treturn 1\n#endif\n/obj/run()\n\treturn ..()\n",
@@ -109,12 +118,12 @@ fn dm_explicit_inheritance_is_candidate_without_project_order() {
         .find(|o| o.role == "parent_call")
         .unwrap();
     assert_eq!(parent.target, None);
-    assert_eq!(parent.candidates, vec![0]);
+    assert_eq!(parent.candidates.as_ref(), &[0u32]);
     assert!(
         output
             .occurrences
             .iter()
-            .any(|o| o.role == "parent_type" && o.name == "/datum/base")
+            .any(|o| o.role == "parent_type" && o.name.as_ref() == "/datum/base")
     );
     assert!(output.relationships.iter().any(|r| r.kind == "inheritance"));
 }
@@ -127,32 +136,32 @@ fn dm_macros_includes_and_signals_have_source_evidence() {
         output
             .definitions
             .iter()
-            .any(|d| d.kind == "macro" && d.name == "COMSIG_HIT")
+            .any(|d| d.kind == "macro" && d.name.as_ref() == "COMSIG_HIT")
     );
     assert!(
         output
             .occurrences
             .iter()
-            .any(|o| o.role == "include" && o.name == "feature.dm")
+            .any(|o| o.role == "include" && o.name.as_ref() == "feature.dm")
     );
     assert!(
         output
             .occurrences
             .iter()
-            .any(|o| o.role == "signal" && o.name == "COMSIG_HIT")
+            .any(|o| o.role == "signal" && o.name.as_ref() == "COMSIG_HIT")
     );
     assert!(
         output
             .occurrences
             .iter()
-            .any(|o| o.role == "signal" && o.name == "other")
+            .any(|o| o.role == "signal" && o.name.as_ref() == "other")
     );
     assert!(output.relationships.iter().any(|r| r.kind == "signal_call"));
     assert!(
         output
             .occurrences
             .iter()
-            .all(|o| o.end <= source.len() && o.start < o.end)
+            .all(|o| o.end_usize() <= source.len() && o.start < o.end)
     );
 }
 
@@ -163,7 +172,7 @@ fn dm_block_local_does_not_escape_its_scope() {
     let references: Vec<_> = output
         .occurrences
         .iter()
-        .filter(|o| o.name == "item")
+        .filter(|o| o.name.as_ref() == "item")
         .collect();
     assert_eq!(references.len(), 2);
     assert!(references[0].target.is_some());
@@ -177,7 +186,7 @@ fn dm_brace_local_does_not_escape_its_scope() {
     let references: Vec<_> = output
         .occurrences
         .iter()
-        .filter(|o| o.name == "item")
+        .filter(|o| o.name.as_ref() == "item")
         .collect();
     assert_eq!(references.len(), 2);
     assert!(references[0].target.is_some());
@@ -188,7 +197,7 @@ fn dm_brace_local_does_not_escape_its_scope() {
 fn dm_unterminated_string_does_not_expose_fake_declarations() {
     let output = extract(b"/obj/real()\n\tvar/text = \"broken\n/obj/fake()\n\"\n");
     assert_eq!(output.status, "recovered_incomplete");
-    assert!(!output.definitions.iter().any(|d| d.name == "fake"));
+    assert!(!output.definitions.iter().any(|d| d.name.as_ref() == "fake"));
 }
 
 #[test]
@@ -235,8 +244,8 @@ fn dm_candidate_fanout_and_fact_collection_are_bounded() {
         output
             .occurrences
             .iter()
-            .flat_map(|o| &o.candidates)
-            .all(|&i| i < output.definitions.len())
+            .flat_map(|o| o.candidates.iter())
+            .all(|&i| (i as usize) < output.definitions.len())
     );
 }
 
@@ -267,7 +276,7 @@ fn dm_incomplete_and_conditional_evidence_has_no_static_targets() {
         let reference = output
             .occurrences
             .iter()
-            .find(|o| o.name == "value")
+            .find(|o| o.name.as_ref() == "value")
             .unwrap();
         assert!(reference.target.is_none());
     }

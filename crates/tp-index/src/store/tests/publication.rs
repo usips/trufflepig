@@ -236,7 +236,7 @@ fn parent_view_reads_worktree_bytes() {
     let query = crate::search::Query::parse("re:edited in worktree").unwrap();
     let live = crate::search::search(&view, &query, false, &parent_cache).unwrap();
     assert_eq!(live.hits.len(), 1);
-    assert_eq!(live.hits[0].path, "lib.rs");
+    assert_eq!(live.hits[0].path.as_ref(), "lib.rs");
     let budget = tp_runtime::output::OutputBudget::new(600).unwrap();
     let read = crate::source::show(&view, "path:lib.rs:1-1", &budget).unwrap();
     assert!(read.contains("edited in worktree"), "{read}");
@@ -286,7 +286,7 @@ fn publish_while_query_never_locks() {
             let found = crate::search::search(&reader, &query, false, &cache).unwrap();
             assert!(!found.hits.is_empty());
             assert!(
-                found.hits.iter().all(|hit| hit.path == "lib.rs"),
+                found.hits.iter().all(|hit| hit.path.as_ref() == "lib.rs"),
                 "alpha matched an unexpected source path: {:?}",
                 found.hits
             );

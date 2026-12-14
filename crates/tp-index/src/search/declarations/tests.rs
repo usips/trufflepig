@@ -138,7 +138,7 @@ fn qualified_names_select_impl_owners_and_module_paths() {
             .unwrap()
             .hits
             .iter()
-            .map(|hit| hit.start_line)
+            .map(Hit::start_line_usize)
             .collect()
     };
     assert_eq!(lines("sym:Store::open"), [3]);
@@ -177,7 +177,7 @@ fn qualified_declarations_apply_the_owner_filter_before_the_result_cap() {
         qualified_hits_with_limit(&store, &QualifiedName::parse("A::open"), &paths, "", "", 1)
             .unwrap();
     assert_eq!(found.hits.len(), 1, "{found:?}");
-    assert_eq!(found.hits[0].container.as_deref(), Some("impl A"));
+    assert_eq!(found.hits[0].container(), Some("impl A"));
     assert!(!found.truncated);
 }
 
@@ -273,7 +273,7 @@ fn qualified_lookups_keep_exact_owners_past_broad_candidate_cap() {
     )
     .unwrap();
     assert_eq!(found.hits.len(), 1, "{found:?}");
-    assert_eq!(found.hits[0].container.as_deref(), Some("impl Ty"));
+    assert_eq!(found.hits[0].container(), Some("impl Ty"));
     assert!(!found.truncated);
 }
 
@@ -288,6 +288,6 @@ fn qualified_lookups_truncate_when_exact_owners_exceed_the_result_cap() {
         qualified_hits_with_limit(&store, &QualifiedName::parse("Ty::new"), &paths, "", "", 1)
             .unwrap();
     assert_eq!(found.hits.len(), 1, "{found:?}");
-    assert_eq!(found.hits[0].container.as_deref(), Some("impl Ty"));
+    assert_eq!(found.hits[0].container(), Some("impl Ty"));
     assert!(found.truncated);
 }

@@ -2,14 +2,14 @@
 use super::{
     AuthorityRole, BOARD_API, ClaimCursor, EntryCursor, FeedbackMetadata, LinkedCommit,
     OverviewCursor, ProgressInput, RepoRegistration, ReviewVerdict, TaskCeiling, TaskCursor,
-    TaskOrder, WorkerAddress, WorkerHandle, validate_claim,
+    TaskOrder, WorkerAddress, validate_claim,
 };
 use crate::{
     board_actor::{BoardActor, BoardRecipient},
     board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey, TaskId},
     board_vocabulary::{
         EntryKind, EntryText, FeedbackImportKey, FeedbackKind, FeedbackState, PlanText, PlanTitle,
-        TaskColumn, WorkerEndReason, WorkerRole,
+        TaskColumn, WorkerEndReason,
     },
 };
 use anyhow::{Result, bail};
@@ -20,10 +20,12 @@ use tp_kernel::request_context::ActorOrigin;
 use tp_kernel::request_context::HarnessLabel;
 
 mod board_op_addresses;
+mod board_op_payloads;
 mod board_op_validation;
 mod claim_fields;
 mod read_scope;
 
+pub use board_op_payloads::{EntriesQuery, WorkerAddOp};
 pub use claim_fields::{ClaimDelegate, ClaimResume};
 pub use read_scope::ReadScope;
 
@@ -379,19 +381,7 @@ pub enum BoardOp {
         through: Option<EventSeq>,
         limit: usize,
     },
-    Entries {
-        plan: Option<PlanId>,
-        kind: Option<EntryKind>,
-        harness: Option<HarnessLabel>,
-        user: Option<String>,
-        host: Option<String>,
-        task: Option<TaskId>,
-        references: Option<EntryId>,
-        after: Option<EntryCursor>,
-        before: Option<EntryCursor>,
-        through: Option<EventSeq>,
-        limit: usize,
-    },
+    Entries(Box<EntriesQuery>),
     Tasks {
         plan: PlanId,
         column: Option<TaskColumn>,
@@ -431,7 +421,7 @@ pub enum BoardOp {
         to: Option<BoardRecipient>,
         supersedes: Option<EntryId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        progress: Option<ProgressInput>,
+        progress: Option<Box<ProgressInput>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verdict: Option<ReviewVerdict>,
     },
@@ -450,15 +440,7 @@ pub enum BoardOp {
         after: Option<EventSeq>,
         limit: usize,
     },
-    WorkerAdd {
-        task: TaskId,
-        handle: WorkerHandle,
-        role: WorkerRole,
-        model: String,
-        effort: Option<String>,
-        scope: EntryText,
-        files: Vec<String>,
-    },
+    WorkerAdd(Box<WorkerAddOp>),
     WorkerEnd {
         worker: WorkerAddress,
         state: WorkerEndReason,
@@ -493,7 +475,7 @@ pub enum BoardOp {
         scope: Option<EntryText>,
         resume: ClaimResume,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        delegate: Option<ClaimDelegate>,
+        delegate: Option<Box<ClaimDelegate>>,
     },
     CarveClaim {
         plan: PlanId,
@@ -529,7 +511,7 @@ pub enum BoardOp {
         summary: EntryText,
         body: Option<EntryText>,
         plan: Option<PlanId>,
-        metadata: FeedbackMetadata,
+        metadata: Box<FeedbackMetadata>,
         import_key: Option<FeedbackImportKey>,
     },
     FeedbackList {
@@ -548,7 +530,7 @@ pub enum BoardOp {
         note: Option<EntryText>,
     },
     RegisterRepo {
-        registration: RepoRegistration,
+        registration: Box<RepoRegistration>,
     },
     LinkCommits {
         commits: Vec<LinkedCommit>,
@@ -581,3 +563,5 @@ pub enum BoardOp {
         error: Option<String>,
     },
 }
+
+const _: () = assert!(size_of::<BoardOp>() <= 120);

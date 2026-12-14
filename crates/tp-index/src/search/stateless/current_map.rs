@@ -83,33 +83,29 @@ fn map_current_file(root: &Path, relative: &Path, bytes: &[u8]) -> Result<Result
     definitions.truncate(MAX_HITS);
     let mut hits = Vec::with_capacity(definitions.len());
     for definition in definitions {
-        let (start_line, end_line) = source::line_span(bytes, definition.start, definition.end);
+        let (start_line, end_line) =
+            source::line_span(bytes, definition.start_usize(), definition.end_usize());
         let handle = crate::source::acquisition::stateless_hit_handle(
             root,
             relative,
             bytes,
-            definition.start,
-            definition.end,
+            definition.start_usize(),
+            definition.end_usize(),
         )?;
-        hits.push(Hit {
-            handle,
-            path: encoded_path.clone(),
-            revision: Some(revision.clone()),
-            start: definition.start,
-            end: definition.end,
+        let mut hit = Hit::new(
+            encoded_path.as_str(),
+            definition.start_usize(),
+            definition.end_usize(),
             start_line,
             end_line,
-            name: definition.name,
-            kind: definition.kind,
-            container: definition.container,
-            provenance: Some("stateless_current_source_map".into()),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        });
+            definition.name,
+            definition.kind.as_str(),
+        )
+        .with_revision(Some(revision.as_str()))
+        .with_container(definition.container)
+        .with_provenance(Some("stateless_current_source_map"));
+        hit.handle = handle.into_boxed_str();
+        hits.push(hit);
     }
     let mut current = CurrentCoverage {
         walked_files: 1,
@@ -131,7 +127,12 @@ fn map_current_file(root: &Path, relative: &Path, bytes: &[u8]) -> Result<Result
         truncated,
         hits,
     };
-    coverage::apply(&mut set, &current, FollowUp::Map, false, false);
+    coverage::apply(
+        &mut set,
+        &current,
+        FollowUp::Map,
+        search::RetrievalLanes::LexicalOnly,
+    );
     Ok(set)
 }
 
@@ -176,6 +177,11 @@ fn map_current_directory(
     }
     set.coverage["source"] = "current_source_map".into();
     handles::attach_current_handles(&store.root, &mut set, deadline, &mut current)?;
-    coverage::apply(&mut set, &current, FollowUp::Map, false, false);
+    coverage::apply(
+        &mut set,
+        &current,
+        FollowUp::Map,
+        search::RetrievalLanes::LexicalOnly,
+    );
     Ok(set)
 }

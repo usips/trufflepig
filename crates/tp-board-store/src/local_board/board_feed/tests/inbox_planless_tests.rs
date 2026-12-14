@@ -86,7 +86,7 @@ fn planless_events_stay_out_of_scoped_inboxes_but_own_feedback_outcomes_arrive()
             summary: EntryText::new("session b stray report").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: None,
         },
     );
@@ -137,7 +137,7 @@ fn planless_events_stay_out_of_scoped_inboxes_but_own_feedback_outcomes_arrive()
             summary: EntryText::new("my own stray report").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: None,
         },
     ) else {
@@ -228,7 +228,7 @@ fn feedback_outcomes_reach_new_sessions_of_the_reporting_harness() {
             summary: EntryText::new("stray report").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: None,
         },
     ) else {

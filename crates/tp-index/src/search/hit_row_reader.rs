@@ -21,37 +21,27 @@ impl<'conn> HitRowReader<'conn> {
     }
 
     pub(super) fn read(&mut self, row: &Row<'_>) -> rusqlite::Result<Hit> {
-        let revision: String = row.get(1)?;
+        let path = row.get_ref(0)?.as_str()?;
+        let revision = row.get_ref(1)?.as_str()?;
         let start = row.get::<_, i64>(2)? as usize;
         let end = row.get::<_, i64>(3)? as usize;
-        if self.cached_revision.as_deref() != Some(revision.as_str()) {
-            self.contents.query_row([&revision], |content| {
+        if self.cached_revision.as_deref() != Some(revision) {
+            self.contents.query_row([revision], |content| {
                 let bytes = content.get_ref(0)?.as_blob()?;
                 self.cached_bytes.clear();
                 self.cached_bytes.extend_from_slice(bytes);
                 Ok(())
             })?;
-            self.cached_revision = Some(revision.clone());
+            self.cached_revision = Some(revision.to_owned());
         }
         let (start_line, end_line) = source::line_span(&self.cached_bytes, start, end);
-        Ok(Hit {
-            handle: String::new(),
-            path: row.get(0)?,
-            revision: Some(revision),
-            start,
-            end,
-            start_line,
-            end_line,
-            name: row.get(4)?,
-            kind: row.get(5)?,
-            container: row.get(6)?,
-            provenance: Some(row.get(7)?),
-            resolution: None,
-            candidates: Vec::new(),
-            target: None,
-            repeats: None,
-            snippet: None,
-            differs: false,
-        })
+        let name = row.get_ref(4)?.as_str()?;
+        let kind = row.get_ref(5)?.as_str()?;
+        let container = row.get_ref(6)?.as_str_or_null()?;
+        let provenance = row.get_ref(7)?.as_str()?;
+        Ok(Hit::new(path, start, end, start_line, end_line, name, kind)
+            .with_revision(Some(revision))
+            .with_container(container)
+            .with_provenance(Some(provenance)))
     }
 }

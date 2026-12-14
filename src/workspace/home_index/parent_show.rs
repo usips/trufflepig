@@ -256,7 +256,7 @@ pub(crate) fn reextracted_entry(
             revision: ContentRevision::of(&bytes),
             span: ByteSpan::new(0, bytes.len())?,
             bytes,
-            path: hit.path.clone(),
+            path: hit.path.as_ref().to_owned(),
             verified: true,
             handle: handle.to_owned(),
             side: None,
@@ -266,7 +266,7 @@ pub(crate) fn reextracted_entry(
         };
         return Ok(Some((source, ParentRead::Reextracted)));
     }
-    if matches!(hit.kind.as_str(), "region" | "source_read") {
+    if matches!(hit.kind.as_ref(), "region" | "source_read") {
         return Ok(None);
     }
     let current = match source::reextract_definition(root, hit) {
@@ -296,7 +296,8 @@ pub(crate) fn reextracted_entry(
 
 /// A file hit, or the whole-file module definition the index names by path.
 fn names_whole_file(hit: &Hit) -> bool {
-    hit.kind == "file" || (hit.kind == "module" && hit.name == hit.path && hit.container.is_none())
+    hit.kind.as_ref() == "file"
+        || (hit.kind.as_ref() == "module" && hit.name == hit.path && hit.container().is_none())
 }
 
 /// The parent index's stored bytes for `hit`, unverified against the worktree.
@@ -304,11 +305,11 @@ fn indexed_source(store: &Store, handle: &str, hit: &Hit) -> Result<AcquiredSour
     let (revision, bytes): (String, Vec<u8>) = store.conn.query_row(
         "SELECT f.revision,c.bytes FROM files f JOIN contents c ON c.revision=f.revision
          WHERE f.path=?1 AND f.revision IS NOT NULL",
-        [&hit.path],
+        [hit.path.as_ref()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let span = if hit.revision.as_deref() == Some(revision.as_str()) {
-        ByteSpan::new(hit.start, hit.end)?.validate(bytes.len())?
+    let span = if hit.revision() == Some(revision.as_str()) {
+        ByteSpan::new(hit.start_usize(), hit.end_usize())?.validate(bytes.len())?
     } else {
         let definition = store
             .conn
@@ -316,7 +317,12 @@ fn indexed_source(store: &Store, handle: &str, hit: &Hit) -> Result<AcquiredSour
                 "SELECT d.start,d.end FROM definitions d JOIN files f ON f.id=d.file_id
                  WHERE f.path=?1 AND d.name=?2 AND d.kind=?3
                  ORDER BY ABS(d.start-?4),d.start LIMIT 1",
-                params![hit.path, hit.name, hit.kind, hit.start as i64],
+                params![
+                    hit.path.as_ref(),
+                    hit.name.as_ref(),
+                    hit.kind.as_ref(),
+                    i64::from(hit.start)
+                ],
                 |row| {
                     Ok((
                         row.get::<_, i64>(0)? as usize,
@@ -332,7 +338,7 @@ fn indexed_source(store: &Store, handle: &str, hit: &Hit) -> Result<AcquiredSour
     };
     Ok(AcquiredSource {
         bytes,
-        path: hit.path.clone(),
+        path: hit.path.as_ref().to_owned(),
         revision: ContentRevision::parse(&revision)?,
         span,
         verified: false,

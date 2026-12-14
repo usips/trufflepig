@@ -19,7 +19,7 @@ impl BoardOp {
                 | Self::Attention { .. }
                 | Self::Feed { .. }
                 | Self::History { .. }
-                | Self::Entries { .. }
+                | Self::Entries(_)
                 | Self::Tasks { .. }
                 | Self::DoneTasks { .. }
                 | Self::Claims { .. }
@@ -48,7 +48,7 @@ impl BoardOp {
                 | Self::FeedbackClose { .. }
                 | Self::Grant { .. }
                 | Self::Revoke { .. }
-                | Self::WorkerAdd { .. }
+                | Self::WorkerAdd(_)
         )
     }
 
@@ -79,7 +79,7 @@ impl BoardOp {
                     | Self::Bye
                     | Self::Grant { .. }
                     | Self::Revoke { .. }
-                    | Self::WorkerAdd { .. }
+                    | Self::WorkerAdd(_)
                     | Self::WorkerEnd { .. }
                     | Self::LinkCommit { .. }
                     | Self::UnlinkCommit { .. }
@@ -96,7 +96,7 @@ impl BoardOp {
             Self::TaskMove { task, .. }
             | Self::TaskTransfer { task, .. }
             | Self::ClaimTask { task, .. } => Some(task.plan),
-            Self::WorkerAdd { task, .. } => Some(task.plan),
+            Self::WorkerAdd(worker) => Some(worker.task.plan),
             Self::WorkerEnd { worker, .. }
             | Self::Hello {
                 worker: Some(worker),
@@ -110,8 +110,8 @@ impl BoardOp {
             | Self::Search { plan, .. }
             | Self::Repositories { plan }
             | Self::Feed { plan, .. }
-            | Self::Entries { plan, .. }
             | Self::Claims { plan, .. } => *plan,
+            Self::Entries(query) => query.plan,
             Self::History { plan, .. } | Self::Tasks { plan, .. } => Some(*plan),
             Self::RegisterRepo { registration } => registration.plan_id,
             Self::LinkCommit { task, .. } | Self::UnlinkCommit { task, .. } => Some(task.plan),

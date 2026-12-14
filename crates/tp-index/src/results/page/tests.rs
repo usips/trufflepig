@@ -64,39 +64,26 @@ fn retain_real_progress(
 }
 
 fn change(name: &str) -> ResultEntry {
-    ResultEntry::Change(ChangeEntry {
+    ResultEntry::Change(Box::new(ChangeEntry {
         handle: String::new(),
         name: name.into(),
         status: "modified".into(),
         before: None,
         after: None,
         correspondence: "exact".into(),
-    })
+    }))
 }
 
 fn current_hit(name: &str, path: &str) -> Hit {
-    Hit {
-        handle: format!("read:path:root-digest:{path}:0-1@revision"),
-        path: path.into(),
-        revision: Some("revision".into()),
-        start: 0,
-        end: 1,
-        start_line: 1,
-        end_line: 1,
-        name: name.into(),
-        kind: "function".into(),
-        container: None,
-        provenance: Some("stateless_current_source".into()),
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet: Some(crate::results::Snippet {
-            line: 1,
-            text: format!("fn {name}() {{}}"),
-        }),
-        differs: false,
-    }
+    let mut hit = Hit::new(path, 0, 1, 1, 1, name, "function")
+        .with_revision(Some("revision"))
+        .with_provenance(Some("stateless_current_source"))
+        .with_snippet(Some(crate::results::Snippet::new(
+            1,
+            format!("fn {name}() {{}}"),
+        )));
+    hit.handle = format!("read:path:root-digest:{path}:0-1@revision").into_boxed_str();
+    hit
 }
 
 fn current_set(hits: Vec<Hit>, truncated: bool) -> ResultSet {

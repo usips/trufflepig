@@ -136,7 +136,7 @@ fn imported_feedback_provenance_reaches_normal_inbox_and_shared_event_feed() {
             summary: EntryText::new("spooled human identity claim").unwrap(),
             body: None,
             plan: None,
-            metadata: FeedbackMetadata::default(),
+            metadata: Box::new(FeedbackMetadata::default()),
             import_key: Some(FeedbackImportKey::new()),
         },
     );

@@ -34,7 +34,7 @@ const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 /// Plain text and `sym:` queries can return stale indexed source candidates.
 fn rechecks_search_query(query: &Query) -> bool {
-    query.exact || (!query.regex && !query.text.is_empty())
+    query.is_exact() || (!query.is_regex() && !query.text.is_empty())
 }
 
 /// Whether a command invokes `refs` (either `refs ...` or `search refs:...`).
@@ -325,7 +325,7 @@ impl ParentFallback {
             })
             .optional()?;
         let Some(revision) = revision else {
-            if found.hits.iter().any(|hit| hit.path == path) {
+            if found.hits.iter().any(|hit| hit.path.as_ref() == path) {
                 Self::mark_map_unavailable(found, path, "indexed map revision could not be read");
                 return Ok(true);
             }
@@ -406,7 +406,7 @@ impl ParentFallback {
             .filter(|path| query_admits_path(query, paths.as_ref(), path))
             .map(String::as_str)
             .collect();
-        let parent_paths: HashSet<&str> = parent.iter().map(|hit| hit.path.as_str()).collect();
+        let parent_paths: HashSet<&str> = parent.iter().map(|hit| hit.path.as_ref()).collect();
         // Re-extraction stops early enough to leave a quarter of the remaining
         // deadline for the answer; unchecked files keep their parent hits, unverified.
         let remaining = deadline.remaining();
@@ -497,24 +497,25 @@ impl ParentFallback {
             }
         }
         for hit in &parent {
-            if selected.contains(&hit.path)
-                || replaced.contains(&hit.path)
-                || unextractable_paths.contains(&hit.path)
-                || unsearched.paths.contains(&hit.path)
+            let hit_path = hit.path.as_ref();
+            if selected.contains(hit_path)
+                || replaced.contains(hit_path)
+                || unextractable_paths.contains(hit_path)
+                || unsearched.paths.contains(hit_path)
             {
                 continue;
             }
-            match hashes.check(root, &hit.path, hit.revision.as_deref()) {
+            match hashes.check(root, hit_path, hit.revision()) {
                 Some(false) if changed.len() < MAX_RECHECKED_FILES => {
-                    selected.insert(hit.path.clone());
-                    changed.push((hit.path.clone(), None));
+                    selected.insert(hit_path.to_owned());
+                    changed.push((hit_path.to_owned(), None));
                 }
                 Some(false) => {
-                    unsearched.record(&hit.path, "recheck_cap");
+                    unsearched.record(hit_path, "recheck_cap");
                 }
                 Some(true) => {}
                 None => {
-                    unsearched.record_unknown(&hit.path, "hash_cap");
+                    unsearched.record_unknown(hit_path, "hash_cap");
                     break;
                 }
             }
@@ -573,9 +574,13 @@ impl ParentFallback {
         let mut emitted = HashSet::with_capacity(replaced.len());
         let mut hits = Vec::with_capacity(parent.len());
         for hit in parent {
-            if replaced.contains(&hit.path) {
-                if emitted.insert(hit.path.clone()) {
-                    hits.extend(current_by_path.remove(&hit.path).unwrap_or_default());
+            if replaced.contains(hit.path.as_ref()) {
+                if emitted.insert(hit.path.as_ref().to_owned()) {
+                    hits.extend(
+                        current_by_path
+                            .remove(hit.path.as_ref())
+                            .unwrap_or_default(),
+                    );
                 }
             } else {
                 hits.push(hit);
@@ -586,7 +591,7 @@ impl ParentFallback {
                 hits.extend(current_by_path.remove(&path).unwrap_or_default());
             }
         }
-        if query.exact {
+        if query.is_exact() {
             tp_index::search::rank_definitions(&mut hits, origin);
         }
         replaced.extend(unextractable_paths);
@@ -627,7 +632,7 @@ fn current_file_hits(
         tp_index::search::search_current_file(store, query, path, bytes, &extraction, deadline)?;
     let semantic = parent
         .iter()
-        .any(|hit| hit.path == path && hit.provenance.as_deref() == Some("semantic"));
+        .any(|hit| hit.path.as_ref() == path && hit.provenance() == Some("semantic"));
     if semantic
         && let Some(hit) =
             tp_index::search::semantic_representative(query, path, bytes, &extraction)
@@ -635,8 +640,9 @@ fn current_file_hits(
         hits.push(hit);
     }
     for hit in &mut hits {
-        if let Some(provenance) = &mut hit.provenance {
-            *provenance = format!("worktree_current:{provenance}");
+        if let Some(provenance) = hit.provenance() {
+            let updated = format!("worktree_current:{provenance}");
+            hit.set_provenance(Some(updated));
         }
     }
     Ok((hits, truncated))
@@ -674,26 +680,20 @@ fn reextracted_map(store: &Store, path: &str) -> Option<Vec<Hit>> {
 }
 
 fn definition_hit(path: &str, bytes: &[u8], revision: &str, definition: Definition) -> Hit {
-    let (start_line, end_line) = source::line_span(bytes, definition.start, definition.end);
-    Hit {
-        handle: String::new(),
-        path: path.to_owned(),
-        revision: Some(revision.to_owned()),
-        start: definition.start,
-        end: definition.end,
+    let (start_line, end_line) =
+        source::line_span(bytes, definition.start_usize(), definition.end_usize());
+    Hit::new(
+        path,
+        definition.start_usize(),
+        definition.end_usize(),
         start_line,
         end_line,
-        name: definition.name,
-        kind: definition.kind,
-        container: definition.container,
-        provenance: Some("reextracted".into()),
-        resolution: None,
-        candidates: Vec::new(),
-        target: None,
-        repeats: None,
-        snippet: None,
-        differs: false,
-    }
+        definition.name,
+        definition.kind.as_str(),
+    )
+    .with_revision(Some(revision))
+    .with_container(definition.container)
+    .with_provenance(Some("reextracted"))
 }
 
 /// Filters a changed path as the query's `file:` (bound once) and `lang:` words would.

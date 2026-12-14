@@ -159,7 +159,7 @@ fn scan(board: &mut LocalBoard, commit: LinkedCommit) -> CommitLinkResult {
     let BoardResult::CommitsLinked(result) = reply.result else {
         panic!("commit result: {reply:?}")
     };
-    result
+    *result
 }
 
 fn claim_for(board: &LocalBoard, oid: &GitOid, task: TaskId) -> Option<i64> {

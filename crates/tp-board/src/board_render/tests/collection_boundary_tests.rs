@@ -20,14 +20,14 @@ fn feed_prefix_preserves_boundary_actor_and_outbox_warning() {
     events[0].via = Some(FeedbackVia::Outbox);
     let mut reply = BoardReply::new(
         "local",
-        BoardResult::Feed(EventPage {
+        BoardResult::Feed(Box::new(EventPage {
             scope: ReadScope::All,
             plan: Some(PlanId::new(7).unwrap()),
             events,
             after: EventSeq::new(10),
             through: EventSeq::new(25),
             next_after: Some(EventSeq::new(22)),
-        }),
+        })),
     );
     reply.snapshot_seq = Some(EventSeq::new(30));
     for format in [OutputFormat::Json, OutputFormat::Lines] {
@@ -109,7 +109,7 @@ fn internal_collection_results(plan: PlanId, through: EventSeq) -> [BoardResult;
         .map(|number| boundary_claim_view(plan, number))
         .collect();
     [
-        BoardResult::Tasks(TaskPage {
+        BoardResult::Tasks(Box::new(TaskPage {
             plan,
             column: None,
             order: TaskOrder::Ordinal,
@@ -121,8 +121,8 @@ fn internal_collection_results(plan: PlanId, through: EventSeq) -> [BoardResult;
             next_after: Some(TaskId::new(plan, 35).unwrap()),
             next_before: None,
             omitted: 7,
-        }),
-        BoardResult::Claims(ClaimPage {
+        })),
+        BoardResult::Claims(Box::new(ClaimPage {
             scope: ReadScope::All,
             plan: Some(plan),
             own_stale: false,
@@ -139,8 +139,8 @@ fn internal_collection_results(plan: PlanId, through: EventSeq) -> [BoardResult;
             omitted: 7,
             server_now: 150,
             claim_ttl_secs: 60,
-        }),
-        BoardResult::Entries(EntriesPage {
+        })),
+        BoardResult::Entries(Box::new(EntriesPage {
             plan: Some(plan),
             references: None,
             entries: large_entries(),
@@ -151,7 +151,7 @@ fn internal_collection_results(plan: PlanId, through: EventSeq) -> [BoardResult;
             through,
             next_after: None,
             next_before: None,
-        }),
+        })),
     ]
 }
 
@@ -256,7 +256,7 @@ fn overview_nested_fallback_keeps_task_membership_ceiling() {
     second_plan.repo_keys = vec![tp_board_domain::board_ids::RepoKey::parse(&repo_key).unwrap()];
     let mut reply = BoardReply::new(
         "local",
-        BoardResult::Overview(OverviewReply {
+        BoardResult::Overview(Box::new(OverviewReply {
             scope: ReadScope::All,
             plans: vec![first_plan, second_plan],
             omitted: 7,
@@ -271,7 +271,7 @@ fn overview_nested_fallback_keeps_task_membership_ceiling() {
                 seq: EventSeq::new(18),
                 plan: next_plan,
             }),
-        }),
+        })),
     );
     reply.snapshot_seq = Some(EventSeq::new(100));
     let budget = OutputBudget::new(1200).unwrap();

@@ -272,7 +272,7 @@ impl DaemonHandler for SystemRouter {
         // Best-effort: the router must serve despite a broken board configuration.
         let _ = self
             .board
-            .ensure_writer(QueryDeadline::after(Duration::from_secs(5)));
+            .ensure_writer(&QueryDeadline::after(Duration::from_secs(5)));
     }
 
     fn request(&self, request: AcceptedRequest) -> Result<String> {

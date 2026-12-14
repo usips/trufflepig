@@ -18,7 +18,7 @@ fn collection_render_budget_keeps_shared_sequence_entries_reachable() {
     let entries = (1..=4).map(evidence).collect::<Vec<_>>();
     let mut reply = BoardReply::new(
         "local",
-        BoardResult::Entries(EntriesPage {
+        BoardResult::Entries(Box::new(EntriesPage {
             plan: Some(PlanId::new(1).unwrap()),
             references: None,
             entries,
@@ -26,7 +26,7 @@ fn collection_render_budget_keeps_shared_sequence_entries_reachable() {
             through: EventSeq::new(12),
             next_after: None,
             next_before: None,
-        }),
+        })),
     );
     reply.snapshot_seq = Some(EventSeq::new(15));
     let budget = OutputBudget::new(1600)
@@ -69,7 +69,7 @@ fn collection_render_feedback_keeps_metadata_and_accumulates_omissions() {
         .collect();
     let reply = BoardReply::new(
         "local",
-        BoardResult::Feedback(FeedbackPage {
+        BoardResult::Feedback(Box::new(FeedbackPage {
             open_only: true,
             feedback,
             after: None,
@@ -79,7 +79,7 @@ fn collection_render_feedback_keeps_metadata_and_accumulates_omissions() {
                 entry: EntryId::new(4).unwrap(),
             }),
             omitted: 7,
-        }),
+        })),
     );
     let budget = OutputBudget::new(1800)
         .unwrap()
@@ -114,7 +114,7 @@ fn collection_attention_keeps_spooled_feedback_provenance_in_json_and_lines() {
     let entry: EntryRecord = serde_json::from_value(value).unwrap();
     let reply = BoardReply::new(
         "local",
-        BoardResult::Attention(AttentionReply {
+        BoardResult::Attention(Box::new(AttentionReply {
             scope: ReadScope::All,
             actor: entry.actor.clone(),
             entries: vec![entry],
@@ -128,7 +128,7 @@ fn collection_attention_keeps_spooled_feedback_provenance_in_json_and_lines() {
             through: EventSeq::new(10),
             next_after: None,
             claims_next_after: None,
-        }),
+        })),
     );
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let rendered = render_reply(
@@ -162,7 +162,7 @@ fn delegated_claims_render_the_holder_and_its_delegator() {
     .unwrap();
     let reply = BoardReply::new(
         "local",
-        BoardResult::Claims(ClaimPage {
+        BoardResult::Claims(Box::new(ClaimPage {
             scope: ReadScope::All,
             plan: Some(plan),
             own_stale: false,
@@ -202,7 +202,7 @@ fn delegated_claims_render_the_holder_and_its_delegator() {
             omitted: 0,
             server_now: 150,
             claim_ttl_secs: 60,
-        }),
+        })),
     );
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let rendered = render_reply(

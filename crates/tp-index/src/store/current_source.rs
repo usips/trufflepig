@@ -97,8 +97,8 @@ pub(crate) fn insert(
                 params![
                     id,
                     revision,
-                    extraction.language,
-                    extraction.status,
+                    extraction.language.as_str(),
+                    extraction.status.as_str(),
                     bytes.len() as i64,
                 ],
             )?;
@@ -116,8 +116,8 @@ pub(crate) fn insert(
                 params![
                     path,
                     revision,
-                    extraction.language,
-                    extraction.status,
+                    extraction.language.as_str(),
+                    extraction.status.as_str(),
                     bytes.len() as i64,
                 ],
             )?;

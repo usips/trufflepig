@@ -22,7 +22,7 @@ fn published_candidates_use_current_names_references_and_text() {
         let result =
             search::search(&store, &Query::parse(query).unwrap(), false, cache.path()).unwrap();
         assert!(!result.hits.is_empty(), "{query}");
-        assert!(result.hits.iter().all(|hit| hit.revision.as_deref()
+        assert!(result.hits.iter().all(|hit| hit.revision()
             == Some(&tp_kernel::identity::ContentRevision::of(current).to_string())));
         let id = results::save(&store, result).unwrap();
         let shown = source::show(
@@ -156,16 +156,16 @@ fn replaced_candidate_stays_unscored_after_current_source_recheck() {
     let replaced = result
         .hits
         .iter()
-        .find(|hit| hit.path == "notes.md")
+        .find(|hit| hit.path.as_ref() == "notes.md")
         .expect("replaced hit kept");
-    assert!(replaced.snippet.as_ref().unwrap().text.contains("current"));
+    assert!(replaced.snippet().unwrap().text.contains("current"));
 }
 
 #[test]
 fn unchanged_candidates_are_reranked_after_current_source_recheck() {
     let (_root, cache, store) = replaced_fixture();
     let fused = rerank_search(&store, cache.path(), None);
-    let fused: Vec<_> = fused.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let fused: Vec<_> = fused.hits.iter().map(|hit| hit.path.as_ref()).collect();
     let low = fused.iter().position(|path| *path == "a.md").unwrap();
     let high = fused.iter().position(|path| *path == "b.md").unwrap();
     assert!(
@@ -175,7 +175,7 @@ fn unchanged_candidates_are_reranked_after_current_source_recheck() {
 
     let scorer = recording(None);
     let result = rerank_search(&store, cache.path(), Some(&scorer));
-    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_str()).collect();
+    let paths: Vec<_> = result.hits.iter().map(|hit| hit.path.as_ref()).collect();
     // Scored hits lead their tier in score order; the unscored replacement follows.
     assert_eq!(paths, ["b.md", "a.md", "notes.md"]);
 }
@@ -187,7 +187,10 @@ fn unavailable_reranker_keeps_the_rechecked_fused_order() {
     let scorer = recording(Some("rerank_worker_unreachable"));
     let result = rerank_search(&store, cache.path(), Some(&scorer));
     let paths = |set: &results::ResultSet| -> Vec<String> {
-        set.hits.iter().map(|hit| hit.path.clone()).collect()
+        set.hits
+            .iter()
+            .map(|hit| hit.path.as_ref().to_owned())
+            .collect()
     };
     assert_eq!(paths(&result), paths(&fused));
     assert_eq!(result.coverage["rerank_status"], "unavailable");
@@ -216,7 +219,7 @@ fn missing_candidates_disappear_and_unreadable_source_is_partial() {
     )
     .unwrap();
     assert_eq!(result.hits.len(), 1);
-    assert_eq!(result.hits[0].path, "binary.rs");
+    assert_eq!(result.hits[0].path.as_ref(), "binary.rs");
     assert!(result.hits[0].differs);
     assert!(result.truncated);
     assert_eq!(

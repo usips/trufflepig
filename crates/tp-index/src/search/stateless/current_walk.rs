@@ -47,7 +47,7 @@ pub(super) fn current_paths(
     for entry in walker.build() {
         if cutoff.reached() {
             current.path_catalog_truncated = true;
-            current.unsearched_unknown = true;
+            current.mark_unsearched_unknown();
             current.stop(LIMIT_DEADLINE, 0, None);
             break;
         }
@@ -84,7 +84,7 @@ pub(super) fn current_paths(
 
 fn truncate_catalog(current: &mut CurrentCoverage, first: Option<&str>) {
     current.path_catalog_truncated = true;
-    current.unsearched_lower_bound = true;
+    current.mark_unsearched_lower_bound();
     current.stop(LIMIT_WALK, 1, first);
 }
 

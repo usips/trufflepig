@@ -28,9 +28,9 @@ fn fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, tempfile::TempDir, St
 
 #[cfg(feature = "semantic")]
 fn unit_vector(axis: usize) -> Embedding {
-    let mut values = [0.0; DIMENSIONS];
+    let mut values = vec![0.0; DIMENSIONS];
     values[axis] = 1.0;
-    Embedding(values)
+    Embedding::from_values(&values).unwrap()
 }
 
 #[cfg(feature = "semantic")]
@@ -71,7 +71,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
         initial
             .hits
             .iter()
-            .any(|hit| { hit.path == "old.rs" && hit.provenance.as_deref() == Some("semantic") })
+            .any(|hit| hit.path.as_ref() == "old.rs" && hit.provenance() == Some("semantic"))
     );
     let old_region_id: i64 = store
         .conn
@@ -99,7 +99,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
         edited
             .hits
             .iter()
-            .all(|hit| hit.provenance.as_deref() != Some("semantic"))
+            .all(|hit| hit.provenance() != Some("semantic"))
     );
     assert_eq!(edited.coverage["semantic_regions"], 0);
     assert_eq!(edited.coverage["semantic_pending"], 1);
@@ -123,7 +123,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
         moved
             .hits
             .iter()
-            .all(|hit| hit.provenance.as_deref() != Some("semantic"))
+            .all(|hit| hit.provenance() != Some("semantic"))
     );
     assert_eq!(moved.coverage["semantic_regions"], 0);
     assert_eq!(moved.coverage["semantic_pending"], 1);
@@ -146,8 +146,8 @@ fn semantic_coverage_counts_cached_and_pending_regions_exactly() {
     let semantic_paths = result
         .hits
         .iter()
-        .filter(|hit| hit.provenance.as_deref() == Some("semantic"))
-        .map(|hit| hit.path.as_str())
+        .filter(|hit| hit.provenance() == Some("semantic"))
+        .map(|hit| hit.path.as_ref())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(semantic_paths, ["a.rs", "c.rs"].into_iter().collect());
     assert_eq!(result.coverage["semantic_files"], 2);
@@ -166,7 +166,7 @@ fn semantic_cache_failure_preserves_lexical_hits() {
         result
             .hits
             .iter()
-            .any(|hit| { hit.path == "source.rs" && hit.provenance.as_deref() == Some("phrase") })
+            .any(|hit| hit.path.as_ref() == "source.rs" && hit.provenance() == Some("phrase"))
     );
     assert_eq!(result.coverage["semantic_status"], "partial");
     assert_eq!(result.coverage["semantic_failures"], 1);
@@ -233,8 +233,8 @@ fn semantic_region_limit_is_per_file() -> anyhow::Result<()> {
     let semantic_paths = result
         .hits
         .iter()
-        .filter(|hit| hit.provenance.as_deref() == Some("semantic"))
-        .map(|hit| hit.path.as_str())
+        .filter(|hit| hit.provenance() == Some("semantic"))
+        .map(|hit| hit.path.as_ref())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
         semantic_paths,
@@ -261,20 +261,24 @@ fn no_daemon_search_uses_cached_query_and_source_vectors_without_model() -> anyh
     let initializations = tp_semantic::model_initializations();
     let mut session = SemanticSession::new();
     session.set_no_daemon(true);
+    let mut trace = crate::search::telemetry::RetrievalTrace::disabled();
+    let deadline = QueryDeadline::start();
     let result = search::search_with_session(
         &store,
         &Query::parse(query)?,
-        true,
-        false,
-        cache.path(),
-        &mut session,
-        &mut crate::search::telemetry::RetrievalTrace::disabled(),
-        &QueryDeadline::start(),
+        search::SearchSession {
+            lanes: search::RetrievalLanes::from_flags(true, false),
+            cache: cache.path(),
+            session: &mut session,
+            trace: &mut trace,
+            deadline: &deadline,
+        },
     )?;
     assert!(
-        result.hits.iter().any(|hit| {
-            hit.path == "source.rs" && hit.provenance.as_deref() == Some("semantic")
-        })
+        result
+            .hits
+            .iter()
+            .any(|hit| hit.path.as_ref() == "source.rs" && hit.provenance() == Some("semantic"))
     );
     assert_eq!(result.coverage["semantic_status"], "ready");
     assert_eq!(result.coverage["semantic_pending"], 0);

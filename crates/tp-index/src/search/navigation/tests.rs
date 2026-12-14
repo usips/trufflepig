@@ -11,14 +11,14 @@ fn owned_context_preserves_provenance_and_rejects_generation_drift() {
     store.index().unwrap();
     let mut set = map(&store, "").unwrap();
     let mut hit = set.hits.pop().unwrap();
-    hit.handle = format!("{}:1", tp_kernel::identity::ResultSetId::generate());
+    hit.handle = format!("{}:1", tp_kernel::identity::ResultSetId::generate()).into_boxed_str();
     let metadata = serde_json::json!({"member":"engine"});
     let budget = OutputBudget::new(600).unwrap();
     let output = context_entry(&store, set.generation, &hit, &budget, &metadata).unwrap();
     assert!(budget.fits(&output));
     let response: serde_json::Value = serde_json::from_str(&output).unwrap();
     assert_eq!(response["member"], "engine");
-    assert_eq!(response["hit"]["handle"], hit.handle);
+    assert_eq!(response["hit"]["handle"], hit.handle.as_ref());
 
     assert!(
         context_entry(

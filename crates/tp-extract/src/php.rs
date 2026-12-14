@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use tree_sitter::{Language, Node, ParseOptions, Parser};
 
-use super::{Definition, Extraction, Occurrence, Relationship};
+use super::{Definition, Extraction, ExtractionStatus, Occurrence, Relationship, SourceLanguage};
 
 pub(super) fn extract(source: &[u8]) -> Extraction {
     extract_with_deadline(source, Duration::from_millis(500))
@@ -22,22 +22,22 @@ pub(super) fn extract(source: &[u8]) -> Extraction {
 
 fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     let mut result = Extraction {
-        language: "php".into(),
-        status: "complete".into(),
+        language: SourceLanguage::Php,
+        status: ExtractionStatus::Complete,
         ..Extraction::default()
     };
     if std::str::from_utf8(source).is_err() {
-        result.status = "invalid_encoding".into();
+        result.status = ExtractionStatus::InvalidEncoding;
         return result;
     }
     if budget.is_zero() {
-        result.status = "cancelled".into();
+        result.status = ExtractionStatus::Cancelled;
         return result;
     }
     let language: Language = tree_sitter_php::LANGUAGE_PHP.into();
     let mut parser = Parser::new();
     if parser.set_language(&language).is_err() {
-        result.status = "incompatible_grammar".into();
+        result.status = ExtractionStatus::IncompatibleGrammar;
         return result;
     }
     let started = Instant::now();
@@ -46,14 +46,14 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     let tree = parser.parse_with_options(&mut |offset, _| &source[offset..], None, Some(options));
     let Some(tree) = tree else {
         parser.reset();
-        result.status = "cancelled".into();
+        result.status = ExtractionStatus::Cancelled;
         return result;
     };
     if tree.root_node().has_error() {
-        result.status = "parse_error".into();
+        result.status = ExtractionStatus::ParseError;
     }
     if !bounded_tree(tree.root_node()) {
-        result.status = "depth_limit".into();
+        result.status = ExtractionStatus::DepthLimit;
         return result;
     }
 

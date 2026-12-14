@@ -60,7 +60,7 @@ fn bye_without_a_session_writes_nothing_and_creates_no_storage() {
 
     fixture
         .host
-        .ensure_writer(QueryDeadline::after(Duration::from_secs(5)))
+        .ensure_writer(&QueryDeadline::after(Duration::from_secs(5)))
         .unwrap();
     let before = fixture.rows();
     assert_eq!(
