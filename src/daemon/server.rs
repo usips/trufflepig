@@ -6,6 +6,7 @@ use super::reconciler::{self, Maintenance};
 use crate::cli_errors::{CodedContext, ErrorCodeExt, daemon_reply_from_result, reply_timeout};
 use admission_refusal::{AdmissionRefusal, RefusalCause};
 use anyhow::{Context, Result};
+use crossbeam_utils::CachePadded;
 use ingress_frames::{
     CompleteFrame, FinishedFrame, FrameFailure, FramePoll, PendingFrame, hold_refused,
     poll_refused, wait_for_ingress,
@@ -85,20 +86,20 @@ pub trait DaemonHandler: Send + Sync + 'static {
 
 /// Stop flag, idle-activity tracking, and the first fatal maintenance error.
 pub(super) struct ServerState {
-    stopping: AtomicBool,
+    stopping: CachePadded<AtomicBool>,
     started_at: Instant,
-    last_activity_ms: AtomicU64,
-    pending_frames: AtomicUsize,
+    last_activity_ms: CachePadded<AtomicU64>,
+    pending_frames: CachePadded<AtomicUsize>,
     failure: Mutex<Option<anyhow::Error>>,
 }
 
 impl Default for ServerState {
     fn default() -> Self {
         Self {
-            stopping: AtomicBool::new(false),
+            stopping: CachePadded::new(AtomicBool::new(false)),
             started_at: Instant::now(),
-            last_activity_ms: AtomicU64::new(0),
-            pending_frames: AtomicUsize::new(0),
+            last_activity_ms: CachePadded::new(AtomicU64::new(0)),
+            pending_frames: CachePadded::new(AtomicUsize::new(0)),
             failure: Mutex::new(None),
         }
     }
@@ -204,7 +205,7 @@ pub(super) fn serve<H: DaemonHandler>(
         profile.pool,
     )?);
     let state = Arc::new(ServerState::default());
-    let (finished, maintenance_done) = mpsc::channel::<()>();
+    let (finished, maintenance_done) = mpsc::sync_channel::<()>(1);
     {
         let (handler, admission, state) = (
             Arc::clone(&handler),

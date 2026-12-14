@@ -230,6 +230,7 @@ impl RouterLifecycle {
             RestartPhase::Suppressed { recent } => ("suppressed", Some(recent)),
             RestartPhase::Exiting => ("exiting", None),
         };
+        drop(watch);
         serde_json::json!({
             "supervisor": "systemd",
             "binary_restart": phase,
@@ -246,7 +247,7 @@ impl RouterLifecycle {
             .map(|mut spawned| std::mem::take(&mut *spawned))
             .unwrap_or_default();
         let deadline = Instant::now() + wait;
-        let (done, finished) = mpsc::channel();
+        let (done, finished) = mpsc::sync_channel(caches.len().max(1));
         for cache in &caches {
             let cache = cache.clone();
             let done = done.clone();
@@ -258,7 +259,7 @@ impl RouterLifecycle {
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 }
-                let _ = done.send(());
+                let _ = done.try_send(());
             });
         }
         drop(done);

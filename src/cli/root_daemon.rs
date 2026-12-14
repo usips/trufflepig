@@ -13,10 +13,11 @@ use crate::{
     diagnostics::DiagnosticQueue,
 };
 use anyhow::Result;
+use arc_swap::ArcSwapOption;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -51,8 +52,8 @@ pub(crate) struct RootDaemon {
     diagnostics: crate::diagnostics::DiagnosticsMode,
     preparation: PreparationHandle,
     /// Opened by the first reconcile and replaced after `forget-logs`;
-    /// requests record through a cloned handle.
-    log_queue: RwLock<Option<Arc<DiagnosticQueue>>>,
+    /// lock-free reads hand each request a cloned handle.
+    log_queue: ArcSwapOption<DiagnosticQueue>,
     journal_opened: AtomicBool,
     maintenance: Mutex<MaintenanceClock>,
 }
@@ -70,7 +71,7 @@ impl RootDaemon {
             cache: cache.to_owned(),
             diagnostics,
             preparation: super::semantic_commands::open_preparation(root),
-            log_queue: RwLock::new(None),
+            log_queue: ArcSwapOption::empty(),
             journal_opened: AtomicBool::new(false),
             maintenance: Mutex::new(MaintenanceClock {
                 last_probe: Instant::now(),
@@ -80,15 +81,15 @@ impl RootDaemon {
     }
 
     fn log_queue(&self) -> Option<Arc<DiagnosticQueue>> {
-        self.log_queue.read().ok().and_then(|queue| queue.clone())
+        self.log_queue.load_full()
     }
 
     fn reopen_journal(&self) {
-        if let Ok(mut queue) = self.log_queue.write() {
-            *queue = DiagnosticQueue::open(&self.cache, self.diagnostics)
+        self.log_queue.store(
+            DiagnosticQueue::open(&self.cache, self.diagnostics)
                 .ok()
-                .map(Arc::new);
-        }
+                .map(Arc::new),
+        );
     }
 
     fn probe(&self) {

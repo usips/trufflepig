@@ -160,13 +160,13 @@ pub fn spawn_background(command: &mut Command) -> io::Result<BackgroundChild> {
         .spawn()?;
     let pid = child.id();
     SPAWNED.fetch_add(1, Ordering::Relaxed);
-    let (exited, exit) = mpsc::channel();
+    let (exited, exit) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("trufflepig-reaper".into())
         .stack_size(64 * 1024)
         .spawn(move || {
             let _ = child.wait();
-            let _ = exited.send(());
+            let _ = exited.try_send(());
         })?;
     Ok(BackgroundChild { pid, exit })
 }

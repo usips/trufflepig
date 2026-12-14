@@ -459,7 +459,7 @@ pub fn definitions(
 }
 
 /// The one ordering for definition hits from any source (index rows, worktree
-/// re-extraction): path order, then [`declarations::rank_declarations`] (kind
+/// re-extraction): path order, then `declarations::rank_declarations` (kind
 /// tier, non-test before test, nearest `origin`), stable.
 pub fn rank_definitions(hits: &mut [Hit], origin: &InvocationDirectory) {
     hits.sort_by(|a, b| (a.path.as_ref(), a.start, a.end).cmp(&(b.path.as_ref(), b.start, b.end)));

@@ -9,11 +9,14 @@ use crate::{VerifiedAssetDigests, runtime_config::InferenceConfig};
 use std::{
     collections::VecDeque,
     os::unix::net::UnixStream,
-    sync::mpsc::{self, Receiver, Sender, TryRecvError},
+    sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     thread,
     time::Instant,
 };
 use tp_kernel::coded_error::{CodedContext, format_chain};
+
+/// Bounded executor command/event queue depth (at most one active job plus lifecycle control).
+const EXECUTOR_CHANNEL_CAPACITY: usize = 8;
 
 enum RerankExecutorCommand {
     Load(InferenceConfig),
@@ -55,7 +58,8 @@ pub(super) struct RerankLane {
     load_retry: LoadRetry,
     active: bool,
     last_used: Option<Instant>,
-    executor_send: Sender<RerankExecutorCommand>,
+    dropped_commands: u64,
+    executor_send: SyncSender<RerankExecutorCommand>,
     executor_receive: Receiver<RerankExecutorEvent>,
 }
 
@@ -64,8 +68,8 @@ impl RerankLane {
     /// immediately so the first `Rerank` request need not pay for a cold
     /// start it triggered itself.
     pub(super) fn new(config: InferenceConfig) -> crate::semantic_error::Result<Self> {
-        let (executor_send, executor_commands) = mpsc::channel();
-        let (executor_events, executor_receive) = mpsc::channel();
+        let (executor_send, executor_commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (executor_events, executor_receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         thread::Builder::new()
             .name("semantic-rerank".into())
             .spawn(move || rerank_inference_loop(executor_commands, &executor_events))
@@ -80,6 +84,7 @@ impl RerankLane {
             load_retry: LoadRetry::default(),
             active: false,
             last_used: None,
+            dropped_commands: 0,
             executor_send,
             executor_receive,
         };
@@ -228,35 +233,57 @@ impl RerankLane {
             inflight,
         };
         self.active = true;
-        if let Err(mpsc::SendError(RerankExecutorCommand::Execute(mut connection))) = self
+        match self
             .executor_send
-            .send(RerankExecutorCommand::Execute(connection))
+            .try_send(RerankExecutorCommand::Execute(connection))
         {
-            self.active = false;
-            self.record_load_failure(
-                "rerank_unavailable: rerank executor exited".into(),
-                Instant::now(),
-            );
-            let _ = write_reply(
-                &mut connection.stream,
-                &WorkerReply::Error {
-                    message: "rerank_unavailable: rerank executor exited".into(),
-                },
-            );
+            Ok(()) => {}
+            Err(TrySendError::Full(RerankExecutorCommand::Execute(mut connection))) => {
+                self.active = false;
+                self.dropped_commands += 1;
+                let _ = write_reply(
+                    &mut connection.stream,
+                    &WorkerReply::Error {
+                        message: "rerank_unavailable: rerank executor queue full".into(),
+                    },
+                );
+            }
+            Err(TrySendError::Disconnected(RerankExecutorCommand::Execute(mut connection))) => {
+                self.active = false;
+                self.record_load_failure(
+                    "rerank_unavailable: rerank executor exited".into(),
+                    Instant::now(),
+                );
+                let _ = write_reply(
+                    &mut connection.stream,
+                    &WorkerReply::Error {
+                        message: "rerank_unavailable: rerank executor exited".into(),
+                    },
+                );
+            }
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.active = false;
+            }
         }
     }
 
     fn start_loader(&mut self) {
         self.loading = true;
-        if self
+        match self
             .executor_send
-            .send(RerankExecutorCommand::Load(self.config.clone()))
-            .is_err()
+            .try_send(RerankExecutorCommand::Load(self.config.clone()))
         {
-            self.record_load_failure(
-                "rerank_unavailable: model loader exited".into(),
-                Instant::now(),
-            );
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.loading = false;
+                self.dropped_commands += 1;
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.record_load_failure(
+                    "rerank_unavailable: model loader exited".into(),
+                    Instant::now(),
+                );
+            }
         }
     }
 
@@ -371,9 +398,15 @@ impl RerankLane {
             .last_used
             .is_some_and(|used| used.elapsed() >= idle_unload)
         {
-            let _ = self.executor_send.send(RerankExecutorCommand::Unload);
-            self.loaded = false;
-            self.last_used = None;
+            match self.executor_send.try_send(RerankExecutorCommand::Unload) {
+                Ok(()) | Err(TrySendError::Disconnected(_)) => {
+                    self.loaded = false;
+                    self.last_used = None;
+                }
+                Err(TrySendError::Full(_)) => {
+                    self.dropped_commands += 1;
+                }
+            }
         }
     }
 
@@ -396,13 +429,13 @@ impl RerankLane {
     }
 
     pub(super) fn shutdown(&self) {
-        let _ = self.executor_send.send(RerankExecutorCommand::Shutdown);
+        let _ = self.executor_send.try_send(RerankExecutorCommand::Shutdown);
     }
 }
 
 fn rerank_inference_loop(
     commands: Receiver<RerankExecutorCommand>,
-    events: &Sender<RerankExecutorEvent>,
+    events: &SyncSender<RerankExecutorEvent>,
 ) {
     let mut engine: Option<Box<dyn RerankEngine>> = None;
     // Lives as long as this thread, so a reload skips re-hashing the
@@ -506,8 +539,8 @@ mod tests {
     fn queued_rerank_triggers_exactly_one_load() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
 
@@ -528,8 +561,8 @@ mod tests {
     fn rerank_load_failure_sets_error_without_marking_loaded() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, _commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, _commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
 
@@ -552,8 +585,8 @@ mod tests {
     fn completed_rerank_event_writes_scores_reply() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, _commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, _commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
 
@@ -642,8 +675,8 @@ mod tests {
     fn admit_while_unloaded_replies_loading_and_starts_exactly_one_load() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (_events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (_events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
         let handshake = protocol::Handshake::for_config(&config);
@@ -692,8 +725,8 @@ mod tests {
     fn disconnected_executor_events_channel_fails_load_and_drains_queue() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, _commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, _commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
         lane.active = true;
@@ -741,8 +774,8 @@ mod tests {
     fn admit_during_retry_cooldown_replies_with_recorded_load_error() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (_events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (_events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
         lane.record_load_failure(
@@ -782,8 +815,8 @@ mod tests {
             ..InferenceConfig::default()
         };
         let mut lane = RerankLane::new(config.clone()).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
 
@@ -805,8 +838,8 @@ mod tests {
     fn reranker_stays_resident_without_idle_unload() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         lane.executor_receive = receive;
         lane.executor_send = send;
 
@@ -817,5 +850,28 @@ mod tests {
 
         assert!(lane.loaded);
         assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn full_executor_channel_sheds_rerank_and_counts_drop() {
+        let config = InferenceConfig::default();
+        let mut lane = RerankLane::new(config.clone()).unwrap();
+        let (_events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, _commands) = mpsc::sync_channel(0);
+        lane.executor_receive = receive;
+        lane.executor_send = send;
+        lane.loaded = true;
+
+        let (item, mut peer) = queued_rerank(&config, now_ms() + 10_000);
+        lane.enqueue(item);
+        lane.poll();
+
+        assert!(!lane.active);
+        assert_eq!(lane.dropped_commands, 1);
+        let deadline = Instant::now() + std::time::Duration::from_millis(500);
+        match protocol::read_reply_with_deadline(&mut peer, deadline).unwrap() {
+            WorkerReply::Error { message } => assert!(message.contains("queue full")),
+            other => panic!("expected Error reply, got {other:?}"),
+        }
     }
 }

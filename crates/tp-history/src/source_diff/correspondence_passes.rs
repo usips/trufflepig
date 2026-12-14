@@ -1,10 +1,13 @@
 //! Positional and unique-content matching passes for declaration correspondence.
 
 use super::correspondence::{DeclarationRelation, MatchFact, position};
-use std::{collections::HashMap, hash::Hash};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::Hash,
+};
 use tp_runtime::line_diff::SourceDiff;
 
-pub(super) fn match_mapped_positions<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
+pub(super) fn match_mapped_positions<K: Copy + Eq + Hash, C: ?Sized + Eq>(
     before: &[MatchFact<'_, K, C>],
     after: &[MatchFact<'_, K, C>],
     before_offsets: &[usize],
@@ -62,11 +65,11 @@ pub(super) fn match_mapped_positions<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>
     clippy::too_many_arguments,
     reason = "internal multi-pass matcher sharing borrowed index tables and match buffers"
 )]
-pub(super) fn match_group_edits_and_moves<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
+pub(super) fn match_group_edits_and_moves<K: Copy + Ord, C: ?Sized + Ord>(
     before: &[MatchFact<'_, K, C>],
     after: &[MatchFact<'_, K, C>],
-    before_groups: &HashMap<K, Vec<usize>>,
-    after_groups: &HashMap<K, Vec<usize>>,
+    before_groups: &BTreeMap<K, Vec<usize>>,
+    after_groups: &BTreeMap<K, Vec<usize>>,
     before_offsets: &[usize],
     after_offsets: &[usize],
     diff: &SourceDiff,
@@ -89,8 +92,8 @@ pub(super) fn match_group_edits_and_moves<K: Copy + Eq + Hash, C: ?Sized + Eq + 
             }
         }
         // A move requires exact content unique on both sides, even among matched rows.
-        let mut before_content = HashMap::with_capacity(before_indexes.len());
-        let mut after_content = HashMap::with_capacity(after_indexes.len());
+        let mut before_content = BTreeMap::new();
+        let mut after_content = BTreeMap::new();
         for &index in before_indexes {
             if let Some(bytes) = before[index].content {
                 before_content

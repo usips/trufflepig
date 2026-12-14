@@ -73,8 +73,10 @@ print_stderr = "warn"
 
 [workspace.dependencies]
 anyhow = "1"
+arc-swap = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
+crossbeam-utils = "0.8"
 fs2 = "0.4"
 ignore = "0.4"
 imara-diff = "=0.2.0"
@@ -117,8 +119,10 @@ tp-test-support = { path = "crates/tp-test-support" }
 
 [dependencies]
 anyhow.workspace = true
+arc-swap.workspace = true
 blake3.workspace = true
 clap.workspace = true
+crossbeam-utils.workspace = true
 fs2.workspace = true
 libc.workspace = true
 notify.workspace = true

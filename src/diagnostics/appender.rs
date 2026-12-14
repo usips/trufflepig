@@ -1,5 +1,6 @@
 use super::{DiagnosticStore, DiagnosticsMode, RecordStatus, RequestEvent, records};
 use anyhow::Result;
+use crossbeam_utils::CachePadded;
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
@@ -12,8 +13,8 @@ use std::time::Duration;
 /// `Sync`, so concurrent daemon requests share one queue.
 pub struct DiagnosticQueue {
     sender: Option<mpsc::SyncSender<RequestEvent>>,
-    drops: Arc<AtomicU64>,
-    pending_drops: Arc<AtomicU64>,
+    drops: Arc<CachePadded<AtomicU64>>,
+    pending_drops: Arc<CachePadded<AtomicU64>>,
     mode: DiagnosticsMode,
     completed: Mutex<mpsc::Receiver<()>>,
 }
@@ -22,11 +23,11 @@ impl DiagnosticQueue {
     pub fn open(cache: &Path, mode: DiagnosticsMode) -> Result<Self> {
         let store = DiagnosticStore::open(cache, mode)?;
         let (sender, receiver) = mpsc::sync_channel::<RequestEvent>(32);
-        let drops = Arc::new(AtomicU64::new(0));
+        let drops = Arc::new(CachePadded::new(AtomicU64::new(0)));
         let worker_drops = Arc::clone(&drops);
-        let pending_drops = Arc::new(AtomicU64::new(0));
+        let pending_drops = Arc::new(CachePadded::new(AtomicU64::new(0)));
         let worker_pending = Arc::clone(&pending_drops);
-        let (done, completed) = mpsc::channel();
+        let (done, completed) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             for event in receiver {
                 store
@@ -46,7 +47,7 @@ impl DiagnosticQueue {
             if let Ok(Some(_guard)) = store.lock() {
                 let _ = store.persist_drops();
             }
-            let _ = done.send(());
+            let _ = done.try_send(());
         });
         Ok(Self {
             sender: Some(sender),

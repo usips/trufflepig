@@ -165,7 +165,7 @@ fn hex_nibble(byte: u8) -> Result<u8> {
 }
 
 /// BLAKE3 identity of the complete original source buffer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ContentRevision([u8; 32]);
 
 const _: () = assert!(size_of::<ContentRevision>() == 32);

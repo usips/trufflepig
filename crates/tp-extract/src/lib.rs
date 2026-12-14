@@ -6,7 +6,8 @@
     clippy::panic,
     clippy::todo,
     clippy::unimplemented,
-    clippy::print_stdout
+    clippy::print_stdout,
+    clippy::iter_over_hash_type
 )]
 
 mod binding_index;

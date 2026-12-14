@@ -1,7 +1,10 @@
 //! Declaration correspondence preserves occurrence indexes and incomplete extraction evidence.
 
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, hash::Hash};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::Hash,
+};
 use tp_extract::{Definition, Extraction};
 use tp_runtime::line_diff::{SourceDiff, line_offsets};
 
@@ -41,10 +44,10 @@ pub(super) struct MatchFact<'a, K, C: ?Sized> {
     pub content: Option<&'a C>,
 }
 
-fn group_definitions<K: Copy + Eq + Hash, C: ?Sized>(
+fn group_definitions<K: Copy + Ord, C: ?Sized>(
     facts: &[MatchFact<'_, K, C>],
-) -> HashMap<K, Vec<usize>> {
-    let mut groups = HashMap::with_capacity(facts.len());
+) -> BTreeMap<K, Vec<usize>> {
+    let mut groups = BTreeMap::new();
     for (index, fact) in facts.iter().enumerate() {
         groups.entry(fact.key).or_insert_with(Vec::new).push(index);
     }
@@ -102,7 +105,7 @@ pub fn correspond_declarations(
     )
 }
 
-pub(super) fn match_facts<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
+pub(super) fn match_facts<K: Copy + Ord + Hash, C: ?Sized + Ord>(
     before: &[MatchFact<'_, K, C>],
     after: &[MatchFact<'_, K, C>],
     before_offsets: &[usize],

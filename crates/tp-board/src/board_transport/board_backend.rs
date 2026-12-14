@@ -14,6 +14,7 @@ use crate::board_transport_error::Result;
 use crate::feedback_outbox::ImportSummary;
 pub use board_wait::BOARD_INBOX_WAITER_LIMIT;
 use board_writer::check_deadline;
+use crossbeam_utils::CachePadded;
 use std::{
     sync::{Arc, Condvar, Mutex, TryLockError, atomic::AtomicUsize},
     thread::JoinHandle,
@@ -43,9 +44,9 @@ struct BoardHostShared {
     projects: Mutex<ProjectResolver>,
     sequence: Mutex<EventSeq>,
     changed: Condvar,
-    waiters: AtomicUsize,
+    waiters: CachePadded<AtomicUsize>,
     #[cfg(test)]
-    inbox_queries: AtomicUsize,
+    inbox_queries: CachePadded<AtomicUsize>,
     #[cfg(test)]
     next_inbox_wait: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     maintenance: Mutex<BoardMaintenanceClock>,

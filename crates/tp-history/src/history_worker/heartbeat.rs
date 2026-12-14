@@ -2,14 +2,14 @@
 
 use crate::Result;
 use std::path::Path;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tp_kernel::coded_error::ErrorChain;
 
 /// Keeps a root's worker lease alive until daemon shutdown.
 pub struct Heartbeat {
-    stop: Sender<()>,
+    stop: SyncSender<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -33,7 +33,7 @@ impl Heartbeat {
     }
 
     fn spawn(interval: Duration, mut renew: impl FnMut() + Send + 'static) -> Result<Self> {
-        let (stop, receive) = channel();
+        let (stop, receive) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("history-heartbeat".into())
             .spawn(move || {
@@ -56,7 +56,7 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 
 impl Drop for Heartbeat {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        let _ = self.stop.try_send(());
         let Some(thread) = self.thread.take() else {
             return;
         };
@@ -84,10 +84,10 @@ mod tests {
     fn heartbeat_runs_while_caller_is_busy_and_drop_stops_it() -> Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
         let background_calls = calls.clone();
-        let (tick, receive) = channel();
+        let (tick, receive) = sync_channel(1);
         let heartbeat = Heartbeat::spawn(Duration::from_millis(5), move || {
             background_calls.fetch_add(1, Ordering::SeqCst);
-            let _ = tick.send(());
+            let _ = tick.try_send(());
         })?;
         receive.recv_timeout(Duration::from_secs(1)).unwrap();
         drop(heartbeat);
@@ -100,9 +100,9 @@ mod tests {
 
     #[test]
     fn drop_detaches_a_renewal_that_never_returns() -> Result<()> {
-        let (started, wait_started) = channel();
+        let (started, wait_started) = sync_channel(1);
         let heartbeat = Heartbeat::spawn(Duration::from_millis(5), move || {
-            let _ = started.send(());
+            let _ = started.try_send(());
             loop {
                 std::thread::sleep(Duration::from_secs(60));
             }

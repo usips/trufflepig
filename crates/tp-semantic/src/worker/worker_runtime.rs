@@ -13,15 +13,16 @@ use crate::{
     Embedding, VerifiedAssetDigests, runtime_config::InferenceConfig,
     semantic_error::SemanticContext,
 };
+use crossbeam_utils::CachePadded;
 use std::{
     collections::HashSet,
     io::ErrorKind,
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender, TryRecvError},
+    sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -32,6 +33,8 @@ const ACCEPT_SLEEP: Duration = Duration::from_millis(5);
 const FRAME_READ_TIMEOUT: Duration = Duration::from_millis(25);
 const FRAME_READ_DEADLINE: Duration = Duration::from_millis(500);
 const MAX_FRAME_READERS: usize = 64;
+/// Bounded executor command/event queue depth (at most one active batch plus lifecycle control).
+const EXECUTOR_CHANNEL_CAPACITY: usize = 8;
 
 pub(super) struct QueuedConnection {
     pub(super) request: protocol::WorkerRequest,
@@ -92,7 +95,8 @@ pub(super) struct WorkerRuntime {
     embed_state: EmbedLaneState,
     load_error: Option<String>,
     load_retry: LoadRetry,
-    executor_send: Sender<ExecutorCommand>,
+    dropped_commands: u64,
+    executor_send: SyncSender<ExecutorCommand>,
     executor_receive: Receiver<ExecutorEvent>,
     rerank_lane: RerankLane,
     lifecycle: WorkerLifecycle,
@@ -133,8 +137,8 @@ impl WorkerRuntime {
         cache: PathBuf,
         handshake: Handshake,
     ) -> crate::semantic_error::Result<Self> {
-        let (executor_send, executor_commands) = mpsc::channel();
-        let (executor_events, executor_receive) = mpsc::channel();
+        let (executor_send, executor_commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (executor_events, executor_receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         thread::Builder::new()
             .name("semantic-inference".into())
             .spawn(move || inference_loop(executor_commands, &executor_events))
@@ -152,6 +156,7 @@ impl WorkerRuntime {
             embed_state: EmbedLaneState::Unloaded,
             load_error: None,
             load_retry: LoadRetry::default(),
+            dropped_commands: 0,
             executor_send,
             executor_receive,
             rerank_lane,
@@ -164,8 +169,9 @@ impl WorkerRuntime {
     }
 
     pub(super) fn run(&mut self, socket: &WorkerSocket) -> crate::semantic_error::Result<()> {
-        let (parsed_send, parsed_receive) = mpsc::channel();
-        let frame_readers = Arc::new(AtomicUsize::new(0));
+        let (parsed_send, parsed_receive) = mpsc::sync_channel(MAX_FRAME_READERS);
+        let frame_readers = Arc::new(CachePadded::new(AtomicUsize::new(0)));
+        let dropped_frames = Arc::new(CachePadded::new(AtomicU64::new(0)));
         while self.is_running() {
             let mut did_work = false;
             while let Ok((stream, request)) = parsed_receive.try_recv() {
@@ -193,6 +199,7 @@ impl WorkerRuntime {
                     } else {
                         let parsed_send = parsed_send.clone();
                         let frame_readers = Arc::clone(&frame_readers);
+                        let dropped_frames = Arc::clone(&dropped_frames);
                         thread::spawn(move || {
                             let mut stream = stream;
                             let request = protocol::read_request_with_deadline(
@@ -200,7 +207,17 @@ impl WorkerRuntime {
                                 Instant::now() + FRAME_READ_DEADLINE,
                             )
                             .map_err(|error| format!("protocol: {}", format_chain(&error)));
-                            let _ = parsed_send.send((stream, request));
+                            if let Err(TrySendError::Full((mut stream, _))) =
+                                parsed_send.try_send((stream, request))
+                            {
+                                dropped_frames.fetch_add(1, Ordering::Relaxed);
+                                let _ = write_reply(
+                                    &mut stream,
+                                    &WorkerReply::Error {
+                                        message: "semantic_admission: frame queue full".into(),
+                                    },
+                                );
+                            }
                             frame_readers.fetch_sub(1, Ordering::AcqRel);
                         });
                     }
@@ -233,7 +250,7 @@ impl WorkerRuntime {
                 thread::sleep(ACCEPT_SLEEP);
             }
         }
-        let _ = self.executor_send.send(ExecutorCommand::Shutdown);
+        let _ = self.executor_send.try_send(ExecutorCommand::Shutdown);
         self.rerank_lane.shutdown();
         Ok(())
     }
@@ -402,14 +419,41 @@ impl WorkerRuntime {
             inflight,
         };
         self.embed_state = EmbedLaneState::Executing;
-        if self
+        match self
             .executor_send
-            .send(ExecutorCommand::Execute(connection))
-            .is_err()
+            .try_send(ExecutorCommand::Execute(connection))
         {
-            self.embed_state = EmbedLaneState::Idle;
-            if class == RequestClass::Background {
-                self.background_roots.remove(&root_id);
+            Ok(()) => {}
+            Err(TrySendError::Full(ExecutorCommand::Execute(mut connection))) => {
+                self.embed_state = EmbedLaneState::Idle;
+                self.dropped_commands += 1;
+                if class == RequestClass::Background {
+                    self.background_roots.remove(&root_id);
+                }
+                let _ = write_reply(
+                    &mut connection.stream,
+                    &WorkerReply::Error {
+                        message: "semantic_worker: inference executor queue full".into(),
+                    },
+                );
+            }
+            Err(TrySendError::Disconnected(ExecutorCommand::Execute(mut connection))) => {
+                self.embed_state = EmbedLaneState::Idle;
+                if class == RequestClass::Background {
+                    self.background_roots.remove(&root_id);
+                }
+                let _ = write_reply(
+                    &mut connection.stream,
+                    &WorkerReply::Error {
+                        message: "semantic_worker: inference executor exited".into(),
+                    },
+                );
+            }
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.embed_state = EmbedLaneState::Idle;
+                if class == RequestClass::Background {
+                    self.background_roots.remove(&root_id);
+                }
             }
         }
     }
@@ -427,9 +471,15 @@ impl WorkerRuntime {
             .last_used
             .is_some_and(|used| used.elapsed() >= idle_unload)
         {
-            let _ = self.executor_send.send(ExecutorCommand::Unload);
-            self.embed_state = EmbedLaneState::Unloaded;
-            self.last_used = None;
+            match self.executor_send.try_send(ExecutorCommand::Unload) {
+                Ok(()) | Err(TrySendError::Disconnected(_)) => {
+                    self.embed_state = EmbedLaneState::Unloaded;
+                    self.last_used = None;
+                }
+                Err(TrySendError::Full(_)) => {
+                    self.dropped_commands += 1;
+                }
+            }
         }
     }
 
@@ -458,15 +508,18 @@ impl WorkerRuntime {
 
     fn start_loader(&mut self, now: Instant) {
         self.embed_state = EmbedLaneState::Loading;
-        if self
-            .executor_send
-            .send(ExecutorCommand::Load {
-                config: self.config.clone(),
-                cache: self.cache.clone(),
-            })
-            .is_err()
-        {
-            self.record_load_failure("semantic_worker: model loader exited".into(), now);
+        match self.executor_send.try_send(ExecutorCommand::Load {
+            config: self.config.clone(),
+            cache: self.cache.clone(),
+        }) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.embed_state = EmbedLaneState::Unloaded;
+                self.dropped_commands += 1;
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.record_load_failure("semantic_worker: model loader exited".into(), now);
+            }
         }
     }
 
@@ -574,7 +627,7 @@ impl WorkerRuntime {
     }
 }
 
-fn inference_loop(commands: Receiver<ExecutorCommand>, events: &Sender<ExecutorEvent>) {
+fn inference_loop(commands: Receiver<ExecutorCommand>, events: &SyncSender<ExecutorEvent>) {
     let mut engine: Option<Box<dyn Engine>> = None;
     // Lives as long as this thread, so a reload skips re-hashing unchanged assets.
     let mut digests = VerifiedAssetDigests::default();
@@ -673,8 +726,8 @@ mod tests {
     fn loaded_runtime(config: InferenceConfig) -> (WorkerRuntime, Receiver<ExecutorCommand>) {
         let handshake = Handshake::for_config(&config);
         let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         runtime.executor_receive = receive;
         runtime.executor_send = send;
         runtime.embed_state = EmbedLaneState::Loading;
@@ -713,7 +766,7 @@ mod tests {
         let unconfigured = InferenceConfig::default();
         let handshake = Handshake::for_config(&unconfigured);
         let mut runtime = WorkerRuntime::new(unconfigured, PathBuf::new(), handshake).unwrap();
-        let (send, commands) = mpsc::channel();
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
         assert_eq!(runtime.embed_state, EmbedLaneState::Unloaded);
@@ -725,7 +778,7 @@ mod tests {
         };
         let handshake = Handshake::for_config(&config);
         let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
-        let (send, commands) = mpsc::channel();
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         runtime.executor_send = send;
         runtime.start_eager_load(Instant::now());
         runtime.start_eager_load(Instant::now());
@@ -743,8 +796,8 @@ mod tests {
         let config = InferenceConfig::default();
         let handshake = Handshake::for_config(&config);
         let mut runtime = WorkerRuntime::new(config.clone(), PathBuf::new(), handshake).unwrap();
-        let (events, receive) = mpsc::channel();
-        let (send, commands) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         runtime.executor_receive = receive;
         runtime.executor_send = send;
         runtime.embed_state = EmbedLaneState::Loading;
@@ -788,7 +841,7 @@ mod tests {
     fn embed_lane_state_tracks_execution_and_ignores_stale_unload_while_loading() {
         let config = InferenceConfig::default();
         let (mut runtime, commands) = loaded_runtime(config.clone());
-        let (events, receive) = mpsc::channel();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
         runtime.executor_receive = receive;
 
         let (item, _peer) = queued_query(&config);
@@ -819,5 +872,24 @@ mod tests {
         events.send(ExecutorEvent::Unloaded).unwrap();
         runtime.poll_executor();
         assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
+    }
+
+    #[test]
+    fn full_executor_channel_sheds_embed_and_counts_drop() {
+        let config = InferenceConfig::default();
+        let (mut runtime, _commands) = loaded_runtime(config.clone());
+        let (send, _blocked) = mpsc::sync_channel(0);
+        runtime.executor_send = send;
+
+        let (item, mut peer) = queued_query(&config);
+        runtime.process_at(item, Instant::now());
+
+        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
+        assert_eq!(runtime.dropped_commands, 1);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        match protocol::read_reply_with_deadline(&mut peer, deadline).unwrap() {
+            WorkerReply::Error { message } => assert!(message.contains("queue full")),
+            other => panic!("expected Error reply, got {other:?}"),
+        }
     }
 }

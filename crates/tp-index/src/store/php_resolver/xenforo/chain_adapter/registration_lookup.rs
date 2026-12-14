@@ -193,7 +193,7 @@ fn collect_pending_rows<'a>(
     blocked_bases: &mut HashSet<String>,
 ) -> Result<Vec<PendingRow<'a>>> {
     let mut rows = Vec::new();
-    let mut proxy_owners = HashMap::<String, Vec<usize>>::new();
+    let mut proxy_owners = BTreeMap::<String, Vec<usize>>::new();
     for file in files {
         for (row_index, extension) in file.extensions.iter().enumerate() {
             if extension.active == Some(false) {
@@ -262,7 +262,7 @@ fn resolve_row_conflicts(
     source_candidate_count: &mut usize,
     blocked_bases: &mut HashSet<String>,
 ) -> Result<()> {
-    let mut implementation_owners = HashMap::<i64, Vec<(usize, String)>>::new();
+    let mut implementation_owners = BTreeMap::<i64, Vec<(usize, String)>>::new();
     let mut implementation_is_base = vec![false; rows.len()];
     for (pending_index, pending) in rows.iter_mut().enumerate() {
         let (Some(implementation_key), Some(base_key)) =

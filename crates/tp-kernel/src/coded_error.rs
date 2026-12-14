@@ -1,5 +1,5 @@
 //! Typed error codes behind the `code: message` text agents parse.
-//! Producers raise a [`CodedError`] built by [`coded!`] or attach one with
+//! Producers raise a [`CodedError`] built by [`crate::coded!`] or attach one with
 //! [`CodedContext`]; control flow matches [`CodedFailure`], never rendered text.
 //! Text that crosses a process boundary is parsed once by
 //! [`CodedError::from_relayed`]. Contract: `docs/diagnostics-contract.md#error-codes`.

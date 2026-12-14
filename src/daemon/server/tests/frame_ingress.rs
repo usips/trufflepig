@@ -204,6 +204,8 @@ fn pending_frame_capacity_refuses_the_next_silent_peer_without_blocking() {
 
     drop(overflow);
     drop(peers);
+    // Lets the accept loop release the closed peers' slots before the stop connects.
+    std::thread::sleep(Duration::from_millis(100));
     served.stop().unwrap();
 }
 

@@ -26,7 +26,7 @@ impl AssetFileIdentity {
     }
 }
 
-/// Pinned-asset digests verified by one owner, keyed by [`AssetFileIdentity`].
+/// Pinned-asset digests verified by one owner, keyed by `AssetFileIdentity`.
 /// Holds a handful of entries (one per pinned file), so lookup is linear.
 #[derive(Debug, Default)]
 pub struct VerifiedAssetDigests {

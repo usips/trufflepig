@@ -3,6 +3,7 @@ use super::super::{
     content_identity::{MODEL_MANIFEST, NORMALIZATION},
 };
 use crate::semantic_error::{Result, SemanticError};
+use crossbeam_utils::CachePadded;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,8 +11,8 @@ const NORM_TOLERANCE: f64 = 0.001;
 
 #[derive(Debug, Default)]
 pub(super) struct CacheCounters {
-    pub(super) corrupt_misses: AtomicU64,
-    pub(super) provenance_misses: AtomicU64,
+    pub(super) corrupt_misses: CachePadded<AtomicU64>,
+    pub(super) provenance_misses: CachePadded<AtomicU64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

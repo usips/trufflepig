@@ -570,7 +570,7 @@ fn publish_addon_extension_candidates(
         return Ok(());
     }
     let implementation = source_classes[0];
-    let mut targets = HashMap::<String, Vec<i64>>::new();
+    let mut targets = BTreeMap::<String, Vec<i64>>::new();
     for candidate in bases.iter().take(MAX_CANDIDATES) {
         insert_relationship(
             transaction,

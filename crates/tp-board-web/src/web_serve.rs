@@ -13,6 +13,7 @@ use super::{
     web_guard::{WebGuard, allowed_peer_ip, normalize_peer_ip},
     web_ops, web_routes,
 };
+use crossbeam_utils::CachePadded;
 use std::{
     io::{self, IsTerminal, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -146,9 +147,9 @@ pub(super) fn try_admit_drain(active: &AtomicUsize, limit: usize) -> bool {
 /// threads hold an `Arc` clone to release their slot on the way out.
 #[derive(Default)]
 pub(super) struct RefusalDrains {
-    active: AtomicUsize,
+    active: CachePadded<AtomicUsize>,
     #[cfg(test)]
-    max: AtomicUsize,
+    max: CachePadded<AtomicUsize>,
 }
 
 impl RefusalDrains {

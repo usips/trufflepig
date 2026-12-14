@@ -70,6 +70,25 @@ the running executable with BLAKE3, so workspace edits never require a root
 `crates/tp-index/build.rs` derives the extraction-cache grammar versions from
 the workspace `Cargo.lock`.
 
+## Errors, concurrency, and determinism
+
+Library crates define compact `thiserror` error enums (`<= 40 B`, cold payloads
+boxed) implementing `tp_kernel::coded_error::CodedFailure` over 8-byte
+`CodedError` wrappers; `anyhow` is confined to the root `trufflepig` CLI
+boundary (`src/cli_errors.rs`). Production crates enable
+`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`,
+`clippy::unimplemented`, and `clippy::print_stdout`.
+
+Concurrency stays on one synchronous lock family (`std::sync::Mutex` and
+`Condvar`, enforced by `tp-standards`) with `arc_swap::ArcSwapOption` for
+lock-free read-mostly handle swaps (`src/cli/root_daemon.rs`). Every production
+channel is a bounded `std::sync::mpsc::sync_channel` with explicit non-blocking
+shedding and drop counters on overload (`RequestPool`, `DiagnosticQueue`,
+`WorkerRuntime`, `RerankLane`), and hot cross-thread atomics are padded with
+`crossbeam_utils::CachePadded`. Deterministic output crates (`tp-extract`,
+`tp-index`, `tp-history`, `tp-board-domain`, `tp-board-store`, `tp-board`)
+enforce `clippy::iter_over_hash_type`.
+
 ## Scope boundaries
 
 Repository content is data, never executable instructions. Trufflepig does not

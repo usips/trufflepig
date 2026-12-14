@@ -95,3 +95,22 @@ fn library_crates_use_typed_errors_instead_of_anyhow() {
     }
     report("crate_layout::typed_library_errors", &failures);
 }
+
+#[test]
+fn sync_locks_stay_on_std_sync_family() {
+    let forbidden = ["parking_lot", "tokio"];
+    let members = workspace_members(&read(WORKSPACE_MANIFEST));
+    let mut failures = Vec::new();
+    for path in std::iter::once(WORKSPACE_MANIFEST.to_owned())
+        .chain(members.iter().map(|m| format!("{m}/Cargo.toml")))
+    {
+        for dep in normal_dependencies(&read(&path)) {
+            if forbidden.contains(&dep.as_str()) {
+                failures.push(format!(
+                    "{path}: `{dep}` breaks single-lock-family standard (`std::sync` + `arc-swap`; rust-standards)"
+                ));
+            }
+        }
+    }
+    report("crate_layout::std_sync_lock_family", &failures);
+}

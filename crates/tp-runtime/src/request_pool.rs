@@ -1,6 +1,7 @@
 //! Fixed worker threads draining a bounded request queue: a full queue refuses
 //! work instead of letting accepted connections wait unread. A panicking job
 //! never takes its worker down.
+use crossbeam_utils::CachePadded;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -87,7 +88,7 @@ pub struct RequestPool {
     workers: Mutex<Vec<JoinHandle<()>>>,
     max_workers: usize,
     /// Jobs queued or running.
-    pending: Arc<AtomicUsize>,
+    pending: Arc<CachePadded<AtomicUsize>>,
     shutting_down: Arc<AtomicBool>,
     metrics: Arc<Mutex<PoolMetrics>>,
     queue_capacity: usize,
@@ -98,7 +99,7 @@ impl RequestPool {
         let max_workers = size.workers.max(1);
         let (sender, receiver) = mpsc::sync_channel::<QueuedJob>(size.queue);
         let receiver = Arc::new(Mutex::new(receiver));
-        let pending = Arc::new(AtomicUsize::new(0));
+        let pending = Arc::new(CachePadded::new(AtomicUsize::new(0)));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let metrics = Arc::new(Mutex::new(PoolMetrics {
             queue_depth: 0,
