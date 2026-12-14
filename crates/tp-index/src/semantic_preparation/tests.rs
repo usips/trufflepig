@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
-use tp_semantic::Embedding;
+use tp_semantic::{Embedding, content_key};
 
 fn fixture(source: &str) -> Result<(TempDir, TempDir)> {
     let root = tp_test_support::try_scratch_dir()?;

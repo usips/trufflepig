@@ -5,6 +5,7 @@
 //! outcomes survive process restarts and are keyed by content, never region IDs.
 
 mod preparation_cache;
+mod preparation_snapshot;
 mod preparation_worker;
 
 #[doc(hidden)]
@@ -12,10 +13,14 @@ pub use preparation_worker::ClosureWorker;
 pub use preparation_worker::{EmbeddingWorker, ForegroundWorker, SharedWorker};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use preparation_snapshot::{
+    current_counts, open_index, read_generation, read_published_generation, snapshot_content_keys,
+    snapshot_size, snapshot_units,
+};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -25,8 +30,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-
-use tp_semantic::content_key;
 
 pub const SNAPSHOT_WINDOW: usize = 256;
 pub const MAX_BATCH: usize = 8;
@@ -778,171 +781,6 @@ fn current_status(
         return current_status(index, preparation);
     }
     preparation.counts_for_status(generation, total, cached, missing, failures)
-}
-
-fn current_counts(
-    index: &mut Connection,
-    preparation: &preparation_cache::PreparationCache,
-    generation: i64,
-) -> Result<(i64, usize, usize, usize, usize)> {
-    let mut offset = 0;
-    let mut total = 0;
-    let mut cached = 0;
-    let mut missing = 0;
-    let mut failures = 0;
-    loop {
-        let (observed, units) = snapshot_units(index, generation, offset)?;
-        if observed != generation {
-            return Ok((observed, 0, 0, 0, 0));
-        }
-        if units.is_empty() {
-            break;
-        }
-        total += units.len();
-        let cache_snapshot = preparation.snapshot()?;
-        let (window_cached, window_missing, window_failures) =
-            classify_units(preparation, &units, &cache_snapshot)?;
-        cached += window_cached;
-        missing += window_missing;
-        failures += window_failures;
-        offset += units.len();
-    }
-    Ok((generation, total, cached, missing, failures))
-}
-
-fn snapshot_size(index: &mut Connection, expected: i64) -> Result<(i64, usize)> {
-    let transaction = index.unchecked_transaction()?;
-    let observed = read_generation(&transaction)?;
-    let total: i64 = transaction.query_row(
-        "SELECT count(*) FROM regions r JOIN files f ON f.id=r.file_id WHERE f.revision IS NOT NULL",
-        [],
-        |row| row.get(0),
-    )?;
-    transaction.commit()?;
-    if observed != expected {
-        return Ok((observed, 0));
-    }
-    Ok((observed, total.try_into().context("invalid region count")?))
-}
-
-fn snapshot_units(
-    index: &mut Connection,
-    expected: i64,
-    offset: usize,
-) -> Result<(i64, Vec<EmbeddingInput>)> {
-    let transaction = index.unchecked_transaction()?;
-    let observed = read_generation(&transaction)?;
-    let mut units = Vec::with_capacity(SNAPSHOT_WINDOW);
-    if observed == expected {
-        let mut statement = transaction.prepare(
-            "SELECT r.body FROM regions r JOIN files f ON f.id=r.file_id
-             WHERE f.revision IS NOT NULL ORDER BY f.path,r.start,r.end,r.id
-             LIMIT ?1 OFFSET ?2",
-        )?;
-        let rows = statement.query_map(params![SNAPSHOT_WINDOW as i64, offset as i64], |row| {
-            row.get::<_, String>(0)
-        })?;
-        for row in rows {
-            let text = row?;
-            units.push(EmbeddingInput {
-                content_key: content_key(&text),
-                token_count: estimate_tokens(&text),
-                text,
-            });
-        }
-    }
-    transaction.commit()?;
-    Ok((observed, units))
-}
-
-fn snapshot_content_keys(
-    index: &mut Connection,
-    expected: i64,
-    total: usize,
-) -> Result<(i64, HashSet<String>)> {
-    let mut offset = 0;
-    let mut keys = HashSet::with_capacity(total);
-    loop {
-        let (observed, units) = snapshot_units(index, expected, offset)?;
-        if observed != expected {
-            return Ok((observed, keys));
-        }
-        if units.is_empty() {
-            break;
-        }
-        let count = units.len();
-        keys.extend(units.into_iter().map(|unit| unit.content_key));
-        offset += count;
-    }
-    Ok((expected, keys))
-}
-
-fn open_index(root: &Path, cache: &Path) -> Result<Connection> {
-    let root = root
-        .canonicalize()
-        .context("canonicalize preparation repository root")?;
-    if !root.is_dir() {
-        bail!(coded!(
-            PreparationUnavailable,
-            "repository root is not a directory"
-        ));
-    }
-    let cache = cache.canonicalize().or_else(|_| {
-        std::fs::create_dir_all(cache)?;
-        cache.canonicalize()
-    })?;
-    if root.starts_with(&cache) {
-        bail!(coded!(
-            PreparationUnavailable,
-            "cache must not contain repository root"
-        ));
-    }
-    let connection = Connection::open(cache.join("index.sqlite3"))?;
-    connection.busy_timeout(Duration::from_secs(10))?;
-    let stored_root: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE key='root'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    let expected_root = tp_core::path_codec::encode_path(&root);
-    if stored_root.as_deref() != Some(expected_root.as_str()) {
-        bail!(coded!(
-            PreparationCacheMismatch,
-            "cache belongs to another repository root"
-        ));
-    }
-    Ok(connection)
-}
-
-fn read_generation(connection: &Connection) -> Result<i64> {
-    Ok(connection
-        .query_row("SELECT value FROM meta WHERE key='generation'", [], |row| {
-            row.get::<_, String>(0)
-        })?
-        .parse()?)
-}
-
-/// Reads the epoch and generation in one statement so both name the same publication.
-fn read_published_generation(connection: &Connection) -> Result<PublishedGeneration> {
-    let (index_epoch, generation) = connection.query_row(
-        "SELECT (SELECT value FROM meta WHERE key='index_epoch'),
-                (SELECT value FROM meta WHERE key='generation')",
-        [],
-        |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-            ))
-        },
-    )?;
-    Ok(PublishedGeneration {
-        index_epoch: index_epoch.context("index epoch missing")?,
-        generation: generation.context("index generation missing")?.parse()?,
-    })
-}
-
-fn estimate_tokens(text: &str) -> usize {
-    text.len().div_ceil(4).max(1)
 }
 
 fn wait_from_run(generation: i64, run: preparation_cache::RunRecord) -> PreparationWait {

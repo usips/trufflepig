@@ -50,7 +50,8 @@ Library crates live under `crates/`; each depends only on crates listed before i
 | `tp-index` | store, publication, sources, search, results, semantic preparation, probes | `tp-core`, `tp-extract`, `tp-semantic` |
 | `tp-history` | Git history, blame, and source diffs | `tp-core`, `tp-extract`, `tp-index` |
 | `tp-board` | plan board, feedback, board web UI and its assets | `tp-core` |
-| `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/test-scratch`, Git & socket fixtures) | `tp-core` |
+| `tp-standards` | standalone standards gate crate (lines, docs, tree, names, layout, orphans, tuples, crate edges, build cache, debt ratchets) | none |
+| `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/t` scratch, Git & socket fixtures) | `tp-core` |
 | `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | all production crates |
 
 The root package pins `[[bin]] name = "trufflepig"`, keeps `default = []` so

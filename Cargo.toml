@@ -16,6 +16,7 @@ members = [
     "crates/tp-history",
     "crates/tp-index",
     "crates/tp-semantic",
+    "crates/tp-standards",
     "crates/tp-test-support",
 ]
 
@@ -110,6 +111,9 @@ debug = 0
 opt-level = 0
 
 [profile.dev.package.tp-semantic]
+opt-level = 0
+
+[profile.dev.package.tp-standards]
 opt-level = 0
 
 [profile.dev.package.tp-test-support]

@@ -1661,6 +1661,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tp-standards"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "tp-test-support"
 version = "0.1.0"
 dependencies = [
