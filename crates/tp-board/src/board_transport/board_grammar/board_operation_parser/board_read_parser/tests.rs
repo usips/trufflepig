@@ -5,7 +5,7 @@ use crate::board_test_support::parse_board_arguments as parse;
 #[test]
 fn pending_grammar_builds_a_bounded_notice_cursor() {
     use crate::board_grammar::{BoardCommand, parse as board_parse};
-    use crate::board_protocol::BoardOp;
+    use tp_board_domain::board_protocol::BoardOp;
 
     let args = ["board", "pending", "0"].map(str::to_owned);
     let options = parse(&args).unwrap();
@@ -23,7 +23,7 @@ fn pending_grammar_builds_a_bounded_notice_cursor() {
 #[test]
 fn board_collection_grammar_uses_frozen_typed_cursors_and_required_show_targets() {
     use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-    use crate::board_protocol::{BoardOp, EntryCursor, OverviewCursor};
+    use tp_board_domain::board_protocol::{BoardOp, EntryCursor, OverviewCursor};
     let examples = [
         vec!["board", "show"],
         vec!["board", "show", "--after=12:P7", "--through=90", "-n3"],
@@ -149,7 +149,7 @@ fn board_collection_grammar_rejects_wrong_cursor_types_and_cross_command_flags()
 #[test]
 fn receipt_grammar_requires_a_full_hexadecimal_request_key() {
     use crate::board_grammar::{BoardCommand, parse as board_parse};
-    use crate::board_protocol::BoardOp;
+    use tp_board_domain::board_protocol::BoardOp;
 
     let key = "ab".repeat(32);
     let args = ["board", "receipt", &key].map(str::to_owned);
@@ -178,7 +178,7 @@ fn receipt_grammar_requires_a_full_hexadecimal_request_key() {
 #[test]
 fn board_search_round_trip_preserves_raw_query_and_plan_scope() {
     use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-    use crate::board_protocol::BoardOp;
+    use tp_board_domain::board_protocol::BoardOp;
     let args = [
         "board",
         "search",

@@ -4,8 +4,9 @@ use super::{
     BoardHost, BoardHostBackendAccess, BoardRequest, BoardResult, Duration, OutputBudget,
     QueryDeadline, Result, bail,
 };
-use crate::{board_ids::PlanRevision, commit_ingest::IngestReport};
 use std::time::Instant;
+use tp_board_domain::board_ids::PlanRevision;
+use tp_board_store::commit_ingest::IngestReport;
 use tp_kernel::request_context::HarnessLabel;
 
 impl BoardHost {
@@ -72,7 +73,7 @@ impl BoardHost {
                     warnings.push("review git scan deadline reached".to_owned());
                     break;
                 }
-                match crate::commit_ingest::find_unlinked(
+                match tp_board_store::commit_ingest::find_unlinked(
                     &target.registration,
                     evidence.base.created_at,
                     agent,
@@ -80,7 +81,7 @@ impl BoardHost {
                 ) {
                     Ok(mut scan) => {
                         unlinked.extend(scan.commits);
-                        if let Err(error) = crate::commit_ingest::suppress_linked_warnings(
+                        if let Err(error) = tp_board_store::commit_ingest::suppress_linked_warnings(
                             &BoardHostBackendAccess(self, deadline.clone()),
                             &target.registration.repo_key,
                             &mut scan.warnings,
@@ -97,8 +98,9 @@ impl BoardHost {
             }
         }
         warnings.extend(reply.warnings.clone());
-        let packet =
-            crate::review_packet::assemble_review(evidence, agent, &targets, unlinked, warnings);
+        let packet = tp_board_store::review_packet::assemble_review(
+            evidence, agent, &targets, unlinked, warnings,
+        );
         Ok(crate::board_render::render_review(&packet, budget, &reply.backend)?.text)
     }
 }

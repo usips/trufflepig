@@ -1,12 +1,12 @@
 //! Manual commit links resolve one oid in the plan's registered repositories.
 use super::BoardHost;
-use crate::{
-    board_ids::TaskId,
-    board_protocol::{BoardError, BoardErrorCode, BoardOp, BoardRequest},
-    local_board::LocalBoard,
-};
 use anyhow::Result;
 use std::time::Duration;
+use tp_board_domain::{
+    board_ids::TaskId,
+    board_protocol::{BoardError, BoardErrorCode, BoardOp, BoardRequest},
+};
+use tp_board_store::local_board::LocalBoard;
 use tp_kernel::identity::GitOid;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -26,7 +26,7 @@ impl BoardHost {
         reader.require_commit_link_authority(
             &request.actor,
             task.plan,
-            super::super::super::local_board::unix_now()?,
+            tp_board_store::local_board::unix_now()?,
         )?;
         if targets.is_empty() {
             return Err(BoardError::new(
@@ -55,7 +55,7 @@ impl BoardHost {
                 )
                 .into());
             }
-            resolved = Some(crate::commit_ingest::read_commit(
+            resolved = Some(tp_board_store::commit_ingest::read_commit(
                 &target.registration,
                 oid,
                 deadline.remaining(),

@@ -3,11 +3,11 @@ use super::render_task::{
     commit_detail_counts, plan_claim_detail_counts, trim_commit_details, trim_plan_claim_details,
 };
 use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fits};
-use crate::board_protocol::{
+use anyhow::Result;
+use tp_board_domain::board_protocol::{
     BoardReply, BoardResult, EntryCursor, EntryRecord, EntryView, PlanView,
 };
-use crate::board_vocabulary::PlanText;
-use anyhow::Result;
+use tp_board_domain::board_vocabulary::PlanText;
 use tp_runtime::output::OutputBudget;
 
 #[derive(Clone, Copy)]

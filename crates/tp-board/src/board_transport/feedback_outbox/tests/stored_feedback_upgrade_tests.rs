@@ -1,7 +1,7 @@
 use super::super::*;
 use super::{RejectedImport, scratch};
-use crate::board_protocol::{BOARD_API, FeedbackVia};
-use crate::local_board::LocalBoard;
+use tp_board_domain::board_protocol::{BOARD_API, FeedbackVia};
+use tp_board_store::local_board::LocalBoard;
 
 // Persisted API 1 feedback layout, independent of the current serializer.
 const SAVED_M1_FEEDBACK: &str = r#"{
@@ -37,7 +37,7 @@ const SAVED_M1_FEEDBACK: &str = r#"{
 fn saved_m1_feedback_import_preserves_content_provenance_and_permanent_replay_key() {
     assert_eq!(BOARD_API, 16);
     let directory = scratch();
-    let config = crate::BoardConfig::for_database(directory.path().join("board.sqlite3"));
+    let config = tp_board_store::BoardConfig::for_database(directory.path().join("board.sqlite3"));
     let mut backend = LocalBoard::open(&config).unwrap();
     let stored: QueuedFeedback = serde_json::from_str(SAVED_M1_FEEDBACK).unwrap();
     assert_eq!(stored.request.api, 1);

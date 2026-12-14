@@ -2,11 +2,11 @@
 
 use super::line_cells::{author, source_suffix, vendor_suffix};
 use super::{cell, claim_line, entry_line};
-use crate::board_protocol::{
+use std::fmt::Write;
+use tp_board_domain::board_protocol::{
     ClaimRecord, CommitClaimBasis, GateStatus, LinkedCommit, PendingReply, ProgressEvidence,
     ProgressGateFact, TaskView, WorkerRecord,
 };
-use std::fmt::Write;
 
 pub(super) fn task_lines(text: &mut String, view: &TaskView) {
     let task = &view.task;
@@ -284,8 +284,8 @@ pub(super) fn pending_lines(text: &mut String, reply: &PendingReply) {
                     "{}\tkind={} reason={}",
                     notice.seq,
                     match notice.kind {
-                        crate::board_protocol::PendingNoticeKind::Entry => "entry",
-                        crate::board_protocol::PendingNoticeKind::Event => "event",
+                        tp_board_domain::board_protocol::PendingNoticeKind::Entry => "entry",
+                        tp_board_domain::board_protocol::PendingNoticeKind::Event => "event",
                     },
                     reason
                 )
@@ -307,16 +307,18 @@ pub(super) fn pending_lines(text: &mut String, reply: &PendingReply) {
     }
 }
 
-fn notice_reason_label(reason: crate::board_protocol::PendingNoticeReason) -> &'static str {
+fn notice_reason_label(
+    reason: tp_board_domain::board_protocol::PendingNoticeReason,
+) -> &'static str {
     match reason {
-        crate::board_protocol::PendingNoticeReason::Mention => "mention",
-        crate::board_protocol::PendingNoticeReason::Question => "question",
-        crate::board_protocol::PendingNoticeReason::Claim => "claim",
-        crate::board_protocol::PendingNoticeReason::Worker => "worker",
+        tp_board_domain::board_protocol::PendingNoticeReason::Mention => "mention",
+        tp_board_domain::board_protocol::PendingNoticeReason::Question => "question",
+        tp_board_domain::board_protocol::PendingNoticeReason::Claim => "claim",
+        tp_board_domain::board_protocol::PendingNoticeReason::Worker => "worker",
     }
 }
 
-fn event_line(text: &mut String, event: &crate::board_protocol::EventRecord) {
+fn event_line(text: &mut String, event: &tp_board_domain::board_protocol::EventRecord) {
     writeln!(
         text,
         "event {}\t{}\t{}\t{}{}{}",

@@ -3,7 +3,7 @@ use super::Arguments;
 use anyhow::Result;
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};
-use tp_board::board_protocol::{BoardError, BoardErrorCode};
+use tp_board_domain::board_protocol::{BoardError, BoardErrorCode};
 use tp_kernel::coded_error::{CodedError, ErrorCode};
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::{daemon_transport::DaemonReplyTimeout, query_deadline::QueryDeadline};

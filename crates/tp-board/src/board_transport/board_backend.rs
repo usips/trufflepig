@@ -10,43 +10,24 @@ mod progress_head;
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    board_config::{BoardConfig, BoardConfigCache},
-    board_ids::{EventSeq, RepoKey},
-    board_projects::{ProjectResolver, ResolvedProject},
-    board_protocol::{BoardError, BoardReply, BoardRequest},
-    commit_ingest::RepoIngestor,
-    feedback_outbox::ImportSummary,
-    local_board::LocalBoard,
-    repo_identity::RepoIdentityCache,
-};
+use crate::feedback_outbox::ImportSummary;
 use anyhow::Result;
 pub use board_wait::BOARD_INBOX_WAITER_LIMIT;
 use board_writer::check_deadline;
-pub(crate) use board_writer::ensure_feedback_import;
 use std::{
-    collections::BTreeSet,
     sync::{Arc, Condvar, Mutex, TryLockError, atomic::AtomicUsize},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use tp_kernel::identity::GitOid;
+use tp_board_domain::{BoardBackend, board_ids::EventSeq, board_protocol::BoardError};
+use tp_board_store::{
+    board_config::{BoardConfig, BoardConfigCache},
+    board_projects::{ProjectResolver, ResolvedProject},
+    commit_ingest::RepoIngestor,
+    local_board::LocalBoard,
+    repo_identity::RepoIdentityCache,
+};
 use tp_runtime::query_deadline::QueryDeadline;
-
-/// Typed operations return domain evidence; edge rendering and git stay outside it.
-pub trait BoardBackend: Send {
-    fn handle(&mut self, request: &BoardRequest) -> std::result::Result<BoardReply, BoardError>;
-    fn import_feedback(
-        &mut self,
-        request: &BoardRequest,
-    ) -> std::result::Result<BoardReply, BoardError>;
-    fn max_seq(&self) -> std::result::Result<EventSeq, BoardError>;
-    fn linked_commit_oids(
-        &self,
-        repo_key: &RepoKey,
-        oids: &[GitOid],
-    ) -> std::result::Result<BTreeSet<GitOid>, BoardError>;
-}
 
 #[derive(Clone, Default)]
 pub struct BoardHost {

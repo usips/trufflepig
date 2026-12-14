@@ -1,7 +1,7 @@
 use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-use crate::board_protocol::{BoardOp, TaskOrder};
 use crate::board_test_support::parse_board_arguments as parse;
-use crate::board_vocabulary::TaskColumn;
+use tp_board_domain::board_protocol::{BoardOp, TaskOrder};
+use tp_board_domain::board_vocabulary::TaskColumn;
 
 #[test]
 fn done_cli_round_trips_plan_project_and_recent_cursor() {

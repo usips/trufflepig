@@ -1,11 +1,28 @@
 use super::*;
-use crate::repo_identity::tests::FixtureRegistration;
-use crate::{board_projects::ProjectResolver, board_protocol::ReadScope};
 use serde_json::json;
 use std::fs;
+use tp_board_domain::board_protocol::{ReadScope, RepoRegistration};
+use tp_board_store::board_projects::ProjectResolver;
 use tp_test_support::GitFixture;
 mod host_project_fixture;
 use host_project_fixture::HostProjectFixture;
+
+trait FixtureRegistration {
+    fn registration(&self) -> RepoRegistration;
+}
+
+impl FixtureRegistration for GitFixture {
+    fn registration(&self) -> RepoRegistration {
+        tp_board_store::repo_identity::register_repository(
+            &self.root,
+            "fixture-host",
+            None,
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap()
+        .unwrap()
+    }
+}
 
 #[test]
 fn projects_counts_shared_plans_once_without_mutating_storage() {

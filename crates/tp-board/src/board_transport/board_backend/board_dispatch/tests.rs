@@ -1,8 +1,8 @@
 use super::*;
-use crate::board_ids::{PlanId, RepoKey};
-use crate::board_protocol::ReadScope;
-use crate::board_vocabulary::{PlanText, PlanTitle};
 use std::path::PathBuf;
+use tp_board_domain::board_ids::{PlanId, RepoKey};
+use tp_board_domain::board_protocol::ReadScope;
+use tp_board_domain::board_vocabulary::{PlanText, PlanTitle};
 
 fn registration() -> RepoRegistration {
     RepoRegistration {

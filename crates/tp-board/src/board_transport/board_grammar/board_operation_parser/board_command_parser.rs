@@ -7,16 +7,13 @@ use super::{
     board_syntax_validation::{check_flags, fixed_words, optional_text, word},
     board_task_claim_parser::{parse_claim, parse_task},
 };
-use crate::board_protocol::ReadScope;
-use crate::{
-    board_grammar::BoardArguments,
-    {
-        board_ids::{BoardRef, EntryId, EventSeq, PlanRevision},
-        board_protocol::BoardOp,
-        board_vocabulary::{EntryText, PlanText, PlanTitle},
-    },
-};
+use crate::board_grammar::BoardArguments;
 use anyhow::{Result, bail};
+use tp_board_domain::{
+    board_ids::{BoardRef, EntryId, EventSeq, PlanRevision},
+    board_protocol::{BoardOp, ReadScope},
+    board_vocabulary::{EntryText, PlanText, PlanTitle},
+};
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::HarnessLabel;
 

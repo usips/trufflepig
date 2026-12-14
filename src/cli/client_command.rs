@@ -71,7 +71,7 @@ impl ClientCommand {
         }
         if verb == "board-serve" {
             let address = options.board_listen_address();
-            return tp_board::board_web::serve(address).map(|()| String::new());
+            return tp_board_web::serve(address).map(|()| String::new());
         }
         if verb == "system-serve" {
             return crate::system::serve().map(|()| String::new());
@@ -85,7 +85,7 @@ impl ClientCommand {
             else {
                 unreachable!("web grammar produces a web command");
             };
-            return tp_board::board_web::link(target);
+            return tp_board_web::link(target);
         }
         if verb == "board" && options.words.get(1).is_some_and(|word| word == "pending") {
             let tp_board::board_grammar::BoardCommand::Op(_) =

@@ -1,13 +1,6 @@
 //! Deadline-bound writer access and imported-feedback dispatch.
 
 use super::{BoardBackend, BoardHost};
-use crate::{
-    board_ids::EventSeq,
-    board_protocol::{
-        BoardError, BoardOp, BoardReply, BoardRequest, BoardResult, ByeOutcome, ByeReply,
-    },
-    local_board::LocalBoard,
-};
 use anyhow::{Result, bail};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
@@ -15,6 +8,13 @@ use std::{
     sync::{Mutex, MutexGuard, TryLockError},
     time::Duration,
 };
+use tp_board_domain::{
+    board_ids::EventSeq,
+    board_protocol::{
+        BoardError, BoardOp, BoardReply, BoardRequest, BoardResult, ByeOutcome, ByeReply,
+    },
+};
+use tp_board_store::local_board::LocalBoard;
 use tp_runtime::query_deadline::QueryDeadline;
 
 impl BoardHost {
@@ -69,7 +69,7 @@ impl BoardHost {
         if matches!(request.op, BoardOp::Projects) {
             let config = self.config()?;
             let projects = self.projects(&request.actor.host, deadline)?;
-            return crate::board_projects::project_reply(&config, projects, deadline)
+            return tp_board_store::board_projects::project_reply(&config, projects, deadline)
                 .map_err(Into::into);
         }
         if !imported
@@ -166,7 +166,7 @@ impl BoardHost {
 /// that never said hello neither take the writer nor create storage. Any read
 /// failure defers to the writer path.
 fn settled_bye(
-    config: &crate::BoardConfig,
+    config: &tp_board_store::BoardConfig,
     request: &BoardRequest,
     deadline: &QueryDeadline,
 ) -> Option<BoardReply> {
@@ -217,7 +217,7 @@ impl BoardBackend for BoardHostBackendAccess<'_> {
     }
     fn linked_commit_oids(
         &self,
-        repo_key: &crate::board_ids::RepoKey,
+        repo_key: &tp_board_domain::board_ids::RepoKey,
         oids: &[tp_kernel::identity::GitOid],
     ) -> std::result::Result<std::collections::BTreeSet<tp_kernel::identity::GitOid>, BoardError>
     {
@@ -230,19 +230,7 @@ impl BoardBackend for BoardHostBackendAccess<'_> {
 pub(crate) fn ensure_feedback_import(
     request: &BoardRequest,
 ) -> std::result::Result<(), BoardError> {
-    if !matches!(
-        &request.op,
-        BoardOp::Feedback {
-            import_key: Some(_),
-            ..
-        }
-    ) {
-        return Err(BoardError::new(
-            crate::board_protocol::BoardErrorCode::InvalidOptions,
-            "import requires feedback with its permanent identity",
-        ));
-    }
-    Ok(())
+    request.validate_feedback_import()
 }
 
 pub(super) fn check_deadline(deadline: &QueryDeadline) -> Result<()> {

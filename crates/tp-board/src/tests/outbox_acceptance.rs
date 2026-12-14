@@ -1,8 +1,11 @@
-use super::super::board_backend::BoardBackend;
-use super::super::board_protocol::{BoardOp, BoardRequest, FeedbackMetadata};
-use super::super::board_vocabulary::{EntryText, FeedbackKind};
-use super::super::{feedback_outbox, local_board::LocalBoard};
+use super::super::feedback_outbox;
 use super::*;
+use tp_board_domain::{
+    BoardBackend,
+    board_protocol::{BoardOp, BoardRequest, FeedbackMetadata},
+    board_vocabulary::{EntryText, FeedbackKind},
+};
+use tp_board_store::local_board::LocalBoard;
 
 #[test]
 fn committed_outbox_aliases_remain_idempotent_after_manual_dedupe_expiry() {
@@ -20,7 +23,7 @@ fn committed_outbox_aliases_remain_idempotent_after_manual_dedupe_expiry() {
                 version: "acceptance".into(),
                 ..FeedbackMetadata::default()
             },
-            import_key: Some(crate::board_vocabulary::FeedbackImportKey::new()),
+            import_key: Some(tp_board_domain::board_vocabulary::FeedbackImportKey::new()),
         },
     );
     feedback_outbox::queue(&spool, &request).unwrap();
@@ -38,7 +41,7 @@ fn committed_outbox_aliases_remain_idempotent_after_manual_dedupe_expiry() {
         1
     );
     if let BoardOp::Feedback { import_key, .. } = &mut request.op {
-        *import_key = Some(crate::board_vocabulary::FeedbackImportKey::new());
+        *import_key = Some(tp_board_domain::board_vocabulary::FeedbackImportKey::new());
     }
     feedback_outbox::queue(&spool, &request).unwrap();
     let second = std::fs::read_dir(&spool)

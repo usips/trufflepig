@@ -1,8 +1,8 @@
 //! Explicit-plan Done validates project membership before the unchanged Tasks read.
 use super::{BoardHost, BoardOp, Duration, QueryDeadline, Result, bail, check_deadline};
-use crate::{
-    board_projects::project_read_helpers::select_project, board_protocol::TaskOrder,
-    board_vocabulary::TaskColumn, local_board::LocalBoard,
+use tp_board_domain::{board_protocol::TaskOrder, board_vocabulary::TaskColumn};
+use tp_board_store::{
+    board_projects::project_read_helpers::select_project, local_board::LocalBoard,
 };
 
 impl BoardHost {
@@ -58,14 +58,13 @@ impl BoardHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        board_backend::BoardBackend,
-        board_config::BoardConfig,
+    use tp_board_domain::{
+        BoardBackend,
         board_ids::RepoKey,
-        board_projects::ProjectResolver,
         board_protocol::BoardRequest,
         board_vocabulary::{PlanText, PlanTitle},
     };
+    use tp_board_store::{board_config::BoardConfig, board_projects::ProjectResolver};
     use tp_kernel::request_context::RequestContext;
     use tp_test_support::GitFixture;
 

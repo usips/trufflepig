@@ -1,5 +1,5 @@
 use super::*;
-use crate::board_protocol::ClaimResume;
+use tp_board_domain::board_protocol::ClaimResume;
 
 #[test]
 fn maintenance_import_backoff_caps_and_recovers_without_hot_polling() {
@@ -36,8 +36,8 @@ fn configuration_ttl_refresh_changes_existing_writer_claim_policy() {
     let create = BoardRequest::new(
         actor.clone(),
         BoardOp::New {
-            title: crate::board_vocabulary::PlanTitle::new("TTL test").unwrap(),
-            body: crate::board_vocabulary::PlanText::new("").unwrap(),
+            title: tp_board_domain::board_vocabulary::PlanTitle::new("TTL test").unwrap(),
+            body: tp_board_domain::board_vocabulary::PlanText::new("").unwrap(),
             repo_key: None,
         },
     );
@@ -52,8 +52,8 @@ fn configuration_ttl_refresh_changes_existing_writer_claim_policy() {
                 actor.clone(),
                 BoardOp::CarveClaim {
                     plan,
-                    title: crate::board_vocabulary::PlanTitle::new("Owned task").unwrap(),
-                    scope: crate::board_vocabulary::EntryText::new("ttl policy").unwrap(),
+                    title: tp_board_domain::board_vocabulary::PlanTitle::new("Owned task").unwrap(),
+                    scope: tp_board_domain::board_vocabulary::EntryText::new("ttl policy").unwrap(),
                     section: None,
                 },
             ),
@@ -75,7 +75,7 @@ fn configuration_ttl_refresh_changes_existing_writer_claim_policy() {
         takeover,
         BoardOp::ClaimTask {
             task,
-            scope: Some(crate::board_vocabulary::EntryText::new("new owner").unwrap()),
+            scope: Some(tp_board_domain::board_vocabulary::EntryText::new("new owner").unwrap()),
             resume: ClaimResume::No,
             delegate: None,
         },

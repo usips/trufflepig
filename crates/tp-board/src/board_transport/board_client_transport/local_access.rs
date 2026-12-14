@@ -1,5 +1,4 @@
 use super::{BoardConfig, BoardGateway};
-use crate::board_protocol::BoardErrorCode;
 use anyhow::Result;
 use std::{
     io,
@@ -9,6 +8,7 @@ use std::{
     },
     path::{Path, PathBuf},
 };
+use tp_board_domain::board_protocol::BoardErrorCode;
 
 /// Uses a nonblocking Unix connect so the diagnostic cannot stall on a full backlog.
 #[expect(

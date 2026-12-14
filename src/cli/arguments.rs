@@ -343,7 +343,7 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
             bail!(coded!(Usage, "board-serve [--listen 127.0.0.1:7341]"));
         }
         let address = options.board_listen_address();
-        if tp_board::board_web::web_guard::require_supported_bind_address(address).is_err() {
+        if tp_board_web::web_guard::require_supported_bind_address(address).is_err() {
             bail!(coded!(
                 InvalidOptions,
                 "unsupported board-serve bind address"

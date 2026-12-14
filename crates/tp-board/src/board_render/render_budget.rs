@@ -5,11 +5,11 @@ mod collection_budget;
 pub(super) use collection_budget::render_collections;
 
 use super::{cell, footer, lines_result};
-use crate::board_ids::{EventSeq, PlanId};
-use crate::board_protocol::{BoardReply, BoardResult};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::fmt::Write;
+use tp_board_domain::board_ids::{EventSeq, PlanId};
+use tp_board_domain::board_protocol::{BoardReply, BoardResult};
 use tp_kernel::output_format::OutputFormat;
 use tp_runtime::output::OutputBudget;
 
@@ -166,7 +166,7 @@ pub(super) fn committed_receipt(result: &BoardResult) -> Option<String> {
             change.deduplicated
         ),
         BoardResult::Receipt(receipt)
-            if receipt.state == crate::board_protocol::BoardReceiptState::Committed =>
+            if receipt.state == tp_board_domain::board_protocol::BoardReceiptState::Committed =>
         {
             let Some(change) = &receipt.change else {
                 return None;

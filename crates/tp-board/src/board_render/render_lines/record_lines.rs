@@ -1,11 +1,11 @@
 //! Plan, revision, entry, and claim records share their line-format presentation.
 
 use super::{author, cell, recipient, source_suffix, vendor_suffix};
-use crate::board_protocol::{
+use std::fmt::Write;
+use tp_board_domain::board_protocol::{
     ClaimRecord, EntryRecord, FeedbackVia, GrantSource, PlanView, RevisionRecord,
 };
-use crate::board_vocabulary::TaskColumn;
-use std::fmt::Write;
+use tp_board_domain::board_vocabulary::TaskColumn;
 
 pub(super) fn plan_lines(text: &mut String, view: &PlanView) {
     writeln!(

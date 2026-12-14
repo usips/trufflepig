@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use tp_board::BOARD_API;
+use tp_board_domain::BOARD_API;
 use tp_test_support::scratch;
 
 const CHILD_MODE: &str = "TRUFFLEPIG_BOARD_RETRY_PROBE_CHILD";

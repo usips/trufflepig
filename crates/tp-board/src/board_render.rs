@@ -26,10 +26,12 @@ use render_lines::{cell, claim_line, diff_lines, entry_line, footer, lines_resul
 use render_pending::render_pending;
 use render_task::render_task;
 
-use super::board_ids::EventSeq;
-use super::board_protocol::{BOARD_API, BoardReply, BoardResult};
-use super::review_packet::assemble_review;
 use anyhow::{Result, bail};
+use tp_board_domain::{
+    board_ids::EventSeq,
+    board_protocol::{BOARD_API, BoardReply, BoardResult},
+};
+use tp_board_store::review_packet::assemble_review;
 use tp_kernel::output_format::OutputFormat;
 use tp_runtime::output::OutputBudget;
 

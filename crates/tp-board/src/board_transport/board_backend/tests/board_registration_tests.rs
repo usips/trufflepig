@@ -27,7 +27,7 @@ fn configured_repository_identity_conflicts_block_reads_and_writes_before_mutati
             row.get(0)
         })
         .unwrap();
-    let conflicting = crate::board_ids::RepoKey::parse(&"f".repeat(40)).unwrap();
+    let conflicting = tp_board_domain::board_ids::RepoKey::parse(&"f".repeat(40)).unwrap();
     assert_ne!(existing, conflicting.as_str());
     config
         .repos
@@ -42,7 +42,7 @@ fn configured_repository_identity_conflicts_block_reads_and_writes_before_mutati
         let error = run(&words).unwrap_err();
         assert_eq!(
             error.downcast_ref::<BoardError>().map(|error| error.code),
-            Some(crate::board_protocol::BoardErrorCode::InvalidOptions)
+            Some(tp_board_domain::board_protocol::BoardErrorCode::InvalidOptions)
         );
         assert!(error.to_string().contains(&existing));
         assert!(error.to_string().contains(conflicting.as_str()));

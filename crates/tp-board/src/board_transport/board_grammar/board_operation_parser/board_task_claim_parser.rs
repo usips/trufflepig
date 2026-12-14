@@ -3,15 +3,13 @@ use super::{
     BoardTextPayload,
     board_syntax_validation::{check_flags, fixed_words, optional_text, recipient, word},
 };
-use crate::{
-    board_grammar::BoardArguments,
-    {
-        board_ids::{BoardRef, EntryId},
-        board_protocol::{BoardOp, ClaimDelegate, ClaimResume},
-        board_vocabulary::{EntryText, PlanTitle, TaskColumn},
-    },
-};
+use crate::board_grammar::BoardArguments;
 use anyhow::{Result, bail};
+use tp_board_domain::{
+    board_ids::{BoardRef, EntryId},
+    board_protocol::{BoardOp, ClaimDelegate, ClaimResume},
+    board_vocabulary::{EntryText, PlanTitle, TaskColumn},
+};
 use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn parse_task(options: &BoardArguments, payload: &BoardTextPayload) -> Result<BoardOp> {

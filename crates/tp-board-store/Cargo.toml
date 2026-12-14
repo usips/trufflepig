@@ -1,0 +1,28 @@
+[package]
+name = "tp-board-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+libc.workspace = true
+pulldown-cmark.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tp-board-domain.workspace = true
+tp-kernel.workspace = true
+tp-runtime.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+tempfile.workspace = true
+tp-test-support.workspace = true

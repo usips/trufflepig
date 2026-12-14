@@ -1,7 +1,7 @@
 //! Bounded collection pages retain their sequence boundaries in line output.
 use super::{author, cell, claim_line, entry_line, source_suffix, vendor_suffix};
-use crate::board_protocol::{BoardResult, FeedbackVia};
 use std::fmt::Write;
+use tp_board_domain::board_protocol::{BoardResult, FeedbackVia};
 
 #[expect(
     clippy::too_many_lines,

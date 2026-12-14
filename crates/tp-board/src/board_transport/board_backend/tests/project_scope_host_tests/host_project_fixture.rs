@@ -1,10 +1,10 @@
 use super::*;
-use crate::{
+use std::path::Path;
+use tp_board_domain::{
     board_ids::PlanId,
     board_protocol::BOARD_API,
     board_vocabulary::{PlanText, PlanTitle},
 };
-use std::path::Path;
 use tp_runtime::workspace_config::WorkspaceConfig;
 
 pub(super) struct HostProjectFixture {

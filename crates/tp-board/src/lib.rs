@@ -6,33 +6,22 @@
 #[macro_use]
 extern crate tp_kernel;
 
-pub mod board_domain;
-pub(crate) mod board_markup;
-pub mod board_projects;
-pub mod board_web;
-pub use board_domain::{board_actor, board_ids, board_protocol, board_vocabulary};
-use tp_kernel::coded_error::CodedContext;
-pub mod board_transport;
-pub use board_transport::{board_backend, board_config, board_grammar, feedback_outbox};
-pub mod board_git;
-pub use board_git::{commit_ingest, commit_trailers, repo_identity, review_packet};
 pub mod board_render;
-pub mod board_runtime_markers;
+pub mod board_transport;
+pub use board_transport::{board_backend, board_grammar, feedback_outbox};
 #[cfg(test)]
 pub(crate) mod board_test_support;
-pub mod local_board;
 #[cfg(test)]
 mod tests;
 
-pub use board_backend::{BoardBackend, BoardHost};
-pub use board_config::BoardConfig;
-pub use board_protocol::{BOARD_API, BoardError, BoardOp, BoardRequest, BoardRequestKey};
-pub use local_board::SCHEMA_VERSION;
+pub use board_backend::BoardHost;
 
 use anyhow::{Result, bail, ensure};
-use board_grammar::BoardArguments;
-use board_grammar::BoardCommand;
+use board_grammar::{BoardArguments, BoardCommand};
 use std::io::Read;
+use tp_board_domain::board_protocol::{self, BoardError, BoardOp, BoardRequest};
+use tp_board_store::{board_config::BoardConfig, repo_identity};
+use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -143,7 +132,7 @@ pub(crate) fn schema_upgrade_advice(error: anyhow::Error) -> anyhow::Error {
 }
 
 fn domain_error(error: &anyhow::Error) -> bool {
-    if let Some(code) = board_protocol::BoardErrorCode::from_error(error) {
+    if let Some(code) = tp_board_store::local_board::classify_store_error(error) {
         return code.is_domain_answer();
     }
     if error

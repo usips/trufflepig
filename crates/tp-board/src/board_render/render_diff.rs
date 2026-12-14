@@ -1,10 +1,10 @@
 //! Revision diffs retain their recovery hint when the body exceeds the budget.
 
 use super::{BoardOmitted, RenderedBoard, cell, diff_lines, footer, require_fits};
-use crate::board_protocol::{BoardReply, RevisionDiff};
-use crate::review_packet::{SsotDiff, build_ssot_diff};
 use anyhow::Result;
 use std::fmt::Write;
+use tp_board_domain::board_protocol::{BoardReply, RevisionDiff};
+use tp_board_store::review_packet::{SsotDiff, build_ssot_diff};
 use tp_kernel::output_format::OutputFormat;
 use tp_runtime::output::OutputBudget;
 

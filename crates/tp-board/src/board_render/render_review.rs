@@ -3,10 +3,10 @@
 mod review_packet_text;
 
 use super::{RenderedBoard, fit_items};
-use crate::review_packet::ReviewPacket;
 use anyhow::{Result, bail};
 use review_packet_text::review_text;
 use serde::Serialize;
+use tp_board_store::review_packet::ReviewPacket;
 use tp_runtime::output::OutputBudget;
 
 #[expect(

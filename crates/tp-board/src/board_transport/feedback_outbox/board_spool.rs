@@ -1,13 +1,13 @@
 //! Private spool creation and atomic feedback record publication.
 
 use super::{QueuedFeedback, invalid_record, io_error, json_error, new_import_key, read_record};
-use crate::board_protocol::BoardError;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
+use tp_board_domain::board_protocol::BoardError;
 
 pub(super) fn publish_atomic(path: &Path, bytes: &[u8]) -> Result<(), BoardError> {
     let parent = path

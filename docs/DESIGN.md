@@ -50,10 +50,13 @@ Library crates live under `crates/`; each depends only on crates listed before i
 | `tp-semantic` | embeddings, rerank, the inference worker; `semantic` and `semantic-cuda` features | `tp-kernel`, `tp-runtime` |
 | `tp-index` | store, publication, sources, search, results, probes, optional semantic preparation (`semantic` feature) | `tp-extract`, `tp-kernel`, `tp-runtime`, optional `tp-semantic` |
 | `tp-history` | Git history, blame, and source diffs | `tp-extract`, `tp-index`, `tp-kernel`, `tp-runtime` |
-| `tp-board` | plan board, feedback, board web UI and its assets | `tp-kernel`, `tp-runtime` |
+| `tp-board-domain` | pure zero-I/O board actors, validated IDs, vocabulary, protocol ops/records, `BoardBackend` trait | `tp-kernel` |
+| `tp-board-store` | durable SQLite board store, Git commit ingest/review packets, board config, projects, markup, runtime markers | `tp-board-domain`, `tp-kernel`, `tp-runtime` |
+| `tp-board-web` | local/LAN board HTTP server, HMAC guard, SSE stream, and embedded web UI assets | `tp-board-domain`, `tp-board-store`, `tp-kernel`, `tp-runtime` |
+| `tp-board` | board CLI grammar, router/client transport, `BoardHost`, feedback outbox, and budgeted rendering | `tp-board-domain`, `tp-board-store`, `tp-kernel`, `tp-runtime` |
 | `tp-standards` | standalone standards gate crate (lines, docs, tree, names, layout, orphans, tuples, crate edges, build cache, debt ratchets) | none |
 | `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/t` scratch, Git & socket fixtures) | `tp-kernel` |
-| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | `tp-board`, `tp-extract`, `tp-history`, `tp-index`, `tp-kernel`, `tp-runtime`, optional `tp-semantic` |
+| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | `tp-board`, `tp-board-domain`, `tp-board-store`, `tp-board-web`, `tp-extract`, `tp-history`, `tp-index`, `tp-kernel`, `tp-runtime`, optional `tp-semantic` |
 
 The root package pins `[[bin]] name = "trufflepig"`, keeps `default = []` so
 default installs stay minimal and CPU-only (zero `tp-semantic`, ONNX Runtime,

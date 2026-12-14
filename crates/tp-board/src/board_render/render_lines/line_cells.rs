@@ -1,9 +1,9 @@
 //! Escaped cells keep user-authored text inside controlled line-format grammar.
 
-use crate::board_actor::{AgentVendor, BoardActor, BoardRecipient};
-use crate::board_ids::PlanId;
-use crate::board_protocol::AuthoritySource;
 use std::fmt::Write;
+use tp_board_domain::board_actor::{AgentVendor, BoardActor, BoardRecipient};
+use tp_board_domain::board_ids::PlanId;
+use tp_board_domain::board_protocol::AuthoritySource;
 use tp_kernel::request_context::ActorOrigin;
 
 pub(in crate::board_render) fn author(

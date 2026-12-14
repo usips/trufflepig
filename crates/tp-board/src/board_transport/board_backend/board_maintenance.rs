@@ -4,14 +4,14 @@ use super::{
     BoardHost, BoardMaintenanceClock,
     board_writer::{BoardHostBackendAccess, lock_before},
 };
-use crate::{
-    board_actor::BoardActor,
-    board_protocol::{BoardError, BoardOp, BoardRequest, BoardResult, RepoScanTarget},
-};
 use anyhow::{Result, bail};
 use std::{
     sync::TryLockError,
     time::{Duration, Instant},
+};
+use tp_board_domain::{
+    board_actor::BoardActor,
+    board_protocol::{BoardError, BoardOp, BoardRequest, BoardResult, RepoScanTarget},
 };
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -80,7 +80,7 @@ impl BoardMaintenanceClock {
                 let error = match outcome {
                     Ok(Err(error)) => error,
                     _ => BoardError::new(
-                        crate::board_protocol::BoardErrorCode::BoardUnavailable,
+                        tp_board_domain::board_protocol::BoardErrorCode::BoardUnavailable,
                         "maintenance worker panicked",
                     ),
                 };
@@ -109,7 +109,7 @@ impl BoardHost {
     pub(super) fn repositories(
         &self,
         actor: &BoardActor,
-        plan: Option<crate::board_ids::PlanId>,
+        plan: Option<tp_board_domain::board_ids::PlanId>,
         deadline: &QueryDeadline,
     ) -> Result<Vec<RepoScanTarget>> {
         let system_actor = BoardActor::system(&actor.user, &actor.host)?;
@@ -131,9 +131,12 @@ impl BoardHost {
     pub(super) fn ingest(
         &self,
         actor: &BoardActor,
-        plan: Option<crate::board_ids::PlanId>,
+        plan: Option<tp_board_domain::board_ids::PlanId>,
         deadline: &QueryDeadline,
-    ) -> Result<(Vec<RepoScanTarget>, crate::commit_ingest::IngestReport)> {
+    ) -> Result<(
+        Vec<RepoScanTarget>,
+        tp_board_store::commit_ingest::IngestReport,
+    )> {
         let actor = BoardActor::system(&actor.user, &actor.host)?;
         let mut targets = self.repositories(&actor, plan, deadline)?;
         let mut ingestor = match lock_before(&self.inner.ingestor, deadline, "ingest") {
@@ -141,9 +144,9 @@ impl BoardHost {
             Err(error) => {
                 return Ok((
                     targets,
-                    crate::commit_ingest::IngestReport {
+                    tp_board_store::commit_ingest::IngestReport {
                         errors: vec![format!("{error:#}")],
-                        ..crate::commit_ingest::IngestReport::default()
+                        ..tp_board_store::commit_ingest::IngestReport::default()
                     },
                 ));
             }
@@ -231,7 +234,7 @@ impl BoardHost {
                 }))
                 .unwrap_or_else(|_| {
                     Err(BoardError::new(
-                        crate::board_protocol::BoardErrorCode::BoardUnavailable,
+                        tp_board_domain::board_protocol::BoardErrorCode::BoardUnavailable,
                         "maintenance worker panicked",
                     ))
                 })
@@ -277,8 +280,9 @@ impl BoardHost {
         let Ok(backend) = self.inner.backend.try_lock() else {
             return Ok(false);
         };
-        backend
-            .as_ref()
-            .map_or(Ok(false), crate::local_board::LocalBoard::checkpoint_wal)
+        backend.as_ref().map_or(
+            Ok(false),
+            tp_board_store::local_board::LocalBoard::checkpoint_wal,
+        )
     }
 }

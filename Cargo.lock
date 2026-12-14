@@ -1549,7 +1549,37 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
- "fs2",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tp-board-domain",
+ "tp-board-store",
+ "tp-kernel",
+ "tp-runtime",
+ "tp-test-support",
+ "uuid",
+]
+
+[[package]]
+name = "tp-board-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "serde",
+ "serde_json",
+ "tp-kernel",
+ "uuid",
+]
+
+[[package]]
+name = "tp-board-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
  "libc",
  "pulldown-cmark",
  "rusqlite",
@@ -1558,6 +1588,28 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+ "tp-board-domain",
+ "tp-kernel",
+ "tp-runtime",
+ "tp-test-support",
+ "uuid",
+]
+
+[[package]]
+name = "tp-board-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fs2",
+ "libc",
+ "pulldown-cmark",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tp-board-domain",
+ "tp-board-store",
  "tp-kernel",
  "tp-runtime",
  "tp-test-support",
@@ -1808,6 +1860,9 @@ dependencies = [
  "tempfile",
  "toml",
  "tp-board",
+ "tp-board-domain",
+ "tp-board-store",
+ "tp-board-web",
  "tp-extract",
  "tp-history",
  "tp-index",

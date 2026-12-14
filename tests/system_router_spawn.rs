@@ -6,7 +6,8 @@ use std::{
     process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
-use tp_board::{BOARD_API, SCHEMA_VERSION};
+use tp_board_domain::BOARD_API;
+use tp_board_store::SCHEMA_VERSION;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::daemon_transport::{PROXY_REPLY_WAIT, request_by, stop};
 use tp_runtime::query_deadline::QueryDeadline;

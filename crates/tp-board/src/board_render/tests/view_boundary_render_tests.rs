@@ -12,8 +12,8 @@ fn entry_prefix_preserves_metadata_and_recomputes_cursors() {
         .collect::<Vec<_>>();
     let feedback = FeedbackRecord {
         entry: primary.clone(),
-        kind: crate::board_vocabulary::FeedbackKind::Missing,
-        state: crate::board_vocabulary::FeedbackState::Open,
+        kind: tp_board_domain::board_vocabulary::FeedbackKind::Missing,
+        state: tp_board_domain::board_vocabulary::FeedbackState::Open,
         metadata: FeedbackMetadata {
             version: "frozen-version".into(),
             cwd: "/checkout".into(),

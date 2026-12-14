@@ -1,8 +1,8 @@
 //! Unified diff lines preserve context coordinates and missing-newline markers.
 
 use super::cell;
-use crate::review_packet::SsotDiff;
 use std::fmt::Write;
+use tp_board_store::review_packet::SsotDiff;
 
 pub(in crate::board_render) fn diff_lines(text: &mut String, diff: &SsotDiff) {
     for hunk in &diff.hunks {

@@ -1,5 +1,5 @@
 use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-use crate::board_protocol::BoardOp;
+use tp_board_domain::board_protocol::BoardOp;
 use tp_kernel::coded_error::{ErrorCode, coded_error};
 
 #[test]

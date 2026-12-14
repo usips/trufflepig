@@ -1,7 +1,9 @@
-use super::super::board_backend::BoardBackend;
-use super::super::board_protocol::{BoardOp, BoardRequest};
-use super::super::local_board::LocalBoard;
 use super::*;
+use tp_board_domain::{
+    BoardBackend,
+    board_protocol::{BoardOp, BoardRequest},
+};
+use tp_board_store::local_board::LocalBoard;
 
 /// Seed a crossed-claim branch and ingest it, returning the linked oid.
 fn ingest_crossed_claim() -> (EdgeFixture, String) {
@@ -117,15 +119,15 @@ fn unrecognized_git_coauthor_ingests_and_reply_evidence_round_trips() {
             },
         ))
         .unwrap();
-    let decoded: crate::board_protocol::BoardReply =
+    let decoded: tp_board_domain::board_protocol::BoardReply =
         serde_json::from_str(&serde_json::to_string(&reply).unwrap()).unwrap();
-    let crate::board_protocol::BoardResult::Plan(view) = decoded.result else {
+    let tp_board_domain::board_protocol::BoardResult::Plan(view) = decoded.result else {
         panic!("expected plan view");
     };
     let scanned_entry = view
         .entries
         .iter()
-        .find(|entry| entry.kind == crate::board_vocabulary::EntryKind::Commit)
+        .find(|entry| entry.kind == tp_board_domain::board_vocabulary::EntryKind::Commit)
         .expect("scan should create a commit entry");
     assert!(scanned_entry.actor.harness.is_system());
     assert_eq!(scanned_entry.actor.session, "ingest");

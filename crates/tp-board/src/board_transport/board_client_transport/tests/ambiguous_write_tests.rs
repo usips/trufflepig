@@ -1,11 +1,11 @@
 use super::*;
-use crate::{
+use tp_board_domain::{
+    BoardBackend,
     board_actor::BoardActor,
-    board_backend::BoardBackend,
     board_protocol::{BoardOp, BoardRequest, BoardResult},
     board_vocabulary::{PlanText, PlanTitle},
-    local_board::LocalBoard,
 };
+use tp_board_store::local_board::LocalBoard;
 
 fn reply_timeout() -> anyhow::Error {
     tp_runtime::daemon_transport::DaemonReplyTimeout::new(
@@ -139,7 +139,7 @@ fn ambiguous_feedback_timeout_still_uses_its_durable_outbox() {
     assert!(!key.is_empty());
 }
 
-fn create_plan(database: &Path, actor: BoardActor) -> crate::board_ids::PlanId {
+fn create_plan(database: &Path, actor: BoardActor) -> tp_board_domain::board_ids::PlanId {
     let mut board = LocalBoard::open_path(database, Duration::from_secs(120)).unwrap();
     let reply = board
         .handle(&BoardRequest::new(

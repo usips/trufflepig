@@ -5,13 +5,13 @@ mod stored_feedback_upgrade_tests;
 
 use super::board_spool::private_directory_owned_by;
 use super::*;
-use crate::board_actor::BoardActor;
-use crate::board_ids::{EntryId, EventSeq, RepoKey};
-use crate::board_protocol::{BoardChange, FeedbackMetadata};
-use crate::board_vocabulary::{EntryText, FeedbackKind};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use tp_board_domain::board_actor::BoardActor;
+use tp_board_domain::board_ids::{EntryId, EventSeq, RepoKey};
+use tp_board_domain::board_protocol::{BoardChange, FeedbackMetadata};
+use tp_board_domain::board_vocabulary::{EntryText, FeedbackKind};
 use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::HarnessLabel;
 
@@ -125,7 +125,7 @@ impl BoardBackend for SqliteRejectedImport {
             rusqlite::ffi::Error::new(self.raw_code),
             Some("simulated storage failure".into()),
         );
-        Err(BoardError::from(
+        Err(tp_board_store::local_board::store_error_from_anyhow(
             anyhow::Error::new(sqlite).context("import feedback"),
         ))
     }
@@ -154,7 +154,9 @@ impl BoardBackend for CorruptDbImport {
     fn handle(&mut self, _: &BoardRequest) -> Result<BoardReply, BoardError> {
         self.conn
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .map_err(|error| BoardError::from(anyhow::Error::new(error)))?;
+            .map_err(|error| {
+                tp_board_store::local_board::store_error_from_anyhow(anyhow::Error::new(error))
+            })?;
         unreachable!("garbage database unexpectedly answered");
     }
     fn import_feedback(&mut self, request: &BoardRequest) -> Result<BoardReply, BoardError> {

@@ -5,8 +5,8 @@ fn router_status_reports_supported_and_file_schema_versions() {
     let directory = tp_test_support::scratch("board-status-");
     let database = directory.path().join("board.sqlite3");
     let executable = std::env::current_exe().unwrap();
-    let config = tp_board::BoardConfig::for_database(&database);
-    drop(tp_board::local_board::LocalBoard::open(&config).unwrap());
+    let config = tp_board_store::BoardConfig::for_database(&database);
+    drop(tp_board_store::local_board::LocalBoard::open(&config).unwrap());
     let router = SystemRouter {
         runtime: Some(directory.path().join("runtime")),
         cache_base: None,
@@ -34,18 +34,19 @@ fn router_status_reports_supported_and_file_schema_versions() {
         status["lifecycle"],
         serde_json::json!({ "supervisor": "detached" })
     );
-    assert_eq!(status["board_api"], tp_board::BOARD_API);
+    assert_eq!(status["board_api"], tp_board_domain::BOARD_API);
     assert_eq!(status["board_db"], serde_json::json!(database));
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
-    assert_eq!(status["schema_file"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
+    assert_eq!(status["schema_file"], tp_board_store::SCHEMA_VERSION);
 }
 
 #[test]
 fn router_status_reports_migrated_schema_after_startup_migration() {
     let directory = tp_test_support::scratch("board-status-");
     let database = directory.path().join("board.sqlite3");
-    tp_board::local_board::seed_storage_schema(&database, tp_board::SCHEMA_VERSION - 1).unwrap();
-    let config = tp_board::BoardConfig::for_database(&database);
+    tp_board_store::local_board::seed_storage_schema(&database, tp_board_store::SCHEMA_VERSION - 1)
+        .unwrap();
+    let config = tp_board_store::BoardConfig::for_database(&database);
     let board = tp_board::BoardHost::with_config(config);
     board.ensure_writer(QueryDeadline::start()).unwrap();
     let router = SystemRouter {
@@ -64,8 +65,8 @@ fn router_status_reports_migrated_schema_after_startup_migration() {
         .unwrap();
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(status["status"], "ok");
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
-    assert_eq!(status["schema_file"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
+    assert_eq!(status["schema_file"], tp_board_store::SCHEMA_VERSION);
 }
 
 #[test]
@@ -76,7 +77,9 @@ fn router_status_omits_the_schema_file_of_an_absent_database() {
         runtime: Some(directory.path().join("runtime")),
         cache_base: None,
         sweeps: Mutex::new(SweepClock::default()),
-        board: tp_board::BoardHost::with_config(tp_board::BoardConfig::for_database(&database)),
+        board: tp_board::BoardHost::with_config(tp_board_store::BoardConfig::for_database(
+            &database,
+        )),
         lifecycle: Default::default(),
     };
     let reply = router
@@ -89,7 +92,7 @@ fn router_status_omits_the_schema_file_of_an_absent_database() {
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(status["status"], "ok");
     assert_eq!(status["board_db"], serde_json::json!(database));
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
     assert!(status["schema_file"].is_null());
     assert!(!database.exists(), "status must not create the database");
 }
@@ -102,7 +105,7 @@ fn router_status_omits_board_fields_when_the_database_path_is_not_absolute() {
         runtime: Some(runtime.clone()),
         cache_base: None,
         sweeps: Mutex::new(SweepClock::default()),
-        board: tp_board::BoardHost::with_config(tp_board::BoardConfig::for_database(
+        board: tp_board::BoardHost::with_config(tp_board_store::BoardConfig::for_database(
             "relative.sqlite3",
         )),
         lifecycle: Default::default(),
@@ -116,8 +119,8 @@ fn router_status_omits_board_fields_when_the_database_path_is_not_absolute() {
         .unwrap();
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(status["status"], "ok");
-    assert_eq!(status["board_api"], tp_board::BOARD_API);
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["board_api"], tp_board_domain::BOARD_API);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
     assert!(status["board_db"].is_null());
     assert!(status["schema_file"].is_null());
     assert!(
@@ -149,7 +152,9 @@ fn router_status_survives_a_database_pin_write_failure() {
         runtime: Some(runtime.clone()),
         cache_base: None,
         sweeps: Mutex::new(SweepClock::default()),
-        board: tp_board::BoardHost::with_config(tp_board::BoardConfig::for_database(&database)),
+        board: tp_board::BoardHost::with_config(tp_board_store::BoardConfig::for_database(
+            &database,
+        )),
         lifecycle: Default::default(),
     };
     let reply = router
@@ -162,7 +167,7 @@ fn router_status_survives_a_database_pin_write_failure() {
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(status["status"], "ok");
     assert_eq!(status["board_db"], serde_json::json!(database));
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
     assert!(status["schema_file"].is_null());
     assert!(runtime.join("board-backend.json").is_dir());
 }
@@ -176,7 +181,9 @@ fn board_routes_without_workspace_or_owner_daemon() {
         runtime: None,
         cache_base: None,
         sweeps: Mutex::new(SweepClock::default()),
-        board: tp_board::BoardHost::with_config(tp_board::BoardConfig::for_database(&database)),
+        board: tp_board::BoardHost::with_config(tp_board_store::BoardConfig::for_database(
+            &database,
+        )),
         lifecycle: Default::default(),
     };
     let args: Vec<String> = [

@@ -11,7 +11,7 @@ fn unlink_grammar_and_wire_carry_only_a_full_oid_and_task() {
     let expected = serde_json::json!({"op": "unlink_commit", "oid": oid, "task": "P7.3"});
     assert_eq!(serde_json::to_value(&op).unwrap(), expected);
     assert_eq!(
-        serde_json::from_value::<crate::BoardOp>(expected).unwrap(),
+        serde_json::from_value::<tp_board_domain::BoardOp>(expected).unwrap(),
         op
     );
     assert_eq!(op.plan_id().unwrap().to_string(), "P7");
@@ -20,7 +20,7 @@ fn unlink_grammar_and_wire_carry_only_a_full_oid_and_task() {
     let forged = serde_json::json!({
         "op": "unlink_commit", "oid": oid, "task": "P7.3", "repo_key": oid,
     });
-    assert!(serde_json::from_value::<crate::BoardOp>(forged).is_err());
+    assert!(serde_json::from_value::<tp_board_domain::BoardOp>(forged).is_err());
 }
 
 #[test]

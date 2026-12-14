@@ -1,23 +1,7 @@
 //! Board-only test helpers; disk scratch lives in `tp_test_support`.
 use crate::board_grammar::{BoardArguments, BoardOptions};
-use std::io::Read;
 use std::path::PathBuf;
 use tp_kernel::output_format::OutputFormat;
-
-/// Reads into `buffer`, retrying interrupted syscalls: signal tests run
-/// beside blocking test reads under the full suite, so a raw `read` can
-/// return `ErrorKind::Interrupted`, which callers must retry.
-pub(crate) fn read_ignoring_interrupts(
-    stream: &mut std::net::TcpStream,
-    buffer: &mut [u8],
-) -> std::io::Result<usize> {
-    loop {
-        match stream.read(buffer) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => return result,
-        }
-    }
-}
 
 /// The board slice of the global command line, for tests that start from argv.
 #[derive(clap::Parser)]

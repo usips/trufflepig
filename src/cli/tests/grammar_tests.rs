@@ -94,7 +94,7 @@ fn board_flags_are_rejected_on_source_search_verbs() {
 fn board_grammar_accepts_current_commands_and_skill_examples() {
     use crate::cli::board_request_bridge::board_parse;
     use tp_board::board_grammar::BoardCommand;
-    use tp_board::board_protocol::BoardOp;
+    use tp_board_domain::board_protocol::BoardOp;
     let examples: &[(&[&str], Option<&str>, &str)] = &[
         (&["board", "hello", "gpt-6.1-sol", "xhigh"], None, "hello"),
         (
@@ -460,7 +460,7 @@ fn board_grammar_accepts_current_commands_and_skill_examples() {
 fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     use crate::cli::board_request_bridge::board_parse;
     use tp_board::board_grammar::BoardCommand;
-    use tp_board::board_protocol::{
+    use tp_board_domain::board_protocol::{
         BoardOp, GateStatus, ProgressStep, ProgressTests, ReviewVerdict, WorkerEndReason,
         WorkerRole,
     };

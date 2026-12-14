@@ -14,7 +14,10 @@ const SOURCE_EXTENSIONS: &[&str] = &["rs", "py", "sh", "js", "ts", "mjs"];
 /// Shrink-only count of Rust files over 300 lines per crate; lower as files split.
 const OVER_300_DEBT: &[(&str, usize)] = &[
     (".", 50),
-    ("crates/tp-board", 38),
+    ("crates/tp-board", 7),
+    ("crates/tp-board-domain", 3),
+    ("crates/tp-board-store", 24),
+    ("crates/tp-board-web", 3),
     ("crates/tp-extract", 4),
     ("crates/tp-history", 1),
     ("crates/tp-index", 47),

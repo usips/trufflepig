@@ -10,18 +10,15 @@ use super::super::{
 };
 use super::scope_read_repo_key;
 use crate::{
-    board_grammar::BoardArguments,
-    {
-        board_grammar::{self, BoardCommand},
-        board_protocol::{
-            AgentClaims, BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest,
-            BoardResult, CommitLinkResult, ReadScope,
-        },
-        board_render::{render_cli_reply, render_reply},
-    },
+    board_grammar::{self, BoardArguments, BoardCommand},
+    board_render::{render_cli_reply, render_reply},
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
+use tp_board_domain::board_protocol::{
+    AgentClaims, BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult,
+    CommitLinkResult, ReadScope,
+};
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::{
@@ -37,9 +34,9 @@ impl BoardHost {
         actor_host: &str,
         deadline: &QueryDeadline,
     ) -> Result<()> {
-        crate::board_projects::validate_scope_selection(op)?;
+        tp_board_store::board_projects::validate_scope_selection(op)?;
         let projects = self.projects(actor_host, deadline)?;
-        crate::board_projects::select_scope(op, selector, &projects).map_err(Into::into)
+        tp_board_store::board_projects::select_scope(op, selector, &projects).map_err(Into::into)
     }
 
     /// Dispatches concrete reads and writes, holding the writer only for backend work.
@@ -90,7 +87,7 @@ impl BoardHost {
                     | BoardOp::Receipt { .. }
                     | BoardOp::Bye
             ) {
-            Ok(crate::repo_identity::RegistrationProbe {
+            Ok(tp_board_store::repo_identity::RegistrationProbe {
                 registration: None,
                 warning: None,
                 status: None,
@@ -166,7 +163,7 @@ impl BoardHost {
                                 && configured != &target.registration.repo_key
                             {
                                 return Err(BoardError::new(
-                                    crate::board_protocol::BoardErrorCode::InvalidOptions,
+                                    tp_board_domain::board_protocol::BoardErrorCode::InvalidOptions,
                                     format!(
                                         concat!(
                                             "origin override {configured} conflicts with ",
@@ -279,7 +276,7 @@ fn local_read_deadline(command: &BoardCommand, deadline: QueryDeadline) -> Query
 
 fn origin_request(
     context: &RequestContext,
-    actor: crate::board_actor::BoardActor,
+    actor: tp_board_domain::board_actor::BoardActor,
     op: BoardOp,
 ) -> BoardRequest {
     let mut request = BoardRequest::new(actor, op);

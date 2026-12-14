@@ -1,10 +1,12 @@
 //! Workspace crate placement, naming, pinned binary names, and dependency-edge
 //! allow-list (`rust-standards` rules 11–13, `docs/DESIGN.md`).
 
+mod crate_isolation;
+
 use std::collections::BTreeSet;
 use tp_standards::repo_files::{Found, all_files, ratchet, read, report};
 
-const WORKSPACE_MANIFEST: &str = "Cargo.toml";
+pub(super) const WORKSPACE_MANIFEST: &str = "Cargo.toml";
 const FORBIDDEN_SUFFIXES: &[&str] = &["-common", "-core", "-shared", "-util"];
 
 /// Zero grandfathered forbidden-suffix crates (retired when `tp-core` split into `tp-kernel` + `tp-runtime`).
@@ -13,8 +15,18 @@ const GRANDFATHERED_SUFFIXES: &[&str] = &[];
 /// Explicit intra-workspace `[dependencies]` allow-list (`(from_package, to_package)`).
 /// Every new workspace dependency edge must be intentionally added here.
 const ALLOWED_EDGES: &[(&str, &str)] = &[
+    ("tp-board", "tp-board-domain"),
+    ("tp-board", "tp-board-store"),
     ("tp-board", "tp-kernel"),
     ("tp-board", "tp-runtime"),
+    ("tp-board-domain", "tp-kernel"),
+    ("tp-board-store", "tp-board-domain"),
+    ("tp-board-store", "tp-kernel"),
+    ("tp-board-store", "tp-runtime"),
+    ("tp-board-web", "tp-board-domain"),
+    ("tp-board-web", "tp-board-store"),
+    ("tp-board-web", "tp-kernel"),
+    ("tp-board-web", "tp-runtime"),
     ("tp-history", "tp-extract"),
     ("tp-history", "tp-index"),
     ("tp-history", "tp-kernel"),
@@ -28,6 +40,9 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("tp-semantic", "tp-runtime"),
     ("tp-test-support", "tp-kernel"),
     ("trufflepig", "tp-board"),
+    ("trufflepig", "tp-board-domain"),
+    ("trufflepig", "tp-board-store"),
+    ("trufflepig", "tp-board-web"),
     ("trufflepig", "tp-extract"),
     ("trufflepig", "tp-history"),
     ("trufflepig", "tp-index"),
@@ -36,7 +51,7 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("trufflepig", "tp-semantic"),
 ];
 
-fn workspace_members(manifest: &str) -> Vec<String> {
+pub(super) fn workspace_members(manifest: &str) -> Vec<String> {
     let mut members = Vec::new();
     let mut in_members = false;
     for raw in manifest.lines() {
@@ -84,7 +99,7 @@ fn package_name(manifest: &str) -> Option<String> {
     None
 }
 
-fn normal_dependencies(manifest: &str) -> Vec<String> {
+pub(super) fn normal_dependencies(manifest: &str) -> Vec<String> {
     let mut deps = Vec::new();
     let mut in_deps = false;
     for raw in manifest.lines() {
@@ -227,69 +242,4 @@ fn workspace_dependency_edges_stay_within_allow_list() {
         }
     }
     report("crate_layout::edges", &failures);
-}
-
-#[test]
-fn optional_semantic_crate_stays_off_default_dependencies() {
-    let root_manifest = read(WORKSPACE_MANIFEST);
-    let members = workspace_members(&root_manifest);
-    let mut manifests = vec![WORKSPACE_MANIFEST.to_owned()];
-    manifests.extend(members.iter().map(|m| format!("{m}/Cargo.toml")));
-
-    let mut failures = Vec::new();
-    for path in &manifests {
-        let text = read(path);
-        let mut in_deps = false;
-        for raw in text.lines() {
-            let line = raw.split_once('#').map_or(raw, |(code, _)| code).trim();
-            if line.starts_with('[') {
-                in_deps = line == "[dependencies]";
-                continue;
-            }
-            if in_deps
-                && let Some((lhs, rhs)) = line.split_once('=')
-                && lhs.trim().trim_end_matches(".workspace").trim() == "tp-semantic"
-                && !rhs.contains("optional = true")
-            {
-                failures.push(format!(
-                    "{path}: `tp-semantic` must stay `optional = true` so default builds compile zero semantic code"
-                ));
-            }
-        }
-    }
-    report("crate_layout::optional_semantic", &failures);
-}
-
-#[test]
-fn pure_kernel_has_no_io_deps_and_tiktoken_is_isolated() {
-    let kernel_deps = normal_dependencies(&read("crates/tp-kernel/Cargo.toml"));
-    let forbidden_kernel = [
-        "rusqlite",
-        "libc",
-        "imara-diff",
-        "tiktoken-rs",
-        "toml",
-        "fs2",
-        "notify",
-    ];
-    let mut failures: Vec<String> = kernel_deps
-        .iter()
-        .filter(|dep| forbidden_kernel.contains(&dep.as_str()))
-        .map(|dep| format!("crates/tp-kernel/Cargo.toml: forbidden I/O or runtime dep `{dep}`"))
-        .collect();
-    let members = workspace_members(&read(WORKSPACE_MANIFEST));
-    for path in std::iter::once(WORKSPACE_MANIFEST.to_owned())
-        .chain(members.iter().map(|m| format!("{m}/Cargo.toml")))
-    {
-        if path != "crates/tp-runtime/Cargo.toml"
-            && normal_dependencies(&read(&path))
-                .iter()
-                .any(|d| d == "tiktoken-rs")
-        {
-            failures.push(format!(
-                "{path}: `tiktoken-rs` must stay isolated to crates/tp-runtime"
-            ));
-        }
-    }
-    report("crate_layout::kernel_and_tiktoken_isolation", &failures);
 }

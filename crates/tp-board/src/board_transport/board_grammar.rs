@@ -10,7 +10,7 @@ pub use board_operation_parser::validate_board_surface;
 pub use board_options::BoardOptions;
 pub use board_text_transport::{body_limit, normalize_args, validate_before_body};
 
-use crate::{board_ids::BoardRef, board_protocol::BoardOp};
+use tp_board_domain::{board_ids::BoardRef, board_protocol::BoardOp};
 
 /// Backend operations and commands handled by the client.
 #[derive(Clone, Debug, PartialEq)]

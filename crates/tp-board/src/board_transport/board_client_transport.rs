@@ -1,9 +1,8 @@
 //! One capability probe precedes board dispatch; local fallback requires the database pin.
 use crate::board_grammar::BoardArguments;
 use crate::{
-    BOARD_API, BoardConfig, BoardHost, BoardRequest, BoardRequestKey,
+    BoardHost,
     board_grammar::{self, BoardCommand},
-    board_protocol::{AgentClaims, BoardOp},
 };
 use anyhow::{Result, bail, ensure};
 use std::{
@@ -12,6 +11,11 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+use tp_board_domain::{
+    BOARD_API, BoardRequest, BoardRequestKey,
+    board_protocol::{AgentClaims, BoardOp},
+};
+use tp_board_store::BoardConfig;
 use tp_kernel::coded_error::{CodedContext, CodedError, ErrorCode};
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -111,10 +115,12 @@ impl BoardClientTransport {
             forwarded, options, command, context, gateway, load, runtime, spool, deadline,
         ) {
             Err(error)
-                if matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. }))
-                    && error
-                        .chain()
-                        .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
+                if matches!(
+                    command,
+                    BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
+                ) && error
+                    .chain()
+                    .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
             {
                 failed_request(
                     command, options, context, load, spool, deadline, false, error,
@@ -169,7 +175,7 @@ impl BoardClientTransport {
                     );
                 }
                 recent = runtime.is_some_and(|runtime| {
-                    crate::board_runtime_markers::board_router_recently_unavailable(
+                    tp_board_store::board_runtime_markers::board_router_recently_unavailable(
                         runtime,
                         SystemTime::now(),
                     )
@@ -191,7 +197,7 @@ impl BoardClientTransport {
             let Some(status) = status else {
                 check_deadline(deadline)?;
                 if !recent && let Some(runtime) = runtime {
-                    let _ = crate::board_runtime_markers::mark_board_router_unavailable(
+                    let _ = tp_board_store::board_runtime_markers::mark_board_router_unavailable(
                         runtime,
                         SystemTime::now(),
                     );
@@ -214,8 +220,10 @@ impl BoardClientTransport {
             );
             check_deadline(deadline)?;
             if let Some(runtime) = runtime {
-                let _ = crate::board_runtime_markers::record_board_database(runtime, &database);
-                crate::board_runtime_markers::clear_board_router_unavailable(runtime);
+                let _ = tp_board_store::board_runtime_markers::record_board_database(
+                    runtime, &database,
+                );
+                tp_board_store::board_runtime_markers::clear_board_router_unavailable(runtime);
             }
         }
         ensure!(
@@ -231,7 +239,7 @@ impl BoardClientTransport {
         match gateway.request(forwarded, context, deadline) {
             Ok(Some(reply)) => {
                 if let Some(runtime) = runtime {
-                    crate::board_runtime_markers::clear_board_router_unavailable(runtime);
+                    tp_board_store::board_runtime_markers::clear_board_router_unavailable(runtime);
                 }
                 Ok(reply)
             }
@@ -245,7 +253,7 @@ impl BoardClientTransport {
                     );
                 }
                 if let Some(runtime) = runtime {
-                    let _ = crate::board_runtime_markers::mark_board_router_unavailable(
+                    let _ = tp_board_store::board_runtime_markers::mark_board_router_unavailable(
                         runtime,
                         SystemTime::now(),
                     );
@@ -319,7 +327,10 @@ fn failed_request(
         }
         .into());
     }
-    if matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) {
+    if matches!(
+        command,
+        BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
+    ) {
         let config = load()?;
         crate::unavailable_or_queue(command, options, context, &config, spool, deadline, error)
     } else {
@@ -536,7 +547,10 @@ fn local_reply(
     // A live router owns migration: feedback queues for it to import while
     // other operations run without migrating and refuse stale storage only.
     if runtime.is_some_and(tp_runtime::daemon_transport::running) {
-        if matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) {
+        if matches!(
+            command,
+            BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
+        ) {
             check_deadline(deadline)?;
             let config = load()?;
             check_deadline(deadline)?;
@@ -554,7 +568,10 @@ fn local_reply(
         let config = load()?;
         check_deadline(deadline)?;
         if let Some(runtime) = runtime {
-            crate::board_runtime_markers::validate_board_database(runtime, &config.db_path)?;
+            tp_board_store::board_runtime_markers::validate_board_database(
+                runtime,
+                &config.db_path,
+            )?;
         }
         check_deadline(deadline)?;
         refuse_stale_storage_beside_router(
@@ -566,7 +583,7 @@ fn local_reply(
     let config = load()?;
     check_deadline(deadline)?;
     if let Some(runtime) = runtime {
-        crate::board_runtime_markers::validate_board_database(runtime, &config.db_path)?;
+        tp_board_store::board_runtime_markers::validate_board_database(runtime, &config.db_path)?;
     }
     run_local(command, options, context, &config, runtime, spool, deadline)
 }
@@ -582,7 +599,7 @@ fn refuse_stale_storage_beside_router(
     spool: &Path,
     deadline: &QueryDeadline,
 ) -> Result<()> {
-    use crate::local_board::LocalBoard;
+    use tp_board_store::local_board::LocalBoard;
     check_deadline(deadline)?;
     let timeout = deadline.cap(std::time::Duration::from_secs(5));
     check_deadline(deadline)?;
@@ -620,7 +637,10 @@ fn run_local(
         Ok(reply) => Ok(reply),
         Err(error)
             if local_access::is_storage_access_failure(&error)
-                && !matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) =>
+                && !matches!(
+                    command,
+                    BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
+                ) =>
         {
             Err(local_access::storage_access_advice(&error, config, runtime))
         }

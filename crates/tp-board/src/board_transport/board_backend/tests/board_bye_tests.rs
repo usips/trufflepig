@@ -73,16 +73,17 @@ fn bye_without_a_session_writes_nothing_and_creates_no_storage() {
     let actor = BoardConfig::for_database(&fixture.database)
         .actor(Some("claude"), Some("never-hello"))
         .unwrap();
-    let mut writer =
-        crate::local_board::LocalBoard::open(&BoardConfig::for_database(&fixture.database))
-            .unwrap();
+    let mut writer = tp_board_store::local_board::LocalBoard::open(&BoardConfig::for_database(
+        &fixture.database,
+    ))
+    .unwrap();
     let reply = writer
         .handle(&BoardRequest::new(actor, BoardOp::Bye))
         .unwrap();
     assert!(matches!(
         reply.result,
-        BoardResult::Bye(crate::board_protocol::ByeReply {
-            outcome: crate::board_protocol::ByeOutcome::NoSession,
+        BoardResult::Bye(tp_board_domain::board_protocol::ByeReply {
+            outcome: tp_board_domain::board_protocol::ByeOutcome::NoSession,
             entry: None,
             seq: None,
         })

@@ -1,5 +1,5 @@
 //! Read-only collection commands and typed continuation cursors.
-use crate::board_protocol::ReadScope;
+use tp_board_domain::board_protocol::ReadScope;
 use tp_kernel::coded_error::CodedContext;
 #[cfg(test)]
 mod tests;
@@ -8,12 +8,12 @@ use super::{
     board_syntax_validation::{check_flags, fixed_words, word},
 };
 use crate::board_grammar::BoardArguments;
-use crate::board_ids::{BoardRef, EventSeq, PlanId};
-use crate::board_protocol::{
+use anyhow::{Result, bail, ensure};
+use tp_board_domain::board_ids::{BoardRef, EventSeq, PlanId};
+use tp_board_domain::board_protocol::{
     BoardOp, BoardRequestKey, EntryCursor, OverviewCursor, TaskCursor, TaskOrder,
 };
-use crate::board_vocabulary::TaskColumn;
-use anyhow::{Result, bail, ensure};
+use tp_board_domain::board_vocabulary::TaskColumn;
 
 #[expect(
     clippy::too_many_lines,

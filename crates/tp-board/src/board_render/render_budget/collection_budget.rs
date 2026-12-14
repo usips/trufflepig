@@ -1,13 +1,13 @@
 //! Prefix fitting preserves each collection's continuation and membership boundary.
 use super::{BoardOmitted, fit_items, render_complete, require_fits};
-use crate::board_protocol::{
+use crate::board_render::RenderedBoard;
+use crate::board_render::render_scope_hints::cli_scope_flag;
+use anyhow::{Result, bail};
+use tp_board_domain::board_protocol::{
     BoardReply, BoardResult, EntryCursor, EntryRecord, OverviewCursor, ReadScope, TaskCursor,
     TaskOrder, TaskRecord,
 };
-use crate::board_render::RenderedBoard;
-use crate::board_render::render_scope_hints::cli_scope_flag;
-use crate::board_vocabulary::TaskColumn;
-use anyhow::{Result, bail};
+use tp_board_domain::board_vocabulary::TaskColumn;
 use tp_runtime::output::OutputBudget;
 
 pub(in crate::board_render) fn render_collections(

@@ -2,26 +2,26 @@ use super::*;
 use std::{os::unix::net::UnixStream, sync::Arc};
 use tp_runtime::background_process::spawn_background;
 
-#[test]
-fn ensure_does_not_spawn_when_its_deadline_is_already_expired() {
+fn assert_ensure_does_not_spawn(deadline: &QueryDeadline, cap: Duration, label: &str) {
     let spawn_called = std::cell::Cell::new(false);
-    let error = super::ensure_until(
-        &QueryDeadline::after(Duration::ZERO),
-        Duration::ZERO,
-        |_| {
-            spawn_called.set(true);
-            Err(anyhow::anyhow!("unexpected router spawn"))
-        },
-    )
+    let error = super::ensure_until(deadline, cap, |_| {
+        spawn_called.set(true);
+        Err(anyhow::anyhow!("unexpected router spawn"))
+    })
     .unwrap_err();
-
-    assert!(
-        !spawn_called.get(),
-        "expired ensure must not spawn a router"
-    );
+    assert!(!spawn_called.get(), "{label} must not spawn a router");
     assert!(
         format!("{error:#}").starts_with("system_unavailable: router still starting after"),
         "{error:#}"
+    );
+}
+
+#[test]
+fn ensure_does_not_spawn_when_its_deadline_is_already_expired() {
+    assert_ensure_does_not_spawn(
+        &QueryDeadline::after(Duration::ZERO),
+        Duration::ZERO,
+        "expired ensure",
     );
 }
 
@@ -30,22 +30,7 @@ fn ensure_does_not_spawn_after_the_request_peer_disconnects() {
     let (daemon_peer, client_peer) = UnixStream::pair().unwrap();
     let deadline = QueryDeadline::after(Duration::from_secs(30)).with_peer(Arc::new(daemon_peer));
     drop(client_peer);
-
-    let spawn_called = std::cell::Cell::new(false);
-    let error = super::ensure_until(&deadline, Duration::from_secs(30), |_| {
-        spawn_called.set(true);
-        Err(anyhow::anyhow!("unexpected router spawn"))
-    })
-    .unwrap_err();
-
-    assert!(
-        !spawn_called.get(),
-        "cancelled ensure must not spawn a router"
-    );
-    assert!(
-        format!("{error:#}").starts_with("system_unavailable: router still starting after"),
-        "{error:#}"
-    );
+    assert_ensure_does_not_spawn(&deadline, Duration::from_secs(30), "cancelled ensure");
 }
 
 #[test]
@@ -98,8 +83,8 @@ fn ensure_reports_a_running_router_despite_unresolvable_board_database() {
         .unwrap();
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(status["status"], "ok");
-    assert_eq!(status["board_api"], tp_board::BOARD_API);
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["board_api"], tp_board_domain::BOARD_API);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
     assert!(status["board_db"].is_null());
     assert!(status["schema_file"].is_null());
     assert!(
@@ -129,8 +114,11 @@ fn ensure_waits_for_a_migrating_router_without_spawning_a_second() {
         // The child process owns the router environment; parallel tests never see it.
         let directory = tp_test_support::scratch("router-migration-");
         let database = directory.path().join("board.sqlite3");
-        tp_board::local_board::seed_storage_schema(&database, tp_board::SCHEMA_VERSION - 1)
-            .unwrap();
+        tp_board_store::local_board::seed_storage_schema(
+            &database,
+            tp_board_store::SCHEMA_VERSION - 1,
+        )
+        .unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env(MARKER, "1")
             .env("TRUFFLEPIG_SYSTEM_DIR", directory.path().join("runtime"))
@@ -174,8 +162,8 @@ fn ensure_waits_for_a_migrating_router_without_spawning_a_second() {
             .unwrap()
             .expect("router answers status after migration");
     let status: serde_json::Value = serde_json::from_str(&reply).unwrap();
-    assert_eq!(status["schema_supported"], tp_board::SCHEMA_VERSION);
-    assert_eq!(status["schema_file"], tp_board::SCHEMA_VERSION);
+    assert_eq!(status["schema_supported"], tp_board_store::SCHEMA_VERSION);
+    assert_eq!(status["schema_file"], tp_board_store::SCHEMA_VERSION);
     tp_runtime::daemon_transport::stop(&runtime).unwrap();
     worker.join().unwrap().unwrap();
 }
@@ -194,8 +182,11 @@ fn ensure_waits_for_a_slow_spawned_router() {
         // The child process owns the router environment; parallel tests never see it.
         let directory = tp_test_support::scratch("router-slow-spawn-");
         let database = directory.path().join("board.sqlite3");
-        tp_board::local_board::seed_storage_schema(&database, tp_board::SCHEMA_VERSION - 1)
-            .unwrap();
+        tp_board_store::local_board::seed_storage_schema(
+            &database,
+            tp_board_store::SCHEMA_VERSION - 1,
+        )
+        .unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env(MARKER, "1")
             .env("TRUFFLEPIG_SYSTEM_DIR", directory.path().join("runtime"))
@@ -262,8 +253,11 @@ fn ensure_gives_up_after_the_cap() {
         // The child process owns the router environment; parallel tests never see it.
         let directory = tp_test_support::scratch("router-hung-spawn-");
         let database = directory.path().join("board.sqlite3");
-        tp_board::local_board::seed_storage_schema(&database, tp_board::SCHEMA_VERSION - 1)
-            .unwrap();
+        tp_board_store::local_board::seed_storage_schema(
+            &database,
+            tp_board_store::SCHEMA_VERSION - 1,
+        )
+        .unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env(MARKER, "1")
             .env("TRUFFLEPIG_SYSTEM_DIR", directory.path().join("runtime"))

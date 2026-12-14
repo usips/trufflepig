@@ -3,15 +3,13 @@ use super::{
     BoardCommand, BoardTextPayload, board_read_parser,
     board_syntax_validation::{check_flags, fixed_words, optional_text, word},
 };
-use crate::{
-    board_grammar::BoardArguments,
-    {
-        board_ids::{EntryId, PlanId},
-        board_protocol::{BoardOp, FeedbackMetadata, RecentCall},
-        board_vocabulary::{EntryText, FeedbackKind, FeedbackState},
-    },
-};
+use crate::board_grammar::BoardArguments;
 use anyhow::Result;
+use tp_board_domain::{
+    board_ids::{EntryId, PlanId},
+    board_protocol::{BoardOp, FeedbackMetadata, RecentCall},
+    board_vocabulary::{EntryText, FeedbackKind, FeedbackState},
+};
 use tp_kernel::coded_error::CodedContext;
 use tp_runtime::build_identity::BuildIdentity;
 

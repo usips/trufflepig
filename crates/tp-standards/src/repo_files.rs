@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 pub const CODE_CRATES: &[&str] = &[
     ".",
     "crates/tp-board",
+    "crates/tp-board-domain",
+    "crates/tp-board-store",
+    "crates/tp-board-web",
     "crates/tp-extract",
     "crates/tp-history",
     "crates/tp-index",

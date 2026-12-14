@@ -1,14 +1,12 @@
 //! Normalized command text and body preflight for client transport.
 use super::{BoardCommand, parse};
-use crate::{
-    board_grammar::BoardArguments,
-    {
-        board_protocol::BoardOp,
-        board_vocabulary::{FEEDBACK_TEXT_LIMIT, FeedbackImportKey, PLAN_TEXT_LIMIT},
-    },
-};
+use crate::board_grammar::BoardArguments;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use tp_board_domain::{
+    board_protocol::BoardOp,
+    board_vocabulary::{FEEDBACK_TEXT_LIMIT, FeedbackImportKey, PLAN_TEXT_LIMIT},
+};
 use tp_kernel::coded_error::CodedContext;
 
 #[derive(Deserialize, Serialize)]

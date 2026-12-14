@@ -1,6 +1,6 @@
 use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
-use crate::board_protocol::BoardOp;
 use crate::board_test_support::parse_board_arguments as parse;
+use tp_board_domain::board_protocol::BoardOp;
 
 #[test]
 fn project_selectors_survive_router_normalization_for_each_read() {

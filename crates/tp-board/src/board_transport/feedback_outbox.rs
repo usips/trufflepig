@@ -2,17 +2,17 @@
 
 mod board_spool;
 
-use crate::BoardBackend;
-use crate::board_protocol::{
-    BOARD_API, BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult,
-};
-use crate::board_vocabulary::FeedbackImportKey;
 use board_spool::{private_directory, publish_atomic, sync_directory};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use tp_board_domain::BoardBackend;
+use tp_board_domain::board_protocol::{
+    BOARD_API, BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult,
+};
+use tp_board_domain::board_vocabulary::FeedbackImportKey;
 
 const OUTBOX_LIMIT: u64 = 64 * 1024;
 

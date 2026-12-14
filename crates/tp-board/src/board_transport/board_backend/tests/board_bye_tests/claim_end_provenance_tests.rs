@@ -1,12 +1,12 @@
 use super::*;
-use crate::board_actor::BoardActor;
-use crate::board_ids::{BoardRef, EntryId, PlanId, TaskId};
-use crate::board_protocol::{
+use std::time::Duration;
+use tp_board_domain::board_actor::BoardActor;
+use tp_board_domain::board_ids::{BoardRef, EntryId, PlanId, TaskId};
+use tp_board_domain::board_protocol::{
     BoardOp, BoardReply, BoardRequest, BoardResult, ByeOutcome, ClaimResume, ReadScope,
     WorkerAddress, WorkerHandle,
 };
-use crate::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, WorkerRole};
-use std::time::Duration;
+use tp_board_domain::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, WorkerRole};
 
 mod nested_lifecycle_tests;
 

@@ -1,14 +1,14 @@
 //! Sequence-gated inbox waiting and bounded waiter admission.
 
 use super::{BoardHost, board_writer::recover_lock};
-use crate::{
-    board_ids::EventSeq,
-    board_protocol::{BoardOp, BoardReply, BoardRequest, BoardResult, InboxWait},
-};
 use anyhow::Result;
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
+};
+use tp_board_domain::{
+    board_ids::EventSeq,
+    board_protocol::{BoardOp, BoardReply, BoardRequest, BoardResult, InboxWait},
 };
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -47,7 +47,7 @@ impl BoardHost {
                 let config = self.config()?;
                 return Ok(BoardReply::new(
                     format!("local:{}", config.db_path.display()),
-                    BoardResult::Inbox(crate::board_protocol::InboxReply {
+                    BoardResult::Inbox(tp_board_domain::board_protocol::InboxReply {
                         scope: scope.clone(),
                         actor: request.actor.clone(),
                         cursor,
@@ -163,6 +163,6 @@ fn set_wait(reply: &mut BoardReply, wait: InboxWait) {
 
 pub(super) fn waiter_transient(error: &anyhow::Error) -> bool {
     tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error)
-        || crate::board_protocol::BoardErrorCode::from_error(error)
-            == Some(crate::board_protocol::BoardErrorCode::DatabaseLocked)
+        || tp_board_domain::board_protocol::BoardErrorCode::from_error(error)
+            == Some(tp_board_domain::board_protocol::BoardErrorCode::DatabaseLocked)
 }

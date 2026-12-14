@@ -3,7 +3,7 @@
 use crate::cli::normalized_args;
 use anyhow::{Result, bail, ensure};
 use std::{fs, path::Path, process::Command};
-use tp_board::board_runtime_markers::record_board_database;
+use tp_board_store::board_runtime_markers::record_board_database;
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::runtime_paths::system_dir;
@@ -34,8 +34,8 @@ pub(super) fn route(
     if verb == Some("system") {
         let mut status = serde_json::json!({
             "status": "ok",
-            "board_api": tp_board::BOARD_API,
-            "schema_supported": tp_board::SCHEMA_VERSION,
+            "board_api": tp_board_domain::BOARD_API,
+            "schema_supported": tp_board_store::SCHEMA_VERSION,
             "process_id": std::process::id(),
             "lifecycle": lifecycle.status(),
         });

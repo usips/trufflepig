@@ -1,9 +1,7 @@
 //! Shared flag, word-count, recipient, and optional-text validation.
-use crate::{
-    board_grammar::BoardArguments,
-    {board_actor::BoardRecipient, board_vocabulary::EntryText},
-};
+use crate::board_grammar::BoardArguments;
 use anyhow::{Result, bail};
+use tp_board_domain::{board_actor::BoardRecipient, board_vocabulary::EntryText};
 use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn check_flags(options: &BoardArguments, allowed: &[&str]) -> Result<()> {

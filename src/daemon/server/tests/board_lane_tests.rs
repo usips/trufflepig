@@ -37,8 +37,9 @@ fn board_router(host: tp_board::BoardHost) -> Arc<Served> {
 fn parked_inbox_waiters_leave_board_workers_for_writes() {
     let scratch = scratch();
     // The board creates its missing directory privately.
-    let config =
-        tp_board::BoardConfig::for_database(scratch.path().join("board").join("board.sqlite3"));
+    let config = tp_board_store::BoardConfig::for_database(
+        scratch.path().join("board").join("board.sqlite3"),
+    );
     let host = tp_board::BoardHost::with_config(config);
     // Create storage first so concurrent waiters never race its migration.
     host.ensure_writer(QueryDeadline::after(Duration::from_secs(5)))

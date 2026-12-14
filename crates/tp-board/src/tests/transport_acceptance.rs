@@ -155,7 +155,7 @@ fn encoded_frame_measurement_includes_nested_body_escaping_and_audit_metadata() 
     let fixture = EdgeFixture::new();
     let mut options = fixture.options(&["board", "new", "Escaped body"]);
     options.board.body = Some(PathBuf::from("body.md"));
-    let body = "\u{001f}".repeat(crate::board_vocabulary::ENTRY_TEXT_LIMIT);
+    let body = "\u{001f}".repeat(tp_board_domain::board_vocabulary::ENTRY_TEXT_LIMIT);
     let escaped_args = crate::board_test_support::board_argv(
         &board_grammar::normalize_args(&options, Some(&body)).unwrap(),
     );
@@ -174,13 +174,16 @@ fn encoded_frame_measurement_includes_nested_body_escaping_and_audit_metadata() 
         escaped_size,
         serde_json::to_vec(&expected_request).unwrap().len()
     );
-    let plain_body = "x".repeat(crate::board_vocabulary::ENTRY_TEXT_LIMIT);
+    let plain_body = "x".repeat(tp_board_domain::board_vocabulary::ENTRY_TEXT_LIMIT);
     let plain_args = crate::board_test_support::board_argv(
         &board_grammar::normalize_args(&options, Some(&plain_body)).unwrap(),
     );
     let plain_size =
         tp_runtime::daemon_transport::request_encoded_size(&plain_args, &request_context).unwrap();
-    assert_eq!(body.len(), crate::board_vocabulary::ENTRY_TEXT_LIMIT);
+    assert_eq!(
+        body.len(),
+        tp_board_domain::board_vocabulary::ENTRY_TEXT_LIMIT
+    );
     assert!(
         escaped_size > plain_size,
         "nested JSON escaping was not counted"

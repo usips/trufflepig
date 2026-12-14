@@ -6,11 +6,11 @@ use super::*;
     reason = "debt: P98.7 split multi-step review budget rendering test"
 )]
 fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
-    use crate::{
+    use tp_board_domain::{
         board_ids::TaskId,
         board_vocabulary::{PlanText, PlanTitle, TaskColumn},
-        review_packet::CrossedCommit,
     };
+    use tp_board_store::review_packet::CrossedCommit;
     let mut packet = review_packet();
     let proposal_line = "proposal includes concrete facts\n";
     let proposal_body = proposal_line.repeat(32768 / proposal_line.len());
@@ -123,7 +123,7 @@ fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
 
 #[test]
 fn review_refits_recent_entries_after_trimming_diff() {
-    use crate::review_packet::SsotHunk;
+    use tp_board_store::review_packet::SsotHunk;
     let mut packet = review_packet();
     let mut recent = entry(100);
     recent.kind = EntryKind::Progress;
@@ -195,7 +195,7 @@ fn review_commit_trimming_uses_one_chronological_window() {
 
 #[test]
 fn review_budget_keeps_each_manual_link_set_with_its_commit() {
-    use crate::{
+    use tp_board_domain::{
         board_ids::{EntryId, EventSeq, TaskId},
         board_protocol::ManualCommitLink,
     };
@@ -231,7 +231,7 @@ fn review_budget_keeps_each_manual_link_set_with_its_commit() {
 
 #[test]
 fn review_json_keeps_linked_by_null_when_historical_attribution_is_unknown() {
-    use crate::{board_ids::TaskId, board_protocol::ManualCommitLink};
+    use tp_board_domain::{board_ids::TaskId, board_protocol::ManualCommitLink};
 
     let mut packet = review_packet();
     let mut linked = review_commit(101);

@@ -1,8 +1,8 @@
 use crate::{
     board_grammar::{self, BoardCommand},
-    board_protocol::{self, BoardOp},
     domain_answer, domain_error, prepare_client,
 };
+use tp_board_domain::board_protocol::{self, BoardOp};
 use tp_kernel::coded_error::CodedContext;
 
 #[test]
@@ -121,11 +121,11 @@ fn oversized_write_reports_size_code_instead_of_invalid_state() {
     );
     let error = anyhow::Error::new(sqlite).context("store entry");
     assert_eq!(
-        board_protocol::BoardErrorCode::from_error(&error),
+        tp_board_store::local_board::classify_store_error(&error),
         Some(board_protocol::BoardErrorCode::InvalidBody)
     );
     assert!(domain_error(&error));
-    let rendered = board_protocol::BoardError::from(error).to_string();
+    let rendered = tp_board_store::local_board::store_error_from_anyhow(error).to_string();
     assert!(
         rendered.starts_with("invalid_body:"),
         "CLI shows the size error, got: {rendered}"
@@ -135,7 +135,7 @@ fn oversized_write_reports_size_code_instead_of_invalid_state() {
 #[test]
 fn newer_schema_refusal_advises_upgrade() {
     let directory = tp_test_support::scratch("board-schema-");
-    let config = crate::BoardConfig::for_database(directory.path().join("board.sqlite3"));
+    let config = tp_board_store::BoardConfig::for_database(directory.path().join("board.sqlite3"));
     let args: Vec<String> = ["board", "inbox"].map(str::to_owned).into();
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = board_grammar::parse(&options, None).unwrap();
@@ -144,7 +144,7 @@ fn newer_schema_refusal_advises_upgrade() {
         board_protocol::BoardErrorCode::SchemaNewer,
         format!(
             "schema version 99 is newer than supported {}",
-            crate::SCHEMA_VERSION
+            tp_board_store::SCHEMA_VERSION
         ),
     ));
     let refusal = crate::unavailable_or_queue(
@@ -161,7 +161,7 @@ fn newer_schema_refusal_advises_upgrade() {
         refusal.to_string(),
         format!(
             "schema_newer: schema version 99 is newer than supported {}; upgrade trufflepig",
-            crate::SCHEMA_VERSION
+            tp_board_store::SCHEMA_VERSION
         )
     );
 }
@@ -169,7 +169,7 @@ fn newer_schema_refusal_advises_upgrade() {
 #[test]
 fn schema_words_in_transport_prose_do_not_advise_upgrade() {
     let directory = tp_test_support::scratch("board-schema-prose-");
-    let config = crate::BoardConfig::for_database(directory.path().join("board.sqlite3"));
+    let config = tp_board_store::BoardConfig::for_database(directory.path().join("board.sqlite3"));
     let args: Vec<String> = ["board", "inbox"].map(str::to_owned).into();
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = board_grammar::parse(&options, None).unwrap();
