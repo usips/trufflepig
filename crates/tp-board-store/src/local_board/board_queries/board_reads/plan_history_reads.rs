@@ -2,8 +2,8 @@
 
 use super::super::read_scope_sql::plan_repo_keys;
 use super::{
-    AuthorityRole, BoardError, BoardErrorCode, Connection, EntryCursor, EntryId, EventSeq,
-    OPEN_QUESTION, PLAN_ENTRY_CAP, PLAN_SELECT, PlanId, PlanLifecycleState, PlanRecord,
+    AuthorityRole, BoardError, BoardErrorCode, Connection, EntryCursor, EntryId, EntryRecord,
+    EventSeq, OPEN_QUESTION, PLAN_ENTRY_CAP, PLAN_SELECT, PlanId, PlanLifecycleState, PlanRecord,
     PlanRevision, PlanText, PlanTitle, PlanView, RECENT_ENTRIES, RevisionRecord, RevisionSource,
     Row, TaskRecord, WriteContext, actor_from_row, entries, invalid, linked_commits_bounded,
     params, row_number, sql_error, sql_number,
@@ -69,10 +69,6 @@ pub(super) fn revision(conn: &Connection, id: PlanRevision) -> Result<RevisionRe
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split plan_view section queries into helpers"
-)]
 pub(super) fn plan_view(
     conn: &Connection,
     ctx: &WriteContext,
@@ -110,6 +106,54 @@ pub(super) fn plan_view(
     let claims_omitted = claims.omitted;
     let claims_next_after = claims.next_after;
     let claims = claims.claims.into_iter().map(|view| view.claim).collect();
+    let entry_window = plan_entry_window(conn, id)?;
+    let (commits, commits_omitted) = linked_commits_bounded(conn, id, i64::MIN, i64::MAX, 200)?;
+    let sections_without_tasks = plan_sections_without_tasks(conn, id, revision.body.as_str())?;
+    let can_edit = crate::local_board::can_accept(conn, &ctx.actor, id)?;
+    let can_change_lifecycle = crate::local_board::board_authority::authority_for(
+        conn,
+        &ctx.actor,
+        Some(id),
+        AuthorityRole::Decide,
+        ctx.now,
+    )?
+    .is_some();
+    Ok(PlanView {
+        grants: crate::local_board::board_authority::read_grants(conn, Some(id))?,
+        can_manage_grants: crate::local_board::board_authority::can_manage_grants(
+            conn, &ctx.actor, id,
+        )?,
+        repo_keys: plan_repo_keys(conn, plan.id)?,
+        plan,
+        revision,
+        tasks,
+        task_ceiling,
+        claims,
+        entries: entry_window.entries,
+        commits,
+        tasks_omitted,
+        claims_omitted,
+        entries_omitted: entry_window.omitted,
+        commits_omitted,
+        tasks_next_after,
+        claims_next_after,
+        entries_next_before: entry_window.next_before,
+        through,
+        can_edit,
+        can_change_lifecycle,
+        server_now: ctx.now,
+        claim_ttl_secs: ctx.claim_ttl_secs.max(0) as u64,
+        sections_without_tasks,
+    })
+}
+
+struct PlanEntryWindow {
+    entries: Vec<EntryRecord>,
+    omitted: usize,
+    next_before: Option<EntryCursor>,
+}
+
+fn plan_entry_window(conn: &Connection, id: PlanId) -> Result<PlanEntryWindow, BoardError> {
     let recent = entries(
         conn,
         "SELECT e.id FROM entries e WHERE e.plan_id=?1 ORDER BY e.seq DESC,e.id DESC LIMIT ?2",
@@ -133,24 +177,50 @@ pub(super) fn plan_view(
             sql_number(PLAN_ENTRY_CAP.saturating_sub(recent.len() as u64))
         ],
     )?;
-    let entries_total: i64 = conn.query_row(
-        &format!(
-            concat!(
-                "SELECT count(*) FROM entries e WHERE e.plan_id=?1 AND (e.id IN (SELECT id FROM entries ",
-                "WHERE plan_id=?1 ORDER BY seq DESC,id DESC LIMIT ?2) ",
-                "OR EXISTS(SELECT 1 FROM proposals p WHERE p.entry_id=e.id AND p.state='open') ",
-                "OR (e.kind='feedback' AND e.state IN ('open','triaged')) OR ({OPEN_QUESTION}))"
+    let entries_total: i64 = conn
+        .query_row(
+            &format!(
+                concat!(
+                    "SELECT count(*) FROM entries e WHERE e.plan_id=?1 AND (e.id IN (SELECT id FROM entries ",
+                    "WHERE plan_id=?1 ORDER BY seq DESC,id DESC LIMIT ?2) ",
+                    "OR EXISTS(SELECT 1 FROM proposals p WHERE p.entry_id=e.id AND p.state='open') ",
+                    "OR (e.kind='feedback' AND e.state IN ('open','triaged')) OR ({OPEN_QUESTION}))"
+                ),
+                OPEN_QUESTION = OPEN_QUESTION
             ),
-            OPEN_QUESTION = OPEN_QUESTION
-        ),
-        params![sql_number(id.get()), RECENT_ENTRIES], |row| row.get(0),
-    ).map_err(sql_error)?;
-    let entries_omitted = usize::try_from(entries_total)
+            params![sql_number(id.get()), RECENT_ENTRIES],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let omitted = usize::try_from(entries_total)
         .map_err(|_| invalid(BoardErrorCode::BoardUnavailable, "invalid entry count"))?
         .saturating_sub(recent.len() + extras.len());
-    let (commits, commits_omitted) = linked_commits_bounded(conn, id, i64::MIN, i64::MAX, 200)?;
+    // The before cursor anchors the recent window, not the open extras listed
+    // after it, so paging continues past older non-open entries in between.
+    let next_before = (omitted > 0)
+        .then(|| {
+            recent.last().map(|entry| EntryCursor {
+                seq: entry.seq,
+                entry: entry.id,
+            })
+        })
+        .flatten();
+    let mut entries = recent;
+    entries.extend(extras);
+    Ok(PlanEntryWindow {
+        entries,
+        omitted,
+        next_before,
+    })
+}
+
+fn plan_sections_without_tasks(
+    conn: &Connection,
+    id: PlanId,
+    body: &str,
+) -> Result<Vec<String>, BoardError> {
     let mut sections_without_tasks = Vec::new();
-    for section in uncovered_sections(revision.body.as_str(), &[]) {
+    for section in uncovered_sections(body, &[]) {
         let covered: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND section=?2)",
@@ -162,54 +232,7 @@ pub(super) fn plan_view(
             sections_without_tasks.push(section);
         }
     }
-    let can_edit = crate::local_board::can_accept(conn, &ctx.actor, id)?;
-    let can_change_lifecycle = crate::local_board::board_authority::authority_for(
-        conn,
-        &ctx.actor,
-        Some(id),
-        AuthorityRole::Decide,
-        ctx.now,
-    )?
-    .is_some();
-    // The before cursor anchors the recent window, not the open extras listed
-    // after it, so paging continues past older non-open entries in between.
-    let entries_next_before = (entries_omitted > 0)
-        .then(|| {
-            recent.last().map(|entry| EntryCursor {
-                seq: entry.seq,
-                entry: entry.id,
-            })
-        })
-        .flatten();
-    let mut entries = recent;
-    entries.extend(extras);
-    Ok(PlanView {
-        grants: crate::local_board::board_authority::read_grants(conn, Some(id))?,
-        can_manage_grants: crate::local_board::board_authority::can_manage_grants(
-            conn, &ctx.actor, id,
-        )?,
-        repo_keys: plan_repo_keys(conn, plan.id)?,
-        plan,
-        revision,
-        tasks,
-        task_ceiling,
-        claims,
-        entries,
-        commits,
-        tasks_omitted,
-        claims_omitted,
-        entries_omitted,
-        commits_omitted,
-        tasks_next_after,
-        claims_next_after,
-        entries_next_before,
-        through,
-        can_edit,
-        can_change_lifecycle,
-        server_now: ctx.now,
-        claim_ttl_secs: ctx.claim_ttl_secs.max(0) as u64,
-        sections_without_tasks,
-    })
+    Ok(sections_without_tasks)
 }
 
 fn uncovered_sections(body: &str, tasks: &[TaskRecord]) -> Vec<String> {

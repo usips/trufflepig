@@ -9,46 +9,32 @@ use serde::Serialize;
 use tp_board_store::review_packet::ReviewPacket;
 use tp_runtime::output::OutputBudget;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split render_review section-trimming stages"
-)]
 pub fn render_review(
     packet: &ReviewPacket,
     budget: &OutputBudget,
     backend: &str,
 ) -> Result<RenderedBoard> {
-    let render = |packet: &ReviewPacket, omitted: &ReviewRenderOmitted| {
-        review_text(packet, omitted, budget, backend)
+    let ctx = ReviewRenderContext {
+        packet,
+        budget,
+        backend,
     };
     let mut visible = packet.clone();
     let mut omitted = ReviewRenderOmitted::default();
-    let full = render(&visible, &omitted)?;
+    let full = ctx.render(&visible, &omitted)?;
     if budget.fits(&full) {
         return Ok(RenderedBoard {
             text: full,
             acknowledge_seq: None,
         });
     }
-    let refit = |visible: &mut ReviewPacket, omitted: &ReviewRenderOmitted| -> Result<String> {
-        let total = packet.entries.len();
-        let kept = fit_items(total, budget, |kept| {
-            let mut candidate = visible.clone();
-            candidate.entries = packet.entries[total - kept..].to_vec();
-            candidate.omitted.entries = packet.omitted.entries + total - kept;
-            render(&candidate, omitted)
-        })?;
-        visible.entries = packet.entries[total - kept..].to_vec();
-        visible.omitted.entries = packet.omitted.entries + total - kept;
-        render(visible, omitted)
-    };
     for stage in 0..3 {
         match stage {
             1 => visible.trim_diff_context(),
             2 => visible.trim_diff_body(),
             _ => {}
         }
-        let text = refit(&mut visible, &omitted)?;
+        let text = ctx.refit_entries(&mut visible, &omitted)?;
         if budget.fits(&text) {
             return Ok(RenderedBoard {
                 text,
@@ -58,10 +44,67 @@ pub fn render_review(
     }
     // Keep one record per section before allowing a minimal packet without it.
     for floor in [1, 0] {
+        if let Some(text) = ctx.trim_commits(&mut visible, &mut omitted, floor)? {
+            return Ok(RenderedBoard {
+                text,
+                acknowledge_seq: None,
+            });
+        }
+        if let Some(text) = ctx.trim_sections(&mut visible, &mut omitted, floor)? {
+            return Ok(RenderedBoard {
+                text,
+                acknowledge_seq: None,
+            });
+        }
+    }
+    bail!(coded!(
+        BudgetTooSmall,
+        "minimal review packet exceeds {} o200k_base tokens; raise -b",
+        budget.limit
+    ))
+}
+
+struct ReviewRenderContext<'a> {
+    packet: &'a ReviewPacket,
+    budget: &'a OutputBudget,
+    backend: &'a str,
+}
+
+impl ReviewRenderContext<'_> {
+    fn render(&self, visible: &ReviewPacket, omitted: &ReviewRenderOmitted) -> Result<String> {
+        review_text(visible, omitted, self.budget, self.backend)
+    }
+
+    fn refit_entries(
+        &self,
+        visible: &mut ReviewPacket,
+        omitted: &ReviewRenderOmitted,
+    ) -> Result<String> {
+        let total = self.packet.entries.len();
+        let kept = fit_items(total, self.budget, |kept| {
+            let mut candidate = visible.clone();
+            candidate.entries = self.packet.entries[total - kept..].to_vec();
+            candidate.omitted.entries = self.packet.omitted.entries + total - kept;
+            self.render(&candidate, omitted)
+        })?;
+        visible.entries = self.packet.entries[total - kept..].to_vec();
+        visible.omitted.entries = self.packet.omitted.entries + total - kept;
+        self.render(visible, omitted)
+    }
+
+    fn trim_commits(
+        &self,
+        visible: &mut ReviewPacket,
+        omitted: &mut ReviewRenderOmitted,
+        floor: usize,
+    ) -> Result<Option<String>> {
         let mut order = (0..visible.linked.len().saturating_sub(floor))
             .map(|index| (true, index))
             .chain((0..visible.unlinked.len().saturating_sub(floor)).map(|index| (false, index)))
             .collect::<Vec<_>>();
+        if order.is_empty() {
+            return Ok(None);
+        }
         let commit = |linked: bool, index: usize| {
             if linked {
                 &visible.linked[index].commit
@@ -73,65 +116,45 @@ pub fn render_review(
             let (a, b) = (commit(a_linked, a), commit(b_linked, b));
             (a.committed_at, &a.repo_key, &a.oid).cmp(&(b.committed_at, &b.repo_key, &b.oid))
         });
-        let trim_commits =
-            |candidate: &mut ReviewPacket, omitted: &mut ReviewRenderOmitted, kept| {
-                let lost = &order[..order.len() - kept];
-                let linked = lost.iter().filter(|(linked, _)| *linked).count();
-                omitted.linked_commits += linked;
-                omitted.unlinked_commits += lost.len() - linked;
-                let mut index = 0;
-                candidate.linked.retain(|_| {
-                    let keep = !lost.contains(&(true, index));
-                    index += 1;
-                    keep
-                });
-                index = 0;
-                candidate.unlinked.retain(|_| {
-                    let keep = !lost.contains(&(false, index));
-                    index += 1;
-                    keep
-                });
-            };
-        if !order.is_empty() {
-            let kept = fit_items(order.len(), budget, |kept| {
-                let mut candidate = visible.clone();
-                let mut counts = omitted;
-                trim_commits(&mut candidate, &mut counts, kept);
-                candidate.entries.clear();
-                candidate.omitted.entries = packet.omitted.entries + packet.entries.len();
-                render(&candidate, &counts)
-            })?;
-            trim_commits(&mut visible, &mut omitted, kept);
-            let text = refit(&mut visible, &omitted)?;
-            if budget.fits(&text) {
-                return Ok(RenderedBoard {
-                    text,
-                    acknowledge_seq: None,
-                });
-            }
-        }
+        let kept = fit_items(order.len(), self.budget, |kept| {
+            let mut candidate = visible.clone();
+            let mut counts = omitted.clone();
+            apply_commit_trim(&order, &mut candidate, &mut counts, kept);
+            candidate.entries.clear();
+            candidate.omitted.entries = self.packet.omitted.entries + self.packet.entries.len();
+            self.render(&candidate, &counts)
+        })?;
+        apply_commit_trim(&order, visible, omitted, kept);
+        let text = self.refit_entries(visible, omitted)?;
+        Ok(self.budget.fits(&text).then_some(text))
+    }
+
+    fn trim_sections(
+        &self,
+        visible: &mut ReviewPacket,
+        omitted: &mut ReviewRenderOmitted,
+        floor: usize,
+    ) -> Result<Option<String>> {
         macro_rules! trim {
             ($field:ident, $counter:ident) => {{
                 let total = visible.$field.len();
                 if total > floor {
-                    let kept = fit_items(total, budget, |kept| {
+                    let kept = fit_items(total, self.budget, |kept| {
                         let mut candidate = visible.clone();
                         candidate.$field.drain(..total - kept);
                         candidate.entries.clear();
-                        candidate.omitted.entries = packet.omitted.entries + packet.entries.len();
-                        let mut candidate_omitted = omitted;
+                        candidate.omitted.entries =
+                            self.packet.omitted.entries + self.packet.entries.len();
+                        let mut candidate_omitted = omitted.clone();
                         candidate_omitted.$counter += total - kept;
-                        render(&candidate, &candidate_omitted)
+                        self.render(&candidate, &candidate_omitted)
                     })?
                     .max(floor);
                     visible.$field.drain(..total - kept);
                     omitted.$counter += total - kept;
-                    let text = refit(&mut visible, &omitted)?;
-                    if budget.fits(&text) {
-                        return Ok(RenderedBoard {
-                            text,
-                            acknowledge_seq: None,
-                        });
+                    let text = self.refit_entries(visible, omitted)?;
+                    if self.budget.fits(&text) {
+                        return Ok(Some(text));
                     }
                 }
             }};
@@ -143,15 +166,35 @@ pub fn render_review(
         trim!(open_questions, open_questions);
         trim!(open_feedback, open_feedback);
         trim!(scan_errors, scan_errors);
+        Ok(None)
     }
-    bail!(coded!(
-        BudgetTooSmall,
-        "minimal review packet exceeds {} o200k_base tokens; raise -b",
-        budget.limit
-    ))
 }
 
-#[derive(Clone, Copy, Default, Serialize)]
+fn apply_commit_trim(
+    order: &[(bool, usize)],
+    candidate: &mut ReviewPacket,
+    omitted: &mut ReviewRenderOmitted,
+    kept: usize,
+) {
+    let lost = &order[..order.len() - kept];
+    let linked = lost.iter().filter(|(linked, _)| *linked).count();
+    omitted.linked_commits += linked;
+    omitted.unlinked_commits += lost.len() - linked;
+    let mut index = 0;
+    candidate.linked.retain(|_| {
+        let keep = !lost.contains(&(true, index));
+        index += 1;
+        keep
+    });
+    index = 0;
+    candidate.unlinked.retain(|_| {
+        let keep = !lost.contains(&(false, index));
+        index += 1;
+        keep
+    });
+}
+
+#[derive(Clone, Default, Serialize)]
 struct ReviewRenderOmitted {
     linked_commits: usize,
     unlinked_commits: usize,

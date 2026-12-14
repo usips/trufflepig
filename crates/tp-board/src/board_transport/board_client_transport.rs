@@ -62,6 +62,32 @@ impl BoardGateway for SystemGateway {
     }
 }
 
+struct PreparedRequest<'a> {
+    forwarded: &'a [String],
+    options: &'a BoardArguments,
+    command: &'a BoardCommand,
+    context: &'a RequestContext,
+}
+
+struct PreparedTransport<'a> {
+    gateway: &'a mut dyn BoardGateway,
+    load: &'a mut dyn FnMut() -> Result<BoardConfig>,
+    runtime: Option<&'a Path>,
+    spool: &'a Path,
+    deadline: &'a QueryDeadline,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RequestDispatch {
+    Preflight,
+    Dispatched,
+}
+
+enum ProbeOutcome {
+    Ready,
+    ShortCircuit(String),
+}
+
 impl BoardClientTransport {
     /// Sends a prepared request: `forwarded` is the router argv for `options`,
     /// and `ensure_router` starts the system router when none answers.
@@ -83,148 +109,60 @@ impl BoardClientTransport {
                 tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES
             )
         );
-        self.run_prepared(
+        let runtime = tp_runtime::runtime_paths::system_dir();
+        let spool = tp_runtime::runtime_paths::spool_dir();
+        let request = PreparedRequest {
             forwarded,
             options,
-            &command,
+            command: &command,
             context,
-            &mut SystemGateway { ensure_router },
-            &mut BoardConfig::load,
-            tp_runtime::runtime_paths::system_dir().as_deref(),
-            &tp_runtime::runtime_paths::spool_dir(),
+        };
+        let mut gateway = SystemGateway { ensure_router };
+        let mut load = BoardConfig::load;
+        let mut transport = PreparedTransport {
+            gateway: &mut gateway,
+            load: &mut load,
+            runtime: runtime.as_deref(),
+            spool: &spool,
             deadline,
-        )
+        };
+        self.run_prepared(&request, &mut transport)
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "debt: P98.7 bundle prepared transport arguments"
-    )]
+
     fn run_prepared(
         &mut self,
-        forwarded: &[String],
-        options: &BoardArguments,
-        command: &BoardCommand,
-        context: &RequestContext,
-        gateway: &mut dyn BoardGateway,
-        load: &mut dyn FnMut() -> Result<BoardConfig>,
-        runtime: Option<&Path>,
-        spool: &Path,
-        deadline: &QueryDeadline,
+        request: &PreparedRequest<'_>,
+        transport: &mut PreparedTransport<'_>,
     ) -> Result<String> {
-        match self.run_prepared_inner(
-            forwarded, options, command, context, gateway, load, runtime, spool, deadline,
-        ) {
+        match self.run_prepared_inner(request, transport) {
             Err(error)
                 if matches!(
-                    command,
+                    request.command,
                     BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
                 ) && error
                     .chain()
                     .any(|cause| cause.is::<BoardRequestDeadlineExpired>()) =>
             {
-                failed_request(
-                    command, options, context, load, spool, deadline, false, error,
-                )
+                failed_request(request, transport, RequestDispatch::Preflight, error)
             }
             result => result,
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "debt: P98.7 bundle prepared transport arguments"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "debt: P98.7 split run_prepared_inner probe and dispatch stages"
-    )]
     fn run_prepared_inner(
         &mut self,
-        forwarded: &[String],
-        options: &BoardArguments,
-        command: &BoardCommand,
-        context: &RequestContext,
-        gateway: &mut dyn BoardGateway,
-        load: &mut dyn FnMut() -> Result<BoardConfig>,
-        runtime: Option<&Path>,
-        spool: &Path,
-        deadline: &QueryDeadline,
+        request: &PreparedRequest<'_>,
+        transport: &mut PreparedTransport<'_>,
     ) -> Result<String> {
-        if options.no_daemon {
-            return local_reply(options, command, context, load, runtime, spool, deadline);
+        if request.options.no_daemon {
+            return local_reply(request, transport);
         }
-        check_deadline(deadline)?;
-        if self.probed_api.is_none() {
-            let ping = ["system".to_owned(), "status".to_owned()];
-            let mut status = match gateway.request(&ping, context, deadline) {
-                Ok(status) => status,
-                Err(error) => {
-                    return failed_request(
-                        command, options, context, load, spool, deadline, false, error,
-                    );
-                }
-            };
-            let mut recent = false;
-            if status.is_none() {
-                check_deadline(deadline)?;
-                let denied = local_access::denied_router_socket(gateway, runtime, load)?;
-                check_deadline(deadline)?;
-                if let Some(error) = denied {
-                    return failed_request(
-                        command, options, context, load, spool, deadline, false, error,
-                    );
-                }
-                recent = runtime.is_some_and(|runtime| {
-                    tp_board_store::board_runtime_markers::board_router_recently_unavailable(
-                        runtime,
-                        SystemTime::now(),
-                    )
-                });
-                if !recent {
-                    check_deadline(deadline)?;
-                    let _ = gateway.ensure(deadline);
-                    check_deadline(deadline)?;
-                    status = match gateway.request(&ping, context, deadline) {
-                        Ok(status) => status,
-                        Err(error) => {
-                            return failed_request(
-                                command, options, context, load, spool, deadline, false, error,
-                            );
-                        }
-                    };
-                }
-            }
-            let Some(status) = status else {
-                check_deadline(deadline)?;
-                if !recent && let Some(runtime) = runtime {
-                    let _ = tp_board_store::board_runtime_markers::mark_board_router_unavailable(
-                        runtime,
-                        SystemTime::now(),
-                    );
-                }
-                return local_reply(options, command, context, load, runtime, spool, deadline);
-            };
-            let (reported, database) = parse_probe(&status)?;
-            self.probed_api = Some(reported);
-            ensure!(
-                reported == BOARD_API,
-                coded!(
-                    BoardApiMismatch,
-                    concat!(
-                        "router board API is {reported}; client expects {BOARD_API}; ",
-                        "restart trufflepig-system.service"
-                    ),
-                    reported = reported,
-                    BOARD_API = BOARD_API
-                )
-            );
-            check_deadline(deadline)?;
-            if let Some(runtime) = runtime {
-                let _ = tp_board_store::board_runtime_markers::record_board_database(
-                    runtime, &database,
-                );
-                tp_board_store::board_runtime_markers::clear_board_router_unavailable(runtime);
-            }
+        check_deadline(transport.deadline)?;
+        if self.probed_api.is_none()
+            && let ProbeOutcome::ShortCircuit(reply) =
+                self.probe_router_capability(request, transport)?
+        {
+            return Ok(reply);
         }
         ensure!(
             self.probed_api == Some(BOARD_API),
@@ -235,34 +173,134 @@ impl BoardClientTransport {
                     .expect("successful probe retains the router API")
             )
         );
-        check_deadline(deadline)?;
-        match gateway.request(forwarded, context, deadline) {
+        check_deadline(transport.deadline)?;
+        self.dispatch_via_router(request, transport)
+    }
+
+    fn probe_router_capability(
+        &mut self,
+        request: &PreparedRequest<'_>,
+        transport: &mut PreparedTransport<'_>,
+    ) -> Result<ProbeOutcome> {
+        let ping = ["system".to_owned(), "status".to_owned()];
+        let mut status = match transport
+            .gateway
+            .request(&ping, request.context, transport.deadline)
+        {
+            Ok(status) => status,
+            Err(error) => {
+                return failed_request(request, transport, RequestDispatch::Preflight, error)
+                    .map(ProbeOutcome::ShortCircuit);
+            }
+        };
+        let mut recent = false;
+        if status.is_none() {
+            check_deadline(transport.deadline)?;
+            let denied = local_access::denied_router_socket(
+                transport.gateway,
+                transport.runtime,
+                transport.load,
+            )?;
+            check_deadline(transport.deadline)?;
+            if let Some(error) = denied {
+                return failed_request(request, transport, RequestDispatch::Preflight, error)
+                    .map(ProbeOutcome::ShortCircuit);
+            }
+            recent = transport.runtime.is_some_and(|runtime| {
+                tp_board_store::board_runtime_markers::board_router_recently_unavailable(
+                    runtime,
+                    SystemTime::now(),
+                )
+            });
+            if !recent {
+                check_deadline(transport.deadline)?;
+                let _ = transport.gateway.ensure(transport.deadline);
+                check_deadline(transport.deadline)?;
+                status = match transport
+                    .gateway
+                    .request(&ping, request.context, transport.deadline)
+                {
+                    Ok(status) => status,
+                    Err(error) => {
+                        return failed_request(
+                            request,
+                            transport,
+                            RequestDispatch::Preflight,
+                            error,
+                        )
+                        .map(ProbeOutcome::ShortCircuit);
+                    }
+                };
+            }
+        }
+        let Some(status) = status else {
+            check_deadline(transport.deadline)?;
+            if !recent && let Some(runtime) = transport.runtime {
+                let _ = tp_board_store::board_runtime_markers::mark_board_router_unavailable(
+                    runtime,
+                    SystemTime::now(),
+                );
+            }
+            return local_reply(request, transport).map(ProbeOutcome::ShortCircuit);
+        };
+        let (reported, database) = parse_probe(&status)?;
+        self.probed_api = Some(reported);
+        ensure!(
+            reported == BOARD_API,
+            coded!(
+                BoardApiMismatch,
+                concat!(
+                    "router board API is {reported}; client expects {BOARD_API}; ",
+                    "restart trufflepig-system.service"
+                ),
+                reported = reported,
+                BOARD_API = BOARD_API
+            )
+        );
+        check_deadline(transport.deadline)?;
+        if let Some(runtime) = transport.runtime {
+            let _ =
+                tp_board_store::board_runtime_markers::record_board_database(runtime, &database);
+            tp_board_store::board_runtime_markers::clear_board_router_unavailable(runtime);
+        }
+        Ok(ProbeOutcome::Ready)
+    }
+
+    fn dispatch_via_router(
+        &self,
+        request: &PreparedRequest<'_>,
+        transport: &mut PreparedTransport<'_>,
+    ) -> Result<String> {
+        match transport
+            .gateway
+            .request(request.forwarded, request.context, transport.deadline)
+        {
             Ok(Some(reply)) => {
-                if let Some(runtime) = runtime {
+                if let Some(runtime) = transport.runtime {
                     tp_board_store::board_runtime_markers::clear_board_router_unavailable(runtime);
                 }
                 Ok(reply)
             }
             Ok(None) => {
-                check_deadline(deadline)?;
-                let denied = local_access::denied_router_socket(gateway, runtime, load)?;
-                check_deadline(deadline)?;
+                check_deadline(transport.deadline)?;
+                let denied = local_access::denied_router_socket(
+                    transport.gateway,
+                    transport.runtime,
+                    transport.load,
+                )?;
+                check_deadline(transport.deadline)?;
                 if let Some(error) = denied {
-                    return failed_request(
-                        command, options, context, load, spool, deadline, false, error,
-                    );
+                    return failed_request(request, transport, RequestDispatch::Preflight, error);
                 }
-                if let Some(runtime) = runtime {
+                if let Some(runtime) = transport.runtime {
                     let _ = tp_board_store::board_runtime_markers::mark_board_router_unavailable(
                         runtime,
                         SystemTime::now(),
                     );
                 }
-                local_reply(options, command, context, load, runtime, spool, deadline)
+                local_reply(request, transport)
             }
-            Err(error) => failed_request(
-                command, options, context, load, spool, deadline, true, error,
-            ),
+            Err(error) => failed_request(request, transport, RequestDispatch::Dispatched, error),
         }
     }
 }
@@ -286,22 +324,15 @@ fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "debt: P98.7 bundle failed request classification parameters"
-)]
 fn failed_request(
-    command: &BoardCommand,
-    options: &BoardArguments,
-    context: &RequestContext,
-    load: &mut dyn FnMut() -> Result<BoardConfig>,
-    spool: &Path,
-    deadline: &QueryDeadline,
-    board_request_attempted: bool,
+    request: &PreparedRequest<'_>,
+    transport: &mut PreparedTransport<'_>,
+    dispatch: RequestDispatch,
     error: anyhow::Error,
 ) -> Result<String> {
+    let board_request_attempted = dispatch == RequestDispatch::Dispatched;
     if let Some(timeout) = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(&error)
-        && matches!(command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op, BoardOp::Feedback { .. }))
+        && matches!(request.command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op, BoardOp::Feedback { .. }))
     {
         if !board_request_attempted {
             return Err(BoardPreflightTimeout {
@@ -309,9 +340,14 @@ fn failed_request(
             }
             .into());
         }
-        let receipt_key = request_receipt_key(command, options, context, load)
-            .ok()
-            .flatten();
+        let receipt_key = request_receipt_key(
+            request.command,
+            request.options,
+            request.context,
+            transport.load,
+        )
+        .ok()
+        .flatten();
         return Err(AmbiguousBoardWriteTimeout {
             timeout: timeout.clone(),
             receipt_key,
@@ -319,7 +355,7 @@ fn failed_request(
         .into());
     }
     if board_request_attempted
-        && let Some(retry_after_ms) = board_admission_retry_after_ms(command, &error)
+        && let Some(retry_after_ms) = board_admission_retry_after_ms(request.command, &error)
     {
         return Err(BoardAdmissionBusyAdvice {
             error,
@@ -328,11 +364,19 @@ fn failed_request(
         .into());
     }
     if matches!(
-        command,
+        request.command,
         BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
     ) {
-        let config = load()?;
-        crate::unavailable_or_queue(command, options, context, &config, spool, deadline, error)
+        let config = (transport.load)()?;
+        crate::unavailable_or_queue(
+            request.command,
+            request.options,
+            request.context,
+            &config,
+            transport.spool,
+            transport.deadline,
+            error,
+        )
     } else {
         Err(crate::schema_upgrade_advice(error))
     }
@@ -535,76 +579,68 @@ fn parse_probe(status: &str) -> Result<(u32, PathBuf)> {
 }
 
 fn local_reply(
-    options: &BoardArguments,
-    command: &BoardCommand,
-    context: &RequestContext,
-    load: &mut dyn FnMut() -> Result<BoardConfig>,
-    runtime: Option<&Path>,
-    spool: &Path,
-    deadline: &QueryDeadline,
+    request: &PreparedRequest<'_>,
+    transport: &mut PreparedTransport<'_>,
 ) -> Result<String> {
-    check_deadline(deadline)?;
+    check_deadline(transport.deadline)?;
     // A live router owns migration: feedback queues for it to import while
     // other operations run without migrating and refuse stale storage only.
-    if runtime.is_some_and(tp_runtime::daemon_transport::running) {
+    if transport
+        .runtime
+        .is_some_and(tp_runtime::daemon_transport::running)
+    {
         if matches!(
-            command,
+            request.command,
             BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
         ) {
-            check_deadline(deadline)?;
-            let config = load()?;
-            check_deadline(deadline)?;
+            check_deadline(transport.deadline)?;
+            let config = (transport.load)()?;
+            check_deadline(transport.deadline)?;
             return crate::unavailable_or_queue(
-                command,
-                options,
-                context,
+                request.command,
+                request.options,
+                request.context,
                 &config,
-                spool,
-                deadline,
+                transport.spool,
+                transport.deadline,
                 anyhow::anyhow!(coded!(BoardUnavailable, "router owns migration")),
             );
         }
-        check_deadline(deadline)?;
-        let config = load()?;
-        check_deadline(deadline)?;
-        if let Some(runtime) = runtime {
+        check_deadline(transport.deadline)?;
+        let config = (transport.load)()?;
+        check_deadline(transport.deadline)?;
+        if let Some(runtime) = transport.runtime {
             tp_board_store::board_runtime_markers::validate_board_database(
                 runtime,
                 &config.db_path,
             )?;
         }
-        check_deadline(deadline)?;
-        refuse_stale_storage_beside_router(
-            command, options, context, &config, runtime, spool, deadline,
-        )?;
-        return run_local(command, options, context, &config, runtime, spool, deadline);
+        check_deadline(transport.deadline)?;
+        refuse_stale_storage_beside_router(request, &config, transport)?;
+        return run_local(request, &config, transport);
     }
-    check_deadline(deadline)?;
-    let config = load()?;
-    check_deadline(deadline)?;
-    if let Some(runtime) = runtime {
+    check_deadline(transport.deadline)?;
+    let config = (transport.load)()?;
+    check_deadline(transport.deadline)?;
+    if let Some(runtime) = transport.runtime {
         tp_board_store::board_runtime_markers::validate_board_database(runtime, &config.db_path)?;
     }
-    run_local(command, options, context, &config, runtime, spool, deadline)
+    run_local(request, &config, transport)
 }
 
 /// Opens read-only beside a live router, so missing or stale storage refuses
 /// without creating or migrating it; current files proceed to the local run.
 fn refuse_stale_storage_beside_router(
-    command: &BoardCommand,
-    options: &BoardArguments,
-    context: &RequestContext,
+    request: &PreparedRequest<'_>,
     config: &BoardConfig,
-    runtime: Option<&Path>,
-    spool: &Path,
-    deadline: &QueryDeadline,
+    transport: &PreparedTransport<'_>,
 ) -> Result<()> {
     use tp_board_store::local_board::LocalBoard;
-    check_deadline(deadline)?;
-    let timeout = deadline.cap(std::time::Duration::from_secs(5));
-    check_deadline(deadline)?;
+    check_deadline(transport.deadline)?;
+    let timeout = transport.deadline.cap(std::time::Duration::from_secs(5));
+    check_deadline(transport.deadline)?;
     let result = LocalBoard::open_read_with_timeout(config, timeout);
-    check_deadline(deadline)?;
+    check_deadline(transport.deadline)?;
     match result {
         Ok(_) => Ok(()),
         Err(error)
@@ -615,38 +651,60 @@ fn refuse_stale_storage_beside_router(
         Err(error) => {
             let error = anyhow::Error::from(error);
             if local_access::is_storage_access_failure(&error) {
-                return Err(local_access::storage_access_advice(&error, config, runtime));
+                return Err(local_access::storage_access_advice(
+                    &error,
+                    config,
+                    transport.runtime,
+                ));
             }
-            crate::unavailable_or_queue(command, options, context, config, spool, deadline, error)
-                .map(|_| ())
+            crate::unavailable_or_queue(
+                request.command,
+                request.options,
+                request.context,
+                config,
+                transport.spool,
+                transport.deadline,
+                error,
+            )
+            .map(|_| ())
         }
     }
 }
 
 fn run_local(
-    command: &BoardCommand,
-    options: &BoardArguments,
-    context: &RequestContext,
+    request: &PreparedRequest<'_>,
     config: &BoardConfig,
-    runtime: Option<&Path>,
-    spool: &Path,
-    deadline: &QueryDeadline,
+    transport: &PreparedTransport<'_>,
 ) -> Result<String> {
-    check_deadline(deadline)?;
-    match BoardHost::with_config(config.clone()).run(options, context, deadline.clone()) {
+    check_deadline(transport.deadline)?;
+    match BoardHost::with_config(config.clone()).run(
+        request.options,
+        request.context,
+        transport.deadline.clone(),
+    ) {
         Ok(reply) => Ok(reply),
         Err(error)
             if local_access::is_storage_access_failure(&error)
                 && !matches!(
-                    command,
+                    request.command,
                     BoardCommand::Op(tp_board_domain::BoardOp::Feedback { .. })
                 ) =>
         {
-            Err(local_access::storage_access_advice(&error, config, runtime))
+            Err(local_access::storage_access_advice(
+                &error,
+                config,
+                transport.runtime,
+            ))
         }
-        Err(error) => {
-            crate::unavailable_or_queue(command, options, context, config, spool, deadline, error)
-        }
+        Err(error) => crate::unavailable_or_queue(
+            request.command,
+            request.options,
+            request.context,
+            config,
+            transport.spool,
+            transport.deadline,
+            error,
+        ),
     }
 }
 

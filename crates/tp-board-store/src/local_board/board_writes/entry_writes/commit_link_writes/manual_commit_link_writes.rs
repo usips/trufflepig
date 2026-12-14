@@ -1,21 +1,18 @@
 //! Manual commit links with linker attribution and durable replay receipts.
 
 use super::super::commit_link_authority::{
-    TaskLinkReceipt, plan_commit_entry, record_plan_link, require_link_authority, task_link_receipt,
+    PlanCommitEntry, TaskLinkReceipt, plan_commit_entry, record_plan_link, require_link_authority,
+    task_link_receipt,
 };
 use super::{
-    BoardChange, BoardError, BoardErrorCode, BoardReply, BoardResult, EntryKind, LinkedCommit,
-    TaskId, Transaction, WriteContext, insert_commit_row, insert_event, invalid, params, sql_error,
-    sql_number, task_claims,
+    BoardChange, BoardError, BoardErrorCode, BoardReply, BoardResult, EntryId, EntryKind,
+    LinkedCommit, TaskId, Transaction, WriteContext, insert_commit_row, insert_event, invalid,
+    params, sql_error, sql_number, task_claims,
 };
 
 /// Manual links name the linker and record `manual` provenance. Relinking the
 /// same task replays the original receipt; linking another task of the plan
 /// writes a new event without duplicating the plan link.
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split manual link_commit replay check and link persistence"
-)]
 pub(in crate::local_board) fn link_commit(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -40,53 +37,86 @@ pub(in crate::local_board) fn link_commit(
     insert_commit_row(tx, commit)?;
     let existing_entry = plan_commit_entry(tx, commit, plan)?;
     if let Some(receipt) = task_link_receipt(tx, &commit.repo_key, &commit.oid, task)? {
-        let plan_entry = existing_entry.ok_or_else(|| {
-            invalid(
-                BoardErrorCode::InvalidState,
-                format!("commit link for {task} has no plan-level entry"),
-            )
-        })?;
-        let (seq, deduplicated) = match receipt {
-            TaskLinkReceipt::Manual(seq) => (seq, true),
-            TaskLinkReceipt::ManualWithoutEvent => {
-                return Err(invalid(
-                    BoardErrorCode::InvalidState,
-                    format!("manual commit link for {task} has no stored event receipt"),
-                ));
-            }
-            TaskLinkReceipt::Scan => (plan_entry.seq, true),
-        };
-        return Ok(BoardReply::new(
-            "local",
-            BoardResult::Change(BoardChange {
-                transferred_to: None,
-                entry: plan_entry.entry,
-                seq,
-                plan: Some(plan),
-                revision: None,
-                task: Some(task),
-                deduplicated,
-            }),
-        ));
+        return replay_existing_link(task, existing_entry, &receipt);
     }
     let plan_entry = match existing_entry {
         Some(entry) => entry,
         None => record_plan_link(tx, &link_ctx, commit, plan)?,
     };
+    persist_manual_task_link(tx, &link_ctx, task, commit, plan_entry.entry)?;
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::Change(BoardChange {
+            transferred_to: None,
+            entry: plan_entry.entry,
+            seq: link_ctx.seq,
+            plan: Some(plan),
+            revision: None,
+            task: Some(task),
+            deduplicated: false,
+        }),
+    ))
+}
+
+fn replay_existing_link(
+    task: TaskId,
+    existing_entry: Option<PlanCommitEntry>,
+    receipt: &TaskLinkReceipt,
+) -> Result<BoardReply, BoardError> {
+    let plan_entry = existing_entry.ok_or_else(|| {
+        invalid(
+            BoardErrorCode::InvalidState,
+            format!("commit link for {task} has no plan-level entry"),
+        )
+    })?;
+    let (seq, deduplicated) = match receipt {
+        TaskLinkReceipt::Manual(seq) => (*seq, true),
+        TaskLinkReceipt::ManualWithoutEvent => {
+            return Err(invalid(
+                BoardErrorCode::InvalidState,
+                format!("manual commit link for {task} has no stored event receipt"),
+            ));
+        }
+        TaskLinkReceipt::Scan => (plan_entry.seq, true),
+    };
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::Change(BoardChange {
+            transferred_to: None,
+            entry: plan_entry.entry,
+            seq,
+            plan: Some(task.plan),
+            revision: None,
+            task: Some(task),
+            deduplicated,
+        }),
+    ))
+}
+
+fn persist_manual_task_link(
+    tx: &Transaction<'_>,
+    link_ctx: &WriteContext,
+    task: TaskId,
+    commit: &LinkedCommit,
+    plan_entry: EntryId,
+) -> Result<(), BoardError> {
+    let plan = task.plan;
     tx.execute(
         "INSERT OR IGNORE INTO plan_repos(plan_id,repo_key) VALUES(?1,?2)",
         params![sql_number(plan.get()), commit.repo_key.as_str()],
     )
     .map_err(sql_error)?;
-    let inserted = tx.execute(
-        "INSERT OR IGNORE INTO commit_tasks(repo_key,oid,plan_id,task_ordinal,source) VALUES(?1,?2,?3,?4,'manual')",
-        params![
-            commit.repo_key.as_str(),
-            commit.oid.as_str(),
-            sql_number(plan.get()),
-            sql_number(task.ordinal)
-        ],
-    ).map_err(sql_error)?;
+    let inserted = tx
+        .execute(
+            "INSERT OR IGNORE INTO commit_tasks(repo_key,oid,plan_id,task_ordinal,source) VALUES(?1,?2,?3,?4,'manual')",
+            params![
+                commit.repo_key.as_str(),
+                commit.oid.as_str(),
+                sql_number(plan.get()),
+                sql_number(task.ordinal)
+            ],
+        )
+        .map_err(sql_error)?;
     if inserted == 0 {
         return Err(invalid(
             BoardErrorCode::InvalidState,
@@ -103,10 +133,10 @@ pub(in crate::local_board) fn link_commit(
     )?;
     insert_event(
         tx,
-        &link_ctx,
+        link_ctx,
         Some(plan),
         EntryKind::Commit,
-        &plan_entry.entry.to_string(),
+        &plan_entry.to_string(),
         None,
         &format!("linked {} to {task} by hand", commit.oid),
     )?;
@@ -131,16 +161,5 @@ pub(in crate::local_board) fn link_commit(
             format!("manual commit link for {task} could not store its event receipt"),
         ));
     }
-    Ok(BoardReply::new(
-        "local",
-        BoardResult::Change(BoardChange {
-            transferred_to: None,
-            entry: plan_entry.entry,
-            seq: link_ctx.seq,
-            plan: Some(plan),
-            revision: None,
-            task: Some(task),
-            deduplicated: false,
-        }),
-    ))
+    Ok(())
 }

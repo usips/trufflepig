@@ -31,20 +31,26 @@ fn invoke_args_counted(
     let forwarded = crate::board_test_support::board_argv(&options);
     let command = board_grammar::parse(&options, None)?;
     let spool = database.parent().unwrap().join("spool");
-    BoardClientTransport::default().run_prepared(
-        &forwarded,
-        &options,
-        &command,
-        &RequestContext::new(None, None),
+    let context = RequestContext::new(None, None);
+    let deadline = QueryDeadline::start();
+    let mut load = || {
+        *loads += 1;
+        Ok(BoardConfig::for_database(database))
+    };
+    let request = PreparedRequest {
+        forwarded: &forwarded,
+        options: &options,
+        command: &command,
+        context: &context,
+    };
+    let mut env = PreparedTransport {
         gateway,
-        &mut || {
-            *loads += 1;
-            Ok(BoardConfig::for_database(database))
-        },
+        load: &mut load,
         runtime,
-        &spool,
-        &QueryDeadline::start(),
-    )
+        spool: &spool,
+        deadline: &deadline,
+    };
+    BoardClientTransport::default().run_prepared(&request, &mut env)
 }
 
 fn assert_preflight_timeout(error: &anyhow::Error) {

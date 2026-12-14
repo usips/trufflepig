@@ -61,10 +61,6 @@ pub(in crate::local_board) fn carve_claim(
     claim_task(tx, ctx, task, Some(scope), ClaimResume::No, None)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split claim_task resume, takeover, and delegation branches"
-)]
 pub(in crate::local_board) fn claim_task(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -80,40 +76,7 @@ pub(in crate::local_board) fn claim_task(
             format!("{task} is done and cannot be claimed"),
         ));
     }
-    if super::task_writes::is_bound_worker(tx, task, ctx.actor_id)? {
-        let holder = active_claim(tx, task, ctx.now, ctx.claim_ttl_secs)?;
-        let already_lead = holder
-            .as_ref()
-            .is_some_and(|claim| claim.actor_id == ctx.actor_id);
-        if !already_lead {
-            let assignee: Option<String> = tx
-                .query_row(
-                    "SELECT assignee FROM tasks WHERE plan_id=?1 AND ordinal=?2",
-                    params![sql_number(task.plan.get()), sql_number(task.ordinal)],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
-            let assigned_to_actor = assignee
-                .as_deref()
-                .map(BoardRecipient::parse)
-                .transpose()
-                .map_err(BoardError::from)?
-                .is_some_and(|recipient| recipient.matches(&ctx.actor));
-            let assign_authority = super::super::board_authority::authority_for(
-                tx,
-                &ctx.actor,
-                Some(task.plan),
-                tp_board_domain::board_protocol::AuthorityRole::Assign,
-                ctx.now,
-            )?;
-            if !assigned_to_actor && assign_authority.is_none() {
-                return Err(invalid(
-                    BoardErrorCode::InvalidActor,
-                    "a bound worker needs separate claim, assignee, or assign authority to claim the lead task",
-                ));
-            }
-        }
-    }
+    check_bound_worker_claim_authority(tx, ctx, task)?;
     let delegation = match delegate {
         Some(target) => Some(resolve_delegate(tx, ctx, task, target)?),
         None => None,
@@ -132,54 +95,7 @@ pub(in crate::local_board) fn claim_task(
         require_assignee(&card, &ctx.actor, task)?;
     }
     if resume.is_resuming() {
-        let Some(previous) = holder.as_ref() else {
-            let previous: Option<(u64, Option<String>)> = tx
-                .query_row(
-                    concat!(
-                        "SELECT entry_id,end_reason FROM claims ",
-                        "WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NOT NULL ",
-                        "ORDER BY id DESC LIMIT 1"
-                    ),
-                    params![sql_number(task.plan.get()), sql_number(task.ordinal)],
-                    |row| Ok((row_number(row, 0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(sql_error)?;
-            let message = match previous {
-                Some((entry, Some(reason))) if reason == ClaimEndReason::SessionEnded.as_str() => {
-                    format!(
-                        "{task} has no live claim to resume: previous claim E{entry} ended when its session ended. Start a fresh claim with a scope: board claim {task} \"describe the work\""
-                    )
-                }
-                Some((entry, Some(reason))) => format!(
-                    "{task} has no live claim to resume: previous claim E{entry} ended (reason={reason}). Start a fresh claim with a scope: board claim {task} \"describe the work\""
-                ),
-                Some((entry, None)) => format!(
-                    "{task} has no live claim to resume: previous claim E{entry} ended. Start a fresh claim with a scope: board claim {task} \"describe the work\""
-                ),
-                None => format!(
-                    "{task} has no claim to resume. Start a fresh claim with a scope: board claim {task} \"describe the work\""
-                ),
-            };
-            return Err(invalid(BoardErrorCode::InvalidState, message));
-        };
-        if let ClaimResume::Entry(entry) = resume
-            && previous.record.entry != entry
-        {
-            return Err(invalid(
-                BoardErrorCode::InvalidReference,
-                format!("{entry} is not the current claim for {task}"),
-            ));
-        }
-        if previous.record.actor.user != ctx.actor.user
-            || previous.record.actor.host != ctx.actor.host
-            || previous.record.actor.harness != ctx.actor.harness
-        {
-            return Err(invalid(
-                BoardErrorCode::InvalidActor,
-                "resume requires the same user, host, and harness",
-            ));
-        }
+        validate_resume_claim(tx, ctx, task, resume, holder.as_ref())?;
     }
     if delegation.is_none()
         && (resume.is_resuming() || scope.is_some())
@@ -187,43 +103,7 @@ pub(in crate::local_board) fn claim_task(
             .as_ref()
             .filter(|claim| claim.actor_id == ctx.actor_id)
     {
-        // The caller already holds the lease: refresh it in place, keeping
-        // the claim row, entry, claimed_at, and bound workers. No event is
-        // written, so the receipt points at the claim entry's own seq.
-        let entry = holder.record.entry;
-        if let Some(text) = scope {
-            tx.execute(
-                    "UPDATE claims SET scope=?4,last_active=?5 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
-                    params![
-                        sql_number(task.plan.get()),
-                        sql_number(task.ordinal),
-                        sql_number(entry.get()),
-                        text.as_str(),
-                        ctx.now
-                    ],
-                )
-                .map_err(sql_error)?;
-        } else {
-            tx.execute(
-                    "UPDATE claims SET last_active=?4 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
-                    params![
-                        sql_number(task.plan.get()),
-                        sql_number(task.ordinal),
-                        sql_number(entry.get()),
-                        ctx.now
-                    ],
-                )
-                .map_err(sql_error)?;
-        }
-        let seq = EventSeq::new(
-            tx.query_row(
-                "SELECT seq FROM entries WHERE id=?1",
-                [sql_number(entry.get())],
-                |row| row_number(row, 0),
-            )
-            .map_err(sql_error)?,
-        );
-        return Ok(ctx.change_reply_at(seq, entry, Some(task.plan), Some(task)));
+        return refresh_own_claim(tx, ctx, task, holder, scope);
     }
     let scope = scope
         .or_else(|| {
@@ -239,28 +119,232 @@ pub(in crate::local_board) fn claim_task(
             )
         })?;
     if let Some(holder) = &holder {
-        match resume {
-            ClaimResume::No if holder.actor_id != ctx.actor_id && !holder.record.stale => {
-                return Err(claim_conflict(task, &holder.record, ctx.now));
-            }
-            ClaimResume::Idle
-                if holder.actor_id != ctx.actor_id
-                    && holder.record.last_active
-                        >= ctx.now.saturating_sub(RESUME_IDLE_GRACE_SECS) =>
-            {
-                return Err(claim_conflict(task, &holder.record, ctx.now));
-            }
-            _ => {}
-        }
-        let reason = if resume.is_resuming() {
-            ClaimEndReason::Resumed
-        } else if holder.actor_id == ctx.actor_id {
-            ClaimEndReason::Released
-        } else {
-            ClaimEndReason::TakenOver
-        };
-        let _ = end_claim(tx, ctx, task, reason)?;
+        release_existing_claim_for_takeover(tx, ctx, task, resume, holder)?;
     }
+    let entry = insert_claim_and_update_task(tx, ctx, task, scope, delegated_by)?;
+    let previous = holder
+        .as_ref()
+        .filter(|claim| claim.actor_id != ctx.actor_id);
+    // A takeover notifies the previous holder, even when a delegation takes
+    // over their stale lease. A fresh delegated claim notifies the delegate:
+    // the event is authored by the delegator and addressed to the delegate,
+    // so inbox filtering keeps it visible instead of hiding it as an own event.
+    let recipient = previous
+        .as_ref()
+        .map(|claim| BoardRecipient::for_actor(&claim.record.actor))
+        .or_else(|| {
+            delegation
+                .as_ref()
+                .map(|resolved| BoardRecipient::for_actor(&resolved.actor))
+        });
+    let summary = claim_event_summary(
+        task,
+        scope,
+        previous,
+        resume,
+        delegation.as_ref().map(|_| &delegator.actor),
+    );
+    let event_ctx = match &delegation {
+        Some(_) => delegator,
+        None => ctx,
+    };
+    insert_event(
+        tx,
+        event_ctx,
+        Some(task.plan),
+        EntryKind::Claim,
+        &entry.to_string(),
+        recipient.as_ref(),
+        &summary,
+    )?;
+    Ok(ctx.change_reply(entry, Some(task.plan), None, Some(task)))
+}
+
+fn check_bound_worker_claim_authority(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+) -> Result<(), BoardError> {
+    if !super::task_writes::is_bound_worker(tx, task, ctx.actor_id)? {
+        return Ok(());
+    }
+    let holder = active_claim(tx, task, ctx.now, ctx.claim_ttl_secs)?;
+    let already_lead = holder
+        .as_ref()
+        .is_some_and(|claim| claim.actor_id == ctx.actor_id);
+    if already_lead {
+        return Ok(());
+    }
+    let assignee: Option<String> = tx
+        .query_row(
+            "SELECT assignee FROM tasks WHERE plan_id=?1 AND ordinal=?2",
+            params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let assigned_to_actor = assignee
+        .as_deref()
+        .map(BoardRecipient::parse)
+        .transpose()
+        .map_err(BoardError::from)?
+        .is_some_and(|recipient| recipient.matches(&ctx.actor));
+    let assign_authority = super::super::board_authority::authority_for(
+        tx,
+        &ctx.actor,
+        Some(task.plan),
+        tp_board_domain::board_protocol::AuthorityRole::Assign,
+        ctx.now,
+    )?;
+    if !assigned_to_actor && assign_authority.is_none() {
+        return Err(invalid(
+            BoardErrorCode::InvalidActor,
+            "a bound worker needs separate claim, assignee, or assign authority to claim the lead task",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_resume_claim(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+    resume: ClaimResume,
+    holder: Option<&StoredClaim>,
+) -> Result<(), BoardError> {
+    let Some(previous) = holder else {
+        let previous: Option<(u64, Option<String>)> = tx
+            .query_row(
+                concat!(
+                    "SELECT entry_id,end_reason FROM claims ",
+                    "WHERE plan_id=?1 AND task_ordinal=?2 AND ended_at IS NOT NULL ",
+                    "ORDER BY id DESC LIMIT 1"
+                ),
+                params![sql_number(task.plan.get()), sql_number(task.ordinal)],
+                |row| Ok((row_number(row, 0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        let message = match previous {
+            Some((entry, Some(reason))) if reason == ClaimEndReason::SessionEnded.as_str() => {
+                format!(
+                    "{task} has no live claim to resume: previous claim E{entry} ended when its session ended. Start a fresh claim with a scope: board claim {task} \"describe the work\""
+                )
+            }
+            Some((entry, Some(reason))) => format!(
+                "{task} has no live claim to resume: previous claim E{entry} ended (reason={reason}). Start a fresh claim with a scope: board claim {task} \"describe the work\""
+            ),
+            Some((entry, None)) => format!(
+                "{task} has no live claim to resume: previous claim E{entry} ended. Start a fresh claim with a scope: board claim {task} \"describe the work\""
+            ),
+            None => format!(
+                "{task} has no claim to resume. Start a fresh claim with a scope: board claim {task} \"describe the work\""
+            ),
+        };
+        return Err(invalid(BoardErrorCode::InvalidState, message));
+    };
+    if let ClaimResume::Entry(entry) = resume
+        && previous.record.entry != entry
+    {
+        return Err(invalid(
+            BoardErrorCode::InvalidReference,
+            format!("{entry} is not the current claim for {task}"),
+        ));
+    }
+    if previous.record.actor.user != ctx.actor.user
+        || previous.record.actor.host != ctx.actor.host
+        || previous.record.actor.harness != ctx.actor.harness
+    {
+        return Err(invalid(
+            BoardErrorCode::InvalidActor,
+            "resume requires the same user, host, and harness",
+        ));
+    }
+    Ok(())
+}
+
+fn refresh_own_claim(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+    holder: &StoredClaim,
+    scope: Option<&EntryText>,
+) -> Result<BoardReply, BoardError> {
+    // The caller already holds the lease: refresh it in place, keeping
+    // the claim row, entry, claimed_at, and bound workers. No event is
+    // written, so the receipt points at the claim entry's own seq.
+    let entry = holder.record.entry;
+    if let Some(text) = scope {
+        tx.execute(
+            "UPDATE claims SET scope=?4,last_active=?5 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
+            params![
+                sql_number(task.plan.get()),
+                sql_number(task.ordinal),
+                sql_number(entry.get()),
+                text.as_str(),
+                ctx.now
+            ],
+        )
+        .map_err(sql_error)?;
+    } else {
+        tx.execute(
+            "UPDATE claims SET last_active=?4 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
+            params![
+                sql_number(task.plan.get()),
+                sql_number(task.ordinal),
+                sql_number(entry.get()),
+                ctx.now
+            ],
+        )
+        .map_err(sql_error)?;
+    }
+    let seq = EventSeq::new(
+        tx.query_row(
+            "SELECT seq FROM entries WHERE id=?1",
+            [sql_number(entry.get())],
+            |row| row_number(row, 0),
+        )
+        .map_err(sql_error)?,
+    );
+    Ok(ctx.change_reply_at(seq, entry, Some(task.plan), Some(task)))
+}
+
+fn release_existing_claim_for_takeover(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+    resume: ClaimResume,
+    holder: &StoredClaim,
+) -> Result<(), BoardError> {
+    match resume {
+        ClaimResume::No if holder.actor_id != ctx.actor_id && !holder.record.stale => {
+            return Err(claim_conflict(task, &holder.record, ctx.now));
+        }
+        ClaimResume::Idle
+            if holder.actor_id != ctx.actor_id
+                && holder.record.last_active >= ctx.now.saturating_sub(RESUME_IDLE_GRACE_SECS) =>
+        {
+            return Err(claim_conflict(task, &holder.record, ctx.now));
+        }
+        _ => {}
+    }
+    let reason = if resume.is_resuming() {
+        ClaimEndReason::Resumed
+    } else if holder.actor_id == ctx.actor_id {
+        ClaimEndReason::Released
+    } else {
+        ClaimEndReason::TakenOver
+    };
+    let _ = end_claim(tx, ctx, task, reason)?;
+    Ok(())
+}
+
+fn insert_claim_and_update_task(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+    scope: &EntryText,
+    delegated_by: Option<i64>,
+) -> Result<EntryId, BoardError> {
     let entry = insert_entry(
         tx,
         ctx,
@@ -288,8 +372,9 @@ pub(in crate::local_board) fn claim_task(
             ctx.now,
             delegated_by
         ],
-    ).map_err(sql_error)?;
-    if delegation.is_some() {
+    )
+    .map_err(sql_error)?;
+    if delegated_by.is_some() {
         // A delegated lease makes its holder live again, so the holder's later bye releases it.
         tx.execute(
             "UPDATE agent_sessions SET ended_at=NULL WHERE actor_id=?1",
@@ -308,21 +393,16 @@ pub(in crate::local_board) fn claim_task(
         ],
     )
     .map_err(sql_error)?;
-    let previous = holder
-        .as_ref()
-        .filter(|claim| claim.actor_id != ctx.actor_id);
-    // A takeover notifies the previous holder, even when a delegation takes
-    // over their stale lease. A fresh delegated claim notifies the delegate:
-    // the event is authored by the delegator and addressed to the delegate,
-    // so inbox filtering keeps it visible instead of hiding it as an own event.
-    let recipient = previous
-        .as_ref()
-        .map(|claim| BoardRecipient::for_actor(&claim.record.actor))
-        .or_else(|| {
-            delegation
-                .as_ref()
-                .map(|resolved| BoardRecipient::for_actor(&resolved.actor))
-        });
+    Ok(entry)
+}
+
+fn claim_event_summary(
+    task: TaskId,
+    scope: &EntryText,
+    previous: Option<&StoredClaim>,
+    resume: ClaimResume,
+    delegator: Option<&BoardActor>,
+) -> String {
     let preview_end = scope
         .as_str()
         .char_indices()
@@ -346,24 +426,10 @@ pub(in crate::local_board) fn claim_task(
         ),
         None => format!("took {task}: {preview}"),
     };
-    let summary = match &delegation {
-        Some(_) => format!("{summary} (via {})", delegator.actor.identity()),
+    match delegator {
+        Some(actor) => format!("{summary} (via {})", actor.identity()),
         None => summary,
-    };
-    let event_ctx = match &delegation {
-        Some(_) => delegator,
-        None => ctx,
-    };
-    insert_event(
-        tx,
-        event_ctx,
-        Some(task.plan),
-        EntryKind::Claim,
-        &entry.to_string(),
-        recipient.as_ref(),
-        &summary,
-    )?;
-    Ok(ctx.change_reply(entry, Some(task.plan), None, Some(task)))
+    }
 }
 
 pub(in crate::local_board) fn end_claim(

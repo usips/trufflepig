@@ -2,7 +2,9 @@ use std::convert::TryFrom;
 use tp_board_domain::board_protocol::BoardErrorCode;
 
 use super::super::super::{BoardError, WriteContext, invalid};
-use tp_board_domain::board_protocol::ProgressInput;
+use tp_board_domain::board_protocol::{
+    ProgressGateInput, ProgressInput, ProgressStep, ProgressTests,
+};
 use tp_kernel::identity::GitOid;
 
 pub(super) struct StoredProgressFields {
@@ -13,10 +15,6 @@ pub(super) struct StoredProgressFields {
     pub eta_at: Option<i64>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split validate_progress field validation helpers"
-)]
 pub(super) fn validate_progress(
     input: &ProgressInput,
     trusted_head: Option<&GitOid>,
@@ -39,76 +37,87 @@ pub(super) fn validate_progress(
             "progress may update at most 64 gates at once",
         ));
     }
-
-    let (head_oid, head_verified) = match (input.head.as_ref(), trusted_head) {
-        (Some(head), Some(verified)) if head == verified => (Some(head.to_string()), Some(1_i64)),
-        (Some(_), Some(_)) => {
-            return Err(invalid(
-                BoardErrorCode::BoardUnavailable,
-                "host progress head verification does not match the submitted object ID",
-            ));
-        }
-        (Some(head), None) => (Some(head.to_string()), Some(0_i64)),
-        (None, Some(_)) => {
-            return Err(invalid(
-                BoardErrorCode::BoardUnavailable,
-                "host supplied progress head verification without a submitted head",
-            ));
-        }
-        (None, None) => (None, None),
-    };
-
-    let step = input
-        .step
-        .as_ref()
-        .map(|step| -> Result<(i64, i64), BoardError> {
-            if step.total == 0 || step.current > step.total {
-                return Err(invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "progress step requires 0 <= current <= total and total > 0",
-                ));
-            }
-            Ok((
-                checked_sql_count(step.current, "step current")?,
-                checked_sql_count(step.total, "step total")?,
-            ))
-        })
-        .transpose()?;
-    let tests = input
-        .tests
-        .as_ref()
-        .map(|tests| -> Result<(i64, i64), BoardError> {
-            Ok((
-                checked_sql_count(tests.passed, "tests passed")?,
-                checked_sql_count(tests.failed, "tests failed")?,
-            ))
-        })
-        .transpose()?;
+    let (head_oid, head_verified) = validate_head(input.head.as_ref(), trusted_head)?;
+    let step = input.step.map(validate_step).transpose()?;
+    let tests = input.tests.as_ref().map(validate_tests).transpose()?;
     let eta_at = input
         .eta_secs
-        .map(|eta_secs| {
-            if eta_secs == 0 || eta_secs > 31_536_000 {
-                return Err(invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "progress ETA must be between 1 second and 365 days",
-                ));
-            }
-            let eta_secs = i64::try_from(eta_secs).map_err(|_| {
-                invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "progress ETA exceeds SQLite integer range",
-                )
-            })?;
-            ctx.now.checked_add(eta_secs).ok_or_else(|| {
-                invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "progress ETA timestamp overflow",
-                )
-            })
-        })
+        .map(|eta_secs| validate_eta(ctx.now, eta_secs))
         .transpose()?;
+    validate_gates(&input.gates)?;
+    Ok(StoredProgressFields {
+        head_oid,
+        head_verified,
+        step,
+        tests,
+        eta_at,
+    })
+}
 
-    for (index, gate) in input.gates.iter().enumerate() {
+fn validate_head(
+    submitted: Option<&GitOid>,
+    trusted_head: Option<&GitOid>,
+) -> Result<(Option<String>, Option<i64>), BoardError> {
+    match (submitted, trusted_head) {
+        (Some(head), Some(verified)) if head == verified => {
+            Ok((Some(head.to_string()), Some(1_i64)))
+        }
+        (Some(_), Some(_)) => Err(invalid(
+            BoardErrorCode::BoardUnavailable,
+            "host progress head verification does not match the submitted object ID",
+        )),
+        (Some(head), None) => Ok((Some(head.to_string()), Some(0_i64))),
+        (None, Some(_)) => Err(invalid(
+            BoardErrorCode::BoardUnavailable,
+            "host supplied progress head verification without a submitted head",
+        )),
+        (None, None) => Ok((None, None)),
+    }
+}
+
+fn validate_step(step: ProgressStep) -> Result<(i64, i64), BoardError> {
+    if step.total == 0 || step.current > step.total {
+        return Err(invalid(
+            BoardErrorCode::InvalidOptions,
+            "progress step requires 0 <= current <= total and total > 0",
+        ));
+    }
+    Ok((
+        checked_sql_count(step.current, "step current")?,
+        checked_sql_count(step.total, "step total")?,
+    ))
+}
+
+fn validate_tests(tests: &ProgressTests) -> Result<(i64, i64), BoardError> {
+    Ok((
+        checked_sql_count(tests.passed, "tests passed")?,
+        checked_sql_count(tests.failed, "tests failed")?,
+    ))
+}
+
+fn validate_eta(now: i64, eta_secs: u64) -> Result<i64, BoardError> {
+    if eta_secs == 0 || eta_secs > 31_536_000 {
+        return Err(invalid(
+            BoardErrorCode::InvalidOptions,
+            "progress ETA must be between 1 second and 365 days",
+        ));
+    }
+    let eta_secs = i64::try_from(eta_secs).map_err(|_| {
+        invalid(
+            BoardErrorCode::InvalidOptions,
+            "progress ETA exceeds SQLite integer range",
+        )
+    })?;
+    now.checked_add(eta_secs).ok_or_else(|| {
+        invalid(
+            BoardErrorCode::InvalidOptions,
+            "progress ETA timestamp overflow",
+        )
+    })
+}
+
+fn validate_gates(gates: &[ProgressGateInput]) -> Result<(), BoardError> {
+    for (index, gate) in gates.iter().enumerate() {
         let name = gate.name.as_str();
         if name.is_empty()
             || name.len() > 64
@@ -121,7 +130,7 @@ pub(super) fn validate_progress(
                 "progress gate name must be 1..64 UTF-8 bytes without whitespace-only, control, or '=' characters",
             ));
         }
-        if input.gates[..index]
+        if gates[..index]
             .iter()
             .any(|previous| previous.name == gate.name)
         {
@@ -131,14 +140,7 @@ pub(super) fn validate_progress(
             ));
         }
     }
-
-    Ok(StoredProgressFields {
-        head_oid,
-        head_verified,
-        step,
-        tests,
-        eta_at,
-    })
+    Ok(())
 }
 
 fn checked_sql_count(value: u64, field: &str) -> Result<i64, BoardError> {

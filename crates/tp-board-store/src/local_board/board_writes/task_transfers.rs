@@ -16,10 +16,6 @@ use tp_board_domain::board_protocol::{
 };
 use tp_board_domain::board_vocabulary::{EntryKind, EntryText, PlanTitle, TaskColumn};
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split transfer_task claim handoff and lineage recording"
-)]
 pub(in crate::local_board) fn transfer_task(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -46,6 +42,83 @@ pub(in crate::local_board) fn transfer_task(
         ));
     }
 
+    let source = load_transfer_source(tx, task)?;
+    let authorities = TransferAuthorities {
+        source_decide: require_authority(tx, ctx, task.plan, AuthorityRole::Decide)?,
+        destination_decide: require_authority(tx, ctx, destination, AuthorityRole::Decide)?,
+        destination_assign: if source.assignee.is_some() {
+            Some(require_authority(
+                tx,
+                ctx,
+                destination,
+                AuthorityRole::Assign,
+            )?)
+        } else {
+            None
+        },
+    };
+    let authorized = ctx.with_authority(authorities.source_decide.clone());
+
+    let destination_task = super::task_writes::allocate_task(
+        tx,
+        ctx,
+        destination,
+        &source.title,
+        source.assignee.as_ref(),
+        source.section.as_deref(),
+    )?;
+    tx.execute(
+        "UPDATE tasks SET column_name=?3,seq=?4 WHERE plan_id=?1 AND ordinal=?2",
+        params![
+            sql_number(destination_task.plan.get()),
+            sql_number(destination_task.ordinal),
+            source.column.as_str(),
+            sql_number(ctx.seq.get())
+        ],
+    )
+    .map_err(sql_error)?;
+
+    let entry = insert_entry(
+        tx,
+        &authorized,
+        &EntryDraft {
+            plan_id: Some(task.plan),
+            kind: EntryKind::TaskTransfer,
+            body: note.as_str().to_owned(),
+            to_whom: source.assignee.clone(),
+            supersedes: None,
+            repo_key: None,
+            state: None,
+        },
+    )?;
+    record_transfer_lineage(tx, ctx, task, destination_task, entry, &authorities)?;
+    let summary = format!("transferred {task} to {destination_task}");
+    insert_event(
+        tx,
+        &authorized,
+        Some(task.plan),
+        EntryKind::TaskTransfer,
+        &task.to_string(),
+        source.assignee.as_ref(),
+        &summary,
+    )?;
+    Ok(change_reply(&authorized, entry, task, destination_task))
+}
+
+struct TransferSource {
+    title: PlanTitle,
+    column: TaskColumn,
+    assignee: Option<BoardRecipient>,
+    section: Option<String>,
+}
+
+struct TransferAuthorities {
+    source_decide: AuthoritySource,
+    destination_decide: AuthoritySource,
+    destination_assign: Option<AuthoritySource>,
+}
+
+fn load_transfer_source(tx: &Transaction<'_>, task: TaskId) -> Result<TransferSource, BoardError> {
     let source: Option<(String, String, Option<String>, Option<String>)> = tx
         .query_row(
             "SELECT title,column_name,assignee,section FROM tasks WHERE plan_id=?1 AND ordinal=?2",
@@ -73,53 +146,22 @@ pub(in crate::local_board) fn transfer_task(
         .map(BoardRecipient::parse)
         .transpose()
         .map_err(BoardError::from)?;
+    Ok(TransferSource {
+        title,
+        column,
+        assignee,
+        section,
+    })
+}
 
-    let source_decide = require_authority(tx, ctx, task.plan, AuthorityRole::Decide)?;
-    let destination_decide = require_authority(tx, ctx, destination, AuthorityRole::Decide)?;
-    let destination_assign = if assignee.is_some() {
-        Some(require_authority(
-            tx,
-            ctx,
-            destination,
-            AuthorityRole::Assign,
-        )?)
-    } else {
-        None
-    };
-    let authorized = ctx.with_authority(source_decide.clone());
-
-    let destination_task = super::task_writes::allocate_task(
-        tx,
-        ctx,
-        destination,
-        &title,
-        assignee.as_ref(),
-        section.as_deref(),
-    )?;
-    tx.execute(
-        "UPDATE tasks SET column_name=?3,seq=?4 WHERE plan_id=?1 AND ordinal=?2",
-        params![
-            sql_number(destination_task.plan.get()),
-            sql_number(destination_task.ordinal),
-            column.as_str(),
-            sql_number(ctx.seq.get())
-        ],
-    )
-    .map_err(sql_error)?;
-
-    let entry = insert_entry(
-        tx,
-        &authorized,
-        &EntryDraft {
-            plan_id: Some(task.plan),
-            kind: EntryKind::TaskTransfer,
-            body: note.as_str().to_owned(),
-            to_whom: assignee.clone(),
-            supersedes: None,
-            repo_key: None,
-            state: None,
-        },
-    )?;
+fn record_transfer_lineage(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    task: TaskId,
+    destination_task: TaskId,
+    entry: EntryId,
+    authorities: &TransferAuthorities,
+) -> Result<(), BoardError> {
     for reference in [task, destination_task] {
         tx.execute(
             "INSERT OR IGNORE INTO entry_refs(entry_id,target) VALUES(?1,?2)",
@@ -127,9 +169,10 @@ pub(in crate::local_board) fn transfer_task(
         )
         .map_err(sql_error)?;
     }
-    let (source_basis, source_entry) = audit_source(&source_decide)?;
-    let (destination_basis, destination_entry) = audit_source(&destination_decide)?;
-    let (assign_basis, assign_entry) = destination_assign
+    let (source_basis, source_entry) = audit_source(&authorities.source_decide)?;
+    let (destination_basis, destination_entry) = audit_source(&authorities.destination_decide)?;
+    let (assign_basis, assign_entry) = authorities
+        .destination_assign
         .as_ref()
         .map(audit_source)
         .transpose()?
@@ -165,17 +208,7 @@ pub(in crate::local_board) fn transfer_task(
         ],
     )
     .map_err(sql_error)?;
-    let summary = format!("transferred {task} to {destination_task}");
-    insert_event(
-        tx,
-        &authorized,
-        Some(task.plan),
-        EntryKind::TaskTransfer,
-        &task.to_string(),
-        assignee.as_ref(),
-        &summary,
-    )?;
-    Ok(change_reply(&authorized, entry, task, destination_task))
+    Ok(())
 }
 
 pub(in crate::local_board) fn require_current(

@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 use tp_board_domain::board_actor::BoardActor;
-use tp_board_domain::board_ids::{BoardRef, EntryId, PlanId, TaskId};
+use tp_board_domain::board_ids::{BoardRef, EntryId, EventSeq, PlanId, TaskId};
 use tp_board_domain::board_protocol::{
     BoardOp, BoardReply, BoardRequest, BoardResult, ByeOutcome, ClaimResume, ReadScope,
     WorkerAddress, WorkerHandle,
@@ -123,11 +123,108 @@ fn worker_end_state(
     .unwrap()
 }
 
+#[derive(Clone, Copy)]
+struct ByeReceipt {
+    entry: EntryId,
+    seq: EventSeq,
+}
+
+#[derive(Clone, Copy)]
+struct ClaimRef {
+    plan: PlanId,
+    task: TaskId,
+    start: EntryId,
+}
+
+fn assert_plan_feed_has_bye(
+    fixture: &ByeFixture,
+    actor: &BoardActor,
+    plan: PlanId,
+    bye: ByeReceipt,
+) {
+    let reply = call(
+        fixture,
+        actor,
+        BoardOp::Feed {
+            plan: Some(plan),
+            scope: ReadScope::All,
+            after: None,
+            through: None,
+            limit: 50,
+        },
+    );
+    let BoardResult::Feed(feed) = reply.result else {
+        panic!("expected plan feed");
+    };
+    let bye_events = feed
+        .events
+        .iter()
+        .filter(|event| event.kind == EntryKind::Bye)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        bye_events.len(),
+        1,
+        "{plan} should expose the shared bye once"
+    );
+    let event = bye_events[0];
+    assert_eq!(event.plan, None);
+    assert_eq!(event.subject, BoardRef::Entry(bye.entry));
+    assert_eq!(event.seq, bye.seq);
+    assert_eq!(event.actor, *actor);
+}
+
+fn assert_claim_end_provenance(
+    fixture: &ByeFixture,
+    conn: &rusqlite::Connection,
+    actor: &BoardActor,
+    claim_ref: ClaimRef,
+    bye: ByeReceipt,
+) {
+    let reply = call(
+        fixture,
+        actor,
+        BoardOp::Entries {
+            plan: Some(claim_ref.plan),
+            kind: Some(EntryKind::Claim),
+            harness: None,
+            user: None,
+            host: None,
+            task: Some(claim_ref.task),
+            references: Some(claim_ref.start),
+            after: None,
+            before: None,
+            through: Some(bye.seq),
+            limit: 50,
+        },
+    );
+    let BoardResult::Entries(page) = reply.result else {
+        panic!("expected task entries");
+    };
+    let end_entries = page
+        .entries
+        .iter()
+        .filter(|entry| entry.refs.contains(&BoardRef::Entry(claim_ref.start)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        end_entries.len(),
+        1,
+        "{} should have one linked end entry",
+        claim_ref.task
+    );
+    let end = end_entries[0];
+    assert_eq!(end.plan, Some(claim_ref.plan));
+    assert_eq!(end.kind, EntryKind::Claim);
+    assert_eq!(end.seq, bye.seq);
+    assert_eq!(end.actor, *actor);
+    assert!(end.refs.contains(&BoardRef::Task(claim_ref.task)));
+    assert!(end.refs.contains(&BoardRef::Entry(bye.entry)));
+    assert!(end.body.as_str().contains("reason=session_ended"));
+    let (ended_at, end_reason) = claim_end_state(conn, claim_ref.start);
+    assert_eq!(end_reason.as_deref(), Some("session_ended"));
+    assert_eq!(ended_at, Some(end.created_at));
+}
+
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split multi-step bye provenance scenario test"
-)]
 fn bye_links_each_claim_end_to_its_start_and_is_visible_in_each_affected_plan_feed() {
     let fixture = ByeFixture::new();
     let config = BoardConfig::for_database(&fixture.database);
@@ -148,9 +245,21 @@ fn bye_links_each_claim_end_to_its_start_and_is_visible_in_each_affected_plan_fe
     let second_plan = new_plan(&fixture, &lead, "Second plan");
     let third_task = new_task(&fixture, &lead, second_plan, "Third task");
     let claims = [
-        (first_plan, first_task, claim(&fixture, &lead, first_task)),
-        (first_plan, second_task, claim(&fixture, &lead, second_task)),
-        (second_plan, third_task, claim(&fixture, &lead, third_task)),
+        ClaimRef {
+            plan: first_plan,
+            task: first_task,
+            start: claim(&fixture, &lead, first_task),
+        },
+        ClaimRef {
+            plan: first_plan,
+            task: second_task,
+            start: claim(&fixture, &lead, second_task),
+        },
+        ClaimRef {
+            plan: second_plan,
+            task: third_task,
+            start: claim(&fixture, &lead, third_task),
+        },
     ];
 
     let reply = call(&fixture, &lead, BoardOp::Bye);
@@ -158,90 +267,17 @@ fn bye_links_each_claim_end_to_its_start_and_is_visible_in_each_affected_plan_fe
         panic!("expected bye result");
     };
     assert_eq!(bye.outcome, ByeOutcome::Ended);
-    let bye_entry = bye.entry.expect("ended bye has an entry");
-    let bye_seq = bye.seq.expect("ended bye has a sequence");
+    let receipt = ByeReceipt {
+        entry: bye.entry.expect("ended bye has an entry"),
+        seq: bye.seq.expect("ended bye has a sequence"),
+    };
     let conn = rusqlite::Connection::open(&fixture.database).unwrap();
 
     for plan in [first_plan, second_plan] {
-        let reply = call(
-            &fixture,
-            &lead,
-            BoardOp::Feed {
-                plan: Some(plan),
-                scope: ReadScope::All,
-                after: None,
-                through: None,
-                limit: 50,
-            },
-        );
-        let BoardResult::Feed(feed) = reply.result else {
-            panic!("expected plan feed");
-        };
-        let bye_events = feed
-            .events
-            .iter()
-            .filter(|event| event.kind == EntryKind::Bye)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            bye_events.len(),
-            1,
-            "{plan} should expose the shared bye once"
-        );
-        let event = bye_events[0];
-        assert_eq!(event.plan, None);
-        assert_eq!(event.subject, BoardRef::Entry(bye_entry));
-        assert_eq!(event.seq, bye_seq);
-        assert_eq!(event.actor, lead);
+        assert_plan_feed_has_bye(&fixture, &lead, plan, receipt);
     }
-
-    for (plan, task, claim_start) in claims {
-        let reply = call(
-            &fixture,
-            &lead,
-            BoardOp::Entries {
-                plan: Some(plan),
-                kind: Some(EntryKind::Claim),
-                harness: None,
-                user: None,
-                host: None,
-                task: Some(task),
-                references: Some(claim_start),
-                after: None,
-                before: None,
-                through: Some(bye_seq),
-                limit: 50,
-            },
-        );
-        let BoardResult::Entries(page) = reply.result else {
-            panic!("expected task entries");
-        };
-        let end_entries = page
-            .entries
-            .iter()
-            .filter(|entry| entry.refs.contains(&BoardRef::Entry(claim_start)))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            end_entries.len(),
-            1,
-            "{task} should have one linked end entry"
-        );
-        let end = end_entries[0];
-        assert_eq!(end.plan, Some(plan));
-        assert_eq!(end.kind, EntryKind::Claim);
-        assert_eq!(end.seq, bye_seq);
-        assert_eq!(end.actor, lead);
-        assert!(end.refs.contains(&BoardRef::Task(task)));
-        assert!(end.refs.contains(&BoardRef::Entry(bye_entry)));
-        assert!(end.body.as_str().contains("reason=session_ended"));
-        let (ended_at, end_reason): (Option<i64>, Option<String>) = conn
-            .query_row(
-                "SELECT ended_at,end_reason FROM claims WHERE entry_id=?1",
-                [i64::try_from(claim_start.get()).unwrap()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(end_reason.as_deref(), Some("session_ended"));
-        assert_eq!(ended_at, Some(end.created_at));
+    for claim_ref in claims {
+        assert_claim_end_provenance(&fixture, &conn, &lead, claim_ref, receipt);
     }
 
     let rows_after_bye = fixture.rows();
@@ -250,8 +286,8 @@ fn bye_links_each_claim_end_to_its_start_and_is_visible_in_each_affected_plan_fe
         panic!("expected repeated bye result");
     };
     assert_eq!(repeated.outcome, ByeOutcome::AlreadyEnded);
-    assert_eq!(repeated.entry, Some(bye_entry));
-    assert_eq!(repeated.seq, Some(bye_seq));
+    assert_eq!(repeated.entry, Some(receipt.entry));
+    assert_eq!(repeated.seq, Some(receipt.seq));
     assert_eq!(fixture.rows(), rows_after_bye);
 }
 

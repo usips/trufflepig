@@ -63,10 +63,6 @@ pub struct CrossedCommit {
 }
 
 /// Assemble evidence only; git scans and board reads belong to the caller.
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split assemble_review into crossed, linked, and unlinked stages"
-)]
 pub fn assemble_review(
     evidence: &ReviewEvidence,
     agent: Option<&HarnessLabel>,
@@ -94,8 +90,53 @@ pub fn assemble_review(
     commits.sort_by(|a, b| {
         (a.committed_at, &a.repo_key, &a.oid).cmp(&(b.committed_at, &b.repo_key, &b.oid))
     });
+    let crossed = find_crossed_commits(evidence, &commits);
+    let mut drill_gate = HistoryDrillGate::default();
+    // Linked identities leave the unlinked list. The caller filters scan
+    // warnings per repository before flattening them into packet diagnostics.
+    let linked_ids: std::collections::BTreeSet<(tp_board_domain::board_ids::RepoKey, GitOid)> =
+        commits
+            .iter()
+            .map(|commit| (commit.repo_key.clone(), commit.oid))
+            .collect();
+    let linked = attach_linked_commits(evidence, commits, repositories, &mut drill_gate);
+    let unlinked = prepare_unlinked_commits(
+        evidence,
+        unlinked,
+        &linked_ids,
+        repositories,
+        &mut drill_gate,
+    );
+    for repository in repositories {
+        if let Some(error) = &repository.scan_error {
+            scan_errors.push(error.clone());
+        }
+    }
+    scan_errors.sort();
+    scan_errors.dedup();
+    ReviewPacket {
+        plan: evidence.plan.clone(),
+        base: evidence.base.id,
+        head: evidence.head.id,
+        agent: agent.cloned(),
+        ssot_diff: build_ssot_diff(&evidence.base, &evidence.head),
+        entries,
+        tasks,
+        claims,
+        linked,
+        unlinked,
+        crossed,
+        open_proposals: evidence.open_proposals.clone(),
+        open_questions: evidence.open_questions.clone(),
+        open_feedback: evidence.open_feedback.clone(),
+        scan_errors,
+        omitted: ReviewOmitted::default(),
+    }
+}
+
+fn find_crossed_commits(evidence: &ReviewEvidence, commits: &[LinkedCommit]) -> Vec<CrossedCommit> {
     let mut crossed = Vec::new();
-    for commit in &commits {
+    for commit in commits {
         for link in &commit.plans {
             if link.plan_id != evidence.plan.id {
                 continue;
@@ -123,18 +164,19 @@ pub fn assemble_review(
             }
         }
     }
-    let mut drill_gate = HistoryDrillGate::default();
-    // Linked identities leave the unlinked list. The caller filters scan
-    // warnings per repository before flattening them into packet diagnostics.
-    let linked_ids: std::collections::BTreeSet<(tp_board_domain::board_ids::RepoKey, GitOid)> =
-        commits
-            .iter()
-            .map(|commit| (commit.repo_key.clone(), commit.oid))
-            .collect();
-    let linked = commits
+    crossed
+}
+
+fn attach_linked_commits(
+    evidence: &ReviewEvidence,
+    commits: Vec<LinkedCommit>,
+    repositories: &[RepoScanTarget],
+    drill_gate: &mut HistoryDrillGate,
+) -> Vec<ReviewCommit> {
+    commits
         .into_iter()
         .map(|commit| {
-            let mut review = drill_commit(commit, repositories, &mut drill_gate);
+            let mut review = drill_commit(commit, repositories, drill_gate);
             review.manual_links = evidence
                 .manual_links
                 .iter()
@@ -151,7 +193,16 @@ pub fn assemble_review(
                 .sort_by_key(|link| (link.task.ordinal, link.seq, link.entry));
             review
         })
-        .collect();
+        .collect()
+}
+
+fn prepare_unlinked_commits(
+    evidence: &ReviewEvidence,
+    unlinked: Vec<LinkedCommit>,
+    linked_ids: &std::collections::BTreeSet<(tp_board_domain::board_ids::RepoKey, GitOid)>,
+    repositories: &[RepoScanTarget],
+    drill_gate: &mut HistoryDrillGate,
+) -> Vec<ReviewCommit> {
     let mut unlinked = unlinked
         .into_iter()
         .filter(|commit| {
@@ -165,34 +216,10 @@ pub fn assemble_review(
     unlinked.sort_by(|a, b| {
         (a.committed_at, &a.repo_key, &a.oid).cmp(&(b.committed_at, &b.repo_key, &b.oid))
     });
-    for repository in repositories {
-        if let Some(error) = &repository.scan_error {
-            scan_errors.push(error.clone());
-        }
-    }
-    scan_errors.sort();
-    scan_errors.dedup();
-    ReviewPacket {
-        plan: evidence.plan.clone(),
-        base: evidence.base.id,
-        head: evidence.head.id,
-        agent: agent.cloned(),
-        ssot_diff: build_ssot_diff(&evidence.base, &evidence.head),
-        entries,
-        tasks,
-        claims,
-        linked,
-        unlinked: unlinked
-            .into_iter()
-            .map(|commit| drill_commit(commit, repositories, &mut drill_gate))
-            .collect(),
-        crossed,
-        open_proposals: evidence.open_proposals.clone(),
-        open_questions: evidence.open_questions.clone(),
-        open_feedback: evidence.open_feedback.clone(),
-        scan_errors,
-        omitted: ReviewOmitted::default(),
-    }
+    unlinked
+        .into_iter()
+        .map(|commit| drill_commit(commit, repositories, drill_gate))
+        .collect()
 }
 
 fn drill_commit(

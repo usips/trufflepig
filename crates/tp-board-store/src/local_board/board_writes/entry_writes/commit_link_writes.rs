@@ -20,10 +20,6 @@ struct ClaimAttribution {
     actor_id: i64,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split link_commits per-plan and task attribution steps"
-)]
 pub(in crate::local_board) fn link_commits(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -38,111 +34,132 @@ pub(in crate::local_board) fn link_commits(
 
     let mut result = CommitLinkResult::default();
     for commit in commits {
-        let valid_links = validate_links(tx, commit, &mut result)?;
-        if valid_links.is_empty() {
-            continue;
-        }
-
-        insert_commit_row(tx, commit)?;
-        for worker in &commit.worker_refs {
-            if worker_for_address(tx, worker)?.is_none() && !result.unknown_workers.contains(worker)
-            {
-                result.unknown_workers.push(worker.clone());
-            }
-        }
-
-        let mut first_entry = None;
-        let mut event_plans = BTreeSet::new();
-        let mut changed = false;
-        for (plan, tasks) in valid_links {
-            if !plan_link_restorable(tx, commit, plan, &tasks)? {
-                continue;
-            }
-            let entry = ensure_scan_plan_link(tx, ctx, commit, plan)?;
-            if entry.1 {
-                changed = true;
-                result.inserted += 1;
-            }
-            first_entry.get_or_insert(entry.0);
-            event_plans.insert(plan);
-            tx.execute(
-                "INSERT OR IGNORE INTO plan_repos(plan_id,repo_key) VALUES(?1,?2)",
-                params![sql_number(plan.get()), commit.repo_key.as_str()],
-            )
-            .map_err(sql_error)?;
-
-            for ordinal in tasks {
-                let task = TaskId::new(plan, ordinal).map_err(BoardError::from)?;
-                if task_link_suppressed(tx, &commit.repo_key, &commit.oid, task)? {
-                    continue;
-                }
-                let attribution = task_claim_attribution(tx, commit, task, ctx.now)?;
-                let attribution = match attribution {
-                    Some(candidate) if worker_refs_match_claim(tx, commit, task, &candidate)? => {
-                        Some(candidate)
-                    }
-                    _ => None,
-                };
-                let (claim_entry, basis, claim_actor_id) =
-                    attribution.as_ref().map_or((None, None, None), |claim| {
-                        (
-                            Some(sql_number(claim.entry.get())),
-                            Some("claim_window"),
-                            Some(claim.actor_id),
-                        )
-                    });
-                let inserted = tx
-                    .execute(
-                        concat!(
-                            "INSERT OR IGNORE INTO commit_tasks(",
-                            "repo_key,oid,plan_id,task_ordinal,source,claim_entry,attribution_basis,claim_actor_id) ",
-                            "VALUES(?1,?2,?3,?4,'scan',?5,?6,?7)"
-                        ),
-                        params![
-                            commit.repo_key.as_str(),
-                            commit.oid.as_str(),
-                            sql_number(plan.get()),
-                            sql_number(ordinal),
-                            claim_entry,
-                            basis,
-                            claim_actor_id,
-                        ],
-                    )
-                    .map_err(sql_error)?;
-                if inserted > 0 {
-                    task_claims::refresh_commit_claims(
-                        tx,
-                        plan,
-                        ordinal,
-                        &commit.coauthors,
-                        commit.committed_at,
-                        ctx.now,
-                    )?;
-                    changed = true;
-                }
-            }
-        }
-
-        if changed {
-            let entry = first_entry.expect("valid commit links have a plan entry");
-            let plan = (event_plans.len() == 1).then(|| *event_plans.first().expect("one plan"));
-            let summary = linked_commit_summary(tx, commit)?;
-            insert_event(
-                tx,
-                ctx,
-                plan,
-                EntryKind::Commit,
-                &entry.to_string(),
-                None,
-                &summary,
-            )?;
-        }
+        link_one_commit(tx, ctx, commit, &mut result)?;
     }
     result.unknown_plans.sort_unstable();
     result.unknown_plans.dedup();
     result.unknown_tasks.sort_unstable();
     result.unknown_tasks.dedup();
     Ok(BoardReply::new("local", BoardResult::CommitsLinked(result)))
+}
+
+fn link_one_commit(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    commit: &LinkedCommit,
+    result: &mut CommitLinkResult,
+) -> Result<(), BoardError> {
+    let valid_links = validate_links(tx, commit, result)?;
+    if valid_links.is_empty() {
+        return Ok(());
+    }
+
+    insert_commit_row(tx, commit)?;
+    for worker in &commit.worker_refs {
+        if worker_for_address(tx, worker)?.is_none() && !result.unknown_workers.contains(worker) {
+            result.unknown_workers.push(worker.clone());
+        }
+    }
+
+    let mut first_entry = None;
+    let mut event_plans = BTreeSet::new();
+    let mut changed = false;
+    for (plan, tasks) in valid_links {
+        if !plan_link_restorable(tx, commit, plan, &tasks)? {
+            continue;
+        }
+        let entry = ensure_scan_plan_link(tx, ctx, commit, plan)?;
+        if entry.1 {
+            changed = true;
+            result.inserted += 1;
+        }
+        first_entry.get_or_insert(entry.0);
+        event_plans.insert(plan);
+        tx.execute(
+            "INSERT OR IGNORE INTO plan_repos(plan_id,repo_key) VALUES(?1,?2)",
+            params![sql_number(plan.get()), commit.repo_key.as_str()],
+        )
+        .map_err(sql_error)?;
+
+        for ordinal in tasks {
+            let task = TaskId::new(plan, ordinal).map_err(BoardError::from)?;
+            if link_commit_task(tx, ctx, commit, task)? {
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        let entry = first_entry.expect("valid commit links have a plan entry");
+        let plan = (event_plans.len() == 1).then(|| *event_plans.first().expect("one plan"));
+        let summary = linked_commit_summary(tx, commit)?;
+        insert_event(
+            tx,
+            ctx,
+            plan,
+            EntryKind::Commit,
+            &entry.to_string(),
+            None,
+            &summary,
+        )?;
+    }
+    Ok(())
+}
+
+fn link_commit_task(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    commit: &LinkedCommit,
+    task: TaskId,
+) -> Result<bool, BoardError> {
+    if task_link_suppressed(tx, &commit.repo_key, &commit.oid, task)? {
+        return Ok(false);
+    }
+    let attribution = task_claim_attribution(tx, commit, task, ctx.now)?;
+    let attribution = match attribution {
+        Some(candidate) if worker_refs_match_claim(tx, commit, task, &candidate)? => {
+            Some(candidate)
+        }
+        _ => None,
+    };
+    let (claim_entry, basis, claim_actor_id) =
+        attribution.as_ref().map_or((None, None, None), |claim| {
+            (
+                Some(sql_number(claim.entry.get())),
+                Some("claim_window"),
+                Some(claim.actor_id),
+            )
+        });
+    let inserted = tx
+        .execute(
+            concat!(
+                "INSERT OR IGNORE INTO commit_tasks(",
+                "repo_key,oid,plan_id,task_ordinal,source,claim_entry,attribution_basis,claim_actor_id) ",
+                "VALUES(?1,?2,?3,?4,'scan',?5,?6,?7)"
+            ),
+            params![
+                commit.repo_key.as_str(),
+                commit.oid.as_str(),
+                sql_number(task.plan.get()),
+                sql_number(task.ordinal),
+                claim_entry,
+                basis,
+                claim_actor_id,
+            ],
+        )
+        .map_err(sql_error)?;
+    if inserted > 0 {
+        task_claims::refresh_commit_claims(
+            tx,
+            task.plan,
+            task.ordinal,
+            &commit.coauthors,
+            commit.committed_at,
+            ctx.now,
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Inserts immutable Git snapshots without rewriting an earlier manual receipt.

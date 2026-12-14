@@ -1,19 +1,14 @@
 use super::*;
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split multi-step review budget rendering test"
-)]
-fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
+const PROPOSAL_LINE: &str = "proposal includes concrete facts\n";
+
+fn populate_bounded_review_packet(packet: &mut ReviewPacket) -> usize {
     use tp_board_domain::{
         board_ids::TaskId,
         board_vocabulary::{PlanText, PlanTitle, TaskColumn},
     };
     use tp_board_store::review_packet::CrossedCommit;
-    let mut packet = review_packet();
-    let proposal_line = "proposal includes concrete facts\n";
-    let proposal_body = proposal_line.repeat(32768 / proposal_line.len());
+    let proposal_body = PROPOSAL_LINE.repeat(32768 / PROPOSAL_LINE.len());
     let proposal_lines = proposal_body.lines().count();
     packet.open_proposals.push(ProposalRecord {
         entry: EntryId::new(80).unwrap(),
@@ -74,11 +69,18 @@ fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
         packet.linked.push(linked);
         packet.unlinked.push(review_commit(140 + ordinal));
     }
+    proposal_lines
+}
+
+#[test]
+fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
+    let mut packet = review_packet();
+    let proposal_lines = populate_bounded_review_packet(&mut packet);
     for format in [OutputFormat::Json, OutputFormat::Lines] {
         let budget = OutputBudget::new(4000).unwrap().with_format(format);
         let rendered = render_review(&packet, &budget, "local").unwrap();
         assert!(budget.fits(&rendered.text));
-        assert!(!rendered.text.contains(proposal_line.trim()));
+        assert!(!rendered.text.contains(PROPOSAL_LINE.trim()));
         if format == OutputFormat::Json {
             let value: serde_json::Value = serde_json::from_str(&rendered.text).unwrap();
             let data = &value["result"]["data"];

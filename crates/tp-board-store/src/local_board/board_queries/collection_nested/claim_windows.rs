@@ -43,10 +43,6 @@ pub(in crate::local_board) fn claims_page(
     clippy::too_many_arguments,
     reason = "query parameters mirror BoardOp::Claims filter and keyset window"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split claim_window SQL query and hydration"
-)]
 pub(in crate::local_board) fn claim_window(
     conn: &Connection,
     ctx: &WriteContext,
@@ -83,70 +79,16 @@ pub(in crate::local_board) fn claim_window(
         ),
         membership = membership
     );
-    let parameters = params![
-        plan.map(|plan| sql_number(plan.get())),
+    let filter = ClaimWindowFilter {
+        plan,
         own_stale,
-        ctx.actor.user,
-        ctx.actor.host,
-        ctx.actor.harness.as_str(),
+        scope_sql: &scope_sql,
+        after,
+        through,
         cutoff,
-        scope_sql.kind,
-        scope_sql.keys_json,
-        sql_number(after.map_or(0, |cursor| cursor.entry.get())),
-        sql_number(through.get()),
-        sql_number(after.map_or(0, |cursor| cursor.claim))
-    ];
-    let total = count(
-        conn,
-        &format!(
-            concat!(
-                "SELECT count(*) FROM claims c JOIN actors a ON a.id=c.actor_id ",
-                "JOIN entries e ON e.id=c.entry_id WHERE {predicate}"
-            ),
-            predicate = predicate
-        ),
-        parameters,
-    )?;
-    let mut statement = conn
-        .prepare(&format!(
-            concat!(
-                "SELECT c.plan_id,c.task_ordinal,a.user,a.host,a.harness,a.session,c.entry_id,c.scope,",
-                "c.claimed_at,c.last_active,e.model,e.effort,c.id,",
-                "d.user,d.host,d.harness,d.session FROM claims c ",
-                "JOIN actors a ON a.id=c.actor_id JOIN entries e ON e.id=c.entry_id ",
-                "LEFT JOIN actors d ON d.id=c.delegated_by WHERE {predicate} ",
-                "ORDER BY c.entry_id,c.id LIMIT ?12"
-            ),
-            predicate = predicate
-        ))
-        .map_err(sql_error)?;
-    let mut rows = statement
-        .query(params![
-            plan.map(|plan| sql_number(plan.get())),
-            own_stale,
-            ctx.actor.user,
-            ctx.actor.host,
-            ctx.actor.harness.as_str(),
-            cutoff,
-            scope_sql.kind,
-            scope_sql.keys_json,
-            sql_number(after.map_or(0, |cursor| cursor.entry.get())),
-            sql_number(through.get()),
-            sql_number(after.map_or(0, |cursor| cursor.claim)),
-            sql_number((limit + 1) as u64)
-        ])
-        .map_err(sql_error)?;
-    let mut claims = Vec::with_capacity((limit + 1).min(total));
-    while let Some(row) = rows.next().map_err(sql_error)? {
-        let mut claim = active_claim_row(row, cutoff)?;
-        super::super::claim_evidence::hydrate_claim(conn, ctx, &mut claim, through)?;
-        let cursor = ClaimCursor {
-            entry: claim.entry,
-            claim: row_number(row, 12).map_err(sql_error)?,
-        };
-        cursor.validate().map_err(BoardError::from)?;
-        claims.push(ClaimView { claim, cursor });
-    }
+    };
+    let total = count_claim_window(conn, ctx, &filter, &predicate)?;
+    let mut claims = query_claim_window_rows(conn, ctx, &filter, &predicate, total, limit)?;
     let next_after = if claims.len() > limit {
         claims.truncate(limit);
         claims.last().map(|claim| claim.cursor)
@@ -165,6 +107,97 @@ pub(in crate::local_board) fn claim_window(
         server_now: ctx.now,
         claim_ttl_secs: claim_ttl(ctx),
     })
+}
+
+struct ClaimWindowFilter<'a> {
+    plan: Option<PlanId>,
+    own_stale: bool,
+    scope_sql: &'a ScopeSql,
+    after: Option<ClaimCursor>,
+    through: EventSeq,
+    cutoff: i64,
+}
+
+fn count_claim_window(
+    conn: &Connection,
+    ctx: &WriteContext,
+    filter: &ClaimWindowFilter<'_>,
+    predicate: &str,
+) -> Result<usize, BoardError> {
+    count(
+        conn,
+        &format!(
+            concat!(
+                "SELECT count(*) FROM claims c JOIN actors a ON a.id=c.actor_id ",
+                "JOIN entries e ON e.id=c.entry_id WHERE {predicate}"
+            ),
+            predicate = predicate
+        ),
+        params![
+            filter.plan.map(|plan| sql_number(plan.get())),
+            filter.own_stale,
+            ctx.actor.user,
+            ctx.actor.host,
+            ctx.actor.harness.as_str(),
+            filter.cutoff,
+            filter.scope_sql.kind,
+            filter.scope_sql.keys_json,
+            sql_number(filter.after.map_or(0, |cursor| cursor.entry.get())),
+            sql_number(filter.through.get()),
+            sql_number(filter.after.map_or(0, |cursor| cursor.claim))
+        ],
+    )
+}
+
+fn query_claim_window_rows(
+    conn: &Connection,
+    ctx: &WriteContext,
+    filter: &ClaimWindowFilter<'_>,
+    predicate: &str,
+    total: usize,
+    limit: usize,
+) -> Result<Vec<ClaimView>, BoardError> {
+    let mut statement = conn
+        .prepare(&format!(
+            concat!(
+                "SELECT c.plan_id,c.task_ordinal,a.user,a.host,a.harness,a.session,c.entry_id,c.scope,",
+                "c.claimed_at,c.last_active,e.model,e.effort,c.id,",
+                "d.user,d.host,d.harness,d.session FROM claims c ",
+                "JOIN actors a ON a.id=c.actor_id JOIN entries e ON e.id=c.entry_id ",
+                "LEFT JOIN actors d ON d.id=c.delegated_by WHERE {predicate} ",
+                "ORDER BY c.entry_id,c.id LIMIT ?12"
+            ),
+            predicate = predicate
+        ))
+        .map_err(sql_error)?;
+    let mut rows = statement
+        .query(params![
+            filter.plan.map(|plan| sql_number(plan.get())),
+            filter.own_stale,
+            ctx.actor.user,
+            ctx.actor.host,
+            ctx.actor.harness.as_str(),
+            filter.cutoff,
+            filter.scope_sql.kind,
+            filter.scope_sql.keys_json,
+            sql_number(filter.after.map_or(0, |cursor| cursor.entry.get())),
+            sql_number(filter.through.get()),
+            sql_number(filter.after.map_or(0, |cursor| cursor.claim)),
+            sql_number((limit + 1) as u64)
+        ])
+        .map_err(sql_error)?;
+    let mut claims = Vec::with_capacity((limit + 1).min(total));
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let mut claim = active_claim_row(row, filter.cutoff)?;
+        super::super::claim_evidence::hydrate_claim(conn, ctx, &mut claim, filter.through)?;
+        let cursor = ClaimCursor {
+            entry: claim.entry,
+            claim: row_number(row, 12).map_err(sql_error)?,
+        };
+        cursor.validate().map_err(BoardError::from)?;
+        claims.push(ClaimView { claim, cursor });
+    }
+    Ok(claims)
 }
 
 fn active_claim_row(row: &Row<'_>, cutoff: i64) -> Result<ClaimRecord, BoardError> {

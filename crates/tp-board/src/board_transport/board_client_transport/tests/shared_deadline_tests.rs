@@ -117,19 +117,22 @@ fn expired_local_fallback_does_not_load_or_create_board_storage() {
         Ok(BoardConfig::for_database(&database))
     };
 
-    let error = transport
-        .run_prepared(
-            &forwarded,
-            &options,
-            &command,
-            &context,
-            &mut gateway,
-            &mut load,
-            None,
-            &directory.path().join("spool"),
-            &QueryDeadline::after(Duration::ZERO),
-        )
-        .unwrap_err();
+    let spool = directory.path().join("spool");
+    let deadline = QueryDeadline::after(Duration::ZERO);
+    let request = PreparedRequest {
+        forwarded: &forwarded,
+        options: &options,
+        command: &command,
+        context: &context,
+    };
+    let mut env = PreparedTransport {
+        gateway: &mut gateway,
+        load: &mut load,
+        runtime: None,
+        spool: &spool,
+        deadline: &deadline,
+    };
+    let error = transport.run_prepared(&request, &mut env).unwrap_err();
 
     assert!(error.to_string().starts_with("timed_out:"), "{error}");
     assert_eq!(loads, 0);

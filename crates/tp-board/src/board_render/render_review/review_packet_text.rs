@@ -5,14 +5,10 @@ use super::ReviewRenderOmitted;
 use anyhow::Result;
 use std::fmt::Write;
 use tp_board_domain::board_protocol::BOARD_API;
-use tp_board_store::review_packet::ReviewPacket;
+use tp_board_store::review_packet::{ReviewCommit, ReviewPacket};
 use tp_kernel::output_format::OutputFormat;
 use tp_runtime::output::OutputBudget;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split review_text JSON and line formatting paths"
-)]
 pub(super) fn review_text(
     packet: &ReviewPacket,
     omitted: &ReviewRenderOmitted,
@@ -41,30 +37,7 @@ pub(super) fn review_text(
             )
         });
     if budget.format == OutputFormat::Json {
-        let mut data = serde_json::to_value(packet)?;
-        data["omitted"] = counts;
-        data["next"] = serde_json::to_value(next)?;
-        data["open_proposals"] = serde_json::Value::Array(
-            packet
-                .open_proposals
-                .iter()
-                .map(|proposal| {
-                    let mut summary =
-                        serde_json::to_value(proposal).expect("proposal serialization cannot fail");
-                    summary.as_object_mut().unwrap().remove("body");
-                    summary["stale_base"] = serde_json::json!(proposal.stale_base);
-                    summary["body_lines"] =
-                        serde_json::json!(proposal.body.as_str().lines().count());
-                    summary["drill"] =
-                        serde_json::json!(format!("board show {} -b 32768", proposal.entry));
-                    summary
-                })
-                .collect(),
-        );
-        return budget.encode(&serde_json::json!({
-            "api": BOARD_API, "backend": backend, "result": {"result": "review", "data": data},
-            "commit_trailer": format!("Plan: {}", packet.plan.id),
-        }));
+        return review_json(packet, counts, next, budget, backend);
     }
     let mut text = format!(
         "review {}..{} agent={}\n--- SSOT diff ---\n",
@@ -92,70 +65,117 @@ pub(super) fn review_text(
     for claim in &packet.claims {
         claim_line(&mut text, claim);
     }
-    for (title, commits) in [("linked", &packet.linked), ("unlinked", &packet.unlinked)] {
-        writeln!(text, "--- {title} commits ---")?;
-        for commit in commits {
-            writeln!(
-                text,
-                "{}\t{}\tfiles={} +{} -{}",
-                commit.commit.oid,
-                cell(&commit.commit.subject),
-                commit.commit.files,
-                commit.commit.insertions,
-                commit.commit.deletions
-            )?;
-            writeln!(text, "  author: {}", cell(&commit.commit.author))?;
-            if commit.commit.coauthors.is_empty() {
-                text.push_str("  attribution: human\n");
-            } else {
-                for coauthor in &commit.commit.coauthors {
-                    writeln!(
-                        text,
-                        "  coauthor: {} ({}) <{}>",
-                        cell(coauthor.harness.as_str()),
-                        cell(&coauthor.model),
-                        cell(&coauthor.email)
-                    )?;
-                }
-            }
-            for link in &commit.commit.plans {
+    write_review_commits(&mut text, "linked", &packet.linked)?;
+    write_review_commits(&mut text, "unlinked", &packet.unlinked)?;
+    write_review_tail(&mut text, packet, &counts, next.as_deref(), backend)?;
+    Ok(text)
+}
+
+fn review_json(
+    packet: &ReviewPacket,
+    counts: serde_json::Value,
+    next: Option<String>,
+    budget: &OutputBudget,
+    backend: &str,
+) -> Result<String> {
+    let mut data = serde_json::to_value(packet)?;
+    data["omitted"] = counts;
+    data["next"] = serde_json::to_value(next)?;
+    data["open_proposals"] = serde_json::Value::Array(
+        packet
+            .open_proposals
+            .iter()
+            .map(|proposal| {
+                let mut summary =
+                    serde_json::to_value(proposal).expect("proposal serialization cannot fail");
+                summary.as_object_mut().unwrap().remove("body");
+                summary["stale_base"] = serde_json::json!(proposal.stale_base);
+                summary["body_lines"] = serde_json::json!(proposal.body.as_str().lines().count());
+                summary["drill"] =
+                    serde_json::json!(format!("board show {} -b 32768", proposal.entry));
+                summary
+            })
+            .collect(),
+    );
+    budget.encode(&serde_json::json!({
+        "api": BOARD_API, "backend": backend, "result": {"result": "review", "data": data},
+        "commit_trailer": format!("Plan: {}", packet.plan.id),
+    }))
+}
+
+fn write_review_commits(text: &mut String, title: &str, commits: &[ReviewCommit]) -> Result<()> {
+    writeln!(text, "--- {title} commits ---")?;
+    for commit in commits {
+        writeln!(
+            text,
+            "{}\t{}\tfiles={} +{} -{}",
+            commit.commit.oid,
+            cell(&commit.commit.subject),
+            commit.commit.files,
+            commit.commit.insertions,
+            commit.commit.deletions
+        )?;
+        writeln!(text, "  author: {}", cell(&commit.commit.author))?;
+        if commit.commit.coauthors.is_empty() {
+            text.push_str("  attribution: human\n");
+        } else {
+            for coauthor in &commit.commit.coauthors {
                 writeln!(
                     text,
-                    "  Plan: {}{}",
-                    link.plan_id,
-                    link.task_ordinal
-                        .map_or_else(String::new, |ordinal| format!(
-                            " Plan-Task: {}.{ordinal}",
-                            link.plan_id
-                        ))
+                    "  coauthor: {} ({}) <{}>",
+                    cell(coauthor.harness.as_str()),
+                    cell(&coauthor.model),
+                    cell(&coauthor.email)
                 )?;
             }
-            for link in &commit.manual_links {
-                let seq = link
-                    .seq
-                    .map_or_else(|| "unknown".to_owned(), |seq| seq.to_string());
-                if let Some(linker) = &link.actor {
-                    writeln!(
-                        text,
-                        "  task {} linked by hand by {} (entry {}, seq {})",
-                        link.task,
-                        cell(&linker.identity()),
-                        link.entry,
-                        seq
-                    )?;
-                } else {
-                    writeln!(
-                        text,
-                        "  task {} linked by hand; historical attribution unknown (entry {}, seq {})",
-                        link.task, link.entry, seq
-                    )?;
-                }
-            }
-            if let Some(drill) = &commit.drill {
-                writeln!(text, "drill: {}", cell(drill))?;
+        }
+        for link in &commit.commit.plans {
+            writeln!(
+                text,
+                "  Plan: {}{}",
+                link.plan_id,
+                link.task_ordinal
+                    .map_or_else(String::new, |ordinal| format!(
+                        " Plan-Task: {}.{ordinal}",
+                        link.plan_id
+                    ))
+            )?;
+        }
+        for link in &commit.manual_links {
+            let seq = link
+                .seq
+                .map_or_else(|| "unknown".to_owned(), |seq| seq.to_string());
+            if let Some(linker) = &link.actor {
+                writeln!(
+                    text,
+                    "  task {} linked by hand by {} (entry {}, seq {})",
+                    link.task,
+                    cell(&linker.identity()),
+                    link.entry,
+                    seq
+                )?;
+            } else {
+                writeln!(
+                    text,
+                    "  task {} linked by hand; historical attribution unknown (entry {}, seq {})",
+                    link.task, link.entry, seq
+                )?;
             }
         }
+        if let Some(drill) = &commit.drill {
+            writeln!(text, "drill: {}", cell(drill))?;
+        }
     }
+    Ok(())
+}
+
+fn write_review_tail(
+    text: &mut String,
+    packet: &ReviewPacket,
+    counts: &serde_json::Value,
+    next: Option<&str>,
+    backend: &str,
+) -> Result<()> {
     text.push_str("--- crossed commits ---\n");
     for crossed in &packet.crossed {
         writeln!(
@@ -186,11 +206,11 @@ pub(super) fn review_text(
     }
     text.push_str("--- open questions ---\n");
     for entry in &packet.open_questions {
-        entry_line(&mut text, entry);
+        entry_line(text, entry);
     }
     text.push_str("--- open feedback ---\n");
     for feedback in &packet.open_feedback {
-        entry_line(&mut text, &feedback.entry);
+        entry_line(text, &feedback.entry);
     }
     for error in &packet.scan_errors {
         writeln!(text, "scan incomplete: {}", cell(error))?;
@@ -203,6 +223,6 @@ pub(super) fn review_text(
     if let Some(next) = next {
         writeln!(text, "next: {next}")?;
     }
-    footer(&mut text, backend, Some(packet.plan.id));
-    Ok(text)
+    footer(text, backend, Some(packet.plan.id));
+    Ok(())
 }

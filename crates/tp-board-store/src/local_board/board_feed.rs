@@ -161,10 +161,6 @@ pub(super) fn inbox(
 }
 
 /// Reads addressed work and open reminders without changing session or claim state.
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split pending notice hydration and generation calculation"
-)]
 pub(super) fn pending(
     conn: &Connection,
     ctx: &WriteContext,
@@ -218,6 +214,49 @@ pub(super) fn pending(
             |row| row.get(0),
         )
         .map_err(sql_error)?;
+    let descriptors = query_pending_descriptors(conn, ctx, &candidates, after, through, limit)?;
+    let mut notices = Vec::with_capacity(descriptors.len());
+    for descriptor in &descriptors {
+        notices.push(hydrate_pending_notice(conn, descriptor)?);
+    }
+
+    let omitted = usize::try_from(total)
+        .map_err(|_| {
+            invalid(
+                BoardErrorCode::BoardUnavailable,
+                "pending count exceeds platform range",
+            )
+        })?
+        .saturating_sub(notices.len());
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::Pending(PendingReply {
+            notices,
+            after,
+            through,
+            server_now: ctx.now,
+            generation,
+            omitted,
+        }),
+    ))
+}
+
+struct PendingDescriptor {
+    seq: EventSeq,
+    kind: String,
+    id: Option<i64>,
+    reason: String,
+}
+
+fn query_pending_descriptors(
+    conn: &Connection,
+    ctx: &WriteContext,
+    candidates: &str,
+    after: Option<EventSeq>,
+    through: EventSeq,
+    limit: usize,
+) -> Result<Vec<PendingDescriptor>, BoardError> {
+    let identity = ctx.actor.identity();
     let mut statement = conn
         .prepare(&format!(
             "SELECT seq,payload_kind,payload_id,reason FROM ({candidates}) \
@@ -240,79 +279,63 @@ pub(super) fn pending(
         .map_err(sql_error)?;
     let mut descriptors = Vec::with_capacity(limit + 1);
     while let Some(row) = rows.next().map_err(sql_error)? {
-        let seq = EventSeq::new(row_number(row, 0).map_err(sql_error)?);
-        let kind: String = row.get(1).map_err(sql_error)?;
-        let id: Option<i64> = row.get(2).map_err(sql_error)?;
-        let reason: String = row.get(3).map_err(sql_error)?;
-        descriptors.push((seq, kind, id, reason));
+        descriptors.push(PendingDescriptor {
+            seq: EventSeq::new(row_number(row, 0).map_err(sql_error)?),
+            kind: row.get(1).map_err(sql_error)?,
+            id: row.get(2).map_err(sql_error)?,
+            reason: row.get(3).map_err(sql_error)?,
+        });
     }
     descriptors.truncate(limit);
+    Ok(descriptors)
+}
 
-    let mut notices = Vec::with_capacity(descriptors.len());
-    for (seq, kind, id, reason) in descriptors {
-        let reason = parse_pending_reason(&reason)?;
-        let notice = if kind == "entry" {
-            let id = id.ok_or_else(|| {
-                invalid(BoardErrorCode::BoardUnavailable, "pending entry has no id")
-            })?;
-            let id = EntryId::new(sqlite_u64(id)?).map_err(BoardError::from)?;
-            PendingNotice {
-                seq,
-                kind: PendingNoticeKind::Entry,
-                reason,
-                entry: Some(board_reads::entry(conn, id)?),
-                event: None,
-            }
-        } else if kind == "event" {
-            let mut statement = conn
-                .prepare(&format!("{EVENT_SELECT} WHERE e.seq=?1"))
-                .map_err(sql_error)?;
-            let mut rows = statement
-                .query([sql_number(seq.get())])
-                .map_err(sql_error)?;
-            let row = rows.next().map_err(sql_error)?.ok_or_else(|| {
-                invalid(
-                    BoardErrorCode::BoardUnavailable,
-                    "pending event disappeared",
-                )
-            })?;
-            let event = event_row(row)?;
-            PendingNotice {
-                seq,
-                kind: PendingNoticeKind::Event,
-                reason,
-                entry: None,
-                event: Some(event),
-            }
-        } else {
-            return Err(invalid(
-                BoardErrorCode::BoardUnavailable,
-                "unknown pending payload kind",
-            ));
-        };
-        notice.validate().map_err(BoardError::from)?;
-        notices.push(notice);
-    }
-
-    let omitted = usize::try_from(total)
-        .map_err(|_| {
+fn hydrate_pending_notice(
+    conn: &Connection,
+    descriptor: &PendingDescriptor,
+) -> Result<PendingNotice, BoardError> {
+    let reason = parse_pending_reason(&descriptor.reason)?;
+    let notice = if descriptor.kind == "entry" {
+        let id = descriptor
+            .id
+            .ok_or_else(|| invalid(BoardErrorCode::BoardUnavailable, "pending entry has no id"))?;
+        let id = EntryId::new(sqlite_u64(id)?).map_err(BoardError::from)?;
+        PendingNotice {
+            seq: descriptor.seq,
+            kind: PendingNoticeKind::Entry,
+            reason,
+            entry: Some(board_reads::entry(conn, id)?),
+            event: None,
+        }
+    } else if descriptor.kind == "event" {
+        let mut statement = conn
+            .prepare(&format!("{EVENT_SELECT} WHERE e.seq=?1"))
+            .map_err(sql_error)?;
+        let mut rows = statement
+            .query([sql_number(descriptor.seq.get())])
+            .map_err(sql_error)?;
+        let row = rows.next().map_err(sql_error)?.ok_or_else(|| {
             invalid(
                 BoardErrorCode::BoardUnavailable,
-                "pending count exceeds platform range",
+                "pending event disappeared",
             )
-        })?
-        .saturating_sub(notices.len());
-    Ok(BoardReply::new(
-        "local",
-        BoardResult::Pending(PendingReply {
-            notices,
-            after,
-            through,
-            server_now: ctx.now,
-            generation,
-            omitted,
-        }),
-    ))
+        })?;
+        let event = event_row(row)?;
+        PendingNotice {
+            seq: descriptor.seq,
+            kind: PendingNoticeKind::Event,
+            reason,
+            entry: None,
+            event: Some(event),
+        }
+    } else {
+        return Err(invalid(
+            BoardErrorCode::BoardUnavailable,
+            "unknown pending payload kind",
+        ));
+    };
+    notice.validate().map_err(BoardError::from)?;
+    Ok(notice)
 }
 
 #[expect(

@@ -54,60 +54,61 @@ fn feed_prefix_preserves_boundary_actor_and_outbox_warning() {
     }
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split multi-step collection boundary scenario test"
-)]
-fn internal_collections_keep_frozen_bounds_without_cli_hints() {
-    let plan = PlanId::new(7).unwrap();
+fn boundary_task(plan: PlanId, ordinal: u64, title_prefix: &str) -> TaskRecord {
+    TaskRecord {
+        transferred_from: None,
+        transferred_to: None,
+        id: TaskId::new(plan, ordinal).unwrap(),
+        title: PlanTitle::new(title_prefix.repeat(10)).unwrap(),
+        column: TaskColumn::Todo,
+        assignee: None,
+        section: None,
+        seq: EventSeq::new(20),
+        done_at: None,
+    }
+}
+
+fn boundary_claim_view(plan: PlanId, number: u64) -> ClaimView {
+    ClaimView {
+        claim: ClaimRecord {
+            task: TaskId::new(plan, number).unwrap(),
+            actor: actor(),
+            vendor: AgentVendor::Codex,
+            entry: EntryId::new(200).unwrap(),
+            scope: EntryText::new("visible claim evidence ".repeat(150)).unwrap(),
+            claimed_at: 100,
+            last_active: 120,
+            ended_at: None,
+            end_reason: None,
+            stale: false,
+            model: None,
+            effort: None,
+            delegated_by: None,
+            workers: Vec::new(),
+            workers_omitted: 0,
+            progress: None,
+            open_questions: 0,
+            oldest_open_question: None,
+            oldest_open_question_at: None,
+            commit_count: 0,
+            latest_commit: None,
+            latest_commit_at: None,
+        },
+        cursor: ClaimCursor {
+            entry: EntryId::new(200).unwrap(),
+            claim: number,
+        },
+    }
+}
+
+fn internal_collection_results(plan: PlanId, through: EventSeq) -> [BoardResult; 3] {
     let tasks = (6..36)
-        .map(|ordinal| TaskRecord {
-            transferred_from: None,
-            transferred_to: None,
-            id: TaskId::new(plan, ordinal).unwrap(),
-            title: PlanTitle::new("visible task evidence ".repeat(10)).unwrap(),
-            column: TaskColumn::Todo,
-            assignee: None,
-            section: None,
-            seq: EventSeq::new(20),
-            done_at: None,
-        })
+        .map(|ordinal| boundary_task(plan, ordinal, "visible task evidence "))
         .collect();
     let claims = (6..10)
-        .map(|number| ClaimView {
-            claim: ClaimRecord {
-                task: TaskId::new(plan, number).unwrap(),
-                actor: actor(),
-                vendor: AgentVendor::Codex,
-                entry: EntryId::new(200).unwrap(),
-                scope: EntryText::new("visible claim evidence ".repeat(150)).unwrap(),
-                claimed_at: 100,
-                last_active: 120,
-                ended_at: None,
-                end_reason: None,
-                stale: false,
-                model: None,
-                effort: None,
-                delegated_by: None,
-                workers: Vec::new(),
-                workers_omitted: 0,
-                progress: None,
-                open_questions: 0,
-                oldest_open_question: None,
-                oldest_open_question_at: None,
-                commit_count: 0,
-                latest_commit: None,
-                latest_commit_at: None,
-            },
-            cursor: ClaimCursor {
-                entry: EntryId::new(200).unwrap(),
-                claim: number,
-            },
-        })
+        .map(|number| boundary_claim_view(plan, number))
         .collect();
-    let through = EventSeq::new(222);
-    let results = [
+    [
         BoardResult::Tasks(TaskPage {
             plan,
             column: None,
@@ -151,8 +152,44 @@ fn internal_collections_keep_frozen_bounds_without_cli_hints() {
             next_after: None,
             next_before: None,
         }),
-    ];
-    for result in results {
+    ]
+}
+
+fn empty_plan_overview(
+    plan: PlanId,
+    title: &str,
+    created_at: i64,
+    updated_seq: u64,
+) -> PlanOverview {
+    PlanOverview {
+        repo_keys: Vec::new(),
+        updated_seq: EventSeq::new(updated_seq),
+        plan: PlanRecord {
+            lifecycle_state: tp_board_domain::board_protocol::PlanLifecycleState::Open,
+            id: plan,
+            title: PlanTitle::new(title).unwrap(),
+            owner_user: "josh".into(),
+            head_revision: 1,
+            created_at,
+        },
+        tasks: Vec::new(),
+        task_ceiling: TaskCeiling { plan, ordinal: 0 },
+        done_count: 0,
+        recent_done: Vec::new(),
+        claims: Vec::new(),
+        open_questions: 0,
+        open_proposals: 0,
+        open_feedback: 0,
+        tasks_omitted: 0,
+        claims_omitted: 0,
+    }
+}
+
+#[test]
+fn internal_collections_keep_frozen_bounds_without_cli_hints() {
+    let plan = PlanId::new(7).unwrap();
+    let through = EventSeq::new(222);
+    for result in internal_collection_results(plan, through) {
         let original = serde_json::to_value(&result).unwrap();
         let mut reply = BoardReply::new("local", result);
         reply.snapshot_seq = Some(EventSeq::new(300));
@@ -198,84 +235,30 @@ fn internal_collections_keep_frozen_bounds_without_cli_hints() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split multi-step overview fallback scenario test"
-)]
 fn overview_nested_fallback_keeps_task_membership_ceiling() {
     let plan = PlanId::new(7).unwrap();
     let next_plan = PlanId::new(8).unwrap();
-    let tasks = (1..31)
-        .map(|ordinal| TaskRecord {
-            transferred_from: None,
-            transferred_to: None,
-            id: TaskId::new(plan, ordinal).unwrap(),
-            title: PlanTitle::new("nested task evidence ".repeat(10)).unwrap(),
-            column: TaskColumn::Todo,
-            assignee: None,
-            section: None,
-            seq: EventSeq::new(20),
-            done_at: None,
-        })
-        .collect();
     let repo_key = (1..100)
         .map(|root| format!("{root:040x}"))
         .collect::<Vec<_>>()
         .join(",");
-    let second_plan = PlanOverview {
-        repo_keys: vec![tp_board_domain::board_ids::RepoKey::parse(&repo_key).unwrap()],
-        updated_seq: EventSeq::new(18),
-        plan: PlanRecord {
-            lifecycle_state: tp_board_domain::board_protocol::PlanLifecycleState::Open,
-            id: next_plan,
-            title: PlanTitle::new("Next").unwrap(),
-            owner_user: "josh".into(),
-            head_revision: 1,
-            created_at: 101,
-        },
-        tasks: Vec::new(),
-        task_ceiling: TaskCeiling {
-            plan: next_plan,
-            ordinal: 0,
-        },
-        done_count: 0,
-        recent_done: Vec::new(),
-        claims: Vec::new(),
-        open_questions: 0,
-        open_proposals: 0,
-        open_feedback: 0,
-        tasks_omitted: 0,
-        claims_omitted: 0,
-    };
+    let mut first_plan = empty_plan_overview(plan, "Trial", 100, 20);
+    first_plan.tasks = (1..31)
+        .map(|ordinal| boundary_task(plan, ordinal, "nested task evidence "))
+        .collect();
+    first_plan.task_ceiling.ordinal = 30;
+    first_plan.open_questions = 2;
+    first_plan.open_proposals = 3;
+    first_plan.open_feedback = 4;
+    first_plan.tasks_omitted = 5;
+    first_plan.claims_omitted = 6;
+    let mut second_plan = empty_plan_overview(next_plan, "Next", 101, 18);
+    second_plan.repo_keys = vec![tp_board_domain::board_ids::RepoKey::parse(&repo_key).unwrap()];
     let mut reply = BoardReply::new(
         "local",
         BoardResult::Overview(OverviewReply {
             scope: ReadScope::All,
-            plans: vec![
-                PlanOverview {
-                    repo_keys: Vec::new(),
-                    updated_seq: EventSeq::new(20),
-                    plan: PlanRecord {
-                        lifecycle_state: tp_board_domain::board_protocol::PlanLifecycleState::Open,
-                        id: plan,
-                        title: PlanTitle::new("Trial").unwrap(),
-                        owner_user: "josh".into(),
-                        head_revision: 1,
-                        created_at: 100,
-                    },
-                    tasks,
-                    task_ceiling: TaskCeiling { plan, ordinal: 30 },
-                    done_count: 0,
-                    recent_done: Vec::new(),
-                    claims: Vec::new(),
-                    open_questions: 2,
-                    open_proposals: 3,
-                    open_feedback: 4,
-                    tasks_omitted: 5,
-                    claims_omitted: 6,
-                },
-                second_plan,
-            ],
+            plans: vec![first_plan, second_plan],
             omitted: 7,
             server_now: 100,
             claim_ttl_secs: 60,

@@ -10,60 +10,33 @@ use super::{
 use std::{
     io,
     net::TcpStream,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tp_board_domain::{board_ids::EventSeq, board_protocol::BoardErrorCode};
 
+enum StreamStart {
+    Ready,
+    Replied,
+}
+
+enum StreamStep {
+    Continue,
+    Stop,
+}
+
 impl EventStreams {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "debt: P98.7 split EventStreams::serve replay and live-tail loop"
-    )]
     pub(super) fn serve(
         &self,
         mut socket: TcpStream,
         request: StreamRequest,
         mut audit: Option<HttpAudit>,
     ) -> io::Result<()> {
-        // A poller lost between reserve and serve still answers: an empty
-        // reply would read as a dropped connection, not a retryable outage.
-        if !self.wake.available() {
-            let result = unavailable_reply(&mut socket);
-            if let Some(audit) = audit.as_mut() {
-                audit.finish(if result.is_ok() { 503 } else { 500 });
-            }
-            return result;
-        }
-        if let Some(plan) = request.plan {
-            // Unknown plans are rejected before any 200: a 200-then-close
-            // would reconnect forever. Other read errors fall through to
-            // the filler's availability handling below.
-            match (self.reader)(EventSeq::new(0), Some(plan), 1) {
-                Err(error) if error.code == BoardErrorCode::InvalidReference => {
-                    let body = serde_json::to_vec(&serde_json::json!({
-                        "error": { "code": error.code.as_str(), "message": error.message }
-                    }))
-                    .map_err(io::Error::other)?;
-                    let result = super::super::http_wire::send_response(
-                        &mut socket,
-                        404,
-                        "application/json",
-                        &body,
-                    );
-                    if let Some(audit) = audit.as_mut() {
-                        audit.finish(if result.is_ok() { 404 } else { 500 });
-                    }
-                    result?;
-                    return Ok(());
-                }
-                _ => {}
-            }
-        }
-        socket.set_nodelay(true)?;
-        socket.set_read_timeout(Some(Duration::from_millis(1)))?;
-        stream_socket::send(&mut socket, stream_socket::RESPONSE_HEADERS, SEND_DEADLINE)?;
-        if let Some(audit) = audit.as_mut() {
-            audit.finish(200);
+        if matches!(
+            self.prepare_stream(&mut socket, request, audit.as_mut())?,
+            StreamStart::Replied
+        ) {
+            return Ok(());
         }
         // The lease keeps relevance reads alive; the poke wakes the filler to
         // annotate the window before this subscriber's first drain needs it.
@@ -108,34 +81,17 @@ impl EventStreams {
                     return stream_socket::send(&mut socket, &frame, SEND_DEADLINE);
                 }
                 Drain::Ahead { latest, generation } => {
-                    let waited = *ahead_since.get_or_insert_with(Instant::now);
-                    let remaining = AHEAD_CURSOR_GRACE.saturating_sub(waited.elapsed());
-                    if remaining.is_zero() {
-                        // Contention can starve the filler past the grace
-                        // while fresh writes wait; poke it awake, then
-                        // re-read the watermark directly from the feed before
-                        // declaring a genuinely ahead cursor.
-                        self.wake.poke();
-                        let fresh = (self.reader)(cursor, None, 1)
-                            .map(|batch| batch.latest)
-                            .unwrap_or(latest);
-                        if fresh >= cursor {
-                            ahead_since = None;
-                            continue;
-                        }
-                        let frame = event_frame(
-                            "resync",
-                            None,
-                            &Resync {
-                                reason: "cursor_ahead",
-                                latest,
-                            },
-                        )?;
-                        return stream_socket::send(&mut socket, &frame, SEND_DEADLINE);
-                    }
-                    match self.ring.wait(generation, remaining.min(POLL_INTERVAL)) {
-                        WakeResult::Unavailable | WakeResult::Stopped => return Ok(()),
-                        WakeResult::Changed | WakeResult::Timeout => {}
+                    if matches!(
+                        self.handle_ahead_cursor(
+                            &mut socket,
+                            cursor,
+                            latest,
+                            generation,
+                            &mut ahead_since,
+                        )?,
+                        StreamStep::Stop
+                    ) {
+                        return Ok(());
                     }
                 }
                 Drain::PendingPlan { generation } => {
@@ -151,33 +107,144 @@ impl EventStreams {
                 } => {
                     ahead_since = None;
                     recovering_since = None;
-                    for frame in &frames {
-                        if !self.wake.available() {
-                            return Ok(());
-                        }
-                        stream_socket::send(&mut socket, frame, SEND_DEADLINE)?;
-                        last_send = Instant::now();
-                    }
                     cursor = target;
-                    loop {
-                        if !stream_socket::peer_connected(&socket)? {
-                            return Ok(());
-                        }
-                        ingest_after = self.send_ingest_frames(&mut socket, ingest_after)?;
-                        if last_send.elapsed() >= KEEPALIVE_INTERVAL {
-                            stream_socket::send(&mut socket, b": keepalive\n\n", SEND_DEADLINE)?;
-                            last_send = Instant::now();
-                        }
-                        let timeout = KEEPALIVE_INTERVAL
-                            .saturating_sub(last_send.elapsed())
-                            .min(POLL_INTERVAL);
-                        match self.ring.wait(generation, timeout) {
-                            WakeResult::Changed => break,
-                            WakeResult::Timeout => {}
-                            WakeResult::Unavailable | WakeResult::Stopped => return Ok(()),
-                        }
+                    if matches!(
+                        self.deliver_frames_and_wait(
+                            &mut socket,
+                            &frames,
+                            generation,
+                            &mut ingest_after,
+                            &mut last_send,
+                        )?,
+                        StreamStep::Stop
+                    ) {
+                        return Ok(());
                     }
                 }
+            }
+        }
+    }
+
+    fn prepare_stream(
+        &self,
+        socket: &mut TcpStream,
+        request: StreamRequest,
+        mut audit: Option<&mut HttpAudit>,
+    ) -> io::Result<StreamStart> {
+        // A poller lost between reserve and serve still answers: an empty
+        // reply would read as a dropped connection, not a retryable outage.
+        if !self.wake.available() {
+            let result = unavailable_reply(socket);
+            if let Some(audit) = audit.as_deref_mut() {
+                audit.finish(if result.is_ok() { 503 } else { 500 });
+            }
+            result?;
+            return Ok(StreamStart::Replied);
+        }
+        if let Some(plan) = request.plan {
+            // Unknown plans are rejected before any 200: a 200-then-close
+            // would reconnect forever. Other read errors fall through to
+            // the filler's availability handling below.
+            match (self.reader)(EventSeq::new(0), Some(plan), 1) {
+                Err(error) if error.code == BoardErrorCode::InvalidReference => {
+                    let body = serde_json::to_vec(&serde_json::json!({
+                        "error": { "code": error.code.as_str(), "message": error.message }
+                    }))
+                    .map_err(io::Error::other)?;
+                    let result = super::super::http_wire::send_response(
+                        socket,
+                        404,
+                        "application/json",
+                        &body,
+                    );
+                    if let Some(audit) = audit.as_deref_mut() {
+                        audit.finish(if result.is_ok() { 404 } else { 500 });
+                    }
+                    result?;
+                    return Ok(StreamStart::Replied);
+                }
+                _ => {}
+            }
+        }
+        socket.set_nodelay(true)?;
+        socket.set_read_timeout(Some(Duration::from_millis(1)))?;
+        stream_socket::send(socket, stream_socket::RESPONSE_HEADERS, SEND_DEADLINE)?;
+        if let Some(audit) = audit {
+            audit.finish(200);
+        }
+        Ok(StreamStart::Ready)
+    }
+
+    fn handle_ahead_cursor(
+        &self,
+        socket: &mut TcpStream,
+        cursor: EventSeq,
+        latest: EventSeq,
+        generation: u64,
+        ahead_since: &mut Option<Instant>,
+    ) -> io::Result<StreamStep> {
+        let waited = *ahead_since.get_or_insert_with(Instant::now);
+        let remaining = AHEAD_CURSOR_GRACE.saturating_sub(waited.elapsed());
+        if remaining.is_zero() {
+            // Contention can starve the filler past the grace while fresh writes
+            // wait; poke it awake, then re-read the watermark directly from the
+            // feed before declaring a genuinely ahead cursor.
+            self.wake.poke();
+            let fresh = (self.reader)(cursor, None, 1)
+                .map(|batch| batch.latest)
+                .unwrap_or(latest);
+            if fresh >= cursor {
+                *ahead_since = None;
+                return Ok(StreamStep::Continue);
+            }
+            let frame = event_frame(
+                "resync",
+                None,
+                &Resync {
+                    reason: "cursor_ahead",
+                    latest,
+                },
+            )?;
+            stream_socket::send(socket, &frame, SEND_DEADLINE)?;
+            return Ok(StreamStep::Stop);
+        }
+        match self.ring.wait(generation, remaining.min(POLL_INTERVAL)) {
+            WakeResult::Unavailable | WakeResult::Stopped => Ok(StreamStep::Stop),
+            WakeResult::Changed | WakeResult::Timeout => Ok(StreamStep::Continue),
+        }
+    }
+
+    fn deliver_frames_and_wait(
+        &self,
+        socket: &mut TcpStream,
+        frames: &[Arc<[u8]>],
+        generation: u64,
+        ingest_after: &mut u64,
+        last_send: &mut Instant,
+    ) -> io::Result<StreamStep> {
+        for frame in frames {
+            if !self.wake.available() {
+                return Ok(StreamStep::Stop);
+            }
+            stream_socket::send(socket, frame, SEND_DEADLINE)?;
+            *last_send = Instant::now();
+        }
+        loop {
+            if !stream_socket::peer_connected(socket)? {
+                return Ok(StreamStep::Stop);
+            }
+            *ingest_after = self.send_ingest_frames(socket, *ingest_after)?;
+            if last_send.elapsed() >= KEEPALIVE_INTERVAL {
+                stream_socket::send(socket, b": keepalive\n\n", SEND_DEADLINE)?;
+                *last_send = Instant::now();
+            }
+            let timeout = KEEPALIVE_INTERVAL
+                .saturating_sub(last_send.elapsed())
+                .min(POLL_INTERVAL);
+            match self.ring.wait(generation, timeout) {
+                WakeResult::Changed => return Ok(StreamStep::Continue),
+                WakeResult::Timeout => {}
+                WakeResult::Unavailable | WakeResult::Stopped => return Ok(StreamStep::Stop),
             }
         }
     }

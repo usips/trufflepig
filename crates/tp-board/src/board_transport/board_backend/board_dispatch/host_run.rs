@@ -1,5 +1,6 @@
 //! Backend request runs: CLI commands onto the board host.
 mod host_done;
+mod host_registration;
 mod host_review;
 #[cfg(test)]
 mod tests;
@@ -14,11 +15,14 @@ use crate::{
     board_render::{render_cli_reply, render_reply},
 };
 use anyhow::{Result, bail};
+use host_registration::RegistrationContext;
 use std::time::Duration;
+use tp_board_domain::board_actor::BoardActor;
 use tp_board_domain::board_protocol::{
     AgentClaims, BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult,
-    CommitLinkResult, ReadScope,
+    CommitLinkResult, ReadScope, RepoRegistration,
 };
+use tp_board_store::BoardConfig;
 use tp_kernel::coded_error::CodedContext;
 use tp_kernel::request_context::RequestContext;
 use tp_runtime::{
@@ -40,10 +44,6 @@ impl BoardHost {
     }
 
     /// Dispatches concrete reads and writes, holding the writer only for backend work.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "debt: P98.7 split BoardHost::run registration, dispatch, and rendering stages"
-    )]
     pub fn run(
         &self,
         options: &BoardArguments,
@@ -59,161 +59,27 @@ impl BoardHost {
         let config = self.config()?;
         let actor = config.actor(context.client.as_deref(), context.session.as_deref())?;
         let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
-        let BoardCommand::Op(mut op) = command else {
-            let scan_deadline =
-                deadline.capped(deadline.remaining().saturating_sub(Duration::from_secs(2)));
-            let (targets, report) = self.ingest(&actor, None, &scan_deadline)?;
-            let mut reply = BoardReply::new(
-                format!("local:{}", config.db_path.display()),
-                BoardResult::CommitsLinked(CommitLinkResult {
-                    inserted: report.inserted,
-                    unknown_plans: report.unknown_plans,
-                    unknown_tasks: report.unknown_tasks,
-                    unknown_workers: report.unknown_workers,
-                }),
-            );
-            reply.warnings = report.errors;
-            let _ = targets;
-            return Ok(render_reply(&reply, &budget)?.text);
+        let BoardCommand::Op(op) = command else {
+            return self.run_ingest(&config, &actor, &budget, &deadline);
         };
         let mut warnings = Vec::new();
         let register_write = op.registers_workspace();
-        let probe = if (options.board.all && matches!(&op, BoardOp::Inbox { .. }))
-            || matches!(
-                &op,
-                BoardOp::LinkCommit { .. }
-                    | BoardOp::UnlinkCommit { .. }
-                    | BoardOp::Pending { .. }
-                    | BoardOp::Receipt { .. }
-                    | BoardOp::Bye
-            ) {
-            Ok(tp_board_store::repo_identity::RegistrationProbe {
-                registration: None,
-                warning: None,
-                status: None,
-            })
-        } else {
-            lock_before(&self.inner.registrations, &deadline, "repository identity").and_then(
-                |mut cache| {
-                    cache.register(
-                        &options.root,
-                        &actor.host,
-                        op.plan_id(),
-                        &config.repos,
-                        deadline.cap(Duration::from_secs(5)),
-                    )
-                },
-            )
+        let reg_ctx = RegistrationContext {
+            options,
+            context,
+            config: &config,
+            actor: &actor,
+            deadline: &deadline,
         };
-        let mut registration = match probe {
-            Ok(probe) => {
-                let diagnostic = if matches!(
-                    &op,
-                    BoardOp::Show { .. } | BoardOp::Overview { .. } | BoardOp::Review { .. }
-                ) {
-                    probe.status
-                } else {
-                    probe.warning
-                };
-                if let Some(diagnostic) = diagnostic {
-                    warnings.push(diagnostic);
-                }
-                probe.registration
-            }
-            Err(error) => {
-                warnings.push(format!("repository registration: {error:#}"));
-                None
-            }
-        };
-        if let Some(proposed) = registration.clone() {
-            if register_write {
-                match self.handle_by(
-                    &origin_request(
-                        context,
-                        actor.clone(),
-                        BoardOp::RegisterRepo {
-                            registration: proposed,
-                        },
-                    ),
-                    &deadline,
-                ) {
-                    Ok(reply) => match reply.result {
-                        BoardResult::Registered(effective) => registration = Some(effective),
-                        _ => warnings.push(
-                            "board_api_mismatch: unexpected repository registration reply".into(),
-                        ),
-                    },
-                    Err(error)
-                        if error.downcast_ref::<BoardError>().map(|error| error.code)
-                            == Some(BoardErrorCode::InvalidOptions) =>
-                    {
-                        return Err(error);
-                    }
-                    Err(error) => warnings.push(format!("repository registration: {error:#}")),
-                }
-            } else {
-                // Reads use the durable identity without modifying registration rows.
-                match self.repositories(&actor, None, &deadline) {
-                    Ok(targets) => {
-                        if let Some(target) = targets.iter().find(|target| {
-                            target.registration.common_dir == proposed.common_dir
-                                && target.registration.host == proposed.host
-                        }) {
-                            if let Some(configured) = &proposed.origin_override
-                                && configured != &target.registration.repo_key
-                            {
-                                return Err(BoardError::new(
-                                    tp_board_domain::board_protocol::BoardErrorCode::InvalidOptions,
-                                    format!(
-                                        concat!(
-                                            "origin override {configured} conflicts with ",
-                                            "registered repository identity {}"
-                                        ),
-                                        target.registration.repo_key,
-                                        configured = configured
-                                    ),
-                                )
-                                .into());
-                            }
-                            if let Some(current) = &mut registration {
-                                current.repo_key = target.registration.repo_key.clone();
-                            }
-                        }
-                    }
-                    Err(error) => warnings.push(format!("repository identity lookup: {error:#}")),
-                }
-            }
-        }
-        if let BoardOp::Feedback { metadata, .. } = &mut op {
-            if let Some(registration) = &registration {
-                metadata.repo_key = Some(registration.repo_key.clone());
-            }
-            crate::enrich_feedback_cwd(
-                metadata,
-                &options.root,
-                deadline.cap(Duration::from_secs(2)),
-            );
-        }
-        if let Some(selector) = options.board.project.as_deref()
-            && !self.validate_done_project(&op, selector, &actor.host, &deadline)?
-        {
-            if selector == "unscoped" {
-                *op.read_scope_mut().with_coded_context(|| {
-                    coded!(InvalidOptions, "--project requires a scoped read")
-                })? = ReadScope::Unscoped;
-            } else {
-                self.select_project_scope(&mut op, selector, &actor.host, &deadline)?;
-            }
-        }
-        scope_read_repo_key(&mut op, registration.as_ref(), options.board.all);
-        let mut request = origin_request(context, actor.clone(), op);
-        if options.board.agent_model.is_some() || options.board.agent_effort.is_some() {
-            request.claims = Some(AgentClaims {
-                model: options.board.agent_model.clone(),
-                effort: options.board.agent_effort.clone(),
-            });
-        }
-        request.validate()?;
+        let registration = self.resolve_workspace_registration(&reg_ctx, &op, &mut warnings)?;
+        let request = self.prepare_op_request(
+            options,
+            context,
+            actor.clone(),
+            op,
+            registration.as_ref(),
+            &deadline,
+        )?;
         if let BoardOp::Review { base, agent } = &request.op {
             return self.run_review(
                 &request,
@@ -229,23 +95,8 @@ impl BoardHost {
         } else {
             self.handle_by(&request, &deadline)?
         };
-        if let Some(mut registration) = registration.filter(|_| register_write) {
-            // New/proposal decisions reveal their plan only after the transaction.
-            if registration.plan_id.is_none()
-                && let BoardResult::Change(change) = &reply.result
-            {
-                registration.plan_id = change.plan;
-            }
-            if let Err(error) = self.handle_by(
-                &origin_request(
-                    context,
-                    actor.clone(),
-                    BoardOp::RegisterRepo { registration },
-                ),
-                &deadline,
-            ) {
-                warnings.push(format!("repository registration: {error:#}"));
-            }
+        if let Some(registration) = registration.filter(|_| register_write) {
+            self.sync_post_write_registration(&reg_ctx, registration, &reply.result, &mut warnings);
         }
         reply.warnings.extend(warnings);
         let rendered = render_cli_reply(&reply, &budget, options.board.project.as_deref())?;
@@ -265,6 +116,72 @@ impl BoardHost {
         }
         Ok(rendered.text)
     }
+
+    fn run_ingest(
+        &self,
+        config: &BoardConfig,
+        actor: &BoardActor,
+        budget: &OutputBudget,
+        deadline: &QueryDeadline,
+    ) -> Result<String> {
+        let scan_deadline =
+            deadline.capped(deadline.remaining().saturating_sub(Duration::from_secs(2)));
+        let (targets, report) = self.ingest(actor, None, &scan_deadline)?;
+        let mut reply = BoardReply::new(
+            format!("local:{}", config.db_path.display()),
+            BoardResult::CommitsLinked(CommitLinkResult {
+                inserted: report.inserted,
+                unknown_plans: report.unknown_plans,
+                unknown_tasks: report.unknown_tasks,
+                unknown_workers: report.unknown_workers,
+            }),
+        );
+        reply.warnings = report.errors;
+        let _ = targets;
+        Ok(render_reply(&reply, budget)?.text)
+    }
+
+    fn prepare_op_request(
+        &self,
+        options: &BoardArguments,
+        context: &RequestContext,
+        actor: BoardActor,
+        mut op: BoardOp,
+        registration: Option<&RepoRegistration>,
+        deadline: &QueryDeadline,
+    ) -> Result<BoardRequest> {
+        if let BoardOp::Feedback { metadata, .. } = &mut op {
+            if let Some(registration) = registration {
+                metadata.repo_key = Some(registration.repo_key.clone());
+            }
+            crate::enrich_feedback_cwd(
+                metadata,
+                &options.root,
+                deadline.cap(Duration::from_secs(2)),
+            );
+        }
+        if let Some(selector) = options.board.project.as_deref()
+            && !self.validate_done_project(&op, selector, &actor.host, deadline)?
+        {
+            if selector == "unscoped" {
+                *op.read_scope_mut().with_coded_context(|| {
+                    coded!(InvalidOptions, "--project requires a scoped read")
+                })? = ReadScope::Unscoped;
+            } else {
+                self.select_project_scope(&mut op, selector, &actor.host, deadline)?;
+            }
+        }
+        scope_read_repo_key(&mut op, registration, options.board.all);
+        let mut request = origin_request(context, actor, op);
+        if options.board.agent_model.is_some() || options.board.agent_effort.is_some() {
+            request.claims = Some(AgentClaims {
+                model: options.board.agent_model.clone(),
+                effort: options.board.agent_effort.clone(),
+            });
+        }
+        request.validate()?;
+        Ok(request)
+    }
 }
 
 fn local_read_deadline(command: &BoardCommand, deadline: QueryDeadline) -> QueryDeadline {
@@ -274,11 +191,7 @@ fn local_read_deadline(command: &BoardCommand, deadline: QueryDeadline) -> Query
     }
 }
 
-fn origin_request(
-    context: &RequestContext,
-    actor: tp_board_domain::board_actor::BoardActor,
-    op: BoardOp,
-) -> BoardRequest {
+fn origin_request(context: &RequestContext, actor: BoardActor, op: BoardOp) -> BoardRequest {
     let mut request = BoardRequest::new(actor, op);
     request.origin = context.origin.clone();
     request

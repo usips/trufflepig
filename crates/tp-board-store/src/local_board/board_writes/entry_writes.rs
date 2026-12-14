@@ -100,10 +100,6 @@ pub(in crate::local_board) fn hello(
     clippy::too_many_arguments,
     reason = "parameters mirror BoardOp::Post fields"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split post validation, reference indexing, and structured evidence writes"
-)]
 pub(in crate::local_board) fn post(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -116,43 +112,12 @@ pub(in crate::local_board) fn post(
     verdict: Option<&ReviewVerdict>,
     trusted_head: Option<&tp_kernel::identity::GitOid>,
 ) -> Result<BoardReply, BoardError> {
-    let plan = target.plan_id().ok_or_else(|| {
-        invalid(
-            BoardErrorCode::InvalidReference,
-            "post requires a plan or task",
-        )
-    })?;
-    require_plan(tx, plan)?;
-    if (progress.is_some() || verdict.is_some()) && !matches!(target, BoardRef::Task(_)) {
-        return Err(invalid(
-            BoardErrorCode::InvalidOptions,
-            "structured progress and verdict require a task",
-        ));
-    }
-    if let BoardRef::Task(task) = target {
-        let exists: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
-                params![sql_number(plan.get()), sql_number(task.ordinal)],
-                |r| r.get(0),
-            )
-            .map_err(sql_error)?;
-        if !exists {
-            return Err(invalid(
-                BoardErrorCode::InvalidReference,
-                format!("unknown task {task}"),
-            ));
-        }
-    }
-    if let Some(previous) = supersedes {
-        let prior = read_entry(tx, previous)?;
-        if prior.plan != Some(plan) {
-            return Err(invalid(
-                BoardErrorCode::InvalidReference,
-                "superseded entry belongs to a different plan",
-            ));
-        }
-    }
+    let plan = validate_post_target(
+        tx,
+        target,
+        supersedes,
+        progress.is_some() || verdict.is_some(),
+    )?;
     let to = to
         .map(|recipient| recipient.normalize_for_caller(&ctx.actor))
         .or_else(|| {
@@ -182,30 +147,13 @@ pub(in crate::local_board) fn post(
             state: None,
         },
     )?;
-    if matches!(target, BoardRef::Task(_)) {
-        tx.execute(
-            "INSERT OR IGNORE INTO entry_refs(entry_id,target) VALUES(?1,?2)",
-            params![sql_number(entry.get()), target.to_string()],
-        )
-        .map_err(sql_error)?;
-    }
     if let BoardRef::Task(task) = target {
-        task_claims::attach_worker_post(tx, ctx, *task, entry)?;
-        let binding = board_queries::worker_reads::active_worker_binding(tx, ctx.actor_id, *task)?;
-        if let Some(progress) = progress {
-            super::progress_evidence::write_progress(
-                tx,
-                ctx,
-                entry,
-                *task,
-                binding.as_ref().map(|value| &value.address),
-                progress,
-                trusted_head,
-            )?;
-        }
-        if let Some(verdict) = verdict {
-            super::progress_evidence::write_verdict(tx, ctx, entry, *task, *verdict)?;
-        }
+        let evidence = PostEvidence {
+            progress,
+            verdict,
+            trusted_head,
+        };
+        write_task_post_evidence(tx, ctx, entry, *task, &evidence)?;
     }
     insert_event(
         tx,
@@ -226,6 +174,89 @@ pub(in crate::local_board) fn post(
             None
         },
     ))
+}
+
+struct PostEvidence<'a> {
+    progress: Option<&'a ProgressInput>,
+    verdict: Option<&'a ReviewVerdict>,
+    trusted_head: Option<&'a tp_kernel::identity::GitOid>,
+}
+
+fn validate_post_target(
+    tx: &Transaction<'_>,
+    target: &BoardRef,
+    supersedes: Option<EntryId>,
+    has_structured_evidence: bool,
+) -> Result<PlanId, BoardError> {
+    let plan = target.plan_id().ok_or_else(|| {
+        invalid(
+            BoardErrorCode::InvalidReference,
+            "post requires a plan or task",
+        )
+    })?;
+    require_plan(tx, plan)?;
+    if has_structured_evidence && !matches!(target, BoardRef::Task(_)) {
+        return Err(invalid(
+            BoardErrorCode::InvalidOptions,
+            "structured progress and verdict require a task",
+        ));
+    }
+    if let BoardRef::Task(task) = target {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND ordinal=?2)",
+                params![sql_number(plan.get()), sql_number(task.ordinal)],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)?;
+        if !exists {
+            return Err(invalid(
+                BoardErrorCode::InvalidReference,
+                format!("unknown task {task}"),
+            ));
+        }
+    }
+    if let Some(previous) = supersedes {
+        let prior = read_entry(tx, previous)?;
+        if prior.plan != Some(plan) {
+            return Err(invalid(
+                BoardErrorCode::InvalidReference,
+                "superseded entry belongs to a different plan",
+            ));
+        }
+    }
+    Ok(plan)
+}
+
+fn write_task_post_evidence(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    entry: EntryId,
+    task: TaskId,
+    evidence: &PostEvidence<'_>,
+) -> Result<(), BoardError> {
+    tx.execute(
+        "INSERT OR IGNORE INTO entry_refs(entry_id,target) VALUES(?1,?2)",
+        params![sql_number(entry.get()), task.to_string()],
+    )
+    .map_err(sql_error)?;
+    task_claims::attach_worker_post(tx, ctx, task, entry)?;
+    let binding = board_queries::worker_reads::active_worker_binding(tx, ctx.actor_id, task)?;
+    if let Some(progress) = evidence.progress {
+        super::progress_evidence::write_progress(
+            tx,
+            ctx,
+            entry,
+            task,
+            binding.as_ref().map(|value| &value.address),
+            progress,
+            evidence.trusted_head,
+        )?;
+    }
+    if let Some(verdict) = evidence.verdict {
+        super::progress_evidence::write_verdict(tx, ctx, entry, task, *verdict)?;
+    }
+    Ok(())
 }
 
 /// Truncates a commit summary to the entry text limit on a char boundary.

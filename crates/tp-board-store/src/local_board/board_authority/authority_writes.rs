@@ -12,10 +12,6 @@ use tp_board_domain::board_vocabulary::EntryKind;
 
 use super::super::{EntryDraft, WriteContext, insert_entry, insert_event};
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split write_grant validation and persistence helpers"
-)]
 pub(crate) fn write_grant(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -43,57 +39,20 @@ pub(crate) fn write_grant(
             "board-wide grants may contain only triage",
         ));
     }
-    let owner_user = match plan {
-        Some(plan) => {
-            require_plan(tx, *plan)?;
-            tx.query_row(
-                "SELECT owner_user FROM plans WHERE id=?1",
-                [sql_number(plan.get())],
-                |row| row.get::<_, String>(0),
-            )
-            .map_err(sql_error)?
-        }
-        None => ctx.actor.user.clone(),
-    };
+    let owner_user = grant_owner_user(tx, ctx, *plan)?;
     require_owner_human(&ctx.actor, &owner_user, "create grants")?;
-    let expires_at = expires_in
-        .map(|seconds| {
-            let seconds = i64::try_from(seconds).map_err(|_| {
-                invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "grant duration is too large",
-                )
-            })?;
-            if seconds <= 0 {
-                return Err(invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "grant duration must be positive",
-                ));
-            }
-            ctx.now.checked_add(seconds).ok_or_else(|| {
-                invalid(
-                    BoardErrorCode::InvalidOptions,
-                    "grant expiration is too large",
-                )
-            })
-        })
-        .transpose()?;
+    let expires_at = grant_expiry(ctx.now, *expires_in)?;
     let roles_text = roles
         .iter()
         .map(|role| role.as_str())
         .collect::<Vec<_>>()
         .join(",");
-    let body = match expires_at {
-        Some(expiry) => format!(
-            "granted {roles_text} to {grantee} until {expiry}{}",
-            note_suffix(note.as_ref().map(|note| note.as_str()))
-        ),
-        None => format!(
-            "granted {roles_text} to {grantee} without expiry{}",
-            note_suffix(note.as_ref().map(|note| note.as_str()))
-        ),
-    };
-    let body = bounded_entry_text(body);
+    let body = grant_body(
+        &roles_text,
+        &grantee,
+        expires_at,
+        note.as_ref().map(|note| note.as_str()),
+    );
     let owner_ctx = ctx.with_authority(AuthoritySource::Owner);
     let entry = insert_entry(
         tx,
@@ -137,6 +96,69 @@ pub(crate) fn write_grant(
         &summary,
     )?;
     Ok(owner_ctx.change_reply(entry, *plan, None, None))
+}
+
+fn grant_owner_user(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    plan: Option<PlanId>,
+) -> Result<String, BoardError> {
+    match plan {
+        Some(plan) => {
+            require_plan(tx, plan)?;
+            tx.query_row(
+                "SELECT owner_user FROM plans WHERE id=?1",
+                [sql_number(plan.get())],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(sql_error)
+        }
+        None => Ok(ctx.actor.user.clone()),
+    }
+}
+
+fn grant_expiry(now: i64, expires_in: Option<u64>) -> Result<Option<i64>, BoardError> {
+    expires_in
+        .map(|seconds| {
+            let seconds = i64::try_from(seconds).map_err(|_| {
+                invalid(
+                    BoardErrorCode::InvalidOptions,
+                    "grant duration is too large",
+                )
+            })?;
+            if seconds <= 0 {
+                return Err(invalid(
+                    BoardErrorCode::InvalidOptions,
+                    "grant duration must be positive",
+                ));
+            }
+            now.checked_add(seconds).ok_or_else(|| {
+                invalid(
+                    BoardErrorCode::InvalidOptions,
+                    "grant expiration is too large",
+                )
+            })
+        })
+        .transpose()
+}
+
+fn grant_body(
+    roles_text: &str,
+    grantee: &BoardRecipient,
+    expires_at: Option<i64>,
+    note: Option<&str>,
+) -> String {
+    let body = match expires_at {
+        Some(expiry) => format!(
+            "granted {roles_text} to {grantee} until {expiry}{}",
+            note_suffix(note)
+        ),
+        None => format!(
+            "granted {roles_text} to {grantee} without expiry{}",
+            note_suffix(note)
+        ),
+    };
+    bounded_entry_text(body)
 }
 
 pub(crate) fn write_revoke(

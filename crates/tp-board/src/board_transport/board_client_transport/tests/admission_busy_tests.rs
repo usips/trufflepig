@@ -34,17 +34,23 @@ fn invoke_owner_write(
     let forwarded = crate::board_test_support::board_argv(&options);
     let command = board_grammar::parse(&options, None)?;
     let context = RequestContext::new(Some("owner-session".into()), Some("human".into()));
-    BoardClientTransport::default().run_prepared(
-        &forwarded,
-        &options,
-        &command,
-        &context,
+    let spool = database.parent().unwrap().join("spool");
+    let deadline = QueryDeadline::start();
+    let mut load = || Ok(BoardConfig::for_database(database));
+    let request = PreparedRequest {
+        forwarded: &forwarded,
+        options: &options,
+        command: &command,
+        context: &context,
+    };
+    let mut env = PreparedTransport {
         gateway,
-        &mut || Ok(BoardConfig::for_database(database)),
-        None,
-        &database.parent().unwrap().join("spool"),
-        &QueryDeadline::start(),
-    )
+        load: &mut load,
+        runtime: None,
+        spool: &spool,
+        deadline: &deadline,
+    };
+    BoardClientTransport::default().run_prepared(&request, &mut env)
 }
 
 fn assert_typed_busy_is_preserved(error: &anyhow::Error) {

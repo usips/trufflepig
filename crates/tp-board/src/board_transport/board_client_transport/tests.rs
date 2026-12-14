@@ -154,22 +154,28 @@ fn invoke_args_with_load_delay(
     let options = crate::board_test_support::round_trip(&crate::prepare_client(&options)?);
     let args = crate::board_test_support::board_argv(&options);
     let command = board_grammar::parse(&options, None)?;
-    transport.run_prepared(
-        &args,
-        &options,
-        &command,
-        &RequestContext::new(None, None),
+    let context = RequestContext::new(None, None);
+    let spool = database.parent().unwrap().join("spool");
+    let mut load = || {
+        if !load_delay.is_zero() {
+            std::thread::sleep(load_delay);
+        }
+        Ok(BoardConfig::for_database(database))
+    };
+    let request = PreparedRequest {
+        forwarded: &args,
+        options: &options,
+        command: &command,
+        context: &context,
+    };
+    let mut env = PreparedTransport {
         gateway,
-        &mut || {
-            if !load_delay.is_zero() {
-                std::thread::sleep(load_delay);
-            }
-            Ok(BoardConfig::for_database(database))
-        },
+        load: &mut load,
         runtime,
-        &database.parent().unwrap().join("spool"),
+        spool: &spool,
         deadline,
-    )
+    };
+    transport.run_prepared(&request, &mut env)
 }
 
 fn feedback_args(directory: &Path, summary: &str, body: &str) -> Vec<String> {
@@ -236,21 +242,27 @@ fn failed_outbox_persistence_is_returned_without_a_second_attempt() {
         ..Default::default()
     };
     let mut loads = 0;
+    let context = RequestContext::new(None, None);
+    let deadline = QueryDeadline::after(Duration::from_millis(500));
+    let mut load = || {
+        loads += 1;
+        Ok(BoardConfig::for_database(&database))
+    };
+    let request = PreparedRequest {
+        forwarded: &forwarded,
+        options: &options,
+        command: &command,
+        context: &context,
+    };
+    let mut env = PreparedTransport {
+        gateway: &mut gateway,
+        load: &mut load,
+        runtime: None,
+        spool: &spool,
+        deadline: &deadline,
+    };
     let error = BoardClientTransport::default()
-        .run_prepared(
-            &forwarded,
-            &options,
-            &command,
-            &RequestContext::new(None, None),
-            &mut gateway,
-            &mut || {
-                loads += 1;
-                Ok(BoardConfig::for_database(&database))
-            },
-            None,
-            &spool,
-            &QueryDeadline::after(Duration::from_millis(500)),
-        )
+        .run_prepared(&request, &mut env)
         .unwrap_err();
 
     assert!(

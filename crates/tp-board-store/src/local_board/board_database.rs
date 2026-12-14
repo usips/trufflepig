@@ -13,6 +13,7 @@ use tp_board_domain::board_protocol::BoardErrorCode;
 
 mod board_read_open;
 mod board_schema;
+mod database_path;
 
 pub(super) use board_read_open::open_read_with_timeout;
 pub use board_schema::SCHEMA_VERSION;
@@ -57,116 +58,12 @@ pub fn seed_storage_schema(path: &Path, version: i64) -> Result<(), BoardError> 
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split open_with_timeout path validation and migration loop"
-)]
 pub(super) fn open_with_timeout(
     path: &Path,
     timeout: Duration,
 ) -> Result<(Connection, PathBuf), BoardError> {
     let deadline = Instant::now() + timeout.min(Duration::from_secs(5));
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    #[cfg(unix)]
-    let created = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut missing = Vec::new();
-        let mut probe = parent;
-        while !probe.exists() {
-            missing.push(probe);
-            let Some(ancestor) = probe.parent() else {
-                break;
-            };
-            probe = ancestor;
-        }
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .or_else(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            })
-            .map_err(|error| io_error(&error))?;
-        missing
-    };
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(parent).map_err(|error| io_error(&error))?;
-    let parent = parent.canonicalize().map_err(|error| io_error(&error))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if created.is_empty() {
-            // A pre-existing directory is never chmodded: the owner chose its mode.
-            let mode = parent
-                .metadata()
-                .map_err(|error| io_error(&error))?
-                .permissions()
-                .mode();
-            if mode & 0o077 != 0 {
-                return Err(unavailable(format!(
-                    concat!(
-                        "database directory {} is group/world-accessible (mode {:04o}); ",
-                        "move the database to a private directory or tighten it yourself with chmod 0700"
-                    ),
-                    parent.display(),
-                    mode & 0o777
-                )));
-            }
-            if mode & 0o200 == 0 {
-                return Err(unavailable("database directory is not writable"));
-            }
-        } else {
-            for directory in created {
-                std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
-                    .map_err(|error| io_error(&error))?;
-            }
-        }
-    }
-    let name = path
-        .file_name()
-        .ok_or_else(|| unavailable("database path has no filename"))?;
-    let resolved = parent.join(name);
-    if resolved
-        .symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_symlink())
-    {
-        return Err(unavailable("database path is a symbolic link"));
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(&resolved) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = resolved
-                    .metadata()
-                    .map_err(|error| io_error(&error))?
-                    .permissions()
-                    .mode();
-                if mode & 0o077 != 0 {
-                    return Err(unavailable("database file permissions must be 0600"));
-                }
-                if mode & 0o200 == 0 {
-                    return Err(unavailable("database file is not writable"));
-                }
-            }
-        }
-        Err(error) => return Err(io_error(&error)),
-    }
+    let resolved = database_path::prepare_database_path(path)?;
     let mut conn = Connection::open(&resolved).map_err(sql_error)?;
     let version: i64 = retry_busy(&conn, deadline, || {
         conn.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -195,6 +92,17 @@ pub(super) fn open_with_timeout(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql_error)?;
+    apply_migrations_and_meta(&tx, &resolved)?;
+    tx.commit().map_err(sql_error)?;
+    conn.busy_timeout(timeout.min(Duration::from_secs(5)))
+        .map_err(sql_error)?;
+    Ok((conn, resolved))
+}
+
+fn apply_migrations_and_meta(
+    tx: &rusqlite::Transaction<'_>,
+    resolved: &Path,
+) -> Result<(), BoardError> {
     let locked_version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(sql_error)?;
@@ -227,10 +135,7 @@ pub(super) fn open_with_timeout(
         [&board_uuid],
     )
     .map_err(sql_error)?;
-    tx.commit().map_err(sql_error)?;
-    conn.busy_timeout(timeout.min(Duration::from_secs(5)))
-        .map_err(sql_error)?;
-    Ok((conn, resolved))
+    Ok(())
 }
 
 fn retry_busy<T>(

@@ -147,10 +147,6 @@ impl RepoIngestor {
         Ok(report)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "debt: P98.7 split RepoIngestor::ingest_one into scan and link phases"
-    )]
     fn ingest_one(
         &mut self,
         backend: &mut dyn BoardBackend,
@@ -179,24 +175,17 @@ impl RepoIngestor {
             .get(&key)
             .filter(|completed| completed.stamp == stamp && target.scan_error.is_none())
         {
-            report
-                .unknown_plans
-                .extend_from_slice(&completed.unknown_plans);
-            report
-                .unknown_tasks
-                .extend_from_slice(&completed.unknown_tasks);
-            report
-                .unknown_workers
-                .extend_from_slice(&completed.unknown_workers);
-            report.errors.extend(
-                completed
-                    .unknown_workers
-                    .iter()
-                    .map(|worker| format!("board_scan: {worker}: unknown worker handle")),
-            );
-            let mut warnings = completed.warnings.clone();
-            suppress_linked_warnings(backend, &registration.repo_key, &mut warnings)?;
-            report.errors.extend(warnings);
+            append_scan_diagnostics(
+                backend,
+                &registration.repo_key,
+                &ScanDiagnostics {
+                    unknown_plans: &completed.unknown_plans,
+                    unknown_tasks: &completed.unknown_tasks,
+                    unknown_workers: &completed.unknown_workers,
+                    warnings: &completed.warnings,
+                },
+                report,
+            )?;
             report.skipped += 1;
             report.completed.push(registration.clone());
             return Ok(());
@@ -209,63 +198,19 @@ impl RepoIngestor {
             .filter(|record| !record.commit.plans.is_empty())
             .map(|record| record.commit)
             .collect();
-        let mut result = tp_board_domain::board_protocol::CommitLinkResult::default();
-        let system_actor = BoardActor::new(
-            actor.user.clone(),
-            actor.host.clone(),
-            HarnessLabel::parse("system")?,
-            "ingest",
-        )?;
-        for commit in commits {
-            let oid = commit.oid;
-            let request = BoardRequest::system(
-                system_actor.clone(),
-                BoardOp::LinkCommits {
-                    commits: vec![commit],
-                },
-            )
-            .with_system_origin("ingest")?;
-            let reply = match backend.handle(&request) {
-                Ok(reply) => reply,
-                Err(error) if error.code.is_domain_answer() => {
-                    scan.warnings
-                        .push(format!("board_scan: commit {oid} rejected: {error}"));
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let BoardResult::CommitsLinked(linked) = reply.result else {
-                anyhow::bail!(coded!(BoardScan, "unexpected commit-link reply"));
-            };
-            result.inserted += linked.inserted;
-            result.unknown_plans.extend(linked.unknown_plans);
-            result.unknown_tasks.extend(linked.unknown_tasks);
-            result.unknown_workers.extend(linked.unknown_workers);
-        }
-        let mut seen_workers =
-            std::collections::HashSet::with_capacity(result.unknown_workers.len());
-        result
-            .unknown_workers
-            .retain(|worker| seen_workers.insert(worker.clone()));
+        let result = link_scanned_commits(backend, actor, commits, &mut scan.warnings)?;
         report.inserted += result.inserted;
-        report
-            .unknown_plans
-            .extend_from_slice(&result.unknown_plans);
-        report
-            .unknown_tasks
-            .extend_from_slice(&result.unknown_tasks);
-        report
-            .unknown_workers
-            .extend_from_slice(&result.unknown_workers);
-        report.errors.extend(
-            result
-                .unknown_workers
-                .iter()
-                .map(|worker| format!("board_scan: {worker}: unknown worker handle")),
-        );
-        let mut warnings = scan.warnings.clone();
-        suppress_linked_warnings(backend, &registration.repo_key, &mut warnings)?;
-        report.errors.extend(warnings);
+        append_scan_diagnostics(
+            backend,
+            &registration.repo_key,
+            &ScanDiagnostics {
+                unknown_plans: &result.unknown_plans,
+                unknown_tasks: &result.unknown_tasks,
+                unknown_workers: &result.unknown_workers,
+                warnings: &scan.warnings,
+            },
+            report,
+        )?;
         ensure!(
             scan.complete,
             coded!(BoardScan, "commit scan exceeds {COMMIT_LIMIT} records")
@@ -288,6 +233,85 @@ impl RepoIngestor {
         );
         Ok(())
     }
+}
+
+struct ScanDiagnostics<'a> {
+    unknown_plans: &'a [PlanId],
+    unknown_tasks: &'a [TaskId],
+    unknown_workers: &'a [WorkerAddress],
+    warnings: &'a [String],
+}
+
+fn append_scan_diagnostics(
+    backend: &mut dyn BoardBackend,
+    repo_key: &RepoKey,
+    diagnostics: &ScanDiagnostics<'_>,
+    report: &mut IngestReport,
+) -> Result<()> {
+    report
+        .unknown_plans
+        .extend_from_slice(diagnostics.unknown_plans);
+    report
+        .unknown_tasks
+        .extend_from_slice(diagnostics.unknown_tasks);
+    report
+        .unknown_workers
+        .extend_from_slice(diagnostics.unknown_workers);
+    report.errors.extend(
+        diagnostics
+            .unknown_workers
+            .iter()
+            .map(|worker| format!("board_scan: {worker}: unknown worker handle")),
+    );
+    let mut warnings = diagnostics.warnings.to_vec();
+    suppress_linked_warnings(backend, repo_key, &mut warnings)?;
+    report.errors.extend(warnings);
+    Ok(())
+}
+
+fn link_scanned_commits(
+    backend: &mut dyn BoardBackend,
+    actor: &BoardActor,
+    commits: Vec<LinkedCommit>,
+    warnings: &mut Vec<String>,
+) -> Result<tp_board_domain::board_protocol::CommitLinkResult> {
+    let mut result = tp_board_domain::board_protocol::CommitLinkResult::default();
+    let system_actor = BoardActor::new(
+        actor.user.clone(),
+        actor.host.clone(),
+        HarnessLabel::parse("system")?,
+        "ingest",
+    )?;
+    for commit in commits {
+        let oid = commit.oid;
+        let request = BoardRequest::system(
+            system_actor.clone(),
+            BoardOp::LinkCommits {
+                commits: vec![commit],
+            },
+        )
+        .with_system_origin("ingest")?;
+        let reply = match backend.handle(&request) {
+            Ok(reply) => reply,
+            Err(error) if error.code.is_domain_answer() => {
+                warnings.push(format!("board_scan: commit {oid} rejected: {error}"));
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let BoardResult::CommitsLinked(linked) = reply.result else {
+            anyhow::bail!(coded!(BoardScan, "unexpected commit-link reply"));
+        };
+        result.inserted += linked.inserted;
+        result.unknown_plans.extend(linked.unknown_plans);
+        result.unknown_tasks.extend(linked.unknown_tasks);
+        result.unknown_workers.extend(linked.unknown_workers);
+    }
+    let mut seen_workers = std::collections::HashSet::with_capacity(result.unknown_workers.len());
+    result
+        .unknown_workers
+        .retain(|worker| seen_workers.insert(worker.clone()));
+    Ok(result)
 }
 
 fn record_scan(

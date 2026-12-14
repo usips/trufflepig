@@ -13,7 +13,7 @@ use tp_board_domain::board_collections::{
     AttentionReply, EntryCursor, OverviewCursor, OverviewReply, PlanOverview,
 };
 use tp_board_domain::board_ids::EventSeq;
-use tp_board_domain::board_protocol::{BoardReply, BoardResult, ReadScope};
+use tp_board_domain::board_protocol::{BoardReply, BoardResult, PlanRecord, ReadScope};
 use tp_board_domain::board_vocabulary::EntryKind;
 
 const NESTED_LIMIT: usize = 20;
@@ -32,10 +32,6 @@ fn open_question(through: &str) -> String {
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split overview SQL paging and per-plan summary hydration"
-)]
 pub(in crate::local_board) fn overview(
     conn: &Connection,
     ctx: &WriteContext,
@@ -57,13 +53,53 @@ pub(in crate::local_board) fn overview(
         }
     }
     let scope_sql = ScopeSql::new(scope)?;
+    let candidates = overview_candidates_sql(active_only);
+    let page = query_overview_page(conn, &scope_sql, &candidates, after, through, limit)?;
+    let mut plans = Vec::with_capacity(page.records.len());
+    let open_question = open_question("?2");
+    for candidate in page.records {
+        plans.push(hydrate_plan_overview(
+            conn,
+            ctx,
+            candidate,
+            through,
+            &open_question,
+        )?);
+    }
+    Ok(BoardReply::new(
+        "local",
+        BoardResult::Overview(OverviewReply {
+            omitted: page.total.saturating_sub(plans.len()),
+            plans,
+            scope: scope.clone(),
+            server_now: ctx.now,
+            claim_ttl_secs: claim_ttl(ctx),
+            after,
+            through,
+            next_after: page.next_after,
+        }),
+    ))
+}
+
+struct OverviewCandidate {
+    plan: PlanRecord,
+    updated_seq: EventSeq,
+}
+
+struct OverviewPage {
+    records: Vec<OverviewCandidate>,
+    next_after: Option<OverviewCursor>,
+    total: usize,
+}
+
+fn overview_candidates_sql(active_only: bool) -> String {
     let membership = ScopeSql::plan_predicate("p.id", 1, 2);
     let active_filter = if active_only {
         format!("AND EXISTS(SELECT 1 FROM tasks t WHERE t.plan_id=p.id AND {ACTIVE_TASKS})")
     } else {
         String::new()
     };
-    let candidates = format!(
+    format!(
         concat!(
             "WITH candidates AS (SELECT p.id,p.title,p.owner_user,p.head_revision,p.created_at,p.lifecycle_state,",
             "coalesce((SELECT max(e.seq) FROM events e WHERE e.plan_id=p.id AND e.seq<=?5),",
@@ -74,7 +110,17 @@ pub(in crate::local_board) fn overview(
         ),
         membership = membership,
         active_filter = active_filter,
-    );
+    )
+}
+
+fn query_overview_page(
+    conn: &Connection,
+    scope_sql: &ScopeSql,
+    candidates: &str,
+    after: Option<OverviewCursor>,
+    through: EventSeq,
+    limit: usize,
+) -> Result<OverviewPage, BoardError> {
     let keyset = "(?3=0 OR activity_seq<?3 OR (activity_seq=?3 AND id<?4))";
     let mut statement = conn
         .prepare(&format!(
@@ -98,16 +144,16 @@ pub(in crate::local_board) fn overview(
         .map_err(sql_error)?;
     let mut records = Vec::with_capacity(limit + 1);
     while let Some(row) = rows.next().map_err(sql_error)? {
-        records.push((
-            board_reads::plan_row(row)?,
-            EventSeq::new(row_number(row, 6).map_err(sql_error)?),
-        ));
+        records.push(OverviewCandidate {
+            plan: board_reads::plan_row(row)?,
+            updated_seq: EventSeq::new(row_number(row, 6).map_err(sql_error)?),
+        });
     }
     let next_after = if records.len() > limit {
         records.truncate(limit);
-        records.last().map(|(plan, seq)| OverviewCursor {
-            seq: *seq,
-            plan: plan.id,
+        records.last().map(|candidate| OverviewCursor {
+            seq: candidate.updated_seq,
+            plan: candidate.plan.id,
         })
     } else {
         None
@@ -123,80 +169,78 @@ pub(in crate::local_board) fn overview(
             sql_number(through.get())
         ],
     )?;
-    let mut plans = Vec::with_capacity(records.len());
-    let open_question = open_question("?2");
-    for (plan, updated_seq) in records {
-        let tasks = collection_nested::overview_task_window(conn, plan.id, NESTED_LIMIT)?;
-        let tasks_omitted = tasks.omitted;
-        let task_ceiling = tasks.ceiling;
-        let done_count = tasks.done_count;
-        let recent_done = tasks.recent_done;
-        let tasks = tasks.tasks;
-        let claims = collection_nested::claim_window(
-            conn,
-            ctx,
-            Some(plan.id),
-            false,
-            &ReadScope::All,
-            None,
-            Some(through),
-            NESTED_LIMIT,
-        )?;
-        let claims_omitted = claims.omitted;
-        let claims = claims.claims.into_iter().map(|view| view.claim).collect();
-        let open_questions = count(
-            conn,
-            &format!(
-                "SELECT count(*) FROM entries e WHERE e.plan_id=?1 AND e.seq<=?2 AND ({open_question})",
-                open_question = open_question
-            ),
-            params![sql_number(plan.id.get()), sql_number(through.get())],
-        )?;
-        let open_proposals = count(
-            conn,
-            concat!(
-                "SELECT count(*) FROM proposals p JOIN entries e ON e.id=p.entry_id WHERE p.plan_id=?1 ",
-                "AND p.state='open' AND e.seq<=?2"
-            ),
-            params![sql_number(plan.id.get()), sql_number(through.get())],
-        )?;
-        let open_feedback = count(
-            conn,
-            concat!(
-                "SELECT count(*) FROM entries WHERE plan_id=?1 AND kind='feedback' AND state IN ('open','triaged') ",
-                "AND seq<=?2"
-            ),
-            params![sql_number(plan.id.get()), sql_number(through.get())],
-        )?;
-        plans.push(PlanOverview {
-            repo_keys: plan_repo_keys(conn, plan.id)?,
-            plan,
-            updated_seq,
-            tasks,
-            task_ceiling,
-            done_count,
-            recent_done,
-            claims,
-            open_questions,
-            open_proposals,
-            open_feedback,
-            tasks_omitted,
-            claims_omitted,
-        });
-    }
-    Ok(BoardReply::new(
-        "local",
-        BoardResult::Overview(OverviewReply {
-            omitted: total.saturating_sub(plans.len()),
-            plans,
-            scope: scope.clone(),
-            server_now: ctx.now,
-            claim_ttl_secs: claim_ttl(ctx),
-            after,
-            through,
-            next_after,
-        }),
-    ))
+    Ok(OverviewPage {
+        records,
+        next_after,
+        total,
+    })
+}
+
+fn hydrate_plan_overview(
+    conn: &Connection,
+    ctx: &WriteContext,
+    candidate: OverviewCandidate,
+    through: EventSeq,
+    open_question: &str,
+) -> Result<PlanOverview, BoardError> {
+    let OverviewCandidate { plan, updated_seq } = candidate;
+    let tasks = collection_nested::overview_task_window(conn, plan.id, NESTED_LIMIT)?;
+    let tasks_omitted = tasks.omitted;
+    let task_ceiling = tasks.ceiling;
+    let done_count = tasks.done_count;
+    let recent_done = tasks.recent_done;
+    let tasks = tasks.tasks;
+    let claims = collection_nested::claim_window(
+        conn,
+        ctx,
+        Some(plan.id),
+        false,
+        &ReadScope::All,
+        None,
+        Some(through),
+        NESTED_LIMIT,
+    )?;
+    let claims_omitted = claims.omitted;
+    let claims = claims.claims.into_iter().map(|view| view.claim).collect();
+    let open_questions = count(
+        conn,
+        &format!(
+            "SELECT count(*) FROM entries e WHERE e.plan_id=?1 AND e.seq<=?2 AND ({open_question})",
+            open_question = open_question
+        ),
+        params![sql_number(plan.id.get()), sql_number(through.get())],
+    )?;
+    let open_proposals = count(
+        conn,
+        concat!(
+            "SELECT count(*) FROM proposals p JOIN entries e ON e.id=p.entry_id WHERE p.plan_id=?1 ",
+            "AND p.state='open' AND e.seq<=?2"
+        ),
+        params![sql_number(plan.id.get()), sql_number(through.get())],
+    )?;
+    let open_feedback = count(
+        conn,
+        concat!(
+            "SELECT count(*) FROM entries WHERE plan_id=?1 AND kind='feedback' AND state IN ('open','triaged') ",
+            "AND seq<=?2"
+        ),
+        params![sql_number(plan.id.get()), sql_number(through.get())],
+    )?;
+    Ok(PlanOverview {
+        repo_keys: plan_repo_keys(conn, plan.id)?,
+        plan,
+        updated_seq,
+        tasks,
+        task_ceiling,
+        done_count,
+        recent_done,
+        claims,
+        open_questions,
+        open_proposals,
+        open_feedback,
+        tasks_omitted,
+        claims_omitted,
+    })
 }
 
 pub(in crate::local_board) fn attention(

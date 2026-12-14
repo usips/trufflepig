@@ -14,21 +14,17 @@ use tp_board_domain::{
 use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::ActorOrigin;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split detailed TaskView test fixture builder"
-)]
-fn detailed_task() -> TaskView {
-    let task = TaskId::new(PlanId::new(7).unwrap(), 3).unwrap();
-    let claim_entry = EntryId::new(10).unwrap();
-    let address = WorkerAddress::new(task, WorkerHandle::parse("reviewer").unwrap()).unwrap();
-    let oid = || GitOid::parse(&"a".repeat(40)).unwrap();
-    let progress = ProgressEvidence {
-        claim: claim_entry,
+fn sample_oid() -> GitOid {
+    GitOid::parse(&"a".repeat(40)).unwrap()
+}
+
+fn detailed_progress(claim: EntryId, address: &WorkerAddress) -> ProgressEvidence {
+    ProgressEvidence {
+        claim,
         worker: Some(address.clone()),
         head: Some(ProgressFact {
             value: ProgressHead {
-                oid: oid(),
+                oid: sample_oid(),
                 verified: true,
             },
             entry: EntryId::new(20).unwrap(),
@@ -63,7 +59,11 @@ fn detailed_task() -> TaskView {
             entry: EntryId::new(24).unwrap(),
             updated_at: 189,
         }),
-    };
+    }
+}
+
+fn detailed_claim(task: TaskId, claim_entry: EntryId, address: &WorkerAddress) -> ClaimRecord {
+    let progress = detailed_progress(claim_entry, address);
     let worker = WorkerRecord {
         address: address.clone(),
         claim: claim_entry,
@@ -84,7 +84,7 @@ fn detailed_task() -> TaskView {
         progress: Some(progress.clone()),
         verdict: Some(ReviewVerdict::Findings(2)),
     };
-    let claim = ClaimRecord {
+    ClaimRecord {
         task,
         actor: BoardActor::new(
             "system",
@@ -111,26 +111,15 @@ fn detailed_task() -> TaskView {
         oldest_open_question: Some(EntryId::new(18).unwrap()),
         oldest_open_question_at: Some(175),
         commit_count: 1,
-        latest_commit: Some(oid()),
+        latest_commit: Some(sample_oid()),
         latest_commit_at: Some(198),
-    };
-    let mut history = claim.clone();
-    history.ended_at = Some(150);
-    history.end_reason = Some(ClaimEndReason::Released);
-    history.workers.clear();
-    history.progress = None;
+    }
+}
 
-    let mut newest = entry(20);
-    newest.origin = Some(ActorOrigin {
-        harness: HarnessLabel::parse("codex").unwrap(),
-        session: "task-session".into(),
-        peer_ip: Some("198.51.100.23".parse().unwrap()),
-    });
-    newest.authority = Some(AuthoritySource::Grant(EntryId::new(4).unwrap()));
-    newest.verdict = Some(ReviewVerdict::Findings(2));
-    let commit = LinkedCommit {
-        repo_key: tp_board_domain::board_ids::RepoKey::from_roots([oid()]).unwrap(),
-        oid: oid(),
+fn detailed_commit(task: TaskId, claim_entry: EntryId, address: WorkerAddress) -> LinkedCommit {
+    LinkedCommit {
+        repo_key: tp_board_domain::board_ids::RepoKey::from_roots([sample_oid()]).unwrap(),
+        oid: sample_oid(),
         subject: "Link task evidence".into(),
         committed_at: 198,
         author: "Josh".into(),
@@ -150,7 +139,28 @@ fn detailed_task() -> TaskView {
             basis: CommitClaimBasis::ClaimWindow,
             actor: Some(actor()),
         }],
-    };
+    }
+}
+
+fn detailed_task() -> TaskView {
+    let task = TaskId::new(PlanId::new(7).unwrap(), 3).unwrap();
+    let claim_entry = EntryId::new(10).unwrap();
+    let address = WorkerAddress::new(task, WorkerHandle::parse("reviewer").unwrap()).unwrap();
+    let claim = detailed_claim(task, claim_entry, &address);
+    let mut history = claim.clone();
+    history.ended_at = Some(150);
+    history.end_reason = Some(ClaimEndReason::Released);
+    history.workers.clear();
+    history.progress = None;
+
+    let mut newest = entry(20);
+    newest.origin = Some(ActorOrigin {
+        harness: HarnessLabel::parse("codex").unwrap(),
+        session: "task-session".into(),
+        peer_ip: Some("198.51.100.23".parse().unwrap()),
+    });
+    newest.authority = Some(AuthoritySource::Grant(EntryId::new(4).unwrap()));
+    newest.verdict = Some(ReviewVerdict::Findings(2));
     TaskView {
         task: TaskRecord {
             transferred_from: None,
@@ -166,7 +176,7 @@ fn detailed_task() -> TaskView {
         current_claim: Some(claim),
         claim_history: vec![history],
         entries: vec![entry(18), entry(19), newest],
-        commits: vec![commit],
+        commits: vec![detailed_commit(task, claim_entry, address)],
         open_questions: 1,
         oldest_open_question: Some(EntryId::new(18).unwrap()),
         oldest_open_question_at: Some(175),

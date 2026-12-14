@@ -1,25 +1,14 @@
 use super::*;
+use tp_board_domain::board_ids::{EntryId, PlanId};
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "debt: P98.7 split multi-step web config reload scenario test"
-)]
-fn config_reload_reaches_reader_ttl_and_attention_without_events() {
-    let directory = tp_test_support::scratch("web-config-");
-    let config_path = directory.path().join("board.toml");
-    std::fs::write(&config_path, "user = 'owner'\nclaim_ttl_minutes = 120\n").unwrap();
-    let defaults = BoardConfig::for_database(directory.path().join("board.sqlite3"));
-    let store = WebStore::open_at(
-        BoardConfigCache::with_source(config_path.clone(), defaults),
-        directory.path().join("runtime"),
-    )
-    .unwrap();
-    let config = store
-        .config(Instant::now() + Duration::from_secs(1))
-        .unwrap();
+struct SeededProposal {
+    plan: PlanId,
+    entry: EntryId,
+}
+
+fn seed_aged_claim_and_proposal(store: &WebStore, config: &BoardConfig) -> SeededProposal {
     let created = read(
-        &store,
+        store,
         BoardOp::New {
             title: PlanTitle::new("Trial").unwrap(),
             body: PlanText::new("old\n").unwrap(),
@@ -31,7 +20,7 @@ fn config_reload_reaches_reader_ttl_and_attention_without_events() {
     };
     let plan = created.plan.unwrap();
     let created = read(
-        &store,
+        store,
         BoardOp::TaskCreate {
             plan,
             title: PlanTitle::new("Task").unwrap(),
@@ -77,10 +66,31 @@ fn config_reload_reaches_reader_ttl_and_attention_without_events() {
         .unwrap()
         .execute("UPDATE claims SET last_active=last_active-120", [])
         .unwrap();
+    SeededProposal {
+        plan,
+        entry: proposal.entry,
+    }
+}
+
+#[test]
+fn config_reload_reaches_reader_ttl_and_attention_without_events() {
+    let directory = tp_test_support::scratch("web-config-");
+    let config_path = directory.path().join("board.toml");
+    std::fs::write(&config_path, "user = 'owner'\nclaim_ttl_minutes = 120\n").unwrap();
+    let defaults = BoardConfig::for_database(directory.path().join("board.sqlite3"));
+    let store = WebStore::open_at(
+        BoardConfigCache::with_source(config_path.clone(), defaults),
+        directory.path().join("runtime"),
+    )
+    .unwrap();
+    let config = store
+        .config(Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    let seeded = seed_aged_claim_and_proposal(&store, &config);
     let before = read(
         &store,
         BoardOp::Show {
-            target: BoardRef::Plan(plan),
+            target: BoardRef::Plan(seeded.plan),
         },
     );
     let BoardResult::Plan(view) = &before.result else {
@@ -98,7 +108,7 @@ fn config_reload_reaches_reader_ttl_and_attention_without_events() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["id"] == proposal.entry.to_string())
+            .any(|entry| entry["id"] == seeded.entry.to_string())
     );
     std::fs::write(&config_path, "user = 'reviewer'\nclaim_ttl_minutes = 1\n").unwrap();
     let refreshed = store
@@ -116,12 +126,12 @@ fn config_reload_reaches_reader_ttl_and_attention_without_events() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["id"] == proposal.entry.to_string())
+            .any(|entry| entry["id"] == seeded.entry.to_string())
     );
     let request = BoardRequest::new(
         refreshed.actor(Some("human"), Some("web")).unwrap(),
         BoardOp::Show {
-            target: BoardRef::Plan(plan),
+            target: BoardRef::Plan(seeded.plan),
         },
     );
     assert_stale_readers(&store.readers, &refreshed, &request, 4);
