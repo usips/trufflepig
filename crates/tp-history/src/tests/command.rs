@@ -42,8 +42,8 @@ fn live(root: &Path, cache: &Path) -> Store {
     store
 }
 
-fn decode(response: String) -> Value {
-    serde_json::from_str(&response).unwrap()
+fn decode(response: &str) -> Value {
+    serde_json::from_str(response).unwrap()
 }
 fn budget() -> OutputBudget {
     OutputBudget::new(8000).unwrap()
@@ -64,14 +64,14 @@ fn selected_duplicate_handle_excludes_sibling_changes() {
     history.index().unwrap();
     let mut store = live(root.path(), cache.path());
     let selection = decode(
-        history
+        &history
             .hist(&mut store, "sym:duplicate", &budget())
             .unwrap(),
     );
     assert_eq!(selection["coverage"]["selection_required"], true);
     assert_eq!(selection["hits"].as_array().unwrap().len(), 2);
     let first = selection["hits"][0]["handle"].as_str().unwrap();
-    let result = decode(history.hist(&mut store, first, &budget()).unwrap());
+    let result = decode(&history.hist(&mut store, first, &budget()).unwrap());
     let hits = result["hits"].as_array().unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["after"]["commit"], initial);
@@ -103,7 +103,7 @@ fn old_dated_rename_still_connects_eligible_history() {
     let mut history = History::open(root.path(), cache.path()).unwrap();
     assert_eq!(history.index().unwrap()["visited"], 3);
     let mut store = live(root.path(), cache.path());
-    let response = decode(history.hist(&mut store, "path:b.rs", &budget()).unwrap());
+    let response = decode(&history.hist(&mut store, "path:b.rs", &budget()).unwrap());
     let commits: Vec<_> = response["hits"]
         .as_array()
         .unwrap()
@@ -170,7 +170,7 @@ fn since_nonancestor_uses_direct_endpoints() {
     let history = History::open(root.path(), cache.path()).unwrap();
     let mut store = live(root.path(), cache.path());
     let response = decode(
-        history
+        &history
             .since(&mut store, &side, None, false, &budget())
             .unwrap(),
     );
@@ -198,7 +198,7 @@ fn scoped_diff_has_one_context_line_and_original_byte_offsets() {
     let history = History::open(root.path(), cache.path()).unwrap();
     let mut store = live(root.path(), cache.path());
     let response = decode(
-        history
+        &history
             .diff(&mut store, &tip, Some("path:a.rs"), &budget())
             .unwrap(),
     );

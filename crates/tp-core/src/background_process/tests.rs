@@ -163,16 +163,23 @@ fn spawn_failure_keeps_io_cause_and_names_executable_role_and_cache() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "inspect and terminate spawned child process group in test"
+)]
 fn background_child_owns_process_group_and_is_reaped() {
     let mut command = Command::new("sleep");
     command.arg("60");
     let child = spawn_background(&mut command).expect("spawn background child");
     let child_pid = child.id() as libc::pid_t;
+    // SAFETY: child_pid is a live child owned by this test process.
     let child_group = unsafe { libc::getpgid(child_pid) };
+    // SAFETY: getpgrp has no preconditions and cannot fail.
     let caller_group = unsafe { libc::getpgrp() };
     assert_eq!(child_group, child_pid);
     assert_ne!(child_group, caller_group);
     assert!(!child.exited());
+    // SAFETY: child_pid is our own sleep child process, not yet reaped.
     assert_eq!(unsafe { libc::kill(child_pid, libc::SIGKILL) }, 0);
     let started = std::time::Instant::now();
     while !child.exited() {

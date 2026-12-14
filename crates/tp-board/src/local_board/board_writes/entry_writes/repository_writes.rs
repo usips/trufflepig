@@ -1,6 +1,10 @@
 //! Repository identity registration and checkout scan state.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardReply, BoardResult, OptionalExtension, Path, RepoKey,
+    RepoRegistration, Transaction, WriteContext, invalid, params, require_plan, sql_error,
+    sql_number,
+};
 
 pub(in crate::local_board) fn register_repo(
     tx: &Transaction<'_>,
@@ -26,15 +30,15 @@ pub(in crate::local_board) fn register_repo(
         let roots: Vec<tp_core::identity::GitOid> = serde_json::from_str(&roots)
             .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;
         let initial_key: RepoKey = key.parse().map_err(BoardError::from)?;
-        if let Some(configured) = &registration.origin_override {
-            if configured != &initial_key {
-                return Err(invalid(
-                    BoardErrorCode::InvalidOptions,
-                    format!(
-                        "origin override {configured} conflicts with registered repository identity {initial_key}"
-                    ),
-                ));
-            }
+        if let Some(configured) = &registration.origin_override
+            && configured != &initial_key
+        {
+            return Err(invalid(
+                BoardErrorCode::InvalidOptions,
+                format!(
+                    "origin override {configured} conflicts with registered repository identity {initial_key}"
+                ),
+            ));
         }
         let rekeyed = registration.origin_override.is_none()
             && crate::repo_identity::root_sets_diverged(&roots, &registration.root_commits);

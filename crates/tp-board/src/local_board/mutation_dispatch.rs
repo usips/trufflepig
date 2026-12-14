@@ -4,7 +4,13 @@ mod mutation_ops;
 #[cfg(test)]
 mod tests;
 
-use super::*;
+use super::{
+    BOARD_API, BOARD_WRITE_RECEIPT_RETENTION_SECS, BoardActor, BoardError, BoardErrorCode, BoardOp,
+    BoardRef, BoardReply, BoardRequest, BoardResult, EventSeq, FeedbackVia, LocalBoard,
+    OptionalExtension, PlanId, TaskId, Transaction, WriteContext, board_feed, board_queries,
+    board_writes, ensure_actor, invalid, is_dedupable, max_seq, params, receipt_current,
+    request_dedupe_key, sql_error, sql_number, unix_now, write_grant, write_revoke,
+};
 
 impl LocalBoard {
     /// Answers a bye that needs no write without taking the writer: an identity
@@ -18,6 +24,10 @@ impl LocalBoard {
         Ok(reply)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split dispatch deduplication, transaction, and receipt persistence"
+    )]
     pub(super) fn dispatch(
         &mut self,
         request: &BoardRequest,
@@ -106,22 +116,21 @@ impl LocalBoard {
         };
         let dedupable = is_dedupable(&request.op);
         let import_key = match &request.op {
-            BoardOp::Feedback { import_key, .. } => import_key.as_ref(),
+            BoardOp::Feedback { import_key, .. } => *import_key,
             _ => None,
         };
-        if let Some(import_key) = import_key {
-            if let Some(mut reply) =
+        if let Some(import_key) = import_key
+            && let Some(mut reply) =
                 board_writes::feedback_entries::imported_reply(&tx, import_key)?
+        {
+            if let BoardResult::Change(change) = &reply.result
+                && let Some(plan) = change.plan
             {
-                if let BoardResult::Change(change) = &reply.result {
-                    if let Some(plan) = change.plan {
-                        board_writes::task_claims::refresh_plan_claims(&tx, actor_id, plan, now)?;
-                    }
-                }
-                reply.backend = format!("local:{}", self.path.display());
-                tx.commit().map_err(sql_error)?;
-                return Ok(reply);
+                board_writes::task_claims::refresh_plan_claims(&tx, actor_id, plan, now)?;
             }
+            reply.backend = format!("local:{}", self.path.display());
+            tx.commit().map_err(sql_error)?;
+            return Ok(reply);
         }
         if dedupable {
             let stored: Option<String> = tx

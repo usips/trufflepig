@@ -40,6 +40,10 @@ pub(super) struct BoardOmitted {
     pub(super) progress_gates: usize,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires &usize"
+)]
 fn is_zero(value: &usize) -> bool {
     *value == 0
 }
@@ -48,7 +52,7 @@ fn is_zero(value: &usize) -> bool {
 struct RenderEnvelope<'a> {
     #[serde(flatten)]
     reply: &'a BoardReply,
-    omitted: BoardOmitted,
+    omitted: &'a BoardOmitted,
     rendered_through: Option<EventSeq>,
     next: Option<String>,
     commit_trailer: Option<String>,
@@ -56,7 +60,7 @@ struct RenderEnvelope<'a> {
 
 pub(super) fn render_complete(
     reply: &BoardReply,
-    omitted: BoardOmitted,
+    omitted: &BoardOmitted,
     rendered: Option<EventSeq>,
     next: Option<String>,
     budget: &OutputBudget,

@@ -52,8 +52,8 @@ fn done_calendar_range_pages_within_date_and_project_bounds() {
         .unwrap();
 
     let scope = ReadScope::Keys(BTreeSet::from([project]));
-    let period = Some(json!({"start":100,"end":121}));
-    let first = calendar_page(&mut board, scope.clone(), None, period.clone(), None, 2);
+    let period = json!({"start":100,"end":121});
+    let first = calendar_page(&mut board, &scope, None, Some(&period), None, 2);
     assert_eq!(task_ids(&first), vec!["P1.4", "P1.3"]);
     assert_eq!(first["tasks"][0]["done_at"], 120);
     assert_eq!(first["omitted"], 1);
@@ -61,10 +61,10 @@ fn done_calendar_range_pages_within_date_and_project_bounds() {
 
     let second = calendar_page(
         &mut board,
-        scope,
+        &scope,
         None,
-        period,
-        Some(first["next_before"].clone()),
+        Some(&period),
+        Some(&first["next_before"]),
         2,
     );
     assert_eq!(task_ids(&second), vec!["P1.2"]);
@@ -87,11 +87,12 @@ fn done_calendar_undated_selects_current_done_without_completion_time() {
         .execute("UPDATE tasks SET column_name='done' WHERE ordinal=2", [])
         .unwrap();
 
+    let undated = json!("undated");
     let page = calendar_page(
         &mut board,
-        ReadScope::Unscoped,
+        &ReadScope::Unscoped,
         None,
-        Some(json!("undated")),
+        Some(&undated),
         None,
         10,
     );
@@ -127,11 +128,11 @@ fn done_calendar_plan_intersects_scope_and_requires_an_existing_plan() {
         )
         .unwrap();
 
-    let selected = calendar_page(&mut board, ReadScope::All, Some(plan(2)), None, None, 10);
+    let selected = calendar_page(&mut board, &ReadScope::All, Some(plan(2)), None, None, 10);
     assert_eq!(task_ids(&selected), vec!["P2.1"]);
     let outside_scope = calendar_page(
         &mut board,
-        ReadScope::Keys(BTreeSet::from([project])),
+        &ReadScope::Keys(BTreeSet::from([project])),
         Some(plan(2)),
         None,
         None,
@@ -172,10 +173,10 @@ fn add_dated_done_task(conn: &rusqlite::Connection, ordinal: u64, seq: u64, done
 
 fn calendar_page(
     board: &mut LocalBoard,
-    scope: ReadScope,
+    scope: &ReadScope,
     plan: Option<crate::board_ids::PlanId>,
-    period: Option<Value>,
-    before: Option<Value>,
+    period: Option<&Value>,
+    before: Option<&Value>,
     limit: usize,
 ) -> Value {
     let operation: BoardOp = serde_json::from_value(json!({

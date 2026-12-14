@@ -22,6 +22,10 @@ impl BoardHost {
     /// router calls this after binding but before accepting connections, so
     /// waiting clients queue while status never races migration; request paths
     /// call it lazily, and starters ignore failure to keep serving.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "debt: P98.9 public BoardHost::ensure_writer takes QueryDeadline by value"
+    )]
     pub fn ensure_writer(&self, deadline: QueryDeadline) -> Result<()> {
         check_deadline(&deadline)?;
         let config = self.config()?;
@@ -75,7 +79,7 @@ impl BoardHost {
                 resolution: None,
             } = &request.op
         {
-            let request = self.resolve_link_commit(request, *oid, *task, deadline)?;
+            let request = self.resolve_link_commit(request, oid, *task, deadline)?;
             return self.handle_by_mode(&request, deadline, false);
         }
         #[cfg(test)]

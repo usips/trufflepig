@@ -9,11 +9,9 @@ use tp_index::store::{
     is_index_cannot_open, is_index_warming, preflight_results_cache,
 };
 
-#[cfg(test)]
-mod cache_read_tests;
-#[cfg(test)]
-mod cache_recovery_tests;
 mod standalone_worktree_reads;
+#[cfg(test)]
+mod tests;
 
 pub fn local(
     root: &Path,
@@ -31,10 +29,14 @@ pub fn local(
         &context,
         None,
         None,
-        QueryDeadline::start(),
+        &QueryDeadline::start(),
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal single-root dispatch threads borrowed daemon and session state"
+)]
 pub(super) fn local_with_session(
     root: &Path,
     cache: &Path,
@@ -44,7 +46,7 @@ pub(super) fn local_with_session(
     context: &tp_core::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
     preparation_manager: Option<&tp_index::semantic_preparation::PreparationManager>,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     let initializations = tp_semantic::model_initializations();
     let started = std::time::Instant::now();
@@ -57,7 +59,7 @@ pub(super) fn local_with_session(
         context,
         log_queue,
         preparation_manager,
-        deadline.clone(),
+        deadline,
     );
     let result = match result {
         Err(error) if options.is_symbol_show() => {
@@ -65,7 +67,7 @@ pub(super) fn local_with_session(
             if !tp_core::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
                 && is_index_cache_unavailable(&error)
             {
-                super::stateless_dispatch::run_fallback(root, cache, options, &deadline, &error)
+                super::stateless_dispatch::run_fallback(root, cache, options, deadline, &error)
             } else {
                 Err(error)
             }
@@ -108,6 +110,14 @@ pub(super) fn local_with_session(
     result
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal single-root verb dispatcher threads borrowed daemon and session state"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single exhaustive local CLI verb dispatch match"
+)]
 fn local_dispatch(
     root: &Path,
     cache: &Path,
@@ -117,7 +127,7 @@ fn local_dispatch(
     context: &tp_core::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
     preparation_manager: Option<&tp_index::semantic_preparation::PreparationManager>,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     validate(options)?;
     session.set_no_daemon(options.no_daemon);
@@ -219,24 +229,25 @@ fn local_dispatch(
         };
     }
     if options.no_cache && super::stateless_dispatch::eligible(options) {
-        return super::stateless_dispatch::run(root, cache, options, &deadline);
+        return super::stateless_dispatch::run(root, cache, options, deadline);
     }
-    if options.no_daemon && super::stateless_dispatch::eligible(options) {
-        if let Err(error) = preflight_results_cache(cache, Some(&deadline)) {
-            let error = deadline.classify(error);
-            return if is_index_cache_unavailable(&error) {
-                super::stateless_dispatch::run_fallback(root, cache, options, &deadline, &error)
-            } else {
-                Err(error)
-            };
-        }
+    if options.no_daemon
+        && super::stateless_dispatch::eligible(options)
+        && let Err(error) = preflight_results_cache(cache, Some(deadline))
+    {
+        let error = deadline.classify(error);
+        return if is_index_cache_unavailable(&error) {
+            super::stateless_dispatch::run_fallback(root, cache, options, deadline, &error)
+        } else {
+            Err(error)
+        };
     }
     let (mut store, mut parent_fallback) =
         if matches!(verb, "show" | "more" | "ctx" | "search" | "refs" | "map") {
-            read_store(root, cache, options, daemon_running, &deadline)?
+            read_store(root, cache, options, daemon_running, deadline)?
         } else if verb == "status" {
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(&deadline, error))
+                .map_err(|error| classify_query_error(deadline, error))
             {
                 Err(error) if is_index_warming(&error) => {
                     if deadline.expired() {
@@ -252,7 +263,7 @@ fn local_dispatch(
             (store, None)
         } else if verb == "doctor" {
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(&deadline, error))
+                .map_err(|error| classify_query_error(deadline, error))
             {
                 Ok(store) => store,
                 Err(error) if is_index_warming(&error) => {
@@ -269,7 +280,7 @@ fn local_dispatch(
             // History reads never create or write the index; `since
             // --uncommitted` keeps the writer below because it reindexes.
             let store = match Store::open_read(root, cache, deadline.clone())
-                .map_err(|error| classify_query_error(&deadline, error))
+                .map_err(|error| classify_query_error(deadline, error))
             {
                 Ok(store) => store,
                 Err(error) if is_index_warming(&error) => {
@@ -379,11 +390,11 @@ fn local_dispatch(
         "index"|"init"=>{let coverage=store.index()?;budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":coverage}))},
         "doctor"=>budget.render(&tp_index::probes::doctor(&store, cache, session)?),
         "status"=>budget.render(&serde_json::json!({"generation":store.generation()?,"coverage":store.coverage()?,"semantic_feature":cfg!(feature="semantic"),"tokenizer":"o200k_base"})),
-        "show"=>standalone_worktree_reads::show_read(root,cache,store,parent_fallback.take(),options,&page_budget,deadline.clone()),
+        "show"=>standalone_worktree_reads::show_read(root,cache,store,parent_fallback.take(),options,&page_budget,deadline),
         "more"=>standalone_worktree_reads::more_read(&store,argument()?,options.limit,&page_budget),
-        "ctx"=>standalone_worktree_reads::context_read(root,cache,&store,argument()?,deadline.clone(),&budget),
+        "ctx"=>standalone_worktree_reads::context_read(root,cache,&store,argument()?,deadline,&budget),
         "search" | "refs" | "map" => {
-            standalone_worktree_reads::retrieve_read(root,cache,&store,parent_fallback.take(),verb,options,session,context,log_queue,preparation_manager,&page_budget,&deadline)
+            standalone_worktree_reads::retrieve_read(root,cache,&store,parent_fallback.take(),verb,options,session,context,log_queue,preparation_manager,&page_budget,deadline)
         }
         _ => bail!(coded!(InvalidCommand, "unknown command {verb}; use search for queries")),
     };
@@ -662,7 +673,7 @@ fn try_standalone_parent(
     if !standalone_worktree_reads::can_use_parent(options, error) {
         return None;
     }
-    crate::workspace::standalone_parent_view(root, cache, deadline.clone())
+    crate::workspace::standalone_parent_view(root, cache, deadline)
 }
 
 /// `status` of an unpublished index without opening a writer or creating cache files.
@@ -688,81 +699,4 @@ fn ensure_semantic_check_arity(options: &Arguments) -> Result<()> {
         coded!(Usage, "semantic-check MODEL_DIRECTORY cuda DEVICE_ORDINAL")
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-    use tp_index::source;
-
-    fn words(words: &[&str]) -> Arguments {
-        super::super::parse(
-            &words
-                .iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    }
-
-    /// A cold reader polls a competing writer only within its maintenance slice.
-    #[test]
-    fn client_reconcile_bounds_a_cold_wait_behind_a_daemon_scan() {
-        let root = tp_test_support::scratch_dir();
-        let cache = tp_test_support::scratch_dir();
-        std::fs::write(root.path().join("lib.rs"), "pub fn leased() {}\n").unwrap();
-        let lease = std::fs::File::create(cache.path().join("index.lock")).unwrap();
-        fs2::FileExt::lock_exclusive(&lease).unwrap();
-        let started = std::time::Instant::now();
-        let error = read_store(
-            root.path(),
-            cache.path(),
-            &words(&["--no-daemon", "search", "sym:leased"]),
-            false,
-            &QueryDeadline::start(),
-        )
-        .err()
-        .expect("a cold reader cannot publish while the writer lease is held");
-        assert!(is_index_warming(&error), "{error:#}");
-        assert!(error.to_string().contains("trufflepig index"), "{error:#}");
-        assert!(started.elapsed() < Duration::from_secs(3), "{error:#}");
-        drop(lease);
-    }
-
-    /// Direct path reads need no publication, with or without a serving daemon.
-    #[test]
-    fn warming_path_reads_leave_the_index_untouched() {
-        let root = tp_test_support::scratch_dir();
-        let cache = tp_test_support::scratch_dir();
-        std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n").unwrap();
-        let mut deadline = QueryDeadline::start();
-        for (args, daemon_running) in [
-            (vec!["show", "lib.rs"], true),
-            (vec!["show", "lib.rs"], false),
-            (vec!["--no-daemon", "show", "lib.rs"], false),
-        ] {
-            let (store, _) = read_store(
-                root.path(),
-                cache.path(),
-                &words(&args),
-                daemon_running,
-                &mut deadline,
-            )
-            .unwrap();
-            let shown = source::show(&store, "lib.rs", &OutputBudget::new(2_000).unwrap()).unwrap();
-            assert!(shown.contains("pub fn early()"), "{shown}");
-            assert!(!cache.path().join("index.sqlite3").exists());
-        }
-        let error = read_store(
-            root.path(),
-            cache.path(),
-            &words(&["show", "sym:early"]),
-            true,
-            &mut deadline,
-        )
-        .err()
-        .unwrap();
-        assert!(is_index_warming(&error), "{error:#}");
-    }
 }

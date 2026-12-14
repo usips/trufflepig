@@ -67,6 +67,10 @@ pub struct CrossedCommit {
 }
 
 /// Assemble evidence only; git scans and board reads belong to the caller.
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split assemble_review into crossed, linked, and unlinked stages"
+)]
 pub fn assemble_review(
     evidence: &ReviewEvidence,
     agent: Option<&HarnessLabel>,
@@ -210,7 +214,7 @@ fn drill_commit(
         } else {
             common.as_path()
         };
-        gate.available(root, common, commit.oid).then(|| {
+        gate.available(root, common, &commit.oid).then(|| {
             format!(
                 "trufflepig-agent --root {} diff {}",
                 shell_path(root),

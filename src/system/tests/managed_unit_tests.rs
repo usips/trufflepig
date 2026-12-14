@@ -385,6 +385,10 @@ fn systemctl_command_bounds_descendant_pipe_and_reaps_owned_child() {
         .parse::<libc::pid_t>()
         .expect("the child process id is numeric");
     let mut status = 0;
+    #[expect(
+        unsafe_code,
+        reason = "verify timed-out child PID was already reaped via waitpid"
+    )]
     // SAFETY: this test targets the exact child PID, which the command helper
     // must already have waited for before returning from the timeout.
     let waited = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
@@ -428,6 +432,10 @@ fn systemctl_command_kills_and_reaps_owned_child_when_deadline_expires() {
         .parse::<libc::pid_t>()
         .expect("the child process id is numeric");
     let mut status = 0;
+    #[expect(
+        unsafe_code,
+        reason = "verify timed-out child PID was already reaped via waitpid"
+    )]
     // SAFETY: this test targets the exact child PID, which the command helper
     // must already have waited for before returning from the timeout.
     let waited = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };

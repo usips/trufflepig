@@ -36,7 +36,7 @@ fn explicit_inbox_replays_and_open_reminders_never_advance_the_session_cursor() 
     let mut options = fixture.options(&["board", "inbox", "0", "--all"]);
     options.limit = 2;
     let replay = fixture
-        .run_options(options, "claude", "reader", None)
+        .run_options(&options, "claude", "reader", None)
         .unwrap();
     assert_eq!(data(&replay)["events"].as_array().unwrap().len(), 2);
     assert_eq!(fixture.cursor("claude", "reader"), 1);
@@ -44,7 +44,7 @@ fn explicit_inbox_replays_and_open_reminders_never_advance_the_session_cursor() 
     let mut options = fixture.options(&["board", "inbox", "--all"]);
     options.limit = 2;
     let first = fixture
-        .run_options(options.clone(), "claude", "reader", None)
+        .run_options(&options, "claude", "reader", None)
         .unwrap();
     let inbox = data(&first);
     let rendered = inbox["events"].as_array().unwrap();
@@ -59,7 +59,7 @@ fn explicit_inbox_replays_and_open_reminders_never_advance_the_session_cursor() 
             .any(|entry| entry["seq"].as_u64().unwrap() > through)
     );
     let second = fixture
-        .run_options(options, "claude", "reader", None)
+        .run_options(&options, "claude", "reader", None)
         .unwrap();
     assert!(
         data(&second)["events"]
@@ -87,7 +87,7 @@ fn failed_complete_render_does_not_acknowledge_or_skip_events() {
     let mut too_small = fixture.options(&["board", "inbox", "--all"]);
     too_small.budget = 1;
     let error = fixture
-        .run_options(too_small, "claude", "budget-reader", None)
+        .run_options(&too_small, "claude", "budget-reader", None)
         .unwrap_err();
     assert!(
         error.to_string().starts_with("budget_too_small:"),

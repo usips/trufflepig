@@ -6,8 +6,12 @@ fn slow_tcp_subscriber_hits_absolute_send_deadline() {
     use std::os::fd::AsRawFd;
     let (mut server, _client) = socket_pair();
     let size: libc::c_int = 4096;
-    // The socket belongs to this test; lowering its send buffer forces backpressure.
-    assert_eq!(
+    #[expect(
+        unsafe_code,
+        reason = "lower socket send buffer in test via POSIX setsockopt"
+    )]
+    let result =
+        // SAFETY: server is an open socket fd and size is an initialized c_int matching its byte length.
         unsafe {
             libc::setsockopt(
                 server.as_raw_fd(),
@@ -16,9 +20,8 @@ fn slow_tcp_subscriber_hits_absolute_send_deadline() {
                 (&size as *const libc::c_int).cast(),
                 std::mem::size_of_val(&size) as libc::socklen_t,
             )
-        },
-        0
-    );
+        };
+    assert_eq!(result, 0);
     let bytes = vec![b'x'; 1024 * 1024];
     let started = Instant::now();
     let error = stream_socket::send(&mut server, &bytes, Duration::from_millis(80)).unwrap_err();

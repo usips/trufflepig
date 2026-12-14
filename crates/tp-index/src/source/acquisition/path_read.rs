@@ -69,31 +69,15 @@ fn acquire_path_with_storage(
     let bytes = match read_contained(&store.root, &relative, MAX_READ_BYTES) {
         Ok(bytes) => bytes,
         Err(error) if ErrorCode::SourceUnavailable.is_code_of(&error) => {
-            if !has_path_prefix
-                && range.is_none()
-                && error_detail(&error) == Some(CodeDetail::PathMissingOrUnsafe)
-                && let Some(invalid_handle) = malformed_handle_error(path)
-            {
-                return Err(invalid_handle);
-            }
-            if range.is_none()
-                && let Some(hint) = result_set_hint(path)
-                && let Some(unavailable) = coded_error(&error)
-            {
-                anyhow::bail!(unavailable.appended(&hint));
-            }
-            let invocation_relative = origin.member_relative_path()?.join(&relative);
-            if invocation_relative != relative
-                && read_contained(&store.root, &invocation_relative, MAX_READ_BYTES).is_ok()
-                && let Some(unavailable) = coded_error(&error)
-            {
-                let suggested = tp_core::path_codec::encode_path(&invocation_relative);
-                let range = range.map_or_else(String::new, |range| format!(":{range}"));
-                anyhow::bail!(unavailable.appended(&format!(
-                    "; path values are relative to the selected member root; use `path:{suggested}{range}`"
-                )));
-            }
-            return Err(error);
+            return Err(diagnose_missing_path(
+                store,
+                origin,
+                has_path_prefix,
+                path,
+                &relative,
+                range,
+                error,
+            )?);
         }
         Err(error) => return Err(error),
     };
@@ -158,6 +142,42 @@ fn acquire_path_with_storage(
     })
 }
 
+fn diagnose_missing_path(
+    store: &Store,
+    origin: &InvocationDirectory,
+    has_path_prefix: bool,
+    path: &str,
+    relative: &Path,
+    range: Option<&str>,
+    error: anyhow::Error,
+) -> Result<anyhow::Error> {
+    if !has_path_prefix
+        && range.is_none()
+        && error_detail(&error) == Some(CodeDetail::PathMissingOrUnsafe)
+        && let Some(invalid_handle) = malformed_handle_error(path)
+    {
+        return Ok(invalid_handle);
+    }
+    if range.is_none()
+        && let Some(hint) = result_set_hint(path)
+        && let Some(unavailable) = coded_error(&error)
+    {
+        return Ok(anyhow::anyhow!(unavailable.appended(&hint)));
+    }
+    let invocation_relative = origin.member_relative_path()?.join(relative);
+    if invocation_relative != relative
+        && read_contained(&store.root, &invocation_relative, MAX_READ_BYTES).is_ok()
+        && let Some(unavailable) = coded_error(&error)
+    {
+        let suggested = tp_core::path_codec::encode_path(&invocation_relative);
+        let range = range.map_or_else(String::new, |range| format!(":{range}"));
+        return Ok(anyhow::anyhow!(unavailable.appended(&format!(
+            "; path values are relative to the selected member root; use `path:{suggested}{range}`"
+        ))));
+    }
+    Ok(error)
+}
+
 /// Diagnoses a missing bare `show` target that looks like a mistyped result handle
 /// (`SET:N` with a wrong hex length or a 1-2 char non-hex typo) as `invalid_handle`.
 fn malformed_handle_error(path: &str) -> Option<anyhow::Error> {
@@ -173,11 +193,7 @@ fn malformed_handle_error(path: &str) -> Option<anyhow::Error> {
         && id.bytes().all(|byte| byte.is_ascii_hexdigit());
     let near_hex_typo = id.len() == ResultSetId::HEX_LEN
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        && id
-            .bytes()
-            .filter(|byte| byte.is_ascii_hexdigit())
-            .count()
-            >= ResultSetId::HEX_LEN - 2
+        && id.bytes().filter(|byte| byte.is_ascii_hexdigit()).count() >= ResultSetId::HEX_LEN - 2
         && !id.bytes().all(|byte| byte.is_ascii_hexdigit());
     if !wrong_hex_len && !near_hex_typo {
         return None;
@@ -216,19 +232,18 @@ pub(super) fn acquire_path_continuation(
     identity: &str,
     offset: usize,
 ) -> Result<AcquiredSource> {
-    let encoded_identity = identity.strip_prefix("path:").with_coded_context(|| {
+    let cursor_err = || {
         coded!(
             InvalidCursor,
             "expected path:ROOT_DIGEST:ENCODED_PATH:START-END@BLAKE3"
         )
-    })?;
-    let (expected_root, encoded_identity) =
-        encoded_identity.split_once(':').with_coded_context(|| {
-            coded!(
-                InvalidCursor,
-                "expected path:ROOT_DIGEST:ENCODED_PATH:START-END@BLAKE3"
-            )
-        })?;
+    };
+    let encoded_identity = identity
+        .strip_prefix("path:")
+        .with_coded_context(cursor_err)?;
+    let (expected_root, encoded_identity) = encoded_identity
+        .split_once(':')
+        .with_coded_context(cursor_err)?;
     let expected_root = PathCursorRootIdentity::parse(expected_root)?;
     ensure!(
         expected_root == PathCursorRootIdentity::for_root(&store.root),
@@ -237,20 +252,12 @@ pub(super) fn acquire_path_continuation(
             "cursor belongs to a different repository root"
         )
     );
-    let (path_and_span, expected_revision) =
-        encoded_identity.rsplit_once('@').with_coded_context(|| {
-            coded!(
-                InvalidCursor,
-                "expected path:ROOT_DIGEST:ENCODED_PATH:START-END@BLAKE3"
-            )
-        })?;
-    let (encoded_path, requested_span) =
-        path_and_span.rsplit_once(':').with_coded_context(|| {
-            coded!(
-                InvalidCursor,
-                "expected path:ROOT_DIGEST:ENCODED_PATH:START-END@BLAKE3"
-            )
-        })?;
+    let (path_and_span, expected_revision) = encoded_identity
+        .rsplit_once('@')
+        .with_coded_context(cursor_err)?;
+    let (encoded_path, requested_span) = path_and_span
+        .rsplit_once(':')
+        .with_coded_context(cursor_err)?;
     let (start, end) = requested_span
         .split_once('-')
         .with_coded_context(|| coded!(InvalidCursor, "expected original byte bounds"))?;

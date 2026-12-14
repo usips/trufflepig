@@ -1,4 +1,4 @@
-use super::{emission::execute, run};
+use crate::cli::{emission::execute, run};
 use crate::{
     diagnostics::{DiagnosticStore, DiagnosticsMode, EventStage, RequestEvent},
     workspace::member_cache,

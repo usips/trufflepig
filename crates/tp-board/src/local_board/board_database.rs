@@ -16,6 +16,7 @@ mod board_schema;
 
 pub(super) use board_read_open::open_read_with_timeout;
 pub use board_schema::SCHEMA_VERSION;
+#[cfg(test)]
 use board_schema::{
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
@@ -30,24 +31,8 @@ pub(super) fn open(path: &Path) -> Result<(Connection, PathBuf), BoardError> {
 }
 
 fn migration_step(from: i64) -> Result<&'static str, BoardError> {
-    match from {
-        0 => Ok(SCHEMA_V1),
-        1 => Ok(SCHEMA_V2),
-        2 => Ok(SCHEMA_V3),
-        3 => Ok(SCHEMA_V4),
-        4 => Ok(SCHEMA_V5),
-        5 => Ok(SCHEMA_V6),
-        6 => Ok(SCHEMA_V7),
-        7 => Ok(SCHEMA_V8),
-        8 => Ok(SCHEMA_V9),
-        9 => Ok(SCHEMA_V10),
-        10 => Ok(SCHEMA_V11),
-        11 => Ok(SCHEMA_V12),
-        12 => Ok(SCHEMA_V13),
-        _ => Err(unavailable(format!(
-            "missing schema migration from version {from}"
-        ))),
-    }
+    board_schema::migration_step(from)
+        .ok_or_else(|| unavailable(format!("missing schema migration from version {from}")))
 }
 
 /// Builds a stale fixture by applying migration steps up to `version`, for
@@ -58,7 +43,8 @@ pub fn seed_storage_schema(path: &Path, version: i64) -> Result<(), BoardError> 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(io_error)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| io_error(&error))?;
     }
     for from in 0..version {
         connection
@@ -71,6 +57,10 @@ pub fn seed_storage_schema(path: &Path, version: i64) -> Result<(), BoardError> 
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split open_with_timeout path validation and migration loop"
+)]
 pub(super) fn open_with_timeout(
     path: &Path,
     timeout: Duration,
@@ -103,18 +93,22 @@ pub(super) fn open_with_timeout(
                     Err(e)
                 }
             })
-            .map_err(io_error)?;
+            .map_err(|error| io_error(&error))?;
         missing
     };
     #[cfg(not(unix))]
-    std::fs::create_dir_all(parent).map_err(io_error)?;
-    let parent = parent.canonicalize().map_err(io_error)?;
+    std::fs::create_dir_all(parent).map_err(|error| io_error(&error))?;
+    let parent = parent.canonicalize().map_err(|error| io_error(&error))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if created.is_empty() {
             // A pre-existing directory is never chmodded: the owner chose its mode.
-            let mode = parent.metadata().map_err(io_error)?.permissions().mode();
+            let mode = parent
+                .metadata()
+                .map_err(|error| io_error(&error))?
+                .permissions()
+                .mode();
             if mode & 0o077 != 0 {
                 return Err(unavailable(format!(
                     concat!(
@@ -131,7 +125,7 @@ pub(super) fn open_with_timeout(
         } else {
             for directory in created {
                 std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
-                    .map_err(io_error)?;
+                    .map_err(|error| io_error(&error))?;
             }
         }
     }
@@ -158,7 +152,11 @@ pub(super) fn open_with_timeout(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let mode = resolved.metadata().map_err(io_error)?.permissions().mode();
+                let mode = resolved
+                    .metadata()
+                    .map_err(|error| io_error(&error))?
+                    .permissions()
+                    .mode();
                 if mode & 0o077 != 0 {
                     return Err(unavailable("database file permissions must be 0600"));
                 }
@@ -167,7 +165,7 @@ pub(super) fn open_with_timeout(
                 }
             }
         }
-        Err(error) => return Err(io_error(error)),
+        Err(error) => return Err(io_error(&error)),
     }
     let mut conn = Connection::open(&resolved).map_err(sql_error)?;
     let version: i64 = retry_busy(&conn, deadline, || {
@@ -274,7 +272,7 @@ fn slowed_migration_step() {
     }
 }
 
-fn io_error(error: std::io::Error) -> BoardError {
+fn io_error(error: &std::io::Error) -> BoardError {
     unavailable(error.to_string())
 }
 

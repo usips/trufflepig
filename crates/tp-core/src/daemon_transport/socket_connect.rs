@@ -44,6 +44,7 @@ pub fn connect_by(path: &Path, deadline: &QueryDeadline) -> io::Result<UnixStrea
     }
 }
 
+#[expect(unsafe_code, reason = "zero-initialize POD libc::sockaddr_un")]
 fn socket_address(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)> {
     let bytes = path.as_os_str().as_bytes();
     // SAFETY: sockaddr_un contains only integer fields and a byte array; zero is valid.
@@ -66,6 +67,10 @@ fn socket_address(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t
     Ok((address, length))
 }
 
+#[expect(
+    unsafe_code,
+    reason = "create nonblocking AF_UNIX socket via libc::socket"
+)]
 fn socket() -> io::Result<OwnedFd> {
     // SAFETY: socket has no pointer arguments and returns a new descriptor on success.
     let descriptor = unsafe {
@@ -82,6 +87,10 @@ fn socket() -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(descriptor) })
 }
 
+#[expect(
+    unsafe_code,
+    reason = "nonblocking libc::connect on AF_UNIX descriptor"
+)]
 fn connect_socket(
     descriptor: &OwnedFd,
     address: &libc::sockaddr_un,
@@ -102,6 +111,10 @@ fn connect_socket(
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "bounded libc::ppoll wait for nonblocking connect"
+)]
 fn wait_for_connect(descriptor: &OwnedFd, deadline: &QueryDeadline) -> io::Result<()> {
     loop {
         let wait = deadline.cap(CONNECT_WAIT_SLICE);
@@ -146,6 +159,7 @@ fn wait_for_connect(descriptor: &OwnedFd, deadline: &QueryDeadline) -> io::Resul
     }
 }
 
+#[expect(unsafe_code, reason = "query SO_ERROR via libc::getsockopt")]
 fn socket_error(descriptor: &OwnedFd) -> io::Result<i32> {
     let mut error = 0_i32;
     let mut length = std::mem::size_of_val(&error) as libc::socklen_t;

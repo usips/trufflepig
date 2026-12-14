@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step review budget rendering test"
+)]
 fn default_review_budget_bounds_proposals_commits_tasks_and_claims() {
     use crate::{
         board_ids::TaskId,

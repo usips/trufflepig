@@ -138,6 +138,10 @@ fn connect_by_cancels_while_the_listener_backlog_is_full() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "set small SO_SNDBUF and poll readiness in socket cancellation test"
+)]
 fn deadline_write_cancels_after_partial_socket_pair_progress() {
     let (mut writer_stream, mut peer_stream) = UnixStream::pair().unwrap();
     let send_buffer = 4096_i32;

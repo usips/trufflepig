@@ -41,6 +41,10 @@ pub(super) fn handle(
     audit.finish(status);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single top-level HTTP method and path route dispatch"
+)]
 fn handle_request(
     mut stream: TcpStream,
     accepted_at: Instant,
@@ -51,7 +55,7 @@ fn handle_request(
     let request = match http_wire::read_request(&mut stream, accepted_at) {
         Ok(request) => request,
         Err(error) => {
-            send_http_error(&mut stream, error);
+            send_http_error(&mut stream, &error);
             http_wire::close_after_error(&mut stream);
             return error.status;
         }
@@ -68,19 +72,19 @@ fn handle_request(
         .guard
         .authorize(&request, access, request.method == HttpMethod::Post)
     {
-        send_http_error(&mut stream, error);
+        send_http_error(&mut stream, &error);
         return error.status;
     }
     let expires = accepted_at + http_wire::REQUEST_TIMEOUT;
     if Instant::now() >= expires {
         let error = HttpError::new(408, "request deadline expired");
-        send_http_error(&mut stream, error);
+        send_http_error(&mut stream, &error);
         return error.status;
     }
-    if access == RouteAccess::Private {
-        if let Err(error) = state.store.config(expires) {
-            return send_board_error(&mut stream, error);
-        }
+    if access == RouteAccess::Private
+        && let Err(error) = state.store.config(expires)
+    {
+        return send_board_error(&mut stream, &error);
     }
     match (request.method, request.path()) {
         (HttpMethod::Get, "/") => {
@@ -117,7 +121,7 @@ fn handle_request(
             let result = decode::<ApiRequest>(&request).and_then(|request| request.validate());
             match result {
                 Ok(()) => ingest_accepted(stream, state),
-                Err(error) => send_board_error(&mut stream, error),
+                Err(error) => send_board_error(&mut stream, &error),
             }
         }
         (HttpMethod::Get, path) if path.starts_with("/api/v1/render/plan/") => {
@@ -143,15 +147,15 @@ fn handle_request(
         }
         (HttpMethod::Post, "/api/v1/events") => send_http_error(
             &mut stream,
-            HttpError::new(405, "events route requires GET").with_allow("GET"),
+            &HttpError::new(405, "events route requires GET").with_allow("GET"),
         ),
         (HttpMethod::Get, "/api/v1/board") => send_http_error(
             &mut stream,
-            HttpError::new(405, "board route requires POST").with_allow("POST"),
+            &HttpError::new(405, "board route requires POST").with_allow("POST"),
         ),
         (HttpMethod::Get, "/api/v1/ingest") => send_http_error(
             &mut stream,
-            HttpError::new(405, "ingest route requires POST").with_allow("POST"),
+            &HttpError::new(405, "ingest route requires POST").with_allow("POST"),
         ),
         (HttpMethod::Post, path)
             if path.starts_with("/api/v1/render/plan/")
@@ -160,7 +164,7 @@ fn handle_request(
         {
             send_http_error(
                 &mut stream,
-                HttpError::new(405, "render route requires GET").with_allow("GET"),
+                &HttpError::new(405, "render route requires GET").with_allow("GET"),
             )
         }
         _ => send_error(&mut stream, 404, "invalid_reference", "route not found"),

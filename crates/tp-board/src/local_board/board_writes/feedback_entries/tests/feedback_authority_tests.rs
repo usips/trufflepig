@@ -373,6 +373,10 @@ fn board_triage_grants_cover_only_planless_reports_from_the_grant_owner() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step feedback triage grant authority test"
+)]
 fn triage_grants_enforce_role_expiry_and_revocation() {
     let (_dir, mut board) = board();
     let plan = changed(

@@ -415,110 +415,135 @@ fn publish_extensions(
 ) -> Result<()> {
     for file in files {
         for extension in &file.extensions {
-            let active = extension.active == Some(true) && !extension.duplicate;
-            let active_value = extension
-                .active
-                .map_or("unknown", |active| if active { "1" } else { "0" });
-            let order = extension
-                .execute_order
-                .map_or_else(|| "unknown".to_owned(), |order| order.to_string());
-            let state = if extension.duplicate {
-                "duplicate_declaration"
-            } else if extension.active == Some(false) {
-                "declared_disabled"
-            } else {
-                "runtime_xfcp_chain_unresolved"
-            };
-            let status = format!("active={active_value};execute_order={order};{state}");
-            let provenance = format!("xenforo_class_extensions_xml;{status}");
-            let extension_definition = insert_definition(
+            publish_extension_row(
                 transaction,
-                file.file_id,
-                &extension.to_class,
-                "xenforo_class_extension",
-                Some(&file.addon_id),
-                extension.tag_span.start,
-                extension.tag_span.end,
+                file,
+                extension,
+                classes,
+                addon_ids,
+                addon_directories,
+                baseline,
             )?;
-            let base_classes = if active {
-                classes.candidates(&extension.from_class)
-            } else {
-                &[][..]
-            };
-            let implementation_classes = if active {
-                classes.candidates(&extension.to_class)
-            } else {
-                &[][..]
-            };
-            let base_candidates = class_candidate_ids(base_classes);
-            let implementation_candidates = class_candidate_ids(implementation_classes);
-            let base_provenance = if base_classes.len() > MAX_CANDIDATES {
-                format!("{provenance};xenforo_candidates_truncated")
-            } else {
-                provenance.clone()
-            };
-            let implementation_provenance = if implementation_classes.len() > MAX_CANDIDATES {
-                format!("{provenance};xenforo_candidates_truncated")
-            } else {
-                provenance.clone()
-            };
-            insert_occurrence(
-                transaction,
-                file.file_id,
-                &extension.from_class,
-                extension.from_span.clone(),
-                "xenforo_extension_base",
-                None,
-                &base_candidates,
-                &base_provenance,
-            )?;
-            insert_occurrence(
-                transaction,
-                file.file_id,
-                &extension.to_class,
-                extension.to_span.clone(),
-                "xenforo_extension_implementation",
-                None,
-                &implementation_candidates,
-                &implementation_provenance,
-            )?;
-            insert_class_candidates(
-                transaction,
-                extension_definition,
-                file.file_id,
-                extension.tag_span.clone(),
-                "xenforo_class_extension_candidate",
-                &base_provenance,
-                &base_candidates,
-            )?;
-            insert_class_candidates(
-                transaction,
-                extension_definition,
-                file.file_id,
-                extension.tag_span.clone(),
-                "xenforo_class_extension_implementation_candidate",
-                &implementation_provenance,
-                &implementation_candidates,
-            )?;
-
-            if active {
-                publish_addon_extension_candidates(
-                    transaction,
-                    file,
-                    extension,
-                    implementation_classes,
-                    base_classes,
-                    addon_ids,
-                    addon_directories,
-                    &base_provenance,
-                )?;
-            }
-            ensure_fact_budget(transaction, baseline)?;
         }
     }
     Ok(())
 }
 
+fn publish_extension_row(
+    transaction: &Transaction<'_>,
+    file: &ExtensionFile,
+    extension: &ClassExtension,
+    classes: &PhpClassIndex,
+    addon_ids: &HashMap<String, Vec<i64>>,
+    addon_directories: &HashMap<String, AddonOwner>,
+    baseline: u64,
+) -> Result<()> {
+    let active = extension.active == Some(true) && !extension.duplicate;
+    let active_value = extension
+        .active
+        .map_or("unknown", |active| if active { "1" } else { "0" });
+    let order = extension
+        .execute_order
+        .map_or_else(|| "unknown".to_owned(), |order| order.to_string());
+    let state = if extension.duplicate {
+        "duplicate_declaration"
+    } else if extension.active == Some(false) {
+        "declared_disabled"
+    } else {
+        "runtime_xfcp_chain_unresolved"
+    };
+    let status = format!("active={active_value};execute_order={order};{state}");
+    let provenance = format!("xenforo_class_extensions_xml;{status}");
+    let extension_definition = insert_definition(
+        transaction,
+        file.file_id,
+        &extension.to_class,
+        "xenforo_class_extension",
+        Some(&file.addon_id),
+        extension.tag_span.start,
+        extension.tag_span.end,
+    )?;
+    let base_classes = if active {
+        classes.candidates(&extension.from_class)
+    } else {
+        &[][..]
+    };
+    let implementation_classes = if active {
+        classes.candidates(&extension.to_class)
+    } else {
+        &[][..]
+    };
+    let base_candidates = class_candidate_ids(base_classes);
+    let implementation_candidates = class_candidate_ids(implementation_classes);
+    let base_provenance = if base_classes.len() > MAX_CANDIDATES {
+        format!("{provenance};xenforo_candidates_truncated")
+    } else {
+        provenance.clone()
+    };
+    let implementation_provenance = if implementation_classes.len() > MAX_CANDIDATES {
+        format!("{provenance};xenforo_candidates_truncated")
+    } else {
+        provenance.clone()
+    };
+    insert_occurrence(
+        transaction,
+        file.file_id,
+        &extension.from_class,
+        extension.from_span.clone(),
+        "xenforo_extension_base",
+        None,
+        &base_candidates,
+        &base_provenance,
+    )?;
+    insert_occurrence(
+        transaction,
+        file.file_id,
+        &extension.to_class,
+        extension.to_span.clone(),
+        "xenforo_extension_implementation",
+        None,
+        &implementation_candidates,
+        &implementation_provenance,
+    )?;
+    insert_class_candidates(
+        transaction,
+        extension_definition,
+        file.file_id,
+        extension.tag_span.clone(),
+        "xenforo_class_extension_candidate",
+        &base_provenance,
+        &base_candidates,
+    )?;
+    insert_class_candidates(
+        transaction,
+        extension_definition,
+        file.file_id,
+        extension.tag_span.clone(),
+        "xenforo_class_extension_implementation_candidate",
+        &implementation_provenance,
+        &implementation_candidates,
+    )?;
+
+    if active {
+        publish_addon_extension_candidates(
+            transaction,
+            file,
+            extension,
+            implementation_classes,
+            base_classes,
+            addon_ids,
+            addon_directories,
+            &base_provenance,
+        )?;
+    }
+    ensure_fact_budget(transaction, baseline)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper carries borrowed transaction, extension metadata, and candidate tables"
+)]
 fn publish_addon_extension_candidates(
     transaction: &Transaction<'_>,
     file: &ExtensionFile,
@@ -648,7 +673,7 @@ fn insert_class_candidates(
             transaction,
             source,
             None,
-            &kind.trim_end_matches("_candidate"),
+            kind.trim_end_matches("_candidate"),
             file_id,
             span,
             provenance,
@@ -685,6 +710,10 @@ fn insert_definition(
     Ok(transaction.last_insert_rowid())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal SQLite insert mirrors all occurrences table columns"
+)]
 fn insert_occurrence(
     transaction: &Transaction<'_>,
     file_id: i64,

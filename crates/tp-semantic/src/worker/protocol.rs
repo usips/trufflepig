@@ -76,7 +76,7 @@ pub enum WorkerCommand {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum WorkerReply {
-    Status(super::WorkerStatus),
+    Status(Box<super::WorkerStatus>),
     Embeddings { values: Vec<Vec<f32>> },
     Scores { values: Vec<f32> },
     Error { message: String },

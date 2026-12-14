@@ -21,14 +21,16 @@ enum RerankExecutorCommand {
     Shutdown,
 }
 
+struct CompletedRerank {
+    request: protocol::WorkerRequest,
+    stream: UnixStream,
+    inflight: super::admission::InflightTicket,
+    result: Result<Vec<f32>, String>,
+}
+
 enum RerankExecutorEvent {
     Loaded(Result<(), String>),
-    Completed {
-        request: protocol::WorkerRequest,
-        stream: UnixStream,
-        inflight: super::admission::InflightTicket,
-        result: Result<Vec<f32>, String>,
-    },
+    Completed(Box<CompletedRerank>),
     Unloaded,
 }
 
@@ -65,7 +67,7 @@ impl RerankLane {
         let (executor_events, executor_receive) = mpsc::channel();
         thread::Builder::new()
             .name("semantic-rerank".into())
-            .spawn(move || rerank_inference_loop(executor_commands, executor_events))
+            .spawn(move || rerank_inference_loop(executor_commands, &executor_events))
             .expect("start semantic rerank thread");
         let rerank_enabled = config.rerank_enabled();
         let mut lane = Self {
@@ -283,12 +285,13 @@ impl RerankLane {
                     did_work = true;
                     self.record_load_failure(error, now);
                 }
-                Ok(RerankExecutorEvent::Completed {
-                    request,
-                    mut stream,
-                    inflight,
-                    result,
-                }) => {
+                Ok(RerankExecutorEvent::Completed(completed)) => {
+                    let CompletedRerank {
+                        request,
+                        mut stream,
+                        inflight,
+                        result,
+                    } = *completed;
                     did_work = true;
                     self.active = false;
                     self.last_used = Some(now);
@@ -398,7 +401,7 @@ impl RerankLane {
 
 fn rerank_inference_loop(
     commands: Receiver<RerankExecutorCommand>,
-    events: Sender<RerankExecutorEvent>,
+    events: &Sender<RerankExecutorEvent>,
 ) {
     let mut engine: Option<Box<dyn RerankEngine>> = None;
     // Lives as long as this thread, so a reload skips re-hashing the
@@ -435,12 +438,12 @@ fn rerank_inference_loop(
                     (None, _) => Err("rerank_unavailable: engine unavailable".into()),
                     (Some(_), _) => Err("rerank_unavailable: invalid inference command".into()),
                 };
-                let _ = events.send(RerankExecutorEvent::Completed {
+                let _ = events.send(RerankExecutorEvent::Completed(Box::new(CompletedRerank {
                     request,
                     stream,
                     inflight,
                     result,
-                });
+                })));
             }
             RerankExecutorCommand::Unload => {
                 engine = None;
@@ -453,6 +456,10 @@ fn rerank_inference_loop(
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[expect(
+    unsafe_code,
+    reason = "glibc malloc_trim(0) hint after unloading rerank model"
+)]
 fn trim_allocator() {
     // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
     unsafe {
@@ -555,12 +562,12 @@ mod tests {
             .unwrap()
             .begin();
         events
-            .send(RerankExecutorEvent::Completed {
+            .send(RerankExecutorEvent::Completed(Box::new(CompletedRerank {
                 request: item.request,
                 stream: item.stream,
                 inflight,
                 result: Ok(vec![0.5, 0.75]),
-            })
+            })))
             .unwrap();
         lane.pump(Instant::now());
 

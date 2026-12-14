@@ -45,12 +45,12 @@ pub fn queue(spool: &Path, request: &BoardRequest) -> Result<BoardReply, BoardEr
             "only feedback can be queued",
         ));
     };
-    let key = import_key.get_or_insert_with(new_import_key).clone();
+    let key = *import_key.get_or_insert_with(new_import_key);
     let record = QueuedFeedback {
-        import_key: key.clone(),
+        import_key: key,
         request,
     };
-    let bytes = serde_json::to_vec(&record).map_err(json_error)?;
+    let bytes = serde_json::to_vec(&record).map_err(|error| json_error(&error))?;
     if bytes.len() as u64 > OUTBOX_LIMIT {
         return Err(BoardError::new(
             BoardErrorCode::InvalidBody,
@@ -76,11 +76,11 @@ pub fn import_pending(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(ImportSummary::default());
         }
-        Err(error) => return Err(io_error(error)),
+        Err(error) => return Err(io_error(&error)),
     };
     let mut paths = Vec::new();
     for entry in entries {
-        let path = entry.map_err(io_error)?.path();
+        let path = entry.map_err(|error| io_error(&error))?.path();
         if path
             .extension()
             .is_some_and(|extension| extension == "feedback")
@@ -109,7 +109,7 @@ pub fn import_pending(
                 match fs::remove_file(&path) {
                     Ok(()) => sync_directory(spool)?,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(io_error(error)),
+                    Err(error) => return Err(io_error(&error)),
                 }
                 summary.imported += 1;
             }
@@ -132,7 +132,7 @@ fn read_record(path: &Path) -> Result<BoardRequest, BoardError> {
         .and_then(|stem| stem.to_str())
         .ok_or_else(|| invalid_record("invalid feedback filename"))?;
     let key = FeedbackImportKey::parse(stem).map_err(BoardError::from)?;
-    let metadata = path.symlink_metadata().map_err(io_error)?;
+    let metadata = path.symlink_metadata().map_err(|error| io_error(&error))?;
     if !metadata.file_type().is_file() || metadata.len() > OUTBOX_LIMIT {
         return Err(invalid_record("feedback is not a bounded regular file"));
     }
@@ -141,17 +141,23 @@ fn read_record(path: &Path) -> Result<BoardRequest, BoardError> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-        .map_err(io_error)?;
-    if !file.metadata().map_err(io_error)?.file_type().is_file() {
+        .map_err(|error| io_error(&error))?;
+    if !file
+        .metadata()
+        .map_err(|error| io_error(&error))?
+        .file_type()
+        .is_file()
+    {
         return Err(invalid_record("feedback changed into a non-regular file"));
     }
     file.take(OUTBOX_LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(io_error)?;
+        .map_err(|error| io_error(&error))?;
     if bytes.len() as u64 > OUTBOX_LIMIT {
         return Err(invalid_record("feedback exceeds frame limit"));
     }
-    let mut record: QueuedFeedback = serde_json::from_slice(&bytes).map_err(json_error)?;
+    let mut record: QueuedFeedback =
+        serde_json::from_slice(&bytes).map_err(|error| json_error(&error))?;
     if record.import_key != key {
         return Err(invalid_record("feedback UUID differs from filename"));
     }
@@ -189,23 +195,28 @@ fn quarantine(path: &Path) -> Result<(), BoardError> {
             use std::os::unix::ffi::OsStrExt;
             let name = std::ffi::CString::new(destination.as_os_str().as_bytes())
                 .map_err(|_| invalid_record("quarantine path contains NUL"))?;
-            // SAFETY: the owned CString is NUL terminated; null times requests now.
-            // AT_SYMLINK_NOFOLLOW updates a quarantined link itself, never its target.
-            let status = unsafe {
-                libc::utimensat(
-                    libc::AT_FDCWD,
-                    name.as_ptr(),
-                    std::ptr::null(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            };
+            #[expect(
+                unsafe_code,
+                reason = "update quarantined file timestamps without following symlinks via POSIX utimensat"
+            )]
+            let status =
+                // SAFETY: the owned CString is NUL terminated; null times requests now.
+                // AT_SYMLINK_NOFOLLOW updates a quarantined link itself, never its target.
+                unsafe {
+                    libc::utimensat(
+                        libc::AT_FDCWD,
+                        name.as_ptr(),
+                        std::ptr::null(),
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                };
             if status != 0 {
-                return Err(io_error(std::io::Error::last_os_error()));
+                return Err(io_error(&std::io::Error::last_os_error()));
             }
             sync_directory(parent)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io_error(error)),
+        Err(error) => Err(io_error(&error)),
     }
 }
 
@@ -223,13 +234,13 @@ fn transient_import_error(error: &BoardError) -> bool {
 fn invalid_record(message: impl Into<String>) -> BoardError {
     BoardError::new(BoardErrorCode::InvalidOptions, message)
 }
-fn io_error(error: std::io::Error) -> BoardError {
+fn io_error(error: &std::io::Error) -> BoardError {
     BoardError::new(
         BoardErrorCode::BoardUnavailable,
         format!("feedback outbox: {error}"),
     )
 }
-fn json_error(error: serde_json::Error) -> BoardError {
+fn json_error(error: &serde_json::Error) -> BoardError {
     BoardError::new(
         BoardErrorCode::InvalidOptions,
         format!("feedback record: {error}"),

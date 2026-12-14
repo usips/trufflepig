@@ -19,7 +19,7 @@ fn silent_and_partial_peers_do_not_hold_ingress_workers() {
     for _ in 0..2 {
         let mut stream = UnixStream::connect(served.cache.join(SOCKET_NAME)).unwrap();
         let request = DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: vec!["search".to_owned(), "partial".to_owned()],
         };
         let mut frame = Vec::new();
@@ -84,7 +84,7 @@ fn header_and_payload_in_one_write_complete_in_one_poll() {
     )
     .unwrap();
     let request = DaemonRequest::Arguments {
-        context: RequestContext::new(None, None),
+        context: Box::new(RequestContext::new(None, None)),
         args: vec!["status".to_owned()],
     };
     let mut frame = Vec::new();
@@ -228,7 +228,7 @@ fn refused_peer_that_writes_late_still_reads_daemon_busy() {
         .unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let request = DaemonRequest::Arguments {
-        context: RequestContext::new(None, None),
+        context: Box::new(RequestContext::new(None, None)),
         args: vec!["status".to_owned()],
     };
     let mut frame = Vec::new();
@@ -260,7 +260,7 @@ fn stop_finishes_a_frame_already_being_read() {
         },
     );
     let request = DaemonRequest::Arguments {
-        context: RequestContext::new(None, None),
+        context: Box::new(RequestContext::new(None, None)),
         args: vec!["status".to_owned()],
     };
     let mut frame = Vec::new();

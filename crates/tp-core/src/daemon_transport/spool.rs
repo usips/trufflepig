@@ -66,6 +66,10 @@ impl SpoolServer {
 
     /// Refreshes the heartbeat and claims every pending request in id order; a
     /// claimed request is never returned again, even before it is answered.
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon background spool heartbeat diagnostic"
+    )]
     pub fn claim(&mut self) -> Vec<ClaimedSpoolRequest> {
         if let Err(error) = self.beat() {
             eprintln!("trufflepig: spool heartbeat failed: {error:#}");
@@ -131,21 +135,25 @@ impl ClaimedSpoolRequest {
             })?;
         request.validate()?;
         match request {
-            DaemonRequest::Arguments { context, args } => Ok((context, args)),
+            DaemonRequest::Arguments { context, args } => Ok((*context, args)),
             DaemonRequest::Stop => bail!("spooled requests cannot stop a daemon"),
         }
     }
 
     /// Whether the client still owns this queued claim.
     pub fn is_claimed(&self) -> bool {
-        match fs::symlink_metadata(&self.claim) {
-            Err(error) if error.kind() == ErrorKind::NotFound => false,
-            _ => true,
-        }
+        !matches!(
+            fs::symlink_metadata(&self.claim),
+            Err(error) if error.kind() == ErrorKind::NotFound
+        )
     }
 
     /// Starts the accepted-age budget at request publication, including time
     /// spent queued before this daemon claims the file.
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon background spool metadata diagnostic"
+    )]
     pub fn deadline(&self, accepted_budget: Duration) -> QueryDeadline {
         let budget = match fs::metadata(&self.claim) {
             Ok(metadata) => match metadata.modified() {
@@ -171,7 +179,7 @@ impl ClaimedSpoolRequest {
 
     /// Publishes a completed or pre-dispatch failure result.
     pub fn answer_result(self, result: Result<String>) {
-        self.publish(DaemonReply::from_result(result));
+        self.publish(&DaemonReply::from_result(result));
     }
 
     /// Decodes and validates the request, runs `handler`, and publishes its reply.
@@ -189,14 +197,18 @@ impl ClaimedSpoolRequest {
     /// Publishes a failure without running the request.
     #[doc(hidden)]
     pub fn refuse(self, message: &str) {
-        self.publish(DaemonReply::Failure {
+        self.publish(&DaemonReply::Failure {
             message: message.to_owned(),
         });
     }
 
-    fn publish(self, reply: DaemonReply) {
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon background spool reply diagnostic"
+    )]
+    fn publish(self, reply: &DaemonReply) {
         let _ = fs::remove_file(&self.claim);
-        let written = serde_json::to_vec(&reply)
+        let written = serde_json::to_vec(reply)
             .map_err(anyhow::Error::from)
             .and_then(|bytes| write_atomic(&self.reply, &bytes).map_err(Into::into));
         if let Err(error) = written {

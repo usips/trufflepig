@@ -135,7 +135,13 @@ fn generation_parse_and_schema_errors_propagate_before_optional_save() {
 
 #[test]
 fn permission_refused_result_cache_still_uses_stateless_fallback() {
-    if unsafe { libc::geteuid() } == 0 {
+    #[expect(
+        unsafe_code,
+        reason = "skip permission test when running as root (uid 0)"
+    )]
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    if euid == 0 {
         return;
     }
     let directory = test_directory();

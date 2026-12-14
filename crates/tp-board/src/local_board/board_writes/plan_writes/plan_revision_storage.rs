@@ -1,6 +1,10 @@
 //! Immutable text storage and compare-and-swap plan revision advances.
 
-use super::*;
+use super::{
+    AuthorityRole, AuthoritySource, BoardActor, BoardError, BoardErrorCode, EntryId,
+    OptionalExtension, PlanId, PlanText, RevisionSource, Transaction, WriteContext, actor_from_row,
+    invalid, params, require_plan, row_number, sql_error, sql_number,
+};
 
 pub(super) fn store_text(tx: &Transaction<'_>, body: &PlanText) -> Result<String, BoardError> {
     let hash = blake3::hash(body.as_str().as_bytes()).to_hex().to_string();

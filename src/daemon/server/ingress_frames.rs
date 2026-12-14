@@ -181,6 +181,10 @@ impl PendingFrame {
 
 /// Blocks until the listener or a pending or refused peer is readable, at most
 /// `timeout`, so an idle accept loop wakes as soon as work arrives.
+#[expect(
+    unsafe_code,
+    reason = "libc::poll multiplexes listener and pending frame descriptors"
+)]
 pub(super) fn wait_for_ingress(
     listener: &UnixListener,
     pending: &[PendingFrame],

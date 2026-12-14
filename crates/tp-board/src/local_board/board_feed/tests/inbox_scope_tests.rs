@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step scoped inbox scenario test"
+)]
 fn inbox_scope_keeps_repo_news_addressed_messages_and_own_feedback_outcomes() {
     use crate::board_vocabulary::{FeedbackKind, FeedbackState};
     let (_directory, mut board) = database();

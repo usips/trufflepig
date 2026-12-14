@@ -5,7 +5,8 @@ use super::definition_target;
 use crate::{
     results::{self, MAX_HITS, ResultSet},
     search::{
-        HitRowReader, Query, path_class::is_test_path, qualified_name::QualifiedName, snippets,
+        BoundPathFilter, HitRowReader, Query, path_class::is_test_path,
+        qualified_name::QualifiedName, snippets,
     },
     store::Store,
 };
@@ -53,10 +54,7 @@ pub fn refs_requires_cross_file_resolution(query: &Query) -> bool {
 
 /// Recomputes `reference_sites` and `reference_files` after current-source updates.
 pub fn update_reference_counts(hits: &[crate::results::Hit], coverage: &mut serde_json::Value) {
-    let sites: usize = hits
-        .iter()
-        .map(|hit| hit.repeats.unwrap_or(1) as usize)
-        .sum();
+    let sites: usize = hits.iter().map(|hit| hit.repeats.unwrap_or(1)).sum();
     let files = hits
         .iter()
         .map(|hit| hit.path.as_str())
@@ -94,6 +92,52 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     let generation = store.generation()?;
     let mut coverage = serde_json::to_value(store.coverage()?)?;
     let paths = query.path.bind(&store.conn)?;
+    let (mut sites, mut truncated) =
+        collect_priority_sites(store, query, &name, &paths, max_sites)?;
+    let files = sites
+        .iter()
+        .map(|site| site.hit.path.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    coverage["reference_sites"] = sites.len().into();
+    coverage["reference_files"] = files.into();
+    if truncated {
+        coverage["reference_sites_truncated"] = true.into();
+    }
+    sites.sort_by_key(Site::tier);
+    let mut hits = collapse_site_rows(store, sites, &mut truncated)?;
+    snippets::attach(store, &snippets::preview_terms(&name.name), &mut hits)?;
+    if generation > 0 && store.root == store.index_root() {
+        let deadline = store
+            .query_deadline()
+            .cloned()
+            .unwrap_or_else(tp_core::query_deadline::QueryDeadline::start);
+        crate::search::current_candidate_reads::recheck_references(
+            store,
+            query,
+            &mut hits,
+            &mut coverage,
+            &mut truncated,
+            &deadline,
+        )?;
+        update_reference_counts(&hits, &mut coverage);
+    }
+    snapshot.commit()?;
+    Ok(ResultSet {
+        generation,
+        coverage,
+        truncated,
+        hits,
+    })
+}
+
+fn collect_priority_sites(
+    store: &Store,
+    query: &Query,
+    name: &QualifiedName,
+    paths: &BoundPathFilter,
+    max_sites: usize,
+) -> Result<(Vec<Site>, bool)> {
     let mut stmt = store.conn.prepare(&format!(
         "SELECT f.path,f.revision,o.start,o.end,o.name,o.role,NULL,o.provenance,
                 o.target,o.candidates,
@@ -145,7 +189,7 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     for row in rows {
         let mut site = row?;
         site.candidate_ids = serde_json::from_str(&site.candidates)?;
-        if name.is_qualified() && !site_matches_qualifier(store, &name, &site)? {
+        if name.is_qualified() && !site_matches_qualifier(store, name, &site)? {
             continue;
         }
         let priority = site.tier() as usize;
@@ -172,21 +216,17 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
             break;
         }
     }
-    drop(stmt);
     let mut sites: Vec<Site> = priority_sites.into_iter().flatten().collect();
     truncated |= sites.len() > max_sites;
     sites.truncate(max_sites);
-    let files = sites
-        .iter()
-        .map(|site| site.hit.path.as_str())
-        .collect::<HashSet<_>>()
-        .len();
-    coverage["reference_sites"] = sites.len().into();
-    coverage["reference_files"] = files.into();
-    if truncated {
-        coverage["reference_sites_truncated"] = true.into();
-    }
-    sites.sort_by_key(Site::tier);
+    Ok((sites, truncated))
+}
+
+fn collapse_site_rows(
+    store: &Store,
+    sites: Vec<Site>,
+    truncated: &mut bool,
+) -> Result<Vec<crate::results::Hit>> {
     let mut hits: Vec<crate::results::Hit> = Vec::with_capacity(sites.len().min(128));
     let mut rows: HashMap<SiteKey, usize> = HashMap::with_capacity(sites.len());
     let mut bytes = 0usize;
@@ -228,35 +268,13 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         }
         bytes += serde_json::to_vec(&hit)?.len();
         if bytes > results::MAX_BYTES {
-            truncated = true;
+            *truncated = true;
             break;
         }
         rows.insert(key, hits.len());
         hits.push(hit);
     }
-    snippets::attach(store, &snippets::preview_terms(&name.name), &mut hits)?;
-    if generation > 0 && store.root == store.index_root() {
-        let deadline = store
-            .query_deadline()
-            .cloned()
-            .unwrap_or_else(tp_core::query_deadline::QueryDeadline::start);
-        crate::search::current_candidate_reads::recheck_references(
-            store,
-            query,
-            &mut hits,
-            &mut coverage,
-            &mut truncated,
-            &deadline,
-        )?;
-        update_reference_counts(&hits, &mut coverage);
-    }
-    snapshot.commit()?;
-    Ok(ResultSet {
-        generation,
-        coverage,
-        truncated,
-        hits,
-    })
+    Ok(hits)
 }
 
 /// Coverage keys a `refs` result carries; workspace member coverage copies them.

@@ -10,7 +10,7 @@ fn unavailable_board_errors_include_retry_after_and_security_headers() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (mut server, _) = listener.accept().unwrap();
-        send_board_error(&mut server, BoardError::new(code, "unavailable"));
+        send_board_error(&mut server, &BoardError::new(code, "unavailable"));
         server.shutdown(std::net::Shutdown::Write).unwrap();
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();

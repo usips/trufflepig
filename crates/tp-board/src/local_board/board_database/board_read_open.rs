@@ -18,7 +18,7 @@ pub(in crate::local_board) fn open_read_with_timeout(
     {
         return Err(unavailable("database path is a symbolic link"));
     }
-    let resolved = path.canonicalize().map_err(io_error)?;
+    let resolved = path.canonicalize().map_err(|error| io_error(&error))?;
     let conn = Connection::open_with_flags(&resolved, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(sql_error)?;
     conn.busy_timeout(timeout.min(Duration::from_secs(5)))

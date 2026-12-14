@@ -90,7 +90,7 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
             Some(first.ceiling),
             None,
             1,
-            TaskSelection::default(),
+            &TaskSelection::default(),
         )
         .unwrap_err()
         .code,
@@ -99,6 +99,10 @@ fn collection_tasks_paginate_completely_and_retain_moved_members() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step task ceiling pagination test"
+)]
 fn collection_task_ceiling_keeps_empty_membership_and_validates_continuations() {
     let (_directory, board) = database();
     let empty = tasks(
@@ -154,7 +158,7 @@ fn collection_task_ceiling_keeps_empty_membership_and_validates_continuations() 
             None,
             Some(empty.through),
             1,
-            TaskSelection::default(),
+            &TaskSelection::default(),
         )
         .unwrap_err()
         .code,
@@ -168,7 +172,7 @@ fn collection_task_ceiling_keeps_empty_membership_and_validates_continuations() 
             None,
             None,
             1,
-            TaskSelection::default(),
+            &TaskSelection::default(),
         )
         .unwrap_err()
         .code,
@@ -185,7 +189,7 @@ fn collection_task_ceiling_keeps_empty_membership_and_validates_continuations() 
             }),
             None,
             1,
-            TaskSelection::default(),
+            &TaskSelection::default(),
         )
         .unwrap_err()
         .code,
@@ -202,7 +206,7 @@ fn collection_task_ceiling_keeps_empty_membership_and_validates_continuations() 
             }),
             None,
             1,
-            TaskSelection::default(),
+            &TaskSelection::default(),
         )
         .unwrap_err()
         .code,

@@ -159,13 +159,13 @@ fn percent_decode(value: &str) -> Cow<'_, str> {
     while index < bytes.len() {
         let mut byte = bytes[index];
         let mut consumed = 1;
-        if byte == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) =
+        if byte == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
                 (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
-            {
-                byte = high << 4 | low;
-                consumed = 3;
-            }
+        {
+            byte = high << 4 | low;
+            consumed = 3;
         }
         decoded.push(byte);
         index += consumed;

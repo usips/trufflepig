@@ -32,6 +32,10 @@ fn open_question(through: &str) -> String {
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split overview SQL paging and per-plan summary hydration"
+)]
 pub(in crate::local_board) fn overview(
     conn: &Connection,
     ctx: &WriteContext,
@@ -272,24 +276,7 @@ pub(in crate::local_board) fn attention(
     let claims_omitted = claims.omitted;
     let claims_next_after = claims.next_after;
     let stale_claims = claims.claims;
-    let mut rebase_needed = Vec::with_capacity(entries.len());
-    for entry in &entries {
-        if entry.kind != EntryKind::Proposal || entry.actor != ctx.actor {
-            continue;
-        }
-        let stale: bool = conn.query_row(
-            concat!(
-                "SELECT EXISTS(SELECT 1 FROM proposals p WHERE p.entry_id=?1 AND p.state='open' ",
-                "AND p.base_revision<>(SELECT max(number) FROM revisions head_at WHERE head_at.plan_id=p.plan_id ",
-                "AND head_at.seq<=?2))"
-            ),
-            params![sql_number(entry.id.get()), sql_number(through.get())],
-            |row| row.get(0),
-        ).map_err(sql_error)?;
-        if stale {
-            rebase_needed.push(entry.id);
-        }
-    }
+    let rebase_needed = stale_proposal_entries(conn, ctx, &entries, through)?;
     Ok(BoardReply::new(
         "local",
         BoardResult::Attention(AttentionReply {
@@ -308,4 +295,33 @@ pub(in crate::local_board) fn attention(
             claims_next_after,
         }),
     ))
+}
+
+fn stale_proposal_entries(
+    conn: &Connection,
+    ctx: &WriteContext,
+    entries: &[crate::board_protocol::EntryRecord],
+    through: EventSeq,
+) -> Result<Vec<crate::board_ids::EntryId>, BoardError> {
+    let mut rebase_needed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.kind != EntryKind::Proposal || entry.actor != ctx.actor {
+            continue;
+        }
+        let stale: bool = conn
+            .query_row(
+                concat!(
+                    "SELECT EXISTS(SELECT 1 FROM proposals p WHERE p.entry_id=?1 AND p.state='open' ",
+                    "AND p.base_revision<>(SELECT max(number) FROM revisions head_at WHERE head_at.plan_id=p.plan_id ",
+                    "AND head_at.seq<=?2))"
+                ),
+                params![sql_number(entry.id.get()), sql_number(through.get())],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if stale {
+            rebase_needed.push(entry.id);
+        }
+    }
+    Ok(rebase_needed)
 }

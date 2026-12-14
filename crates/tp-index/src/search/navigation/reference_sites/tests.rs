@@ -173,7 +173,8 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
     // Edit and delete files on disk without re-indexing.
     std::fs::write(root.path().join("src/remove.rs"), b"pub fn b() {}\n").unwrap();
     std::fs::remove_file(root.path().join("src/delete.rs")).unwrap();
-    let updated_keep = b"// shifted\nuse crate::def::BuildSupport;\nfn a() { let _ = BuildSupport; }\n";
+    let updated_keep =
+        b"// shifted\nuse crate::def::BuildSupport;\nfn a() { let _ = BuildSupport; }\n";
     std::fs::write(root.path().join("src/keep.rs"), updated_keep).unwrap();
 
     let fresh = references(&store, &reference_query("BuildSupport").unwrap()).unwrap();
@@ -243,7 +244,12 @@ fn own_index_qualified_refs_flags_changed_files_partial_unless_identifier_remove
 #[test]
 fn own_index_refs_reextraction_is_bounded_and_flags_overflow_differs() {
     let files: Vec<(String, &[u8])> = (0..65)
-        .map(|index| (format!("src/f{index:02}.rs"), b"fn use_it() { OldRef(); }\n".as_slice()))
+        .map(|index| {
+            (
+                format!("src/f{index:02}.rs"),
+                b"fn use_it() { OldRef(); }\n".as_slice(),
+            )
+        })
         .collect();
     let borrowed: Vec<(&str, &[u8])> = files
         .iter()

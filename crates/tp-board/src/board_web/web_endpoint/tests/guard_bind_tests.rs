@@ -46,8 +46,10 @@ fn fifo_port_file_does_not_block() {
     let (_directory, runtime, _config) = fixture();
     let fifo = runtime.join("board-web.port");
     let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: mkfifo on a fresh scratch path; the result is checked.
-    let created = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    #[expect(unsafe_code, reason = "create FIFO fixture via POSIX mkfifo")]
+    let created =
+        // SAFETY: mkfifo receives a fresh NUL-terminated scratch path; the result is checked.
+        unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
     assert_eq!(
         created,
         0,
@@ -67,8 +69,11 @@ fn fifo_port_file_does_not_block() {
 #[test]
 fn privileged_recorded_port_falls_back() {
     const CHILD: &str = "TRUFFLEPIG_BOARD_WEB_PORT_PRIVILEGED_CHILD";
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    if unsafe { libc::geteuid() } == 0 {
+    #[expect(unsafe_code, reason = "check effective uid via POSIX geteuid")]
+    let euid =
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        unsafe { libc::geteuid() };
+    if euid == 0 {
         eprintln!("skipping: root can bind privileged ports");
         return;
     }

@@ -1,8 +1,6 @@
 //! One history worker per cache/common-directory pair, leased by root daemons.
 
 mod heartbeat;
-#[cfg(all(test, target_os = "linux"))]
-mod replaced_executable_tests;
 #[cfg(test)]
 mod tests;
 pub use heartbeat::Heartbeat;
@@ -258,6 +256,10 @@ fn ref_hints(common_dir: &Path) -> Option<(notify::RecommendedWatcher, Receiver<
 }
 
 /// Polls registered worktree tips; SQLite checkpoints survive worker termination.
+#[expect(
+    clippy::print_stderr,
+    reason = "background history worker indexing failure diagnostic"
+)]
 pub fn serve(cache: &Path) -> Result<()> {
     let lock = worker_lock(cache)?;
     match lock.try_lock_exclusive() {

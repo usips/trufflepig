@@ -73,7 +73,7 @@ impl FileStat {
     }
 
     /// The `files.stat_*` column values; unsigned fields keep their bit pattern.
-    pub(in crate::store) fn columns(stat: Option<Self>) -> [Option<i64>; 5] {
+    pub(in crate::store) fn columns(stat: Option<&Self>) -> [Option<i64>; 5] {
         match stat {
             Some(stat) => [
                 Some(stat.size as i64),

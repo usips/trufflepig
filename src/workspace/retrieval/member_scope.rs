@@ -70,6 +70,10 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
 /// `home`, `home (ws:all adds N members)`, `all (no home hits)` (widens), or,
 /// when home did not answer or is a linked worktree,
 /// `home (STATE; ws:all searches N members)`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "debt: P98.9 replace implicit_home_scope bools with typed HomeOutcome"
+)]
 pub(super) fn implicit_home_scope(
     others: usize,
     home_answered: bool,

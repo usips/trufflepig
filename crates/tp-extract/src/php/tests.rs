@@ -59,7 +59,7 @@ fn marker_relationship<'a>(
     source_definition: usize,
     target_definition: Option<usize>,
     evidence: &[u8],
-    expected: Marker,
+    expected: &Marker,
 ) -> &'a Relationship {
     extraction
         .relationships
@@ -72,7 +72,7 @@ fn marker_relationship<'a>(
                     relationship.evidence_start,
                     relationship.evidence_end,
                 ) == evidence
-                && php_markers::decode(relationship).as_ref() == Some(&expected)
+                && php_markers::decode(relationship).as_ref() == Some(expected)
         })
         .unwrap_or_else(|| panic!("missing {expected:?} marker for {evidence:?}"))
 }
@@ -396,6 +396,10 @@ class Child extends Base implements Contract {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-case PHP hierarchy fixture test"
+)]
 fn hierarchy_markers_keep_exact_evidence_and_method_facts() {
     let source = br#"<?php
 namespace Acme;
@@ -451,7 +455,7 @@ abstract class Child extends Base {
         child_index,
         None,
         b"Base",
-        Marker::Parent {
+        &Marker::Parent {
             kind: ParentKind::Ordinary,
             conditional: false,
             resolved_name: Some("Acme\\Base".to_owned()),
@@ -463,7 +467,7 @@ abstract class Child extends Base {
         child_index,
         None,
         b"Shared",
-        Marker::TraitUse { conditional: false },
+        &Marker::TraitUse { conditional: false },
     );
 
     for (method_name, declaration, visibility, abstract_method) in [
@@ -511,7 +515,7 @@ abstract class Child extends Base {
             method_index,
             Some(child_index),
             declaration,
-            Marker::Method {
+            &Marker::Method {
                 visibility,
                 abstract_method,
                 conditional: false,
@@ -591,6 +595,10 @@ if ($enabled) {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-namespace PHP XFCP fixture test"
+)]
 fn parent_markers_preserve_import_scope_and_qualified_xfcp_spelling() {
     let source = br#"<?php
 namespace First {
@@ -649,7 +657,7 @@ namespace Extension {
         proxy_index,
         None,
         b"class XFCP_Local {}",
-        Marker::Class {
+        &Marker::Class {
             role: ClassRole::Proxy,
             conditional: false,
         },
@@ -660,7 +668,7 @@ namespace Extension {
         local_proxy_index,
         None,
         b"class XFCP_Bar {}",
-        Marker::Class {
+        &Marker::Class {
             role: ClassRole::Proxy,
             conditional: false,
         },
@@ -671,7 +679,7 @@ namespace Extension {
         qualified_index,
         None,
         b"\\Vendor\\XFCP_Core",
-        Marker::Parent {
+        &Marker::Parent {
             kind: ParentKind::Proxy,
             conditional: false,
             resolved_name: Some("\\Vendor\\XFCP_Core".into()),
@@ -683,7 +691,7 @@ namespace Extension {
         imported_proxy_index,
         None,
         b"ParentClass",
-        Marker::Parent {
+        &Marker::Parent {
             kind: ParentKind::Proxy,
             conditional: false,
             resolved_name: Some("Same\\XFCP_Bar".into()),
@@ -743,7 +751,7 @@ class Child extends Base {
         method_index,
         Some(class_index),
         b"persist",
-        Marker::ParentCall,
+        &Marker::ParentCall,
     );
     assert_eq!(
         source_span(source, marker.evidence_start, marker.evidence_end),

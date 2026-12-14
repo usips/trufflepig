@@ -262,6 +262,10 @@ fn coordinator_startup_displaces_a_replaced_listener() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end subprocess test verifies replaced coordinator recovery across worktrees"
+)]
 fn current_router_recovers_indexed_worktree_refs_from_a_replaced_coordinator() {
     let workspace = LinkedWorkspace::new();
     fs::write(

@@ -171,7 +171,7 @@ mod tests {
             .try_acquire(
                 AdmissionTier::Coordinator,
                 RequestLane::Maintenance,
-                &[a.clone()],
+                std::slice::from_ref(&a),
             )
             .unwrap();
         assert_eq!(limits.outstanding(&a, RequestLane::Maintenance), 1);

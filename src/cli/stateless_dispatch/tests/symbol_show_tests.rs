@@ -61,7 +61,7 @@ fn symbol_cache_refusal_falls_back_before_daemon_startup() {
         let response = cli::direct_with_deadline(
             &options,
             &tp_core::request_context::RequestContext::new(None, None),
-            QueryDeadline::start(),
+            &QueryDeadline::start(),
         )
         .unwrap();
         let shown: Value = serde_json::from_str(&response).unwrap();

@@ -1,6 +1,10 @@
 //! Authorized acceptance or rejection of plan proposals.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardReply, EntryId, EntryKind, EntryText, PlanRevision,
+    RevisionSource, Transaction, WriteContext, advance_head, insert_event, insert_revision,
+    invalid, mutation_entry, params, proposal_data, require_authority, sql_error, sql_number,
+};
 
 pub(in crate::local_board) fn accept(
     tx: &Transaction<'_>,

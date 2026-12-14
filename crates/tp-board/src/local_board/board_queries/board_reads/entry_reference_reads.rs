@@ -2,9 +2,15 @@
 mod reminder_reads;
 
 use super::recipient_predicates::{actor_origin_from_row, authority_from_row};
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardRecipient, Connection, EntryCursor, EntryId, EntryKind,
+    EntryRecord, EntryState, EntryText, EntryView, EventSeq, FeedbackVia, OPEN_QUESTION, Params,
+    PlanId, PlanText, ProposalRecord, ProposalState, ReadScope, WriteContext, actor_from_row,
+    invalid, linked_commit_for_entry, params, plan, row_number, sql_error, sql_number, sqlite_u64,
+};
 use crate::board_actor::claim_vendor;
 pub(in crate::local_board) use reminder_reads::open_entries;
+use reminder_reads::read_entry_refs;
 #[cfg(test)]
 pub(super) use reminder_reads::reminder_predicate;
 
@@ -49,7 +55,7 @@ pub(in crate::local_board) fn entry(
     };
     let actor = actor_from_row(row, 5).map_err(sql_error)?;
     let model: Option<String> = row.get(9).map_err(sql_error)?;
-    let mut record = EntryRecord {
+    let record = EntryRecord {
         id,
         via: row
             .get::<_, Option<String>>(15)
@@ -95,24 +101,10 @@ pub(in crate::local_board) fn entry(
         origin: actor_origin_from_row(row, 16, 17, 18)?,
         authority: authority_from_row(row, 19, 20)?,
         verdict: crate::local_board::board_queries::progress_reads::verdict_for_entry(conn, id)?,
-        refs: Vec::new(),
+        refs: read_entry_refs(conn, id)?,
         seq: EventSeq::new(row_number(row, 13).map_err(sql_error)?),
         created_at: row.get(14).map_err(sql_error)?,
     };
-    let mut references = conn
-        .prepare("SELECT target FROM entry_refs WHERE entry_id=?1 ORDER BY target")
-        .map_err(sql_error)?;
-    let mut rows = references
-        .query([sql_number(id.get())])
-        .map_err(sql_error)?;
-    while let Some(row) = rows.next().map_err(sql_error)? {
-        record.refs.push(
-            row.get::<_, String>(0)
-                .map_err(sql_error)?
-                .parse()
-                .map_err(BoardError::from)?,
-        );
-    }
     Ok(record)
 }
 
@@ -132,6 +124,10 @@ pub(in crate::local_board) fn entries(
         .collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split entry_view hydration and capability checks"
+)]
 pub(in crate::local_board) fn entry_view(
     conn: &Connection,
     ctx: &WriteContext,

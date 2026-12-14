@@ -103,7 +103,7 @@ fn invoke(
         transport,
         database,
         runtime,
-        QueryDeadline::start(),
+        &QueryDeadline::start(),
     )
 }
 
@@ -113,7 +113,7 @@ fn invoke_with_deadline(
     transport: &mut BoardClientTransport,
     database: &Path,
     runtime: Option<&Path>,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     invoke_with_load_delay(
         words,
@@ -132,7 +132,7 @@ fn invoke_with_load_delay(
     transport: &mut BoardClientTransport,
     database: &Path,
     runtime: Option<&Path>,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     load_delay: Duration,
 ) -> Result<String> {
     let args: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
@@ -147,7 +147,7 @@ fn invoke_args_with_load_delay(
     transport: &mut BoardClientTransport,
     database: &Path,
     runtime: Option<&Path>,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     load_delay: Duration,
 ) -> Result<String> {
     let options = crate::board_test_support::parse_board_arguments(args)?;
@@ -168,7 +168,7 @@ fn invoke_args_with_load_delay(
         },
         runtime,
         &database.parent().unwrap().join("spool"),
-        &deadline,
+        deadline,
     )
 }
 

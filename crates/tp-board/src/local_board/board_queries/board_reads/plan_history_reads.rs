@@ -1,7 +1,13 @@
 //! Immutable plan revisions and the current plan view.
 
 use super::super::read_scope_sql::plan_repo_keys;
-use super::*;
+use super::{
+    AuthorityRole, BoardError, BoardErrorCode, Connection, EntryCursor, EntryId, EventSeq,
+    OPEN_QUESTION, PLAN_ENTRY_CAP, PLAN_SELECT, PlanId, PlanLifecycleState, PlanRecord,
+    PlanRevision, PlanText, PlanTitle, PlanView, RECENT_ENTRIES, RevisionRecord, RevisionSource,
+    Row, TaskRecord, WriteContext, actor_from_row, entries, invalid, linked_commits_bounded,
+    params, row_number, sql_error, sql_number,
+};
 use crate::board_protocol::ReadScope;
 
 pub(super) fn plan(conn: &Connection, id: PlanId) -> Result<PlanRecord, BoardError> {
@@ -63,6 +69,10 @@ pub(super) fn revision(conn: &Connection, id: PlanRevision) -> Result<RevisionRe
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split plan_view section queries into helpers"
+)]
 pub(super) fn plan_view(
     conn: &Connection,
     ctx: &WriteContext,

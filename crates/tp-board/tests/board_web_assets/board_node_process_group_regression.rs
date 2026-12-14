@@ -33,11 +33,19 @@ pub(crate) fn run_isolated_reaping_probe(test_name: &str) -> bool {
     }
 
     #[cfg(target_os = "linux")]
-    assert_eq!(
-        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) },
-        0,
-        "the isolated probe must adopt and reap Node orphans"
-    );
+    {
+        #[expect(
+            unsafe_code,
+            reason = "mark isolated test process as Linux child subreaper via prctl"
+        )]
+        let status =
+            // SAFETY: PR_SET_CHILD_SUBREAPER takes a scalar flag and affects only this isolated test child.
+            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
+        assert_eq!(
+            status, 0,
+            "the isolated probe must adopt and reap Node orphans"
+        );
+    }
     true
 }
 
@@ -68,8 +76,14 @@ pub(crate) fn run_process_group_regression(test_name: &str) {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         #[cfg(target_os = "linux")]
-        while unsafe { libc::waitpid(-group, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
-        let result = unsafe { libc::kill(-group, 0) };
+        reap_process_group_nonblocking(group);
+        #[expect(
+            unsafe_code,
+            reason = "probe whether test process group still exists via POSIX kill(0)"
+        )]
+        let result =
+            // SAFETY: signal 0 only checks whether the test-owned process group still exists.
+            unsafe { libc::kill(-group, 0) };
         if result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
             break;
         }
@@ -79,4 +93,14 @@ pub(crate) fn run_process_group_regression(test_name: &str) {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "reap exited children in test process group via POSIX waitpid"
+)]
+fn reap_process_group_nonblocking(group: libc::pid_t) {
+    // SAFETY: -group targets the test-owned process group; null status discards exit info.
+    while unsafe { libc::waitpid(-group, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
 }

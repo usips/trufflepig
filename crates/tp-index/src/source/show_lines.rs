@@ -38,7 +38,7 @@ pub(crate) fn show_text(value: &Value) -> String {
         hint: None,
     });
     footer(
-        next,
+        next.as_ref(),
         value["truncated"].as_bool().unwrap_or(false),
         &mut out,
     );

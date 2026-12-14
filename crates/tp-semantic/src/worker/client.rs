@@ -5,10 +5,9 @@ use anyhow::{Result, bail};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     io::{self, ErrorKind},
-    os::unix::net::UnixStream,
     os::{
         fd::{FromRawFd, RawFd},
-        unix::ffi::OsStrExt,
+        unix::{ffi::OsStrExt, net::UnixStream},
     },
     path::Path,
     time::{Duration, Instant},
@@ -30,11 +29,6 @@ pub fn rerank_query(
     documents: &[String],
     budget: Duration,
 ) -> Result<Vec<f32>> {
-    #[cfg(not(feature = "semantic"))]
-    {
-        let _ = (cache_identity, query, documents, budget);
-        return Err(crate::unavailable());
-    }
     let started = Instant::now();
     let deadline_instant = started + budget.min(RERANK_DEADLINE);
     protocol::validate_rerank_inputs(query, documents)?;
@@ -83,10 +77,15 @@ pub fn rerank_query(
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "nonblocking AF_UNIX socket connect with deadline"
+)]
 pub(super) fn connect(cache: &Path, deadline: Instant) -> io::Result<UnixStream> {
     let path = cache.join(lease::SOCKET_NAME);
     let bytes = path.as_os_str().as_bytes();
     let address = unix_address(bytes)?;
+    // SAFETY: socket takes no pointers and returns a fresh descriptor or -1.
     let fd = unsafe {
         libc::socket(
             libc::AF_UNIX,
@@ -99,6 +98,7 @@ pub(super) fn connect(cache: &Path, deadline: Instant) -> io::Result<UnixStream>
     }
     let fd = SocketFd(fd);
     let address_length = address_length(bytes.len());
+    // SAFETY: fd is live and address is valid for address_length bytes.
     let result = unsafe {
         libc::connect(
             fd.0,
@@ -117,6 +117,7 @@ pub(super) fn connect(cache: &Path, deadline: Instant) -> io::Result<UnixStream>
         }
         wait_for_connect(fd.0, deadline)?;
     }
+    // SAFETY: fd is a connected AF_UNIX descriptor whose ownership transfers to UnixStream; forget(fd) prevents double-close.
     let stream = unsafe { UnixStream::from_raw_fd(fd.0) };
     std::mem::forget(fd);
     stream.set_nonblocking(false)?;
@@ -140,7 +141,7 @@ pub(super) fn request_status(
     let request = protocol::WorkerRequest::new(config, protocol::WorkerCommand::Status);
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
-        protocol::WorkerReply::Status(status) => Ok(status),
+        protocol::WorkerReply::Status(status) => Ok(*status),
         protocol::WorkerReply::Error { message } => {
             Err(tp_core::coded_error::relayed_error(message))
         }
@@ -162,6 +163,7 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
     }
 }
 
+#[expect(unsafe_code, reason = "zero-initialize and populate libc::sockaddr_un")]
 fn unix_address(bytes: &[u8]) -> io::Result<libc::sockaddr_un> {
     let path_capacity =
         std::mem::size_of::<libc::sockaddr_un>() - std::mem::size_of::<libc::sa_family_t>();
@@ -171,8 +173,10 @@ fn unix_address(bytes: &[u8]) -> io::Result<libc::sockaddr_un> {
             "worker socket path is too long",
         ));
     }
+    // SAFETY: sockaddr_un is plain C POD valid when zero-initialized.
     let mut address = unsafe { std::mem::zeroed::<libc::sockaddr_un>() };
     address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    // SAFETY: bytes.len() < path_capacity leaves room for the trailing NUL and does not overlap address.
     unsafe {
         std::ptr::copy_nonoverlapping(
             bytes.as_ptr(),
@@ -187,6 +191,10 @@ fn address_length(path_length: usize) -> libc::socklen_t {
     (std::mem::size_of::<libc::sa_family_t>() + path_length + 1) as libc::socklen_t
 }
 
+#[expect(
+    unsafe_code,
+    reason = "poll and SO_ERROR getsockopt for bounded nonblocking connect"
+)]
 fn wait_for_connect(fd: RawFd, deadline: Instant) -> io::Result<()> {
     loop {
         let remaining = remaining(deadline)?;
@@ -196,6 +204,7 @@ fn wait_for_connect(fd: RawFd, deadline: Instant) -> io::Result<()> {
             events: libc::POLLOUT,
             revents: 0,
         };
+        // SAFETY: poll_fd points to one initialized libc::pollfd for this call.
         let result = unsafe { libc::poll(&mut poll_fd, 1, millis) };
         if result < 0 {
             let error = io::Error::last_os_error();
@@ -215,6 +224,7 @@ fn wait_for_connect(fd: RawFd, deadline: Instant) -> io::Result<()> {
         }
         let mut socket_error = 0_i32;
         let mut length = std::mem::size_of::<i32>() as libc::socklen_t;
+        // SAFETY: socket_error and length point to initialized writable storage of matching size.
         let result = unsafe {
             libc::getsockopt(
                 fd,
@@ -237,7 +247,9 @@ fn wait_for_connect(fd: RawFd, deadline: Instant) -> io::Result<()> {
 struct SocketFd(RawFd);
 
 impl Drop for SocketFd {
+    #[expect(unsafe_code, reason = "close owned socket descriptor on drop")]
     fn drop(&mut self) {
+        // SAFETY: SocketFd uniquely owns self.0 until forgotten after UnixStream transfer.
         unsafe {
             libc::close(self.0);
         }
@@ -245,51 +257,4 @@ impl Drop for SocketFd {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{os::unix::io::AsRawFd, os::unix::net::UnixListener, thread};
-
-    #[test]
-    fn connect_to_full_backlog_returns_by_deadline() -> Result<()> {
-        let directory = tp_test_support::try_scratch_dir()?;
-        let path = directory.path().join(lease::SOCKET_NAME);
-        let listener = UnixListener::bind(&path)?;
-        let result = unsafe { libc::listen(listener.as_raw_fd(), 1) };
-        assert_eq!(result, 0);
-        let mut clients = Vec::new();
-        for _ in 0..8 {
-            match connect(directory.path(), Instant::now() + Duration::from_millis(20)) {
-                Ok(stream) => clients.push(stream),
-                Err(_) => break,
-            }
-        }
-        assert!(!clients.is_empty());
-
-        let started = Instant::now();
-        let result = connect(directory.path(), started + Duration::from_millis(40));
-        assert!(result.is_err());
-        assert!(started.elapsed() < Duration::from_millis(500));
-        drop(clients);
-        Ok(())
-    }
-
-    #[test]
-    fn nonresponding_peer_is_bounded_by_absolute_deadline() -> Result<()> {
-        let directory = tp_test_support::try_scratch_dir()?;
-        let path = directory.path().join(lease::SOCKET_NAME);
-        let listener = UnixListener::bind(&path)?;
-        let acceptor = thread::spawn(move || {
-            let (_stream, _) = listener.accept().expect("accept client");
-            thread::sleep(Duration::from_millis(100));
-        });
-        let deadline = Instant::now() + Duration::from_millis(35);
-        let mut stream = connect(directory.path(), deadline)?;
-        configure_io(&stream, deadline)?;
-        let error = protocol::read_reply_with_deadline(&mut stream, deadline)
-            .expect_err("silent peer must hit deadline");
-        let message = format!("{error:#}");
-        assert!(message.contains("deadline") || message.contains("timed out"));
-        acceptor.join().expect("acceptor thread");
-        Ok(())
-    }
-}
+mod tests;

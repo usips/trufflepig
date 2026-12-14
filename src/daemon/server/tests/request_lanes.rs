@@ -266,12 +266,12 @@ fn expired_or_disconnected_queued_classes_skip_the_handler() {
     for class in classes {
         let (daemon, mut client) = UnixStream::pair().unwrap();
         super::super::run_connection_request(
-            Arc::new(daemon),
-            QueryDeadline::after(Duration::ZERO),
+            &Arc::new(daemon),
+            &QueryDeadline::after(Duration::ZERO),
             class,
             RequestContext::new(None, None),
             vec![class.verb.to_owned()],
-            Arc::clone(&handler),
+            &handler,
             None,
         );
         assert!(matches!(
@@ -284,12 +284,12 @@ fn expired_or_disconnected_queued_classes_skip_the_handler() {
         let deadline = QueryDeadline::after(Duration::from_secs(5)).with_peer(Arc::clone(&peer));
         drop(client);
         super::super::run_connection_request(
-            peer,
-            deadline,
+            &peer,
+            &deadline,
             class,
             RequestContext::new(None, None),
             vec![class.verb.to_owned()],
-            Arc::clone(&handler),
+            &handler,
             None,
         );
     }
@@ -324,15 +324,15 @@ fn an_existing_typed_reply_timeout_survives_request_expiry() {
     let request_claim = claim.clone();
     let request = std::thread::spawn(move || {
         super::super::run_connection_request(
-            Arc::new(daemon),
-            QueryDeadline::after(Duration::from_secs(5)).with_claim_path(request_claim),
+            &Arc::new(daemon),
+            &QueryDeadline::after(Duration::from_secs(5)).with_claim_path(request_claim),
             RequestClass {
                 lane: RequestLane::Query,
                 verb: "search",
             },
             RequestContext::new(None, None),
             vec!["search".to_owned()],
-            handler,
+            &handler,
             None,
         );
     });
@@ -368,15 +368,15 @@ fn active_maintenance_keeps_its_result_after_deadline_cancellation() {
     let request_claim = claim.clone();
     let request = std::thread::spawn(move || {
         super::super::run_connection_request(
-            Arc::new(daemon),
-            QueryDeadline::after(Duration::from_secs(5)).with_claim_path(request_claim),
+            &Arc::new(daemon),
+            &QueryDeadline::after(Duration::from_secs(5)).with_claim_path(request_claim),
             RequestClass {
                 lane: RequestLane::Maintenance,
                 verb: "index",
             },
             RequestContext::new(None, None),
             vec!["index".to_owned()],
-            handler,
+            &handler,
             None,
         );
     });
@@ -426,7 +426,7 @@ fn disconnecting_an_active_query_expires_its_deadline_and_releases_the_worker() 
     daemon_wire_protocol::write_request(
         &mut client,
         &DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: vec!["hold".to_owned()],
         },
     )
@@ -463,7 +463,7 @@ fn old_spooled_request_waiting_in_a_lane_never_reaches_the_handler() {
     let request_path = spool_dir.join(format!("{id}.request"));
     let reply_path = spool_dir.join(format!("{id}.reply"));
     let request = DaemonRequest::Arguments {
-        context: RequestContext::new(None, None),
+        context: Box::new(RequestContext::new(None, None)),
         args: vec!["search".to_owned(), "sym:expired".to_owned()],
     };
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -532,7 +532,7 @@ fn removing_an_active_spool_claim_cancels_its_query_deadline() {
     let claim_path = spool_dir.join(format!("{id}.claimed"));
     let reply_path = spool_dir.join(format!("{id}.reply"));
     let request = DaemonRequest::Arguments {
-        context: RequestContext::new(None, None),
+        context: Box::new(RequestContext::new(None, None)),
         args: vec!["search".to_owned(), "sym:withdrawn".to_owned()],
     };
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();

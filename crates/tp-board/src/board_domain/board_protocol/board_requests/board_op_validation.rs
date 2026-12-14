@@ -14,6 +14,7 @@ use anyhow::{Result, bail};
 use tp_core::request_context::{HarnessLabel, validate_actor_component};
 
 impl BoardOp {
+    #[expect(clippy::too_many_lines, reason = "exhaustive BoardOp validation match")]
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Post { target, .. } | Self::Show { target } => target.validate()?,

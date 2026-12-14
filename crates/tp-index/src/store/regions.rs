@@ -184,7 +184,7 @@ fn definition_forest(spans: &[DefinitionSpan]) -> Vec<DefinitionNode> {
 
 fn attach_definition_node(
     roots: &mut Vec<DefinitionNode>,
-    stack: &mut Vec<DefinitionNode>,
+    stack: &mut [DefinitionNode],
     node: DefinitionNode,
 ) {
     if let Some(parent) = stack.last_mut() {

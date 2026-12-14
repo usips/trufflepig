@@ -246,10 +246,11 @@ fn strip_origin_userinfo(value: &str) -> String {
         if let Some((_, host)) = authority.rsplit_once('@') {
             return format!("{scheme}://{host}{}", &rest[end..]);
         }
-    } else if let Some((user, host_path)) = value.split_once('@') {
-        if !user.contains('/') && host_path.contains(':') {
-            return host_path.to_owned();
-        }
+    } else if let Some((user, host_path)) = value.split_once('@')
+        && !user.contains('/')
+        && host_path.contains(':')
+    {
+        return host_path.to_owned();
     }
     value.to_owned()
 }

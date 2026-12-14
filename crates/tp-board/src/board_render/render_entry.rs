@@ -77,7 +77,7 @@ pub(super) fn render_entry(
         }
         render_complete(
             &candidate,
-            BoardOmitted {
+            &BoardOmitted {
                 body_lines: body_lines.len() - body_count,
                 entries: view.replies.len() - reply_count + view.backrefs.len() - backref_count,
                 ..BoardOmitted::default()
@@ -104,6 +104,10 @@ pub(super) fn render_entry(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split render_plan budget fitting helpers"
+)]
 pub(super) fn render_plan(
     reply: &BoardReply,
     view: &PlanView,
@@ -171,7 +175,7 @@ pub(super) fn render_plan(
             .then(|| format!("board show {} -b 32768", view.revision.id));
         render_complete(
             &candidate,
-            BoardOmitted {
+            &BoardOmitted {
                 claims: view.claims.len() - trim.claims,
                 grants: view.grants.len() - trim.grants,
                 entries: view.entries.len() - trim.entries,

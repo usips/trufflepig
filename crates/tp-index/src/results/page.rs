@@ -83,23 +83,26 @@ pub fn page(
                     &set,
                     id,
                     store.root.as_path(),
-                    offset,
-                    count,
-                    detail,
-                    candidate_limit,
-                    compact_live,
+                    &PageSlice {
+                        offset,
+                        count,
+                        detail,
+                        candidate_limit,
+                        compact_live,
+                    },
                 )?),
                 OutputFormat::Lines => {
                     let cursor = result_lines::next_cursor(id, offset, count, set.hits.len());
+                    let next = cursor
+                        .as_deref()
+                        .map(|cursor| result_lines::more_command(cursor, offset, count, limit));
                     Ok(result_lines::page_text(
                         set.hits[offset..offset + count]
                             .iter()
                             .map(|entry| (None, entry)),
                         detail,
                         &coverage_line,
-                        cursor
-                            .as_deref()
-                            .map(|cursor| result_lines::more_command(cursor, offset, count, limit)),
+                        next.as_ref(),
                         set.truncated,
                     ))
                 }
@@ -132,40 +135,27 @@ pub fn page(
 
         // A single ambiguous hit may carry a large candidate list. Trim it by
         // binary search only after the ordinary page shape fails to fit.
-        if max_count > 0 && budget.format == OutputFormat::Json {
-            let value = page_value(
+        if max_count > 0
+            && budget.format == OutputFormat::Json
+            && let Some(text) = fit_trimmed_single_hit(
                 &set,
                 id,
                 store.root.as_path(),
-                offset,
-                1,
-                HitDetail {
-                    names,
-                    snippets: false,
+                &PageSlice {
+                    offset,
+                    count: 1,
+                    detail: HitDetail {
+                        names,
+                        snippets: false,
+                    },
+                    candidate_limit: None,
+                    compact_live,
                 },
-                None,
-                compact_live,
-            )?;
-            let total = value["hits"][0]["candidates"]
-                .as_array()
-                .map(Vec::len)
-                .unwrap_or(0);
-            let mut candidate_low = 0;
-            let mut candidate_high = total;
-            while candidate_low < candidate_high {
-                let candidate_limit = candidate_low + (candidate_high - candidate_low).div_ceil(2);
-                if budget.fits(&render(1, names, Some(candidate_limit))?) {
-                    candidate_low = candidate_limit;
-                } else {
-                    candidate_high = candidate_limit - 1;
-                }
-            }
-            if total > 0 {
-                let text = render(1, names, Some(candidate_low))?;
-                if budget.fits(&text) {
-                    return Ok(text);
-                }
-            }
+                budget,
+                |candidate_limit| render(1, names, Some(candidate_limit)),
+            )?
+        {
+            return Ok(text);
         }
     }
 
@@ -204,16 +194,52 @@ fn refresh_index_progress(store: &Store, set: &mut StoredResultSet) -> Result<()
     Ok(())
 }
 
-fn page_value(
-    set: &StoredResultSet,
-    id: &str,
-    root: &Path,
+struct PageSlice {
     offset: usize,
     count: usize,
     detail: HitDetail,
     candidate_limit: Option<usize>,
     compact_live: bool,
-) -> Result<Value> {
+}
+
+fn fit_trimmed_single_hit(
+    set: &StoredResultSet,
+    id: &str,
+    root: &Path,
+    slice: &PageSlice,
+    budget: &OutputBudget,
+    render_with_limit: impl Fn(usize) -> Result<String>,
+) -> Result<Option<String>> {
+    let value = page_value(set, id, root, slice)?;
+    let total = value["hits"][0]["candidates"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0);
+    if total == 0 {
+        return Ok(None);
+    }
+    let mut low = 0;
+    let mut high = total;
+    while low < high {
+        let candidate_limit = low + (high - low).div_ceil(2);
+        if budget.fits(&render_with_limit(candidate_limit)?) {
+            low = candidate_limit;
+        } else {
+            high = candidate_limit - 1;
+        }
+    }
+    let text = render_with_limit(low)?;
+    Ok(budget.fits(&text).then_some(text))
+}
+
+fn page_value(set: &StoredResultSet, id: &str, root: &Path, slice: &PageSlice) -> Result<Value> {
+    let &PageSlice {
+        offset,
+        count,
+        detail,
+        candidate_limit,
+        compact_live,
+    } = slice;
     let mut hits = set.hits[offset..offset + count]
         .iter()
         .map(|entry| compact_entry_for_page(entry, root, None, detail, compact_live))
@@ -244,11 +270,5 @@ fn page_value(
 
 pub fn more(store: &Store, cursor: &str, limit: usize, budget: &OutputBudget) -> Result<String> {
     let cursor: ResultCursor = cursor.parse()?;
-    page(
-        store,
-        &cursor.set.to_string(),
-        cursor.offset,
-        limit,
-        budget,
-    )
+    page(store, &cursor.set.to_string(), cursor.offset, limit, budget)
 }

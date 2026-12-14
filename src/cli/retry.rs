@@ -97,9 +97,7 @@ impl RetryPolicy {
         let timed_out = io_kind(&[ErrorKind::WouldBlock, ErrorKind::TimedOut]);
         if ErrorCode::IndexWarming.is_anywhere_in(error) {
             Self::Retry(WARMING_RETRY_DELAY)
-        } else if dropped {
-            Self::Retry(CONTENTION_RETRY_DELAY)
-        } else if timed_out && elapsed < FAST_TRANSPORT_FAILURE {
+        } else if dropped || (timed_out && elapsed < FAST_TRANSPORT_FAILURE) {
             Self::Retry(CONTENTION_RETRY_DELAY)
         } else {
             Self::Fail
@@ -275,14 +273,14 @@ pub(super) fn run_with_retry(
 ) -> Result<String> {
     let read_deadline = (RetryScope::for_options(options) == RetryScope::Read)
         .then(|| QueryDeadline::after(tp_core::daemon_transport::CLIENT_REPLY_WAIT));
-    run_with_retry_deadline(args, options, context, read_deadline)
+    run_with_retry_deadline(args, options, context, read_deadline.as_ref())
 }
 
 fn run_with_retry_deadline(
     args: &[String],
     options: &Arguments,
     context: &RequestContext,
-    read_deadline: Option<QueryDeadline>,
+    read_deadline: Option<&QueryDeadline>,
 ) -> Result<String> {
     // Capture client-owned body/stdin once. Replaying normalized arguments keeps
     // content and feedback import identity unchanged after explicit contention.
@@ -312,11 +310,7 @@ fn run_with_retry_deadline(
         scope,
         &context.request_id,
         fallback_available,
-        || {
-            read_deadline
-                .as_ref()
-                .map_or(Duration::MAX, QueryDeadline::remaining)
-        },
+        || read_deadline.map_or(Duration::MAX, QueryDeadline::remaining),
         std::thread::sleep,
         |invocation| match invocation {
             RetryInvocation::Attempt { index, held_back } => {
@@ -336,7 +330,7 @@ fn run_with_retry_deadline(
                 )
             }
             RetryInvocation::BusyFallback => {
-                let Some(deadline) = read_deadline.clone() else {
+                let Some(deadline) = read_deadline else {
                     unreachable!("write scopes never use read fallback");
                 };
                 let fallback_context = context.next_attempt();

@@ -87,6 +87,10 @@ fn board_flags_are_rejected_on_source_search_verbs() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive table of board CLI grammar examples and skill commands"
+)]
 fn board_grammar_accepts_current_commands_and_skill_examples() {
     use crate::cli::board_request_bridge::board_parse;
     use tp_board::board_grammar::BoardCommand;
@@ -449,6 +453,10 @@ fn board_grammar_accepts_current_commands_and_skill_examples() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive table of typed v10 evidence and worker CLI operations"
+)]
 fn board_v10_grammar_builds_typed_evidence_and_worker_operations() {
     use crate::cli::board_request_bridge::board_parse;
     use tp_board::board_grammar::BoardCommand;

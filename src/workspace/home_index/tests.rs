@@ -673,7 +673,7 @@ fn parent_view_requires_a_linked_worktree_of_the_member() {
         &cache,
         Some(seeded.fixture.cache.path()),
         HomeIndexPolicy::AwaitDaemon(Duration::ZERO),
-        QueryDeadline::start(),
+        &QueryDeadline::start(),
     );
     assert!(
         matches!(resolved, super::HomeIndexSource::Warming { .. }),
@@ -815,8 +815,15 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
     // `pack` defines `pack_marker`; an unscoped worktree query in `engine@wt-l1`
     // must keep 0 home hits instead of silently reading `pack`'s main checkout.
     let regex_page = seeded.search_json(&["search", "re:pack_marker"]);
-    assert!(regex_page["hits"].as_array().unwrap().is_empty(), "{regex_page}");
-    assert_eq!(regex_page["coverage"].as_array().unwrap().len(), 1, "{regex_page}");
+    assert!(
+        regex_page["hits"].as_array().unwrap().is_empty(),
+        "{regex_page}"
+    );
+    assert_eq!(
+        regex_page["coverage"].as_array().unwrap().len(),
+        1,
+        "{regex_page}"
+    );
     assert_eq!(regex_page["coverage"][0]["member"], "engine");
     assert_eq!(
         regex_page["scope"],
@@ -829,8 +836,15 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
     );
 
     let refs_page = seeded.search_json(&["refs", "pack_marker"]);
-    assert!(refs_page["hits"].as_array().unwrap().is_empty(), "{refs_page}");
-    assert_eq!(refs_page["coverage"].as_array().unwrap().len(), 1, "{refs_page}");
+    assert!(
+        refs_page["hits"].as_array().unwrap().is_empty(),
+        "{refs_page}"
+    );
+    assert_eq!(
+        refs_page["coverage"].as_array().unwrap().len(),
+        1,
+        "{refs_page}"
+    );
     assert_eq!(
         refs_page["scope"],
         "home (linked worktree; ws:all searches 2 members)"

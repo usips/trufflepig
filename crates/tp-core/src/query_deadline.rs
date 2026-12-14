@@ -15,7 +15,7 @@ pub const QUERY_DEADLINE: Duration = Duration::from_secs(20);
 pub struct QueryDeadline {
     expires: Instant,
     peer: Option<Arc<UnixStream>>,
-    claim_path: Option<Arc<PathBuf>>,
+    claim_path: Option<Arc<Path>>,
 }
 
 impl QueryDeadline {
@@ -66,7 +66,7 @@ impl QueryDeadline {
 
     /// Tracks a spool claim; removing the claimed file cancels this request.
     pub fn with_claim_path(mut self, path: PathBuf) -> Self {
-        self.claim_path = Some(Arc::new(path));
+        self.claim_path = Some(Arc::from(path));
         self
     }
 
@@ -104,6 +104,10 @@ impl QueryDeadline {
 }
 
 /// Checks for a disconnected peer without consuming request or protocol bytes.
+#[expect(
+    unsafe_code,
+    reason = "nonblocking libc::poll to detect peer disconnect without reading"
+)]
 fn peer_closed(peer: &UnixStream) -> bool {
     let mut descriptor = libc::pollfd {
         fd: peer.as_raw_fd(),

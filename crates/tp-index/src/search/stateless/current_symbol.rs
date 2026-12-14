@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
-use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
+use tp_core::query_deadline::QueryDeadline;
 
 pub(super) fn show_symbol_root(
     root: &Path,
@@ -71,53 +71,16 @@ pub(super) fn show_symbol_root(
             Some(&mut counted_prefiltered),
         )?;
         if current.complete && current.limit.is_none() {
-            let mut candidates = search::definitions(&store, &query, origin)?;
-            if candidates.hits.is_empty() && needs_path_catalog {
-                let Some(mut namesake_prefilter) = LiteralPrefilter::for_search(&query) else {
-                    bail!(coded!(Usage, "show sym:NAME"));
-                };
-                let unread = unread_paths(&store, &supplement_paths)?;
-                source_reads::read_current_sources_tracked(
-                    &store,
-                    &unread,
-                    Some(&mut namesake_prefilter),
-                    &mut cutoff,
-                    &mut current,
-                    Some(&mut counted_prefiltered),
-                )?;
-                candidates = search::definitions(&store, &query, origin)?;
-            }
-            if let Some(import) = candidates.hits.first().filter(|hit| hit.kind == "import") {
-                for step in 0..=crate::search::IMPORT_HOPS {
-                    let Some((trail, Some(target))) =
-                        crate::search::trace_import_with_target(&store, import, &query, origin)?
-                    else {
-                        break;
-                    };
-                    if trail.declaration.is_some() || step == crate::search::IMPORT_HOPS {
-                        break;
-                    }
-                    let Some(mut target_prefilter) = LiteralPrefilter::for_name(&target) else {
-                        break;
-                    };
-                    let unread = unread_paths(&store, &supplement_paths)?;
-                    if unread.is_empty() {
-                        break;
-                    }
-                    let before = current.read_files;
-                    source_reads::read_current_sources_tracked(
-                        &store,
-                        &unread,
-                        Some(&mut target_prefilter),
-                        &mut cutoff,
-                        &mut current,
-                        Some(&mut counted_prefiltered),
-                    )?;
-                    if current.read_files == before || current.limit.is_some() {
-                        break;
-                    }
-                }
-            }
+            follow_symbol_imports(
+                &store,
+                &query,
+                origin,
+                needs_path_catalog,
+                &supplement_paths,
+                &mut cutoff,
+                &mut current,
+                &mut counted_prefiltered,
+            )?;
         }
     }
     ensure!(
@@ -139,6 +102,71 @@ pub(super) fn show_symbol_root(
     let source =
         crate::source::acquisition::read_symbol_without_cache(&store, &query, found, origin)?;
     Ok(super::StatelessSymbolRead { source, coverage })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper carries mutable stateless scan state for namesake and import hops"
+)]
+fn follow_symbol_imports(
+    store: &Store,
+    query: &Query,
+    origin: &InvocationDirectory,
+    needs_path_catalog: bool,
+    supplement_paths: &[String],
+    cutoff: &mut ReadCutoff,
+    current: &mut CurrentCoverage,
+    counted_prefiltered: &mut std::collections::HashSet<String>,
+) -> Result<()> {
+    let mut candidates = search::definitions(store, query, origin)?;
+    if candidates.hits.is_empty() && needs_path_catalog {
+        let Some(mut namesake_prefilter) = LiteralPrefilter::for_search(query) else {
+            bail!(coded!(Usage, "show sym:NAME"));
+        };
+        let unread = unread_paths(store, supplement_paths)?;
+        source_reads::read_current_sources_tracked(
+            store,
+            &unread,
+            Some(&mut namesake_prefilter),
+            cutoff,
+            current,
+            Some(counted_prefiltered),
+        )?;
+        candidates = search::definitions(store, query, origin)?;
+    }
+    let Some(import) = candidates.hits.first().filter(|hit| hit.kind == "import") else {
+        return Ok(());
+    };
+    for step in 0..=crate::search::IMPORT_HOPS {
+        let Some((trail, Some(target))) =
+            crate::search::trace_import_with_target(store, import, query, origin)?
+        else {
+            break;
+        };
+        if trail.declaration.is_some() || step == crate::search::IMPORT_HOPS {
+            break;
+        }
+        let Some(mut target_prefilter) = LiteralPrefilter::for_name(&target) else {
+            break;
+        };
+        let unread = unread_paths(store, supplement_paths)?;
+        if unread.is_empty() {
+            break;
+        }
+        let before = current.read_files;
+        source_reads::read_current_sources_tracked(
+            store,
+            &unread,
+            Some(&mut target_prefilter),
+            cutoff,
+            current,
+            Some(counted_prefiltered),
+        )?;
+        if current.read_files == before || current.limit.is_some() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn unread_paths(store: &Store, paths: &[String]) -> Result<Vec<String>> {

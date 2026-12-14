@@ -1,6 +1,10 @@
 //! Current active tasks by ordinal and recent completions by move sequence.
 //! Done tasks never consume the active window's capacity.
-use super::*;
+use super::{
+    ACTIVE_TASKS, BoardError, Connection, NESTED_PAGE_LIMIT, PlanId, TASK_SELECT, TaskCeiling,
+    TaskRecord, count, params, require_plan, row_number, sql_error, sql_number, task_row,
+    validate_limit,
+};
 
 const RECENT_DONE_LIMIT: usize = 5;
 

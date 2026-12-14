@@ -10,7 +10,7 @@ fn failure_diagnostics_keep_last_200_lines_and_every_not_ok() {
         stderr.push_str(&format!("stderr tail {number}\n"));
     }
     let diagnostics = append_output_diagnostics(
-        "node timed out".to_owned(),
+        "node timed out",
         Ok((stdout.into_bytes(), stderr.into_bytes())),
     );
     assert!(diagnostics.contains("not ok 1 - early stdout failure"));

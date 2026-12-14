@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tp_core::coded_error::CodedContext;
 use tp_core::daemon_transport::daemon_wire_protocol::{self, DaemonReply, DaemonRequest};
-use tp_core::daemon_transport::spool::{ClaimedSpoolRequest, SpoolServer};
+use tp_core::daemon_transport::spool::SpoolServer;
 use tp_core::query_deadline::QueryDeadline;
 use tp_core::request_context::RequestContext;
 use tp_core::request_pool::{PoolSize, PoolSubmitCause, PooledJob, RequestClass, RequestLane};
@@ -31,9 +31,11 @@ mod ingress_frames;
 mod request_admission;
 mod root_work_limits;
 mod semantic_fallback;
+mod spool_dispatch;
 
 use request_admission::AdmissionDecision;
 pub(super) use request_admission::RequestAdmission;
+pub(super) use spool_dispatch::dispatch_spooled;
 
 /// Longest idle wait of the accept loop before it polls its peers again.
 const ACCEPT_POLL: Duration = Duration::from_millis(10);
@@ -176,10 +178,14 @@ pub(super) struct ServeProfile<'a> {
 
 /// Serves `cache`'s socket until a `stop` request, a vanished watched root, or a
 /// failed initial reconcile (returned as the error).
+#[expect(
+    clippy::print_stderr,
+    reason = "daemon shutdown drain diagnostic on stderr"
+)]
 pub(super) fn serve<H: DaemonHandler>(
     root: &Path,
     cache: &Path,
-    profile: ServeProfile<'_>,
+    profile: &ServeProfile<'_>,
     handler: H,
 ) -> Result<()> {
     let root = root.canonicalize().context("resolve watched repository")?;
@@ -250,6 +256,10 @@ pub(super) fn serve<H: DaemonHandler>(
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "daemon pending-frame configuration diagnostic on stderr"
+)]
 fn accept_until_stopped<H: DaemonHandler>(
     socket: &DaemonSocket,
     handler: &Arc<H>,
@@ -278,7 +288,7 @@ fn accept_until_stopped<H: DaemonHandler>(
                             RefusalCause::QueueFull,
                         )
                         .with_active_verb(snapshot.active_verb);
-                        refuse_busy_nonblocking(&stream, refusal);
+                        refuse_busy_nonblocking(&stream, &refusal);
                         hold_refused(&mut refused, stream, capacity);
                         continue;
                     }
@@ -367,16 +377,16 @@ fn dispatch_finished_frame<H: DaemonHandler>(
                         &error,
                     )
                     .with_active_verb(snapshot.active_verb);
-                    refuse_busy_nonblocking(&stream, refusal);
+                    refuse_busy_nonblocking(&stream, &refusal);
                     return;
                 }
             };
             let job: PooledJob = Box::new(move || {
                 intake_frame(
-                    Arc::new(response_stream),
+                    &Arc::new(response_stream),
                     bytes,
                     deadline,
-                    handler,
+                    &handler,
                     &admission,
                     &state,
                 )
@@ -396,7 +406,7 @@ fn dispatch_finished_frame<H: DaemonHandler>(
         let snapshot = admission.ingress().snapshot();
         refuse_busy_nonblocking(
             &stream,
-            refusal_for_snapshot(admission.ingress().name(), snapshot, cause),
+            &refusal_for_snapshot(admission.ingress().name(), snapshot, cause),
         );
     }
 }
@@ -457,7 +467,7 @@ fn write_bounded_reply(
 
 /// Writes one small overload reply without holding the accept loop on a peer.
 /// The write side then closes, so the peer reads a complete reply.
-fn refuse_busy_nonblocking(stream: &UnixStream, refusal: AdmissionRefusal<'_>) {
+fn refuse_busy_nonblocking(stream: &UnixStream, refusal: &AdmissionRefusal<'_>) {
     refusal.log();
     let reply = DaemonReply::Failure {
         message: refusal.message(),
@@ -473,7 +483,7 @@ fn refuse_busy_nonblocking(stream: &UnixStream, refusal: AdmissionRefusal<'_>) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-fn write_refusal(stream: &UnixStream, refusal: AdmissionRefusal<'_>) {
+fn write_refusal(stream: &UnixStream, refusal: &AdmissionRefusal<'_>) {
     refusal.log();
     let reply = DaemonReply::Failure {
         message: refusal.message(),
@@ -484,7 +494,7 @@ fn write_refusal(stream: &UnixStream, refusal: AdmissionRefusal<'_>) {
     );
 }
 
-fn write_refusal_shared(stream: &UnixStream, refusal: AdmissionRefusal<'_>) {
+fn write_refusal_shared(stream: &UnixStream, refusal: &AdmissionRefusal<'_>) {
     write_refusal(stream, refusal);
 }
 
@@ -522,6 +532,10 @@ fn normalize_owned_query_timeout(
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "daemon reply write failure diagnostic on stderr"
+)]
 fn log_reply_failure(prefix: &str, result: Result<()>) {
     if let Err(error) = result
         && !peer_disconnected(&error)
@@ -622,22 +636,26 @@ fn handle_frame_failure(stream: &UnixStream, failure: FrameFailure) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single socket-frame decode, classify, admit, and lane-submit pipeline"
+)]
 fn intake_frame<H: DaemonHandler>(
-    stream: Arc<UnixStream>,
+    stream: &Arc<UnixStream>,
     bytes: Vec<u8>,
     deadline: QueryDeadline,
-    handler: Arc<H>,
+    handler: &Arc<H>,
     admission: &RequestAdmission,
     state: &Arc<ServerState>,
 ) {
-    if let Err(error) = configure(&stream) {
-        write_result(&stream, Err(error.into()));
+    if let Err(error) = configure(stream) {
+        write_result(stream, Err(error.into()));
         return;
     }
-    let deadline = deadline.with_peer(Arc::clone(&stream));
+    let deadline = deadline.with_peer(Arc::clone(stream));
     if deadline.expired() {
         write_result(
-            &stream,
+            stream,
             Err(anyhow::anyhow!(coded!(
                 TimedOut,
                 "query deadline expired before decode"
@@ -648,9 +666,10 @@ fn intake_frame<H: DaemonHandler>(
     let request = daemon_wire_protocol::read_request(&mut std::io::Cursor::new(bytes));
     match request {
         Ok(DaemonRequest::Arguments { context, args }) => {
+            let context = *context;
             if deadline.expired() {
                 write_result(
-                    &stream,
+                    stream,
                     Err(anyhow::anyhow!(coded!(
                         TimedOut,
                         "query deadline expired before classification"
@@ -661,13 +680,13 @@ fn intake_frame<H: DaemonHandler>(
             let classified = match crate::cli::classify_daemon_request(&args) {
                 Ok(classified) => classified,
                 Err(error) => {
-                    write_result(&stream, Err(error));
+                    write_result(stream, Err(error));
                     return;
                 }
             };
             if deadline.expired() {
                 write_result(
-                    &stream,
+                    stream,
                     Err(anyhow::anyhow!(coded!(
                         TimedOut,
                         "query deadline expired during classification"
@@ -677,8 +696,8 @@ fn intake_frame<H: DaemonHandler>(
             }
             let original_class = classified.class;
             let (_, original_pool) = admission.execution(original_class);
-            let admitted = match admission.admit(classified, args) {
-                Ok(AdmissionDecision::Admitted(admitted)) => admitted,
+            let admitted = match admission.admit(&classified, args) {
+                Ok(AdmissionDecision::Admitted(admitted)) => *admitted,
                 Ok(AdmissionDecision::RootLimit(limit)) => {
                     let snapshot = original_pool.snapshot();
                     let refusal = AdmissionRefusal::new(
@@ -689,17 +708,17 @@ fn intake_frame<H: DaemonHandler>(
                     )
                     .with_active_verb(snapshot.active_verb)
                     .with_root_limit(limit.outstanding, limit.limit);
-                    write_refusal_shared(&stream, refusal);
+                    write_refusal_shared(stream, &refusal);
                     return;
                 }
                 Err(error) => {
-                    write_result(&stream, Err(error));
+                    write_result(stream, Err(error));
                     return;
                 }
             };
             if deadline.expired() {
                 write_result(
-                    &stream,
+                    stream,
                     Err(anyhow::anyhow!(coded!(
                         TimedOut,
                         "query deadline expired during admission"
@@ -714,11 +733,11 @@ fn intake_frame<H: DaemonHandler>(
             let (_, pool) = admission.execution(class);
             let job: PooledJob = {
                 let (handler, stream, state) =
-                    (Arc::clone(&handler), Arc::clone(&stream), Arc::clone(state));
+                    (Arc::clone(handler), Arc::clone(stream), Arc::clone(state));
                 Box::new(move || {
                     let _permit = permit;
                     run_connection_request(
-                        stream, deadline, class, context, args, handler, fallback,
+                        &stream, &deadline, class, context, args, &handler, fallback,
                     );
                     state.touch();
                 })
@@ -726,7 +745,7 @@ fn intake_frame<H: DaemonHandler>(
             if let Err((cause, job)) = pool.submit_labeled(class.verb, job) {
                 drop(job);
                 let snapshot = pool.snapshot();
-                write_refusal_shared(&stream, refusal_for_snapshot(pool.name(), snapshot, cause));
+                write_refusal_shared(stream, &refusal_for_snapshot(pool.name(), snapshot, cause));
             }
         }
         Ok(DaemonRequest::Stop) => {
@@ -736,21 +755,21 @@ fn intake_frame<H: DaemonHandler>(
             };
             log_reply_failure(
                 "daemon response failed",
-                write_bounded_reply(&stream, &reply, FRAME_TIMEOUT, None),
+                write_bounded_reply(stream, &reply, FRAME_TIMEOUT, None),
             );
         }
         Err(error) if closed_before_request(&error) => {}
-        Err(error) => write_result(&stream, Err(error)),
+        Err(error) => write_result(stream, Err(error)),
     }
 }
 
 fn run_connection_request<H: DaemonHandler>(
-    stream: Arc<UnixStream>,
-    deadline: QueryDeadline,
+    stream: &Arc<UnixStream>,
+    deadline: &QueryDeadline,
     class: RequestClass,
     context: RequestContext,
     args: Vec<String>,
-    handler: Arc<H>,
+    handler: &Arc<H>,
     fallback: Option<SemanticAdmissionFallback>,
 ) {
     let result = if deadline.expired() {
@@ -760,7 +779,7 @@ fn run_connection_request<H: DaemonHandler>(
         )))
     } else {
         guarded_request(
-            &*handler,
+            &**handler,
             AcceptedRequest {
                 context,
                 args,
@@ -769,7 +788,7 @@ fn run_connection_request<H: DaemonHandler>(
         )
     };
     let result = apply_semantic_fallback(result, fallback);
-    let result = if result.is_ok() && discards_late_result(class, &deadline) {
+    let result = if result.is_ok() && discards_late_result(class, deadline) {
         Err(anyhow::anyhow!(coded!(
             TimedOut,
             "query deadline expired or peer closed"
@@ -777,8 +796,8 @@ fn run_connection_request<H: DaemonHandler>(
     } else {
         result
     };
-    let result = normalize_owned_query_timeout(class, result, &deadline);
-    write_result(&stream, result);
+    let result = normalize_owned_query_timeout(class, result, deadline);
+    write_result(stream, result);
 }
 
 fn apply_semantic_fallback(
@@ -837,153 +856,6 @@ fn deadline_observing_class(class: RequestClass) -> bool {
                 class.verb,
                 "search" | "show" | "more" | "ctx" | "refs" | "map" | "status"
             ))
-}
-
-/// Claims each pending spooled request, classifies it before admission, and
-/// checks client withdrawal before a queued request reaches the handler.
-pub(super) fn dispatch_spooled<H: DaemonHandler>(
-    spool: &mut SpoolServer,
-    handler: &Arc<H>,
-    admission: &Arc<RequestAdmission>,
-    state: &ServerState,
-) {
-    for claimed in spool.claim() {
-        if !claimed.is_claimed() {
-            continue;
-        }
-        state.touch();
-        let deadline = claimed.deadline(admission.accepted_budget());
-        if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired before classification"
-            ))));
-            continue;
-        }
-        let (context, args) = match claimed.arguments() {
-            Ok(arguments) => arguments,
-            Err(error) => {
-                if claimed.is_claimed() {
-                    claimed.answer_result(Err(error));
-                }
-                continue;
-            }
-        };
-        if !claimed.is_claimed() {
-            continue;
-        }
-        if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired before classification"
-            ))));
-            continue;
-        }
-        let classified = match crate::cli::classify_daemon_request(&args) {
-            Ok(classified) => classified,
-            Err(error) => {
-                claimed.answer_result(Err(error));
-                continue;
-            }
-        };
-        if !claimed.is_claimed() {
-            continue;
-        }
-        if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired during classification"
-            ))));
-            continue;
-        }
-        let original_class = classified.class;
-        let (_, original_pool) = admission.execution(original_class);
-        let admitted = match admission.admit(classified, args) {
-            Ok(AdmissionDecision::Admitted(admitted)) => admitted,
-            Ok(AdmissionDecision::RootLimit(limit)) => {
-                let snapshot = original_pool.snapshot();
-                let refusal = AdmissionRefusal::new(
-                    original_pool.name(),
-                    snapshot.queue_depth,
-                    snapshot.queue_capacity,
-                    RefusalCause::RootLimit,
-                )
-                .with_active_verb(snapshot.active_verb)
-                .with_root_limit(limit.outstanding, limit.limit);
-                refusal.log();
-                claimed.answer_result(Err(refusal.error().into()));
-                continue;
-            }
-            Err(error) => {
-                claimed.answer_result(Err(error));
-                continue;
-            }
-        };
-        if !claimed.is_claimed() {
-            continue;
-        }
-        if deadline.time_expired() {
-            claimed.answer_result(Err(anyhow::anyhow!(coded!(
-                TimedOut,
-                "spooled request expired during admission"
-            ))));
-            continue;
-        }
-        let class = admitted.class;
-        let args = admitted.args;
-        let permit = admitted.permit;
-        let fallback = admitted.fallback;
-        let (_, pool) = admission.execution(class);
-        let claimed = Arc::new(Mutex::new(Some(claimed)));
-        let job: PooledJob = {
-            let (handler, claimed) = (Arc::clone(handler), Arc::clone(&claimed));
-            Box::new(move || {
-                let _permit = permit;
-                if let Some(claimed) = take_claim(&claimed) {
-                    if !claimed.is_claimed() {
-                        return;
-                    }
-                    let result = if deadline.expired() {
-                        Err(anyhow::anyhow!(coded!(
-                            TimedOut,
-                            "spooled request expired before dispatch"
-                        )))
-                    } else {
-                        guarded_request(
-                            &*handler,
-                            AcceptedRequest {
-                                context,
-                                args,
-                                deadline: deadline.clone(),
-                            },
-                        )
-                    };
-                    let result = apply_semantic_fallback(result, fallback);
-                    let result = if result.is_ok() && discards_late_result(class, &deadline) {
-                        Err(anyhow::anyhow!(coded!(TimedOut, "query deadline expired")))
-                    } else {
-                        result
-                    };
-                    let result = normalize_owned_query_timeout(class, result, &deadline);
-                    claimed.answer_result(result);
-                }
-            })
-        };
-        if let Err((cause, job)) = pool.submit_labeled(class.verb, job) {
-            drop(job);
-            if let Some(claimed) = take_claim(&claimed)
-                && claimed.is_claimed()
-            {
-                let refusal = refusal_for_snapshot(pool.name(), pool.snapshot(), cause);
-                refusal.log();
-                claimed.answer_result(Err(refusal.error().into()));
-            }
-        }
-    }
-}
-
-fn take_claim(claimed: &Mutex<Option<ClaimedSpoolRequest>>) -> Option<ClaimedSpoolRequest> {
-    claimed.lock().ok().and_then(|mut claimed| claimed.take())
 }
 
 #[cfg(test)]

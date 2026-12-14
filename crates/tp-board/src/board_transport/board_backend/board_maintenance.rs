@@ -53,12 +53,56 @@ impl BoardMaintenanceClock {
         }
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "background daemon maintenance reports deduplicated errors on stderr"
+    )]
     pub(super) fn report_once(&mut self, code: &'static str, message: &str) {
         if !self.reported_errors.contains(&code) {
             self.reported_errors.push(code);
             eprintln!("trufflepig: board maintenance {code}: {message}");
         }
     }
+
+    pub(super) fn reap_finished_worker(&mut self, now: Instant) {
+        let Some(finished) = self.running.take() else {
+            return;
+        };
+        match finished.join() {
+            Ok(Ok(Some(summary))) => {
+                self.import_finished(now, &summary);
+                if let Some(code) = summary.retry_error {
+                    self.report_once(code.as_str(), "feedback import deferred");
+                }
+            }
+            Ok(Ok(None)) => {}
+            outcome => {
+                let error = match outcome {
+                    Ok(Err(error)) => error,
+                    _ => BoardError::new(
+                        crate::board_protocol::BoardErrorCode::BoardUnavailable,
+                        "maintenance worker panicked",
+                    ),
+                };
+                self.report_once(error.code.as_str(), &error.message);
+                if self.running_import {
+                    self.import_finished(
+                        now,
+                        &crate::feedback_outbox::ImportSummary {
+                            pending: 1,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MaintenanceWork {
+    ingest: bool,
+    import: bool,
 }
 
 impl BoardHost {
@@ -145,36 +189,7 @@ impl BoardHost {
         {
             return;
         }
-        if let Some(finished) = clock.running.take() {
-            match finished.join() {
-                Ok(Ok(Some(summary))) => {
-                    clock.import_finished(now, &summary);
-                    if let Some(code) = summary.retry_error {
-                        clock.report_once(code.as_str(), "feedback import deferred");
-                    }
-                }
-                Ok(Ok(None)) => {}
-                outcome => {
-                    let error = match outcome {
-                        Ok(Err(error)) => error,
-                        _ => BoardError::new(
-                            crate::board_protocol::BoardErrorCode::BoardUnavailable,
-                            "maintenance worker panicked",
-                        ),
-                    };
-                    clock.report_once(error.code.as_str(), &error.message);
-                    if clock.running_import {
-                        clock.import_finished(
-                            now,
-                            &crate::feedback_outbox::ImportSummary {
-                                pending: 1,
-                                ..Default::default()
-                            },
-                        );
-                    }
-                }
-            }
-        }
+        clock.reap_finished_worker(now);
         let Some((snapshot, refresh_due)) = self.idle_config() else {
             return;
         };
@@ -209,7 +224,10 @@ impl BoardHost {
             .name("board-maintenance".to_owned())
             .spawn(move || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    host.maintain(ingest_due, pending)
+                    host.maintain(MaintenanceWork {
+                        ingest: ingest_due,
+                        import: pending,
+                    })
                 }))
                 .unwrap_or_else(|_| {
                     Err(BoardError::new(
@@ -231,12 +249,11 @@ impl BoardHost {
 
     fn maintain(
         &self,
-        ingest_due: bool,
-        import_due: bool,
+        work: MaintenanceWork,
     ) -> std::result::Result<Option<crate::feedback_outbox::ImportSummary>, BoardError> {
         let config = self.config().map_err(BoardError::from)?;
         let actor = config.system_actor().map_err(BoardError::from)?;
-        let summary = if import_due {
+        let summary = if work.import {
             Some(crate::feedback_outbox::import_pending(
                 &tp_core::runtime_paths::spool_dir(),
                 &mut BoardHostBackendAccess(self, QueryDeadline::after(Duration::from_secs(15))),
@@ -244,7 +261,7 @@ impl BoardHost {
         } else {
             None
         };
-        if ingest_due && config.db_path.is_file() {
+        if work.ingest && config.db_path.is_file() {
             let deadline = QueryDeadline::after(Duration::from_secs(15));
             let ingested = self.ingest(&actor, None, &deadline);
             let checkpointed = self.checkpoint_board_wal();

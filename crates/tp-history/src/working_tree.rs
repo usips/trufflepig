@@ -22,6 +22,10 @@ const MAX_DIFF_LINES: usize = 100_000;
 #[cfg(test)]
 mod tests;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.10 working-tree vs captured-tip diff and staging loop"
+)]
 pub(super) fn since_uncommitted(
     history: &History,
     store: &mut Store,
@@ -83,10 +87,17 @@ pub(super) fn since_uncommitted(
             if let Some(expected) = target.as_ref().and_then(|target| target.revision.as_deref()) {
                 ensure!(new.as_deref().is_some_and(|bytes| ContentRevision::of(bytes).to_string() == expected), coded!(StaleHandle, "selected source differs from published revision"));
             }
-            if old.is_none() && new.is_none() && current.is_some() {
+            if old.is_none()
+                && new.is_none()
+                && let Some((_, status)) = current
+            {
                 excluded += 1;
-                let status = &current.expect("covered exclusion").1;
-                retain_entry(&mut entries, &mut entry_bytes, entry_cost + status.len(), unavailable(path, status))?;
+                retain_entry(
+                    &mut entries,
+                    &mut entry_bytes,
+                    entry_cost + status.len(),
+                    unavailable(path, status),
+                )?;
                 continue;
             }
             if old == new { continue; }

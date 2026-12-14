@@ -1,4 +1,5 @@
 use super::*;
+use crate::board_backend::BoardBackend;
 use crate::board_ids::{PlanId, TaskId};
 use crate::board_protocol::{
     BoardOp, BoardRequest, BoardResult, ClaimResume, CommitCoauthor, CommitLinkResult,
@@ -156,7 +157,7 @@ fn scan(board: &mut LocalBoard, commit: LinkedCommit) -> CommitLinkResult {
     result
 }
 
-fn claim_for(board: &LocalBoard, oid: GitOid, task: TaskId) -> Option<i64> {
+fn claim_for(board: &LocalBoard, oid: &GitOid, task: TaskId) -> Option<i64> {
     board
         .conn
         .query_row(
@@ -178,6 +179,10 @@ fn unix_now() -> i64 {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-plan commit scan idempotency test"
+)]
 fn scan_event_keeps_multiplan_task_model_and_claim_evidence_and_is_idempotent() {
     let directory = tp_test_support::scratch("board-commit-attribution-");
     let mut board = LocalBoard::open_path(
@@ -207,12 +212,18 @@ fn scan_event_keeps_multiplan_task_model_and_claim_evidence_and_is_idempotent() 
     let linked = scan(&mut board, commit.clone());
     assert_eq!(linked.unknown_workers, vec![unknown_worker]);
     assert_eq!(linked.inserted, 2);
-    assert_eq!(claim_for(&board, commit.oid, first_task), Some(first_claim));
     assert_eq!(
-        claim_for(&board, commit.oid, second_task),
+        claim_for(&board, &commit.oid, first_task),
+        Some(first_claim)
+    );
+    assert_eq!(
+        claim_for(&board, &commit.oid, second_task),
         Some(second_claim)
     );
-    assert_eq!(claim_for(&board, commit.oid, third_task), Some(third_claim));
+    assert_eq!(
+        claim_for(&board, &commit.oid, third_task),
+        Some(third_claim)
+    );
     let (summary, harness, origin_harness, origin_session): (String, String, String, String) =
         board
             .conn
@@ -333,7 +344,7 @@ fn claim_attribution_requires_vendor_and_strict_observed_time_window() {
         );
         scan(&mut board, commit.clone());
         assert_eq!(
-            claim_for(&board, commit.oid, task),
+            claim_for(&board, &commit.oid, task),
             expected,
             "{oid} at {at}"
         );
@@ -352,7 +363,7 @@ fn claim_attribution_requires_vendor_and_strict_observed_time_window() {
     );
     scan(&mut board, open_commit.clone());
     assert_eq!(
-        claim_for(&board, open_commit.oid, open_task),
+        claim_for(&board, &open_commit.oid, open_task),
         Some(open_claim)
     );
 }
@@ -446,7 +457,7 @@ fn takeover_intervals_keep_commits_with_the_original_claim_and_leave_boundary_un
             Vec::new(),
         );
         scan(&mut board, commit.clone());
-        assert_eq!(claim_for(&board, commit.oid, task), expected);
+        assert_eq!(claim_for(&board, &commit.oid, task), expected);
     }
 }
 
@@ -526,7 +537,7 @@ fn overlapping_claim_windows_stay_unassigned_even_when_only_one_vendor_matches()
         Vec::new(),
     );
     scan(&mut board, commit.clone());
-    assert_eq!(claim_for(&board, commit.oid, task), None);
+    assert_eq!(claim_for(&board, &commit.oid, task), None);
 }
 
 #[test]

@@ -18,13 +18,11 @@ fn fifo_descriptor_does_not_block_exit() {
     let directory = tp_test_support::scratch("web-fifo-exit-");
     let descriptor = directory.path().join("board-web.json");
     let path = std::ffi::CString::new(descriptor.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: mkfifo receives a fresh scratch path and its result is checked.
-    assert_eq!(
-        unsafe { libc::mkfifo(path.as_ptr(), 0o600) },
-        0,
-        "mkfifo failed: {}",
-        io::Error::last_os_error()
-    );
+    #[expect(unsafe_code, reason = "create FIFO fixture via POSIX mkfifo")]
+    let created =
+        // SAFETY: mkfifo receives a fresh NUL-terminated scratch path and its result is checked.
+        unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    assert_eq!(created, 0, "mkfifo failed: {}", io::Error::last_os_error());
     let status = run_shutdown_child(directory.path(), "fifo_descriptor_does_not_block_exit");
     assert!(
         status.success(),
@@ -88,12 +86,15 @@ fn exit_through_signal_waiter(runtime: &Path, require_exit_lock: bool) -> ! {
     }
     eprintln!("{CHILD_PATH_MARKER}");
     let waiter = signal_shutdown::spawn_exit_waiter(published).unwrap();
-    // SAFETY: the handle names our live waiter, which inherited the blocked
-    // mask. A thread-directed signal cannot hit the test harness's main thread.
-    assert_eq!(
-        unsafe { libc::pthread_kill(waiter.as_pthread_t(), libc::SIGTERM) },
-        0
-    );
+    #[expect(
+        unsafe_code,
+        reason = "send test SIGTERM to waiter thread via POSIX pthread_kill"
+    )]
+    let killed =
+        // SAFETY: the handle names our live waiter, which inherited the blocked
+        // mask. A thread-directed signal cannot hit the test harness's main thread.
+        unsafe { libc::pthread_kill(waiter.as_pthread_t(), libc::SIGTERM) };
+    assert_eq!(killed, 0);
     waiter.join().unwrap();
     panic!("the signal waiter returned instead of exiting");
 }

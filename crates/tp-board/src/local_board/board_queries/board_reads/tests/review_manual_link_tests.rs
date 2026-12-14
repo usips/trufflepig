@@ -65,6 +65,10 @@ fn reviewer(harness: &str, session: &str) -> BoardActor {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step review manual-link scenario test"
+)]
 fn review_keeps_manual_linkers_outside_entry_filters_and_marks_unknown_history() {
     let (_directory, mut board) = database();
     let BoardResult::Change(created) = call(

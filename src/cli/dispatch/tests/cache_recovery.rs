@@ -56,7 +56,7 @@ fn cold_index_waits_only_for_maintenance_slice_behind_held_writer_lease() -> Res
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(store.generation()?, 0);
 
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--no-daemon".to_owned(),
         "search".to_owned(),
         "sym:leased".to_owned(),
@@ -92,7 +92,7 @@ fn invalid_cache_error_names_the_selected_path_and_recovery_options() -> Result<
     let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("cache-file");
     std::fs::write(&cache, "not a directory")?;
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--no-daemon".to_owned(),
         "search".to_owned(),
         "sym:missing".to_owned(),
@@ -123,7 +123,7 @@ fn no_daemon_map_reports_selected_cache_and_cache_free_source_fallback() -> Resu
     let cache = scratch.path().join("cache-file");
     let marker = b"preserve this selected cache path\n";
     std::fs::write(&cache, marker)?;
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--root".to_owned(),
         root.path().display().to_string(),
         "--cache".to_owned(),
@@ -153,7 +153,7 @@ fn expired_read_does_not_create_a_cache_or_start_reconciliation() -> Result<()> 
     let root = tp_test_support::try_scratch_dir()?;
     let scratch = tp_test_support::try_scratch_dir()?;
     let cache = scratch.path().join("not-created");
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--no-daemon".to_owned(),
         "search".to_owned(),
         "sym:missing".to_owned(),
@@ -178,7 +178,7 @@ fn status_reports_warming_without_creating_an_index() -> Result<()> {
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
     lease.lock_exclusive()?;
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--root".to_owned(),
         root.path().display().to_string(),
         "--format".to_owned(),
@@ -188,7 +188,7 @@ fn status_reports_warming_without_creating_an_index() -> Result<()> {
         "status".to_owned(),
     ])?;
 
-    let output = super::super::local(root.path(), cache.path(), &options, false)?;
+    let output = crate::cli::local(root.path(), cache.path(), &options, false)?;
     let status: serde_json::Value = serde_json::from_str(&output)?;
     assert_eq!(status["state"], "warming", "{status}");
     assert!(!cache.path().join("index.sqlite3").exists());
@@ -202,7 +202,7 @@ fn doctor_uses_an_unpublished_view_when_the_writer_lease_is_held() -> Result<()>
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
     lease.lock_exclusive()?;
-    let options = super::super::parse(&[
+    let options = crate::cli::parse(&[
         "--root".to_owned(),
         root.path().display().to_string(),
         "--format".to_owned(),
@@ -212,7 +212,7 @@ fn doctor_uses_an_unpublished_view_when_the_writer_lease_is_held() -> Result<()>
         "doctor".to_owned(),
     ])?;
 
-    let output = super::super::local(root.path(), cache.path(), &options, true)?;
+    let output = crate::cli::local(root.path(), cache.path(), &options, true)?;
     let _doctor: serde_json::Value = serde_json::from_str(&output)?;
     assert!(!cache.path().join("index.sqlite3").exists());
     Ok(())

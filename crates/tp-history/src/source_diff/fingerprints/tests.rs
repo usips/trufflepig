@@ -52,8 +52,7 @@ fn fingerprint_and_original_byte_histograms_and_occurrences_agree() {
         let hashed_matches = correspond_fingerprints(
             &facts(before, &old),
             &facts(after, &new),
-            old.status == "complete",
-            new.status == "complete",
+            old.status == "complete" && new.status == "complete",
             Some(&before_lines),
             Some(&after_lines),
         )
@@ -69,15 +68,14 @@ fn fingerprint_only_matches_require_unambiguous_content() {
         fingerprint: ContentRevision::of(b"body"),
         span: ByteSpan { start: 0, end: 4 },
     };
-    let rows = correspond_fingerprints(&[fact], &[fact], true, true, None, None).unwrap();
+    let rows = correspond_fingerprints(&[fact], &[fact], true, None, None).unwrap();
     assert_eq!(rows[0].after, Some(0));
-    let rows =
-        correspond_fingerprints(&[fact, fact], &[fact, fact], true, true, None, None).unwrap();
+    let rows = correspond_fingerprints(&[fact, fact], &[fact, fact], true, None, None).unwrap();
     assert!(
         rows.iter()
             .all(|row| row.relation == DeclarationRelation::Uncertain)
     );
-    let rows = correspond_fingerprints(&[fact], &[], true, false, None, None).unwrap();
+    let rows = correspond_fingerprints(&[fact], &[], false, None, None).unwrap();
     assert_eq!(rows[0].relation, DeclarationRelation::Uncertain);
 }
 
@@ -92,5 +90,5 @@ fn fingerprint_snapshots_reject_invalid_coordinates() {
         fingerprint: ContentRevision::of(b"body"),
         span: ByteSpan { start: 0, end: 10 },
     };
-    assert!(correspond_fingerprints(&[fact], &[], true, true, Some(&lines), Some(&lines)).is_err());
+    assert!(correspond_fingerprints(&[fact], &[], true, Some(&lines), Some(&lines)).is_err());
 }

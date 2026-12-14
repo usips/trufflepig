@@ -37,7 +37,7 @@ impl RegisteredWorkspace {
     fn load(candidate: &Path, base: &Path) -> Self {
         let config_path = match resolve_path(candidate, base) {
             Ok(path) => path,
-            Err(error) => return Self::unavailable(base.join(candidate), error),
+            Err(error) => return Self::unavailable(base.join(candidate), &error),
         };
         match WorkspaceConfig::load(&config_path) {
             Ok(config) => Self {
@@ -47,11 +47,11 @@ impl RegisteredWorkspace {
                 members: config.members.into_iter().map(Into::into).collect(),
                 error: None,
             },
-            Err(error) => Self::unavailable(config_path, error),
+            Err(error) => Self::unavailable(config_path, &error),
         }
     }
 
-    fn unavailable(config_path: PathBuf, error: anyhow::Error) -> Self {
+    fn unavailable(config_path: PathBuf, error: &anyhow::Error) -> Self {
         let name = if config_path
             .file_name()
             .is_some_and(|name| name == CONFIG_NAME)

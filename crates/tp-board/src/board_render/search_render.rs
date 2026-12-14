@@ -30,7 +30,7 @@ pub(super) fn render(
         candidate.result = BoardResult::Search(visible);
         render_complete(
             &candidate,
-            BoardOmitted {
+            &BoardOmitted {
                 entries: omitted,
                 ..BoardOmitted::default()
             },

@@ -3,11 +3,19 @@
 use super::super::commit_link_authority::{
     TaskLinkReceipt, plan_commit_entry, record_plan_link, require_link_authority, task_link_receipt,
 };
-use super::*;
+use super::{
+    BoardChange, BoardError, BoardErrorCode, BoardReply, BoardResult, EntryKind, LinkedCommit,
+    TaskId, Transaction, WriteContext, insert_commit_row, insert_event, invalid, params, sql_error,
+    sql_number, task_claims,
+};
 
 /// Manual links name the linker and record `manual` provenance. Relinking the
 /// same task replays the original receipt; linking another task of the plan
 /// writes a new event without duplicating the plan link.
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split manual link_commit replay check and link persistence"
+)]
 pub(in crate::local_board) fn link_commit(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -31,7 +39,7 @@ pub(in crate::local_board) fn link_commit(
     }
     insert_commit_row(tx, commit)?;
     let existing_entry = plan_commit_entry(tx, commit, plan)?;
-    if let Some(receipt) = task_link_receipt(tx, &commit.repo_key, commit.oid, task)? {
+    if let Some(receipt) = task_link_receipt(tx, &commit.repo_key, &commit.oid, task)? {
         let plan_entry = existing_entry.ok_or_else(|| {
             invalid(
                 BoardErrorCode::InvalidState,

@@ -56,17 +56,25 @@ pub fn request(cache: &Path, args: &[String], context: &RequestContext) -> Resul
 
 /// [`request`] waiting for the reply only until `deadline`, so a daemon that
 /// forwards never waits longer than the client in front of it.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "transport API takes owned QueryDeadline consistently with router_request_by"
+)]
 pub fn request_by(
     cache: &Path,
     args: &[String],
     context: &RequestContext,
     deadline: QueryDeadline,
 ) -> Result<Option<String>> {
-    exchange(cache, &arguments(args, context), deadline, connect)
+    exchange(cache, &arguments(args, context), &deadline, connect)
 }
 
 /// Requests a root daemon or workspace coordinator, retiring a replaced owner
 /// from this installation before sending the caller's request.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "transport API takes owned QueryDeadline consistently with router_request_by"
+)]
 pub fn request_index_owner_by(
     cache: &Path,
     args: &[String],
@@ -76,14 +84,14 @@ pub fn request_index_owner_by(
     exchange(
         cache,
         &arguments(args, context),
-        deadline,
+        &deadline,
         connect_index_owner,
     )
 }
 
 fn arguments(args: &[String], context: &RequestContext) -> DaemonRequest {
     DaemonRequest::Arguments {
-        context: context.clone(),
+        context: Box::new(context.clone()),
         args: args.to_vec(),
     }
 }
@@ -93,7 +101,7 @@ pub fn stop(cache: &Path) -> Result<String> {
     Ok(exchange(
         cache,
         &DaemonRequest::Stop,
-        QueryDeadline::after(CLIENT_REPLY_WAIT),
+        &QueryDeadline::after(CLIENT_REPLY_WAIT),
         connect,
     )?
     .unwrap_or_else(|| "{\"status\":\"not_running\"}".to_owned()))
@@ -165,7 +173,7 @@ fn unreachable(kind: ErrorKind) -> bool {
 fn exchange(
     cache: &Path,
     request: &DaemonRequest,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     dial: impl FnOnce(&Path, &QueryDeadline) -> Result<Option<UnixStream>>,
 ) -> Result<Option<String>> {
     request.validate()?;
@@ -174,10 +182,10 @@ fn exchange(
         !wait_budget.is_zero(),
         coded!(TimedOut, "phase=connecting no time left to reach a daemon")
     );
-    let Some(stream) = dial(cache, &deadline)? else {
+    let Some(stream) = dial(cache, deadline)? else {
         return Ok(None);
     };
-    exchange_connected(stream, request, &deadline, wait_budget).map(Some)
+    exchange_connected(stream, request, deadline, wait_budget).map(Some)
 }
 
 fn connect(cache: &Path, deadline: &QueryDeadline) -> Result<Option<UnixStream>> {

@@ -1,3 +1,5 @@
+mod command;
+
 use super::*;
 use std::process::Command;
 

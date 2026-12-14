@@ -124,7 +124,7 @@ pub fn build_chain_for_base<'a, E>(
 
 fn build_base_chain<'a, E>(
     base: &'a str,
-    indices: &mut Vec<RegistrationIndex>,
+    indices: &mut [RegistrationIndex],
     registrations: &'a [Registration<E>],
 ) -> ChainGraph<'a, E> {
     // Stable sorting groups priorities without imposing an order within a tie.

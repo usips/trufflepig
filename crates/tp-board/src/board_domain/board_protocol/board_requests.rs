@@ -53,7 +53,7 @@ impl DoneTasksPeriod {
                     && range
                         .end
                         .checked_sub(range.start)
-                        .map_or(false, |duration| duration <= DONE_TASK_PERIOD_MAX_SECS);
+                        .is_some_and(|duration| duration <= DONE_TASK_PERIOD_MAX_SECS);
                 if !valid {
                     bail!(coded!(
                         InvalidOptions,
@@ -110,7 +110,7 @@ impl FromStr for BoardRequestKey {
             return Err("board receipt key must contain 64 hexadecimal characters".into());
         }
         let mut bytes = [0; 32];
-        for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let high = hex_nibble(pair[0]).ok_or_else(|| {
                 "board receipt key must contain only hexadecimal characters".to_owned()
             })?;
@@ -245,13 +245,13 @@ impl BoardRequest {
         }
         if let Some(origin) = &self.origin {
             origin.validate_for_request(self.trusted_internal)?;
-            if let Some(peer_ip) = origin.peer_ip {
-                if self.observed_peer_ip != Some(peer_ip) {
-                    bail!(coded!(
-                        InvalidOrigin,
-                        "peer IP must be observed by the server"
-                    ));
-                }
+            if let Some(peer_ip) = origin.peer_ip
+                && self.observed_peer_ip != Some(peer_ip)
+            {
+                bail!(coded!(
+                    InvalidOrigin,
+                    "peer IP must be observed by the server"
+                ));
             }
         }
         if let Some(head) = self.trusted_head {
@@ -293,6 +293,10 @@ impl BoardRequest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "debt: P98.9 box large BoardOp variants in layout pass"
+)]
 pub enum BoardOp {
     Hello {
         model: String,

@@ -4,8 +4,6 @@
 extern crate tp_core;
 
 mod blame;
-#[cfg(test)]
-mod command_tests;
 mod commands;
 mod comparison;
 pub mod history_worker;

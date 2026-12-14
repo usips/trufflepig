@@ -389,9 +389,7 @@ fn plain_release_moves_reject_revoked_expired_and_wrong_plan_assign_grants() {
             crate::local_board::board_authority::write_revoke(
                 tx,
                 ctx,
-                &crate::board_protocol::BoardOp::Revoke {
-                    entry: grant.clone(),
-                },
+                &crate::board_protocol::BoardOp::Revoke { entry: grant },
             )
         })
         .unwrap();

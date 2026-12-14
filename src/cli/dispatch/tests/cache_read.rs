@@ -9,7 +9,7 @@ use std::{
 };
 
 fn no_daemon_search(root: &Path, cache: &Path, query: &str) -> Arguments {
-    super::super::parse(&[
+    crate::cli::parse(&[
         "--root".into(),
         root.display().to_string(),
         "--cache".into(),
@@ -41,7 +41,7 @@ fn no_daemon_history(root: &Path, cache: &Path, verb: &str, target: Option<&str>
     if let Some(target) = target {
         args.push(target.into());
     }
-    super::super::parse(&args).unwrap()
+    crate::cli::parse(&args).unwrap()
 }
 
 fn run_git(root: &Path, args: &[&str]) {

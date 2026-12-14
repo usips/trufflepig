@@ -254,8 +254,8 @@ fn assert_root_limit(request: PendingRequest, pool: &str, outstanding: usize, ca
 }
 
 fn forwarded_replacement(
-    cache: PathBuf,
-    args: Vec<String>,
+    cache: &Path,
+    args: &[String],
     forwarded: &mpsc::Receiver<(String, String, String)>,
 ) -> PendingRequest {
     let started = Instant::now();
@@ -264,7 +264,11 @@ fn forwarded_replacement(
             started.elapsed() < PROBE_RETRY_BUDGET,
             "disconnected request kept the root reservation through the retry budget"
         );
-        let request = request_async(cache.clone(), args.clone(), "root A replacement probe");
+        let request = request_async(
+            cache.to_path_buf(),
+            args.to_owned(),
+            "root A replacement probe",
+        );
         loop {
             match request.receiver.try_recv() {
                 Ok(result) => {
@@ -331,7 +335,7 @@ fn disconnect_forwarded_request(
     tp_core::daemon_transport::daemon_wire_protocol::write_request(
         &mut client,
         &tp_core::daemon_transport::daemon_wire_protocol::DaemonRequest::Arguments {
-            context: tp_core::request_context::RequestContext::new(None, None),
+            context: Box::new(tp_core::request_context::RequestContext::new(None, None)),
             args,
         },
     )
@@ -388,6 +392,10 @@ fn disconnect_forwarded_request(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end multi-tier router/workspace admission scenario asserts interleaved lane states"
+)]
 fn router_caps_overlapping_workspace_work_while_roots_keep_other_lanes_live() {
     let (blocked_tx, blocked_rx) = mpsc::channel();
     let regex_release = Arc::new((Mutex::new(false), Condvar::new()));
@@ -536,8 +544,8 @@ fn router_caps_overlapping_workspace_work_while_roots_keep_other_lanes_live() {
     );
 
     let regex_replacement = forwarded_replacement(
-        router_cache.clone(),
-        workspace_args(
+        &router_cache,
+        &workspace_args(
             &config_a,
             &root_a_path,
             &["search", "ws:all", "re:replacement"],

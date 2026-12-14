@@ -36,7 +36,7 @@ fn fixture() -> SeedMemoFixture {
 }
 
 fn publish_member_index(fixture: &SeedMemoFixture) {
-    super::super::Store::open(&fixture.member_root, &fixture.member_cache)
+    crate::store::Store::open(&fixture.member_root, &fixture.member_cache)
         .unwrap()
         .index()
         .unwrap();
@@ -112,7 +112,7 @@ fn capped_seed_expiry_is_memoized_while_the_original_caller_lives() {
         &fixture.worktree_root,
         &fixture.worktree_cache,
         MAX_SEED_SOURCE_BYTES,
-        QueryDeadline::after(Duration::from_millis(40)),
+        &QueryDeadline::after(Duration::from_millis(40)),
         Some(&identity),
         Some(&caller_deadline),
     );
@@ -153,7 +153,7 @@ fn expired_original_caller_does_not_receive_a_skipped_memo() {
             &fixture.worktree_root,
             &fixture.worktree_cache,
             MAX_SEED_SOURCE_BYTES,
-            QueryDeadline::after(Duration::from_secs(1)),
+            &QueryDeadline::after(Duration::from_secs(1)),
             Some(&identity),
             Some(&expired_caller),
         ),

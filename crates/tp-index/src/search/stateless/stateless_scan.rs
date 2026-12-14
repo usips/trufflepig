@@ -80,44 +80,25 @@ pub(super) fn search_root(
             current.complete = false;
             current.unsearched_lower_bound |= current.path_catalog_truncated;
             current.unsearched_files = current.unsearched_files.max(1);
-            return Ok(empty_set(current, query, options));
+            return Ok(empty_set(&current, query, options));
         }
         store::current_source::register_paths(&store, paths.iter().map(String::as_str))?;
         if !query.regex && !filename_only {
-            if needs_path_catalog {
-                let selected = query.path.bind(&store.conn)?;
-                paths.retain(|path| selected.matches(path));
-            }
-            current_walk::order_for_reading(&mut paths, origin);
-            if file_query {
-                let found = run_lanes(&store, &effective_query, cache_exclusion, deadline)?;
-                if found.hits.len() >= options.page_limit.max(1) {
-                    current.body_lane = Some("skipped");
-                    current.stop(LIMIT_BODIES_SKIPPED, paths.len(), None);
-                } else {
-                    source_reads::read_current_sources(
-                        &store,
-                        &paths,
-                        prefilter.as_mut(),
-                        &mut cutoff,
-                        &mut current,
-                    )?;
-                    current.body_lane = Some(if current.limit.is_some() {
-                        "partial"
-                    } else {
-                        "complete"
-                    });
-                }
-                path_first = Some(found);
-            } else {
-                source_reads::read_current_sources(
-                    &store,
-                    &paths,
-                    prefilter.as_mut(),
-                    &mut cutoff,
-                    &mut current,
-                )?;
-            }
+            path_first = populate_current_sources(
+                &store,
+                query,
+                &effective_query,
+                origin,
+                cache_exclusion,
+                deadline,
+                options,
+                file_query,
+                needs_path_catalog,
+                &mut paths,
+                prefilter.as_mut(),
+                &mut cutoff,
+                &mut current,
+            )?;
         }
     }
 
@@ -163,6 +144,53 @@ pub(super) fn search_root(
         options.rerank_requested,
     );
     Ok(set)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper carries stateless search inputs and mutable walk/coverage state"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "internal helper forwards query mode flags from search_root"
+)]
+fn populate_current_sources(
+    store: &Store,
+    query: &Query,
+    effective_query: &Query,
+    origin: &InvocationDirectory,
+    cache_exclusion: &Path,
+    deadline: &QueryDeadline,
+    options: CurrentSearchOptions,
+    file_query: bool,
+    needs_path_catalog: bool,
+    paths: &mut Vec<String>,
+    prefilter: Option<&mut LiteralPrefilter>,
+    cutoff: &mut ReadCutoff,
+    current: &mut CurrentCoverage,
+) -> Result<Option<ResultSet>> {
+    if needs_path_catalog {
+        let selected = query.path.bind(&store.conn)?;
+        paths.retain(|path| selected.matches(path));
+    }
+    current_walk::order_for_reading(paths, origin);
+    if !file_query {
+        source_reads::read_current_sources(store, paths, prefilter, cutoff, current)?;
+        return Ok(None);
+    }
+    let found = run_lanes(store, effective_query, cache_exclusion, deadline)?;
+    if found.hits.len() >= options.page_limit.max(1) {
+        current.body_lane = Some("skipped");
+        current.stop(LIMIT_BODIES_SKIPPED, paths.len(), None);
+    } else {
+        source_reads::read_current_sources(store, paths, prefilter, cutoff, current)?;
+        current.body_lane = Some(if current.limit.is_some() {
+            "partial"
+        } else {
+            "complete"
+        });
+    }
+    Ok(Some(found))
 }
 
 fn run_lanes(
@@ -332,7 +360,7 @@ fn live_coverage(set: &ResultSet, query: &Query) -> CurrentCoverage {
 
 /// A truncated empty page whose coverage explains why nothing was searched.
 pub(super) fn empty_set(
-    current: CurrentCoverage,
+    current: &CurrentCoverage,
     query: &Query,
     options: CurrentSearchOptions,
 ) -> ResultSet {
@@ -344,7 +372,7 @@ pub(super) fn empty_set(
     };
     coverage::apply(
         &mut set,
-        &current,
+        current,
         FollowUp::Search(query),
         options.semantic_requested,
         options.rerank_requested,

@@ -13,7 +13,12 @@ use super::super::{
 };
 use crate::board_actor::BoardRecipient;
 use crate::board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey};
-use crate::board_protocol::*;
+use crate::board_protocol::{
+    AuthorityRole, BoardErrorCode, BoardReply, BoardResult, EntryCursor, EntryRecord, EntryState,
+    EntryView, FeedbackMetadata, FeedbackRecord, FeedbackVia, LinkedCommit, PlanLifecycleState,
+    PlanRecord, PlanView, ProposalRecord, ReadScope, RepoRegistration, RepoScanTarget,
+    ReviewEvidence, RevisionDiff, RevisionRecord, RevisionSource, TaskRecord,
+};
 use crate::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, ProposalState};
 use crate::local_board::board_writes::task_claims;
 use tp_core::request_context::HarnessLabel;
@@ -83,8 +88,8 @@ pub(in crate::local_board) fn show(
     Ok(BoardReply::new("local", result))
 }
 
-fn decode_json<T: serde::de::DeserializeOwned>(body: String) -> Result<T, BoardError> {
-    serde_json::from_str(&body)
+fn decode_json<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, BoardError> {
+    serde_json::from_str(body)
         .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))
 }
 

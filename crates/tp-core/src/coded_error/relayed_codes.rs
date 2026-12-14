@@ -40,7 +40,11 @@ pub fn relayed_error(text: String) -> anyhow::Error {
 pub fn named_codes(error: &anyhow::Error) -> impl Iterator<Item = ErrorCode> + '_ {
     error.chain().flat_map(|cause| {
         let (leading, relayed) = if let Some(coded) = cause.downcast_ref::<CodedError>() {
-            let relayed = coded.is_relayed().then(|| coded.message()).unwrap_or("");
+            let relayed = if coded.is_relayed() {
+                coded.message()
+            } else {
+                ""
+            };
             (Some(coded.code()), relayed)
         } else if let Some(uncoded) = cause.downcast_ref::<UncodedRelayedText>() {
             (None, uncoded.text.as_str())

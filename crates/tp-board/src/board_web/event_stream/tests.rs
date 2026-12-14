@@ -110,7 +110,7 @@ impl FakeFeed {
                 .iter()
                 .filter(|event| event.seq > after)
                 .filter(|event| {
-                    plan.map_or(true, |plan| {
+                    plan.is_none_or(|plan| {
                         event.plan == Some(plan) || relevant.contains(&(event.seq.get(), plan))
                     })
                 })

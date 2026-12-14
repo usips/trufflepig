@@ -81,112 +81,121 @@ pub(super) fn resolve(conn: &mut Connection, class_index: &PhpClassIndex) -> Res
     let transaction = conn.transaction()?;
     let mut last_id = 0_i64;
     loop {
-        let occurrences = {
-            let mut statement = transaction.prepare(
-                "SELECT o.id,o.file_id,o.name,o.start,o.end,o.role,o.candidates,o.provenance FROM occurrences o JOIN files f ON f.id=o.file_id WHERE o.id>?1 AND f.language='php' AND ((o.role='type' AND o.provenance='php_fqcn') OR (o.role='import' AND o.provenance='php_import')) ORDER BY o.id LIMIT ?2",
-            )?;
-            let mut rows = statement.query(params![last_id, OCCURRENCE_BATCH as i64])?;
-            let mut batch = Vec::with_capacity(OCCURRENCE_BATCH);
-            while let Some(row) = rows.next()? {
-                batch.push(PhpNameOccurrence {
-                    id: row.get(0)?,
-                    file_id: row.get(1)?,
-                    name: row.get(2)?,
-                    start: row.get(3)?,
-                    end: row.get(4)?,
-                    role: row.get(5)?,
-                    candidates: row.get(6)?,
-                    provenance: row.get(7)?,
-                });
-            }
-            batch
-        };
+        let occurrences = load_occurrence_batch(&transaction, last_id)?;
         if occurrences.is_empty() {
             break;
         }
-
         for occurrence in occurrences {
             last_id = occurrence.id;
-            if occurrence.provenance == "xenforo_generated_placeholder"
-                || is_xfcp_name(&occurrence.name)
-            {
-                continue;
-            }
-            let Some(key) = normalized_fqcn(&occurrence.name) else {
-                continue;
-            };
-            let indexed = class_index.candidates(&key);
-            if indexed.is_empty() {
-                continue;
-            }
-
-            let mut all_candidates = serde_json::from_str::<Vec<i64>>(&occurrence.candidates)?;
-            let mut cross_file_candidates =
-                Vec::with_capacity(indexed.len().min(MAX_CANDIDATES + 1));
-            for candidate in indexed
-                .iter()
-                .filter(|candidate| candidate.file_id != occurrence.file_id)
-                .take(MAX_CANDIDATES + 1)
-            {
-                cross_file_candidates.push(candidate.definition_id);
-                all_candidates.push(candidate.definition_id);
-            }
-            all_candidates.sort_unstable();
-            all_candidates.dedup();
-            let truncated = cross_file_candidates.len() > MAX_CANDIDATES
-                || all_candidates.len() > MAX_CANDIDATES;
-            all_candidates.truncate(MAX_CANDIDATES);
-            if all_candidates.is_empty() && !truncated {
-                continue;
-            }
-
-            let mut provenance = occurrence.provenance;
-            provenance.push_str(";php_fqcn_candidate_lookup");
-            if truncated {
-                provenance.push_str(";php_candidates_truncated");
-            }
-            transaction.execute(
-                "UPDATE occurrences SET candidates=?1,provenance=?2 WHERE id=?3",
-                params![
-                    serde_json::to_string(&all_candidates)?,
-                    provenance,
-                    occurrence.id
-                ],
-            )?;
-
-            let owner: Option<i64> = transaction
-                .query_row(
-                    "SELECT id FROM definitions WHERE file_id=?1 AND start<=?2 AND end>=?3 ORDER BY (end-start),id LIMIT 1",
-                    params![occurrence.file_id, occurrence.start, occurrence.end],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(owner) = owner else {
-                continue;
-            };
-            let relationship_kind = if occurrence.role == "import" {
-                "php_import_candidate"
-            } else {
-                "php_type_candidate"
-            };
-            for candidate in cross_file_candidates.into_iter().take(MAX_CANDIDATES) {
-                transaction.execute(
-                    "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                    params![
-                        owner,
-                        candidate,
-                        relationship_kind,
-                        occurrence.file_id,
-                        occurrence.start,
-                        occurrence.end,
-                        provenance
-                    ],
-                )?;
-            }
+            resolve_occurrence(&transaction, class_index, occurrence)?;
         }
     }
-
     transaction.commit()?;
+    Ok(())
+}
+
+fn load_occurrence_batch(
+    transaction: &rusqlite::Transaction<'_>,
+    last_id: i64,
+) -> Result<Vec<PhpNameOccurrence>> {
+    let mut statement = transaction.prepare(
+        "SELECT o.id,o.file_id,o.name,o.start,o.end,o.role,o.candidates,o.provenance FROM occurrences o JOIN files f ON f.id=o.file_id WHERE o.id>?1 AND f.language='php' AND ((o.role='type' AND o.provenance='php_fqcn') OR (o.role='import' AND o.provenance='php_import')) ORDER BY o.id LIMIT ?2",
+    )?;
+    let mut rows = statement.query(params![last_id, OCCURRENCE_BATCH as i64])?;
+    let mut batch = Vec::with_capacity(OCCURRENCE_BATCH);
+    while let Some(row) = rows.next()? {
+        batch.push(PhpNameOccurrence {
+            id: row.get(0)?,
+            file_id: row.get(1)?,
+            name: row.get(2)?,
+            start: row.get(3)?,
+            end: row.get(4)?,
+            role: row.get(5)?,
+            candidates: row.get(6)?,
+            provenance: row.get(7)?,
+        });
+    }
+    Ok(batch)
+}
+
+fn resolve_occurrence(
+    transaction: &rusqlite::Transaction<'_>,
+    class_index: &PhpClassIndex,
+    occurrence: PhpNameOccurrence,
+) -> Result<()> {
+    if occurrence.provenance == "xenforo_generated_placeholder" || is_xfcp_name(&occurrence.name) {
+        return Ok(());
+    }
+    let Some(key) = normalized_fqcn(&occurrence.name) else {
+        return Ok(());
+    };
+    let indexed = class_index.candidates(&key);
+    if indexed.is_empty() {
+        return Ok(());
+    }
+
+    let mut all_candidates = serde_json::from_str::<Vec<i64>>(&occurrence.candidates)?;
+    let mut cross_file_candidates = Vec::with_capacity(indexed.len().min(MAX_CANDIDATES + 1));
+    for candidate in indexed
+        .iter()
+        .filter(|candidate| candidate.file_id != occurrence.file_id)
+        .take(MAX_CANDIDATES + 1)
+    {
+        cross_file_candidates.push(candidate.definition_id);
+        all_candidates.push(candidate.definition_id);
+    }
+    all_candidates.sort_unstable();
+    all_candidates.dedup();
+    let truncated =
+        cross_file_candidates.len() > MAX_CANDIDATES || all_candidates.len() > MAX_CANDIDATES;
+    all_candidates.truncate(MAX_CANDIDATES);
+    if all_candidates.is_empty() && !truncated {
+        return Ok(());
+    }
+
+    let mut provenance = occurrence.provenance;
+    provenance.push_str(";php_fqcn_candidate_lookup");
+    if truncated {
+        provenance.push_str(";php_candidates_truncated");
+    }
+    transaction.execute(
+        "UPDATE occurrences SET candidates=?1,provenance=?2 WHERE id=?3",
+        params![
+            serde_json::to_string(&all_candidates)?,
+            provenance,
+            occurrence.id
+        ],
+    )?;
+
+    let owner: Option<i64> = transaction
+        .query_row(
+            "SELECT id FROM definitions WHERE file_id=?1 AND start<=?2 AND end>=?3 ORDER BY (end-start),id LIMIT 1",
+            params![occurrence.file_id, occurrence.start, occurrence.end],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(owner) = owner else {
+        return Ok(());
+    };
+    let relationship_kind = if occurrence.role == "import" {
+        "php_import_candidate"
+    } else {
+        "php_type_candidate"
+    };
+    for candidate in cross_file_candidates.into_iter().take(MAX_CANDIDATES) {
+        transaction.execute(
+            "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                owner,
+                candidate,
+                relationship_kind,
+                occurrence.file_id,
+                occurrence.start,
+                occurrence.end,
+                provenance
+            ],
+        )?;
+    }
     Ok(())
 }
 

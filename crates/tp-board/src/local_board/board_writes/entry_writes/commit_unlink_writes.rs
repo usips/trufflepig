@@ -1,12 +1,16 @@
 //! Authorized task link removal with append-only, durable unlink receipts.
-use super::*;
+use super::{
+    BoardChange, BoardError, BoardErrorCode, BoardReply, BoardResult, EntryDraft, EntryId,
+    EntryKind, EventSeq, RepoKey, TaskId, Transaction, WriteContext, commit_link_authority,
+    insert_entry, insert_event, invalid, params, sql_error, sql_number, sqlite_u64,
+};
 use commit_link_authority::{TaskLinkReceipt, require_link_authority, task_link_receipt};
 use tp_core::identity::GitOid;
 
 pub(in crate::local_board) fn unlink_commit(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
-    oid: GitOid,
+    oid: &GitOid,
     task: TaskId,
 ) -> Result<BoardReply, BoardError> {
     let authorized =
@@ -84,7 +88,7 @@ pub(in crate::local_board) fn unlink_commit(
 
 fn linked_repository(
     tx: &Transaction<'_>,
-    oid: GitOid,
+    oid: &GitOid,
     task: TaskId,
 ) -> Result<Option<RepoKey>, BoardError> {
     let mut statement = tx
@@ -114,7 +118,7 @@ fn linked_repository(
 /// protected unlink records; user-authored references cannot become receipts.
 fn replay_unlink(
     tx: &Transaction<'_>,
-    oid: GitOid,
+    oid: &GitOid,
     task: TaskId,
 ) -> Result<Option<BoardReply>, BoardError> {
     let mut statement = tx
@@ -160,7 +164,7 @@ fn replay_unlink(
     )))
 }
 
-fn ambiguous_link(oid: GitOid, task: TaskId) -> BoardError {
+fn ambiguous_link(oid: &GitOid, task: TaskId) -> BoardError {
     invalid(
         BoardErrorCode::InvalidReference,
         format!("ambiguous commit link {oid} to {task} across repositories"),

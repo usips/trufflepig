@@ -140,7 +140,7 @@ pub(super) struct BoardInboxWaiterPermit<'a>(&'a AtomicUsize);
 impl<'a> BoardInboxWaiterPermit<'a> {
     pub(super) fn acquire(waiters: &'a AtomicUsize) -> Option<Self> {
         waiters
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < BOARD_INBOX_WAITER_LIMIT).then_some(count + 1)
             })
             .ok()?;

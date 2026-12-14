@@ -25,7 +25,7 @@ impl Default for HistoryDrillGate {
 }
 
 impl HistoryDrillGate {
-    pub(super) fn available(&mut self, root: &Path, common: &Path, oid: GitOid) -> bool {
+    pub(super) fn available(&mut self, root: &Path, common: &Path, oid: &GitOid) -> bool {
         if !root.is_dir() || root.to_str().is_none() {
             return false;
         }
@@ -54,7 +54,7 @@ impl HistoryDrillGate {
         if !repository {
             return false;
         }
-        let key = (root.to_owned(), oid);
+        let key = (root.to_owned(), *oid);
         if let Some(available) = self.commits.get(&key) {
             return *available;
         }
@@ -63,7 +63,7 @@ impl HistoryDrillGate {
         available
     }
 
-    fn commit_objects_available(&self, root: &Path, oid: GitOid) -> bool {
+    fn commit_objects_available(&self, root: &Path, oid: &GitOid) -> bool {
         let Some(raw) = self.run(root, &["cat-file", "commit", oid.as_str()]) else {
             return false;
         };
@@ -78,11 +78,11 @@ impl HistoryDrillGate {
             std::str::from_utf8(parent)
                 .ok()
                 .and_then(|parent| GitOid::parse(parent).ok())
-                .is_some_and(|parent| self.tree_objects_available(root, parent))
+                .is_some_and(|parent| self.tree_objects_available(root, &parent))
         })
     }
 
-    fn tree_objects_available(&self, root: &Path, oid: GitOid) -> bool {
+    fn tree_objects_available(&self, root: &Path, oid: &GitOid) -> bool {
         self.run(
             root,
             &[
@@ -149,7 +149,7 @@ mod tests {
         let raw = fixture.git_in(&clone, &["cat-file", "commit", tip.as_str()]);
         assert!(raw.lines().any(|line| line.starts_with("parent ")));
         assert!(clone.join(".git/shallow").is_file());
-        assert!(!HistoryDrillGate::default().available(&clone, &clone.join(".git"), tip));
+        assert!(!HistoryDrillGate::default().available(&clone, &clone.join(".git"), &tip));
     }
 
     #[test]
@@ -174,9 +174,9 @@ mod tests {
         let blob = fixture.git(&["rev-parse", ":file.txt"]);
         let oid = fixture.commit("file commit");
         let common = fixture.root.join(".git");
-        assert!(HistoryDrillGate::default().available(&fixture.root, &common, oid));
+        assert!(HistoryDrillGate::default().available(&fixture.root, &common, &oid));
         let blob = blob.trim();
         std::fs::remove_file(common.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
-        assert!(!HistoryDrillGate::default().available(&fixture.root, &common, oid));
+        assert!(!HistoryDrillGate::default().available(&fixture.root, &common, &oid));
     }
 }

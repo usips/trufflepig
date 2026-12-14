@@ -39,7 +39,7 @@ fn full_pool_answers_daemon_busy() {
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         let request = DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: vec![word.to_owned()],
         };
         daemon_wire_protocol::write_request(&mut stream, &request).unwrap();
@@ -105,7 +105,7 @@ fn failed_initial_reconcile_stops_the_daemon_with_its_error() {
         reply: echo(),
         reconcile: Box::new(|| anyhow::bail!("cache belongs to another repository root")),
     };
-    let error = serve(&root, &scratch.path().join("cache"), profile, handler).unwrap_err();
+    let error = serve(&root, &scratch.path().join("cache"), &profile, handler).unwrap_err();
     assert!(
         format!("{error:#}").contains("initial repository reconciliation"),
         "{error:#}"
@@ -156,7 +156,7 @@ fn panicking_reconcile_stops_the_daemon() {
         reconcile: Box::new(|| panic!("reconcile bug")),
     };
     let cache = scratch.path().join("cache");
-    let error = serve(&root, &cache, profile, handler).unwrap_err();
+    let error = serve(&root, &cache, &profile, handler).unwrap_err();
     assert!(
         format!("{error:#}").contains("internal_error: daemon maintenance panicked: reconcile bug"),
         "{error:#}"
@@ -176,10 +176,7 @@ fn expected_peer_disconnect_errors_are_quiet_and_unexpected_errors_remain_visibl
         let error = anyhow::Error::new(std::io::Error::from(kind));
         assert!(peer_disconnected(&error), "{kind:?} should be quiet");
     }
-    let unexpected = anyhow::Error::new(std::io::Error::new(
-        ErrorKind::Other,
-        "unexpected reply write failure",
-    ));
+    let unexpected = anyhow::Error::new(std::io::Error::other("unexpected reply write failure"));
     assert!(!peer_disconnected(&unexpected));
 }
 

@@ -276,7 +276,7 @@ pub(super) fn pending_lines(text: &mut String, reply: &PendingReply) {
     )
     .unwrap();
     for notice in &reply.notices {
-        let reason = notice_reason_label(&notice.reason);
+        let reason = notice_reason_label(notice.reason);
         match (&notice.entry, &notice.event) {
             (Some(entry), None) => {
                 writeln!(
@@ -307,7 +307,7 @@ pub(super) fn pending_lines(text: &mut String, reply: &PendingReply) {
     }
 }
 
-fn notice_reason_label(reason: &crate::board_protocol::PendingNoticeReason) -> &'static str {
+fn notice_reason_label(reason: crate::board_protocol::PendingNoticeReason) -> &'static str {
     match reason {
         crate::board_protocol::PendingNoticeReason::Mention => "mention",
         crate::board_protocol::PendingNoticeReason::Question => "question",

@@ -39,6 +39,10 @@ struct DmEvidence {
     conditional: bool,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.9 DreamMaker indentation-driven declaration extractor"
+)]
 pub(super) fn extract(source: &[u8]) -> Extraction {
     let (lines, complete) = tokenize(source);
     let mut result = Extraction {

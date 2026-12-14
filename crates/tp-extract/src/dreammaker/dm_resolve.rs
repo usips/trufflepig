@@ -2,6 +2,10 @@ use super::dm_candidates::DmLookup;
 use super::{DmDefinition, DmEvidence, Extraction, MAX_FACTS, Occurrence, Relationship};
 use std::collections::HashMap;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.9 DreamMaker reference resolution pass"
+)]
 pub(super) fn resolve(
     result: &mut Extraction,
     definitions: &[DmDefinition],

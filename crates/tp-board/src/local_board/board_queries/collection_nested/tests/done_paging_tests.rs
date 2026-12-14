@@ -19,12 +19,12 @@ fn done_paging_is_recent_first() {
     let first = done_page(&mut board, None, 2);
     assert_eq!(task_ids(&first), vec!["P1.3", "P1.2"]);
     assert_eq!(first["next_before"], json!({ "seq": 7, "id": "P1.2" }));
-    let second = done_page(&mut board, Some(first["next_before"].clone()), 2);
+    let second = done_page(&mut board, Some(&first["next_before"]), 2);
     assert_eq!(task_ids(&second), vec!["P1.1"]);
     assert_eq!(second["next_before"], Value::Null);
 }
 
-fn done_page(board: &mut LocalBoard, before: Option<Value>, limit: usize) -> Value {
+fn done_page(board: &mut LocalBoard, before: Option<&Value>, limit: usize) -> Value {
     let op: BoardOp = serde_json::from_value(json!({
         "op": "tasks", "plan": "P1", "column": "done", "order": "recent_first",
         "before": before, "after": null, "ceiling": null, "through": null, "limit": limit,
@@ -57,7 +57,7 @@ fn done_board_pages_break_shared_sequences_by_numeric_task_id() {
     let mut seen = Vec::new();
     let mut before = None;
     loop {
-        let page = board_done_page(&mut board, ReadScope::All, before, 1);
+        let page = board_done_page(&mut board, &ReadScope::All, before.as_ref(), 1);
         seen.extend(task_ids(&page).into_iter().map(str::to_owned));
         before = page["next_before"]
             .as_object()
@@ -107,7 +107,7 @@ fn done_board_scope_filters_completed_tasks_without_duplicates() {
     for (scope, expected) in cases {
         let changes = board.conn.total_changes();
         board.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let page = board_done_page(&mut board, scope, None, 10);
+        let page = board_done_page(&mut board, &scope, None, 10);
         board.conn.execute_batch("ROLLBACK").unwrap();
         assert_eq!(task_ids(&page), expected);
         assert_eq!(page["tasks"][0]["done_at"], 50);
@@ -140,7 +140,7 @@ fn done_recent_pages_drop_reopened_tasks_between_reads() {
         )
         .unwrap();
     entry(&board.conn, 16, 6, "task");
-    let older = done_page(&mut board, Some(first["next_before"].clone()), 10);
+    let older = done_page(&mut board, Some(&first["next_before"]), 10);
     assert_eq!(task_ids(&older), vec!["P1.1"]);
     assert_eq!(older["omitted"], 0);
 }
@@ -207,8 +207,8 @@ fn done_ordinal_filter_retains_the_original_ceiling() {
 
 fn board_done_page(
     board: &mut LocalBoard,
-    scope: ReadScope,
-    before: Option<Value>,
+    scope: &ReadScope,
+    before: Option<&Value>,
     limit: usize,
 ) -> Value {
     read_task_json(

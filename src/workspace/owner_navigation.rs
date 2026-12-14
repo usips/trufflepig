@@ -67,6 +67,10 @@ pub(super) fn read(
             super::stateless_symbol::read_after_refusal(config, options, deadline, error)
         })
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "single workspace owner read and navigation resolver"
+)]
 fn read_within(
     config: &WorkspaceConfig,
     results: &WorkspaceResults,
@@ -110,7 +114,7 @@ fn read_within(
             return tp_index::search::context_entry(
                 &store,
                 owner.generation,
-                hit.clone(),
+                hit,
                 budget,
                 &metadata,
             );
@@ -344,23 +348,23 @@ fn render_owned_value(mut value: Value, budget: &OutputBudget) -> Result<String>
         if budget.fits(&output) {
             return Ok(output);
         }
-        if let Some(hunks) = value["hunks"].as_array_mut() {
-            if hunks.pop().is_some() {
-                value["truncated"] = true.into();
-                value["hunks_truncated"] = true.into();
-                continue;
-            }
+        if let Some(hunks) = value["hunks"].as_array_mut()
+            && hunks.pop().is_some()
+        {
+            value["truncated"] = true.into();
+            value["hunks_truncated"] = true.into();
+            continue;
         }
-        if let Some(hits) = value["hits"].as_array_mut() {
-            if hits.len() > 1 {
-                let removed = hits.pop().expect("nonempty");
-                if let Some(handle) = removed["handle"].as_str() {
-                    let parsed: ResultHandle = handle.parse()?;
-                    value["next"] = format!("{}@{}", parsed.set, parsed.ordinal - 1).into();
-                }
-                value["truncated"] = true.into();
-                continue;
+        if let Some(hits) = value["hits"].as_array_mut()
+            && hits.len() > 1
+        {
+            let removed = hits.pop().expect("nonempty");
+            if let Some(handle) = removed["handle"].as_str() {
+                let parsed: ResultHandle = handle.parse()?;
+                value["next"] = format!("{}@{}", parsed.set, parsed.ordinal - 1).into();
             }
+            value["truncated"] = true.into();
+            continue;
         }
         anyhow::bail!(coded!(
             BudgetTooSmall,

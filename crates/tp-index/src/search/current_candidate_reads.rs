@@ -53,59 +53,28 @@ fn recheck_with_current_search(
     ) -> Result<(Vec<Hit>, bool)>,
 ) -> Result<()> {
     let mut checked = HashSet::with_capacity(hits.len().min(MAX_CHECKED_FILES));
-    let mut replacements = HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
-    let mut unverified: HashSet<String> = HashSet::new();
-    let mut unverified_sample: Vec<String> = Vec::new();
-    let mut record_unverified = |path: &str, reason: &'static str| {
-        if unverified.insert(path.to_owned()) && unverified_sample.len() < UNSEARCHED_PATH_SAMPLE {
-            unverified_sample.push(format!("{path} ({reason})"));
-        }
-    };
+    let mut replacements: HashMap<String, Vec<Hit>> =
+        HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
+    let mut unverified = UnverifiedPaths::default();
     let mut reextracted = 0;
     let mut semantic_unverified = 0;
     for hit in hits.iter() {
-        if deadline.expired() {
-            anyhow::bail!(
-                coded!(TimedOut, "current-source recheck deadline expired")
-                    .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
-            );
-        }
+        check_recheck_deadline(deadline)?;
         let Some(revision) = hit.revision.as_deref() else {
             continue;
         };
-        if !checked.insert(hit.path.as_str()) {
+        let Some(bytes) = load_changed_source(
+            store,
+            hit.path.as_str(),
+            revision,
+            &mut checked,
+            &mut replacements,
+            &mut unverified,
+        ) else {
             continue;
-        }
-        if checked.len() > MAX_CHECKED_FILES {
-            record_unverified(hit.path.as_str(), "check_cap");
-            continue;
-        }
-        let read = decode_path(&hit.path)
-            .and_then(|path| source::read_contained(&store.root, &path, source::MAX_READ_BYTES));
-        let bytes = match read {
-            Ok(bytes) => bytes,
-            Err(error) if missing(&error) => {
-                replacements.insert(hit.path.as_str(), Vec::new());
-                continue;
-            }
-            Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
-                record_unverified(hit.path.as_str(), "oversized");
-                continue;
-            }
-            Err(_) => {
-                record_unverified(hit.path.as_str(), "read_error");
-                continue;
-            }
         };
-        if ContentRevision::of(&bytes).to_string() == revision {
-            continue;
-        }
         if reextracted == MAX_REEXTRACTED_FILES {
-            record_unverified(hit.path.as_str(), "recheck_cap");
-            continue;
-        }
-        if bytes.contains(&0) {
-            record_unverified(hit.path.as_str(), "binary");
+            unverified.record(hit.path.as_str(), "recheck_cap");
             continue;
         }
         reextracted += 1;
@@ -127,32 +96,16 @@ fn recheck_with_current_search(
                 }
                 Ok((current, incomplete))
             });
-        match current {
-            Ok((current, incomplete)) => {
-                *truncated |= incomplete;
-                replacements.insert(hit.path.as_str(), current);
-            }
-            Err(error) if current_search_timed_out(&error) => {
-                return Err(error.with_coded_context(|| {
-                    coded!(TimedOut, "current-source recheck interrupted")
-                        .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
-                }));
-            }
-            Err(_) => {
-                record_unverified(hit.path.as_str(), "unextractable");
-            }
-        }
+        record_reextract_outcome(
+            hit.path.as_str(),
+            current,
+            truncated,
+            &mut replacements,
+            &mut unverified,
+        )?;
     }
     let unsearched = unverified.len();
-    if unsearched > 0 {
-        *truncated = true;
-        coverage["current_source_unsearched"] = unsearched.into();
-        coverage["current_source_recheck"] =
-            serde_json::json!({"status":"incomplete", "unsearched_paths":unsearched});
-        if !unverified_sample.is_empty() {
-            coverage["unsearched_paths"] = unverified_sample.into();
-        }
-    }
+    unverified.apply_coverage(coverage, truncated);
     let semantic_currentness_unknown = matches!(
         coverage["semantic_status"].as_str(),
         Some("ready" | "partial")
@@ -165,22 +118,7 @@ fn recheck_with_current_search(
             serde_json::json!({"status":"unverified", "files":semantic_unverified});
         coverage["semantic_status"] = "partial".into();
     }
-    let mut replacements: HashMap<String, Vec<Hit>> = replacements
-        .into_iter()
-        .map(|(path, current)| (path.to_owned(), current))
-        .collect();
-    let mut replaced = HashSet::with_capacity(replacements.len());
-    let mut current_hits = Vec::with_capacity(hits.len());
-    for mut hit in std::mem::take(hits) {
-        if let Some(current) = replacements.remove(&hit.path) {
-            replaced.insert(hit.path);
-            current_hits.extend(current);
-        } else if !replaced.contains(&hit.path) {
-            hit.differs |= unverified.contains(&hit.path);
-            current_hits.push(hit);
-        }
-    }
-    *hits = current_hits;
+    apply_hit_replacements(hits, replacements, &unverified.paths);
     Ok(())
 }
 
@@ -232,55 +170,23 @@ fn recheck_references_with_current(
     let mut checked = HashSet::with_capacity(hits.len().min(MAX_CHECKED_FILES));
     let mut replacements: HashMap<String, Vec<Hit>> =
         HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
-    let mut unverified: HashSet<String> = HashSet::new();
-    let mut unverified_sample: Vec<String> = Vec::new();
-    let mut record_unverified = |path: &str, reason: &'static str| {
-        if unverified.insert(path.to_owned()) && unverified_sample.len() < UNSEARCHED_PATH_SAMPLE {
-            unverified_sample.push(format!("{path} ({reason})"));
-        }
-    };
+    let mut unverified = UnverifiedPaths::default();
     let mut reextracted = 0;
     for hit in hits.iter() {
-        if deadline.expired() {
-            anyhow::bail!(
-                coded!(TimedOut, "current-source recheck deadline expired")
-                    .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
-            );
-        }
+        check_recheck_deadline(deadline)?;
         let Some(revision) = hit.revision.as_deref() else {
             continue;
         };
-        if !checked.insert(hit.path.as_str()) {
+        let Some(bytes) = load_changed_source(
+            store,
+            hit.path.as_str(),
+            revision,
+            &mut checked,
+            &mut replacements,
+            &mut unverified,
+        ) else {
             continue;
-        }
-        if checked.len() > MAX_CHECKED_FILES {
-            record_unverified(hit.path.as_str(), "check_cap");
-            continue;
-        }
-        let read = decode_path(&hit.path)
-            .and_then(|path| source::read_contained(&store.root, &path, source::MAX_READ_BYTES));
-        let bytes = match read {
-            Ok(bytes) => bytes,
-            Err(error) if missing(&error) => {
-                replacements.insert(hit.path.clone(), Vec::new());
-                continue;
-            }
-            Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
-                record_unverified(hit.path.as_str(), "oversized");
-                continue;
-            }
-            Err(_) => {
-                record_unverified(hit.path.as_str(), "read_error");
-                continue;
-            }
         };
-        if ContentRevision::of(&bytes).to_string() == revision {
-            continue;
-        }
-        if bytes.contains(&0) {
-            record_unverified(hit.path.as_str(), "binary");
-            continue;
-        }
         if let Some(prefilter) = prefilter.as_mut()
             && !prefilter.admits(&hit.path, &bytes)
         {
@@ -288,11 +194,11 @@ fn recheck_references_with_current(
             continue;
         }
         if cross_file {
-            record_unverified(hit.path.as_str(), "cross_file_refs");
+            unverified.record(hit.path.as_str(), "cross_file_refs");
             continue;
         }
         if reextracted == MAX_REEXTRACTED_FILES {
-            record_unverified(hit.path.as_str(), "recheck_cap");
+            unverified.record(hit.path.as_str(), "recheck_cap");
             continue;
         }
         reextracted += 1;
@@ -300,32 +206,131 @@ fn recheck_references_with_current(
             .and_then(|extraction| {
                 current_refs(store, query, &hit.path, &bytes, &extraction, deadline)
             });
-        match current {
-            Ok((current, incomplete)) => {
-                *truncated |= incomplete;
-                replacements.insert(hit.path.clone(), current);
-            }
-            Err(error) if current_search_timed_out(&error) => {
-                return Err(error.with_coded_context(|| {
-                    coded!(TimedOut, "current-source recheck interrupted")
-                        .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
-                }));
-            }
-            Err(_) => {
-                record_unverified(hit.path.as_str(), "unextractable");
+        record_reextract_outcome(
+            hit.path.as_str(),
+            current,
+            truncated,
+            &mut replacements,
+            &mut unverified,
+        )?;
+    }
+    unverified.apply_coverage(coverage, truncated);
+    apply_hit_replacements(hits, replacements, &unverified.paths);
+    Ok(())
+}
+
+#[derive(Default)]
+struct UnverifiedPaths {
+    paths: HashSet<String>,
+    sample: Vec<String>,
+}
+
+impl UnverifiedPaths {
+    fn record(&mut self, path: &str, reason: &'static str) {
+        if self.paths.insert(path.to_owned()) && self.sample.len() < UNSEARCHED_PATH_SAMPLE {
+            self.sample.push(format!("{path} ({reason})"));
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    fn apply_coverage(&self, coverage: &mut serde_json::Value, truncated: &mut bool) {
+        let unsearched = self.paths.len();
+        if unsearched > 0 {
+            *truncated = true;
+            coverage["current_source_unsearched"] = unsearched.into();
+            coverage["current_source_recheck"] =
+                serde_json::json!({"status":"incomplete", "unsearched_paths":unsearched});
+            if !self.sample.is_empty() {
+                coverage["unsearched_paths"] = self.sample.clone().into();
             }
         }
     }
-    let unsearched = unverified.len();
-    if unsearched > 0 {
-        *truncated = true;
-        coverage["current_source_unsearched"] = unsearched.into();
-        coverage["current_source_recheck"] =
-            serde_json::json!({"status":"incomplete", "unsearched_paths":unsearched});
-        if !unverified_sample.is_empty() {
-            coverage["unsearched_paths"] = unverified_sample.into();
+}
+
+fn check_recheck_deadline(deadline: &QueryDeadline) -> Result<()> {
+    if deadline.expired() {
+        anyhow::bail!(
+            coded!(TimedOut, "current-source recheck deadline expired")
+                .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
+        );
+    }
+    Ok(())
+}
+
+fn load_changed_source<'a>(
+    store: &Store,
+    path: &'a str,
+    revision: &str,
+    checked: &mut HashSet<&'a str>,
+    replacements: &mut HashMap<String, Vec<Hit>>,
+    unverified: &mut UnverifiedPaths,
+) -> Option<Vec<u8>> {
+    if !checked.insert(path) {
+        return None;
+    }
+    if checked.len() > MAX_CHECKED_FILES {
+        unverified.record(path, "check_cap");
+        return None;
+    }
+    let read = decode_path(path)
+        .and_then(|decoded| source::read_contained(&store.root, &decoded, source::MAX_READ_BYTES));
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(error) if missing(&error) => {
+            replacements.insert(path.to_owned(), Vec::new());
+            return None;
+        }
+        Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+            unverified.record(path, "oversized");
+            return None;
+        }
+        Err(_) => {
+            unverified.record(path, "read_error");
+            return None;
+        }
+    };
+    if ContentRevision::of(&bytes).to_string() == revision {
+        return None;
+    }
+    if bytes.contains(&0) {
+        unverified.record(path, "binary");
+        return None;
+    }
+    Some(bytes)
+}
+
+fn record_reextract_outcome(
+    path: &str,
+    current: Result<(Vec<Hit>, bool)>,
+    truncated: &mut bool,
+    replacements: &mut HashMap<String, Vec<Hit>>,
+    unverified: &mut UnverifiedPaths,
+) -> Result<()> {
+    match current {
+        Ok((current, incomplete)) => {
+            *truncated |= incomplete;
+            replacements.insert(path.to_owned(), current);
+            Ok(())
+        }
+        Err(error) if current_search_timed_out(&error) => Err(error.with_coded_context(|| {
+            coded!(TimedOut, "current-source recheck interrupted")
+                .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
+        })),
+        Err(_) => {
+            unverified.record(path, "unextractable");
+            Ok(())
         }
     }
+}
+
+fn apply_hit_replacements(
+    hits: &mut Vec<Hit>,
+    mut replacements: HashMap<String, Vec<Hit>>,
+    unverified: &HashSet<String>,
+) {
     let mut replaced = HashSet::with_capacity(replacements.len());
     let mut current_hits = Vec::with_capacity(hits.len());
     for mut hit in std::mem::take(hits) {
@@ -338,7 +343,6 @@ fn recheck_references_with_current(
         }
     }
     *hits = current_hits;
-    Ok(())
 }
 
 /// A `timed_out` code in any layer: context may wrap the interrupted search.

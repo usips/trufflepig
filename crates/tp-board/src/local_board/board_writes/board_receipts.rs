@@ -1,6 +1,11 @@
 //! Operation replay keys and current mutation receipts.
 
-use super::super::*;
+use super::super::{
+    BOARD_WRITE_RECEIPT_RETENTION_SECS, BoardActor, BoardError, BoardErrorCode, BoardOp,
+    BoardReceipt, BoardReceiptState, BoardRef, BoardReply, BoardRequest, BoardRequestKey,
+    BoardResult, EntryId, OptionalExtension, ProgressInput, ReviewVerdict, TaskId, Transaction,
+    invalid, params, row_number, sql_error, sql_number,
+};
 
 pub(in crate::local_board) fn is_dedupable(op: &BoardOp) -> bool {
     op.is_dedupable()
@@ -60,6 +65,10 @@ fn unknown_receipt(key: BoardRequestKey) -> BoardReceipt {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive BoardOp receipt validity match"
+)]
 pub(in crate::local_board) fn receipt_current(
     tx: &Transaction<'_>,
     ctx: &super::super::WriteContext,
@@ -89,7 +98,7 @@ pub(in crate::local_board) fn receipt_current(
             let BoardResult::Change(change) = &reply.result else {
                 return Ok(false);
             };
-            structured_task_post_receipt_current(tx, ctx, *task, change.entry, progress, verdict)
+            structured_task_post_receipt_current(tx, ctx, *task, change.entry, progress, *verdict)
         }
         BoardOp::Post {
             progress, verdict, ..
@@ -189,13 +198,31 @@ pub(in crate::local_board) fn receipt_current(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ClaimReceiptScope {
+    actor_id: i64,
+    claim_id: i64,
+    claim_seq: u64,
+}
+
+type ProgressReceiptRow = (i64, Option<i64>, i64, Option<i64>, u64);
+type VerdictReceiptRow = (
+    i64,
+    Option<i64>,
+    u64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    u64,
+);
+
 fn structured_task_post_receipt_current(
     tx: &Transaction<'_>,
     ctx: &super::super::WriteContext,
     task: TaskId,
     entry: EntryId,
     progress: &Option<ProgressInput>,
-    verdict: &Option<ReviewVerdict>,
+    verdict: Option<ReviewVerdict>,
 ) -> Result<bool, BoardError> {
     let Some(claim) = super::task_claims::active_claim(tx, task, ctx.now, ctx.claim_ttl_secs)?
     else {
@@ -222,34 +249,18 @@ fn structured_task_post_receipt_current(
     let Some((claim_id, claim_seq)) = claim_row else {
         return Ok(false);
     };
+    let scope = ClaimReceiptScope {
+        actor_id: claim.actor_id,
+        claim_id,
+        claim_seq,
+    };
     let binding =
         super::super::board_queries::worker_reads::active_worker_binding(tx, ctx.actor_id, task)?;
 
-    if progress.is_some()
-        && !progress_receipt_matches(
-            tx,
-            ctx,
-            entry,
-            claim.actor_id,
-            claim_id,
-            claim_seq,
-            &binding,
-        )?
-    {
+    if progress.is_some() && !progress_receipt_matches(tx, ctx, entry, scope, &binding)? {
         return Ok(false);
     }
-    if verdict.is_some()
-        && !verdict_receipt_matches(
-            tx,
-            ctx,
-            task,
-            entry,
-            claim.actor_id,
-            claim_id,
-            claim_seq,
-            &binding,
-        )?
-    {
+    if verdict.is_some() && !verdict_receipt_matches(tx, ctx, task, entry, scope, &binding)? {
         return Ok(false);
     }
     Ok(true)
@@ -259,12 +270,10 @@ fn progress_receipt_matches(
     tx: &Transaction<'_>,
     ctx: &super::super::WriteContext,
     entry: EntryId,
-    claim_actor_id: i64,
-    claim_id: i64,
-    claim_seq: u64,
+    scope: ClaimReceiptScope,
     binding: &Option<super::super::board_queries::worker_reads::ActiveWorkerBinding>,
 ) -> Result<bool, BoardError> {
-    let row: Option<(i64, Option<i64>, i64, Option<i64>, u64)> = tx
+    let row: Option<ProgressReceiptRow> = tx
         .query_row(
             concat!(
                 "SELECT p.claim_id,p.worker_id,e.actor_id,e.worker_id,e.seq ",
@@ -286,18 +295,18 @@ fn progress_receipt_matches(
     let Some((stored_claim, fact_worker, entry_actor, entry_worker, entry_seq)) = row else {
         return Ok(false);
     };
-    if stored_claim != claim_id
+    if stored_claim != scope.claim_id
         || fact_worker != entry_worker
         || entry_actor != ctx.actor_id
-        || entry_seq <= claim_seq
+        || entry_seq <= scope.claim_seq
     {
         return Ok(false);
     }
     Ok(match fact_worker {
-        Some(worker_id) => binding
-            .as_ref()
-            .is_some_and(|current| current.worker_id == worker_id && current.claim_id == claim_id),
-        None => claim_actor_id == ctx.actor_id && binding.is_none(),
+        Some(worker_id) => binding.as_ref().is_some_and(|current| {
+            current.worker_id == worker_id && current.claim_id == scope.claim_id
+        }),
+        None => scope.actor_id == ctx.actor_id && binding.is_none(),
     })
 }
 
@@ -306,20 +315,10 @@ fn verdict_receipt_matches(
     ctx: &super::super::WriteContext,
     task: TaskId,
     entry: EntryId,
-    claim_actor_id: i64,
-    claim_id: i64,
-    claim_seq: u64,
+    scope: ClaimReceiptScope,
     binding: &Option<super::super::board_queries::worker_reads::ActiveWorkerBinding>,
 ) -> Result<bool, BoardError> {
-    let row: Option<(
-        i64,
-        Option<i64>,
-        u64,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        u64,
-    )> = tx
+    let row: Option<VerdictReceiptRow> = tx
         .query_row(
             concat!(
                 "SELECT e.actor_id,e.worker_id,e.seq,cw.claim_id,cw.actor_id,cw.ended_at,e.plan_id ",
@@ -355,9 +354,11 @@ fn verdict_receipt_matches(
     else {
         return Ok(false);
     };
-    if plan != task.plan.get() || entry_actor != ctx.actor_id || entry_seq <= claim_seq {
+    if plan != task.plan.get() || entry_actor != ctx.actor_id || entry_seq <= scope.claim_seq {
         return Ok(false);
     }
+    let claim_id = scope.claim_id;
+    let claim_actor_id = scope.actor_id;
     Ok(match entry_worker {
         Some(worker_id) => {
             worker_claim == Some(claim_id)

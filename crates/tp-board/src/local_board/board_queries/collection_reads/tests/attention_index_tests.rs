@@ -47,6 +47,10 @@ fn attention_entry_query_drives_from_the_kind_index() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step attention index scenario test"
+)]
 fn attention_mixes_kinds_across_states_with_exact_omitted_counts() {
     let (_directory, board) = database();
     seed_entry(&board.conn, 3, 3, 1, "question", 3, None, "open question");

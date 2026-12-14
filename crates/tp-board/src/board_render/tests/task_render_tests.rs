@@ -14,6 +14,10 @@ use crate::{
 use tp_core::identity::GitOid;
 use tp_core::request_context::ActorOrigin;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split detailed TaskView test fixture builder"
+)]
 fn detailed_task() -> TaskView {
     let task = TaskId::new(PlanId::new(7).unwrap(), 3).unwrap();
     let claim_entry = EntryId::new(10).unwrap();

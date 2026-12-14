@@ -114,7 +114,7 @@ pub(super) struct LogScan {
 /// Reads one commit's metadata exactly as a scan does, without trailer links.
 pub(super) fn read_commit(
     registration: &RepoRegistration,
-    oid: GitOid,
+    oid: &GitOid,
     deadline: Instant,
 ) -> Result<LinkedCommit> {
     let args = [
@@ -150,7 +150,7 @@ pub(super) fn read_commit(
         ];
         if let Ok(stats) = run_bounded(&registration.common_dir, &stats_args, stats_budget)
             .and_then(|bytes| parse_stats(&bytes))
-            && let Some(&(files, insertions, deletions)) = stats.get(&oid)
+            && let Some(&(files, insertions, deletions)) = stats.get(oid)
         {
             let record = &mut parsed.records[0].commit;
             record.files = files;

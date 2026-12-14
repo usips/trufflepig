@@ -1,6 +1,10 @@
 //! Registered checkout paths and associated plan boundaries.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardReply, BoardResult, Connection, PathBuf, PlanId, RepoKey,
+    RepoRegistration, RepoScanTarget, decode_json, invalid, params, require_plan, row_number,
+    sql_error, sql_number,
+};
 use crate::local_board::LocalBoard;
 use rusqlite::OptionalExtension;
 
@@ -91,7 +95,7 @@ pub(in crate::local_board) fn repositories(
                 host: row.get(2).map_err(sql_error)?,
                 common_dir: PathBuf::from(row.get::<_, String>(3).map_err(sql_error)?),
                 plan_id: plan,
-                root_commits: decode_json(row.get::<_, String>(5).map_err(sql_error)?)?,
+                root_commits: decode_json(&row.get::<_, String>(5).map_err(sql_error)?)?,
                 registration_error: row.get(6).map_err(sql_error)?,
                 origin_override: None,
             },

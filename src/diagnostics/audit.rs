@@ -72,6 +72,10 @@ impl DiagnosticStore {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single transactional diagnostic audit aggregation pass"
+    )]
     pub fn audit(&self, session: Option<&str>) -> Result<AuditReport> {
         let _guard = self
             .lock()?

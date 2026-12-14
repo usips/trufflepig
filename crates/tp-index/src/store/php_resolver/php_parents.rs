@@ -35,15 +35,45 @@ pub(super) fn build_index(
 ) -> Result<PhpHierarchyIndex> {
     let definitions = definitions(conn)?;
     let markers = markers(conn)?;
+    let collected = collect_markers(&markers);
 
-    let mut classes = Vec::with_capacity(definitions.len());
-    let mut class_completeness = HashMap::with_capacity(definitions.len());
+    let mut definitions_by_id = HashMap::with_capacity(definitions.len());
+    for definition in &definitions {
+        definitions_by_id.insert(definition.id, definition);
+    }
+    let (classes, class_completeness) = build_class_facts(&definitions, &collected, &canonicalize);
+    let methods = build_method_facts(
+        &definitions,
+        &definitions_by_id,
+        &collected.method_markers,
+        &class_completeness,
+    );
+    let mut index = PhpHierarchyIndex::from_facts(classes, methods, Vec::new());
+    add_parent_candidates(&mut index, &collected.parent_markers, &class_completeness);
+    Ok(index)
+}
+
+#[derive(Clone, Copy)]
+struct MethodMarker {
+    owner_class_id: i64,
+    visibility: Visibility,
+    abstract_method: bool,
+    conditional: bool,
+}
+
+struct CollectedMarkers<'a> {
+    trait_uses: HashMap<i64, (bool, bool)>,
+    method_markers: HashMap<i64, Vec<MethodMarker>>,
+    parent_markers: Vec<&'a StoredMarker>,
+    class_markers: HashMap<i64, Vec<(ClassRole, bool)>>,
+}
+
+fn collect_markers(markers: &[StoredMarker]) -> CollectedMarkers<'_> {
     let mut trait_uses = HashMap::<i64, (bool, bool)>::new();
-    let mut method_markers = HashMap::<i64, Vec<(i64, Visibility, bool, bool)>>::new();
+    let mut method_markers = HashMap::<i64, Vec<MethodMarker>>::new();
     let mut parent_markers = Vec::new();
     let mut class_markers = HashMap::<i64, Vec<(ClassRole, bool)>>::new();
-
-    for stored in &markers {
+    for stored in markers {
         match &stored.decoded.marker {
             Marker::Class { role, conditional } => {
                 class_markers
@@ -61,39 +91,71 @@ pub(super) fn build_index(
                 abstract_method,
                 conditional,
             } => {
-                if let Some(owner) = stored.decoded.target {
+                if let Some(owner_class_id) = stored.decoded.target {
                     method_markers
                         .entry(stored.decoded.source)
                         .or_default()
-                        .push((owner, *visibility, *abstract_method, *conditional));
+                        .push(MethodMarker {
+                            owner_class_id,
+                            visibility: *visibility,
+                            abstract_method: *abstract_method,
+                            conditional: *conditional,
+                        });
                 }
             }
             Marker::Parent { .. } => parent_markers.push(stored),
             Marker::ParentCall => {}
         }
     }
-
-    let mut definitions_by_id = HashMap::with_capacity(definitions.len());
-    for definition in &definitions {
-        definitions_by_id.insert(definition.id, definition);
+    CollectedMarkers {
+        trait_uses,
+        method_markers,
+        parent_markers,
+        class_markers,
     }
-    for definition in &definitions {
+}
+
+#[derive(Clone, Copy)]
+struct ClassCompleteness {
+    complete: bool,
+    conditional: bool,
+    role: PhpClassRole,
+}
+
+fn build_class_facts(
+    definitions: &[PhpDefinitionRow],
+    collected: &CollectedMarkers<'_>,
+    canonicalize: &impl Fn(&str) -> Option<String>,
+) -> (Vec<PhpClassFact>, HashMap<i64, ClassCompleteness>) {
+    let mut classes = Vec::with_capacity(definitions.len());
+    let mut class_completeness = HashMap::with_capacity(definitions.len());
+    for definition in definitions {
         if definition.kind == PhpClassKind::Unknown {
             continue;
         }
         let Some(fqcn) = definition_fqcn(definition.container.as_deref(), &definition.name) else {
             continue;
         };
-        let marker = class_markers.get(&definition.id);
+        let marker = collected.class_markers.get(&definition.id);
         let (role, conditional, marker_complete) = match marker.map(Vec::as_slice) {
             Some([(role, conditional)]) => (php_class_role(*role), *conditional, true),
             _ => (PhpClassRole::Unknown, false, false),
         };
         let complete = definition.file_complete && marker_complete;
         let canonical_fqcn = canonicalize(&fqcn);
-        let (has_trait_use, trait_use_conditional) =
-            trait_uses.get(&definition.id).copied().unwrap_or_default();
-        class_completeness.insert(definition.id, (complete, conditional, role));
+        let (has_trait_use, trait_use_conditional) = collected
+            .trait_uses
+            .get(&definition.id)
+            .copied()
+            .unwrap_or_default();
+        class_completeness.insert(
+            definition.id,
+            ClassCompleteness {
+                complete,
+                conditional,
+                role,
+            },
+        );
         classes.push(PhpClassFact {
             definition_id: definition.id,
             file_id: definition.file_id,
@@ -108,37 +170,51 @@ pub(super) fn build_index(
             trait_use_conditional,
         });
     }
+    (classes, class_completeness)
+}
 
+fn build_method_facts(
+    definitions: &[PhpDefinitionRow],
+    definitions_by_id: &HashMap<i64, &PhpDefinitionRow>,
+    method_markers: &HashMap<i64, Vec<MethodMarker>>,
+    class_completeness: &HashMap<i64, ClassCompleteness>,
+) -> Vec<PhpMethodFact> {
     let mut methods = Vec::with_capacity(method_markers.len());
-    for definition in &definitions {
+    for definition in definitions {
         if definition.definition_kind != "method" {
             continue;
         }
         let Some(facts) = method_markers.get(&definition.id) else {
             continue;
         };
-        for (owner_class_id, visibility, abstract_method, conditional) in facts {
-            if !definitions_by_id.contains_key(owner_class_id) {
+        for fact in facts {
+            if !definitions_by_id.contains_key(&fact.owner_class_id) {
                 continue;
             }
             let owner_complete = class_completeness
-                .get(owner_class_id)
-                .is_some_and(|(complete, _, _)| *complete);
+                .get(&fact.owner_class_id)
+                .is_some_and(|entry| entry.complete);
             methods.push(PhpMethodFact {
                 definition_id: definition.id,
-                owner_class_id: *owner_class_id,
+                owner_class_id: fact.owner_class_id,
                 file_id: definition.file_id,
                 file_path: definition.file_path.clone(),
                 name: definition.name.clone(),
-                visibility: php_visibility(*visibility),
-                abstract_method: *abstract_method,
+                visibility: php_visibility(fact.visibility),
+                abstract_method: fact.abstract_method,
                 complete: definition.file_complete && owner_complete,
-                conditional: *conditional,
+                conditional: fact.conditional,
             });
         }
     }
+    methods
+}
 
-    let mut index = PhpHierarchyIndex::from_facts(classes, methods, Vec::new());
+fn add_parent_candidates(
+    index: &mut PhpHierarchyIndex,
+    parent_markers: &[&StoredMarker],
+    class_completeness: &HashMap<i64, ClassCompleteness>,
+) {
     for stored in parent_markers {
         let Marker::Parent {
             kind,
@@ -192,14 +268,18 @@ pub(super) fn build_index(
         let source_completeness = class_completeness
             .get(&stored.decoded.source)
             .copied()
-            .unwrap_or((false, false, PhpClassRole::Unknown));
+            .unwrap_or(ClassCompleteness {
+                complete: false,
+                conditional: false,
+                role: PhpClassRole::Unknown,
+            });
         let status = parent_status(
             kind,
             conditional,
             stored.file_complete,
-            source_completeness.0,
-            source_completeness.1,
-            source_completeness.2,
+            source_completeness.complete,
+            source_completeness.conditional,
+            source_completeness.role,
             match kind {
                 ParentKind::Ordinary => canonical.is_some(),
                 ParentKind::Proxy => true,
@@ -207,7 +287,7 @@ pub(super) fn build_index(
             },
             candidates_truncated,
             &candidate_class_ids,
-            &index,
+            index,
         );
         index.add_parent_candidate(PhpParentCandidate {
             child_class_id: stored.decoded.source,
@@ -224,7 +304,6 @@ pub(super) fn build_index(
             tie_group: None,
         });
     }
-    Ok(index)
 }
 
 fn definitions(conn: &Connection) -> Result<Vec<PhpDefinitionRow>> {
@@ -280,6 +359,14 @@ fn markers(conn: &Connection) -> Result<Vec<StoredMarker>> {
     Ok(markers)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: P98.9 bundle parent_status boolean flags into a typed input struct"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "debt: P98.9 replace parent_status booleans with typed state"
+)]
 fn parent_status(
     kind: ParentKind,
     conditional: bool,

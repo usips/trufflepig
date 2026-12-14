@@ -1,5 +1,5 @@
-use super::Store;
-use super::seed::{SeedOutcome, ensure_seeded, ensure_seeded_with_limit, read_seed_outcome};
+use crate::store::Store;
+use crate::store::seed::{SeedOutcome, ensure_seeded, ensure_seeded_with_limit, read_seed_outcome};
 use rusqlite::{Connection, params};
 use std::fs;
 use std::path::{Path, PathBuf};

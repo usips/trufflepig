@@ -1,6 +1,9 @@
 //! Exact-task detail reads with bounded claim, entry, and commit evidence.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, Connection, WriteContext, entries, invalid, params, sql_error,
+    sql_number, task_lineage,
+};
 use crate::board_ids::TaskId;
 use crate::board_protocol::TaskView;
 use crate::local_board::board_queries::collection_nested::{TASK_SELECT, task_row};
@@ -11,6 +14,10 @@ const TASK_ENTRY_LIMIT: usize = 50;
 const TASK_CLAIM_LIMIT: usize = 21;
 const TASK_COMMIT_LIMIT: usize = 50;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split task_view lineage and commit aggregation helpers"
+)]
 pub(in crate::local_board) fn task_view(
     conn: &Connection,
     ctx: &WriteContext,
@@ -117,7 +124,7 @@ pub(in crate::local_board) fn task_view(
         latest_commit_at = latest_commit_at.max(task_latest);
         commits.append(&mut task_commits);
     }
-    commits.sort_by(|left, right| right.committed_at.cmp(&left.committed_at));
+    commits.sort_by_key(|commit| std::cmp::Reverse(commit.committed_at));
     commits.truncate(TASK_COMMIT_LIMIT);
     let commits_omitted = total_commits.saturating_sub(commits.len());
 

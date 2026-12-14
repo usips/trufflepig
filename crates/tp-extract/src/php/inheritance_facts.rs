@@ -230,13 +230,13 @@ fn class_is_conditional(class: Node<'_>) -> bool {
 }
 
 fn conditional_between(node: Node<'_>, owner: Node<'_>) -> bool {
-    has_dynamic_ancestor(node, Some(owner))
+    has_dynamic_ancestor(node, Some(owner.id()))
 }
 
-fn has_dynamic_ancestor(node: Node<'_>, stop: Option<Node<'_>>) -> bool {
+fn has_dynamic_ancestor(node: Node<'_>, stop_id: Option<usize>) -> bool {
     let mut current = node.parent();
     while let Some(parent) = current {
-        if stop.is_some_and(|boundary| boundary.id() == parent.id()) {
+        if stop_id == Some(parent.id()) {
             return false;
         }
         if matches!(

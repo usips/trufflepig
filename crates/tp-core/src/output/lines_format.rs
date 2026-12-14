@@ -14,7 +14,7 @@ pub const PAGE_SIZE_HINT: &str = "-n N raises the page size";
 pub const PAGE_BUDGET_HINT: &str = "-b N raises the token budget";
 
 /// The command that continues a page, printed as `next: VERB CURSOR`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct NextCommand<'a> {
     pub verb: &'a str,
     pub cursor: &'a str,
@@ -22,7 +22,7 @@ pub struct NextCommand<'a> {
 }
 
 /// Appends the continuation command, optional hint, and truncation marker.
-pub fn footer(next: Option<NextCommand<'_>>, truncated: bool, out: &mut String) {
+pub fn footer(next: Option<&NextCommand<'_>>, truncated: bool, out: &mut String) {
     if let Some(next) = next {
         out.push_str(NEXT_KEY);
         out.push_str(next.verb);
@@ -75,7 +75,7 @@ mod tests {
             cursor: "abc@4",
             hint: Some(PAGE_SIZE_HINT),
         };
-        footer(Some(next), true, &mut out);
+        footer(Some(&next), true, &mut out);
         assert_eq!(
             out,
             "next: more abc@4\nhint: -n N raises the page size\ntruncated: true\n"

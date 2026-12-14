@@ -1,6 +1,10 @@
 //! Deadline-bound spool requests and reply polling.
 
-use super::*;
+use super::{
+    Context, DaemonReply, DaemonRequest, ErrorKind, Path, QueryDeadline, REPLY_POLL, Result, bail,
+    fs, heartbeat_alive, request_id, spool_test_deadline, spool_timeout, temporary_path,
+    write_request_atomic,
+};
 
 /// Sends a request until `deadline`; `None` means no daemon drains it.
 pub fn request(
@@ -11,7 +15,7 @@ pub fn request(
 ) -> Result<Option<String>> {
     check_deadline(&deadline)?;
     let request = DaemonRequest::Arguments {
-        context: context.clone(),
+        context: Box::new(context.clone()),
         args: args.to_vec(),
     };
     let validation = request.validate();

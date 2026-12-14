@@ -142,7 +142,7 @@ fn manual_link_rejects_an_unknown_oid_before_writing() {
     fixture.run(&["board", "task", "P1", "Repair lane"], "human", "owner");
     let error = fixture
         .run_options(
-            fixture.options(&["board", "link", &"f".repeat(40), "P1.1"]),
+            &fixture.options(&["board", "link", &"f".repeat(40), "P1.1"]),
             "human",
             "owner",
             None,
@@ -170,7 +170,7 @@ fn failed_link_leaves_plan_repos_unchanged() {
     let before = fixture.scalar("SELECT COUNT(*) FROM plan_repos");
     let error = fixture
         .run_options(
-            fixture.options_at(&other, &["board", "link", &"f".repeat(40), "P1.1"]),
+            &fixture.options_at(&other, &["board", "link", &"f".repeat(40), "P1.1"]),
             "human",
             "owner",
             None,
@@ -200,7 +200,7 @@ fn tag_oid_is_refused() {
     let tag = git(&fixture.root, &["rev-parse", "release"]);
     let error = fixture
         .run_options(
-            fixture.options(&["board", "link", &tag, "P1.1"]),
+            &fixture.options(&["board", "link", &tag, "P1.1"]),
             "human",
             "owner",
             None,

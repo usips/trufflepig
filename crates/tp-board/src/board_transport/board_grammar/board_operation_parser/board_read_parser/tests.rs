@@ -1,3 +1,5 @@
+mod done_grammar;
+
 use crate::board_test_support::parse_board_arguments as parse;
 
 #[test]

@@ -2,7 +2,14 @@
 
 use rusqlite::{Transaction, params};
 
-use super::super::*;
+use super::super::{
+    AuthorityRole, AuthoritySource, BoardActor, BoardChange, BoardError, BoardErrorCode, BoardRef,
+    BoardReply, BoardResult, CommitLinkResult, EntryDraft, EntryId, EntryKind, EventSeq,
+    LinkedCommit, LocalBoard, OptionalExtension, Path, PlanId, ProgressInput, RepoKey,
+    RepoRegistration, ReviewVerdict, SessionRecord, WorkerAddress, WriteContext, board_queries,
+    insert_entry, insert_event, invalid, read_entry, require_plan, row_number, sql_error,
+    sql_number, sqlite_u64,
+};
 use super::task_claims;
 
 mod commit_link_authority;
@@ -89,6 +96,14 @@ pub(in crate::local_board) fn hello(
     ))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parameters mirror BoardOp::Post fields"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split post validation, reference indexing, and structured evidence writes"
+)]
 pub(in crate::local_board) fn post(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -141,10 +156,10 @@ pub(in crate::local_board) fn post(
     let to = to
         .map(|recipient| recipient.normalize_for_caller(&ctx.actor))
         .or_else(|| {
-            if kind == EntryKind::Question {
-                if let BoardRef::Task(task) = target {
-                    return BoardRecipient::parse(&task.to_string()).ok();
-                }
+            if kind == EntryKind::Question
+                && let BoardRef::Task(task) = target
+            {
+                return BoardRecipient::parse(&task.to_string()).ok();
             }
             None
         });
@@ -189,7 +204,7 @@ pub(in crate::local_board) fn post(
             )?;
         }
         if let Some(verdict) = verdict {
-            super::progress_evidence::write_verdict(tx, ctx, entry, *task, verdict)?;
+            super::progress_evidence::write_verdict(tx, ctx, entry, *task, *verdict)?;
         }
     }
     insert_event(

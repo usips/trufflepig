@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step show view budget rendering test"
+)]
 fn show_preserves_labor_and_uncovered_sections_while_trimming_the_body() {
     use crate::{
         board_ids::{PlanRevision, TaskId},

@@ -40,10 +40,10 @@ fn malformed_or_mismatched_records_are_quarantined_without_execution() {
     let BoardOp::Feedback { import_key, .. } = &mut request.op else {
         unreachable!()
     };
-    let key = import_key.clone().unwrap();
+    let key = import_key.unwrap();
     *import_key = Some(new_import_key());
     let bytes = serde_json::to_vec(&QueuedFeedback {
-        import_key: key.clone(),
+        import_key: key,
         request,
     })
     .unwrap();

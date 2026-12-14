@@ -44,7 +44,7 @@ fn prepared_search(
     store: &Store,
     cache: &std::path::Path,
     text: &str,
-    vector: Embedding,
+    vector: &Embedding,
 ) -> crate::results::ResultSet {
     search::search_prepared(
         store,
@@ -66,7 +66,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
     let vector = unit_vector(0);
     cache_vector(cache.path(), old_body, &vector);
 
-    let initial = prepared_search(&store, cache.path(), "semantic intent", vector.clone());
+    let initial = prepared_search(&store, cache.path(), "semantic intent", &vector);
     assert!(
         initial
             .hits
@@ -94,7 +94,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
         .unwrap();
     assert_eq!(new_region_id, old_region_id);
 
-    let edited = prepared_search(&store, cache.path(), "semantic intent", vector);
+    let edited = prepared_search(&store, cache.path(), "semantic intent", &vector);
     assert!(
         edited
             .hits
@@ -118,7 +118,7 @@ fn semantic_cache_follows_current_content_across_edits_and_moves() {
         .unwrap();
     assert_eq!(moved_region_id, old_region_id);
 
-    let moved = prepared_search(&store, cache.path(), "semantic intent", unit_vector(0));
+    let moved = prepared_search(&store, cache.path(), "semantic intent", &unit_vector(0));
     assert!(
         moved
             .hits
@@ -142,7 +142,7 @@ fn semantic_coverage_counts_cached_and_pending_regions_exactly() {
     cache_vector(cache.path(), "fn cached_a() {}", &vector);
     cache_vector(cache.path(), "fn cached_c() {}", &vector);
 
-    let result = prepared_search(&store, cache.path(), "semantic intent", vector);
+    let result = prepared_search(&store, cache.path(), "semantic intent", &vector);
     let semantic_paths = result
         .hits
         .iter()
@@ -161,7 +161,7 @@ fn semantic_coverage_counts_cached_and_pending_regions_exactly() {
 #[test]
 fn semantic_cache_failure_preserves_lexical_hits() {
     let (_root, cache, store) = fixture(&[("source.rs", b"lexical fallback needle")]);
-    let result = prepared_search(&store, cache.path(), "fallback needle", unit_vector(0));
+    let result = prepared_search(&store, cache.path(), "fallback needle", &unit_vector(0));
     assert!(
         result
             .hits
@@ -229,7 +229,7 @@ fn semantic_region_limit_is_per_file() -> anyhow::Result<()> {
     transaction.commit()?;
 
     std::fs::write(root.path().join("other.txt"), b"y")?;
-    let result = prepared_search(&store, cache.path(), "semantic intent", vector);
+    let result = prepared_search(&store, cache.path(), "semantic intent", &vector);
     let semantic_paths = result
         .hits
         .iter()

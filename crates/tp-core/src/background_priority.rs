@@ -14,6 +14,7 @@ const IOPRIO_WHO_THREAD: libc::c_long = 1;
 /// [`BACKGROUND_NICE`] and idle I/O. A thread already nicer keeps its value:
 /// with a permissive `RLIMIT_NICE` an absolute set would raise it instead.
 /// Failures leave the priority unchanged.
+#[expect(unsafe_code, reason = "Linux per-thread nice and ioprio_set syscalls")]
 pub fn lower_current_thread() {
     // SAFETY: plain syscalls on the calling thread with constant arguments;
     // errno is cleared first because -1 is a valid nice value.
@@ -32,11 +33,13 @@ pub fn lower_current_thread() {
 mod tests {
     use super::*;
 
+    #[expect(unsafe_code, reason = "read thread nice value via libc::getpriority")]
     fn thread_nice() -> i32 {
         // SAFETY: reads the calling thread's nice value.
         unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
     }
 
+    #[expect(unsafe_code, reason = "read thread I/O priority via libc::syscall")]
     fn thread_io_priority() -> libc::c_long {
         // SAFETY: reads the calling thread's I/O priority.
         unsafe { libc::syscall(libc::SYS_ioprio_get, IOPRIO_WHO_THREAD, 0) }

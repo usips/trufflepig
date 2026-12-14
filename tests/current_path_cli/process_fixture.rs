@@ -365,14 +365,21 @@ impl Drop for ChildGuard {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "signal test-owned child process group via libc::kill"
+)]
 pub(super) fn kill_process_group(process_group: i32, signal: i32) {
-    // Each fixture command starts in its own group; cleanup cannot reach the host service.
+    // SAFETY: each fixture command starts in its own process group; cleanup only targets that child group.
     unsafe {
         libc::kill(-process_group, signal);
     }
 }
 
-
+#[expect(
+    unsafe_code,
+    reason = "zero-initialize POD libc::sockaddr_un to measure sun_path capacity"
+)]
 fn assert_workspace_socket_path_fits(cache: &Path) {
     const WORKSPACE_CACHE_ID_LENGTH: usize = 24;
     let socket = cache

@@ -93,6 +93,10 @@ fn addressed_note_event(board: &mut LocalBoard, plan: PlanId, body: &str) -> Eve
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step pending task question scenario test"
+)]
 fn open_task_questions_follow_the_current_holder_and_remain_with_the_owner() {
     let (_directory, mut board) = database();
     let plan = plan(&mut board);

@@ -31,11 +31,7 @@ pub(crate) use arguments::normalized_args;
 use arguments::validate;
 pub use arguments::{Arguments, SHOW_BUDGET, parse};
 #[cfg(test)]
-mod emission_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod workspace_emission_tests;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -75,17 +71,21 @@ pub fn run_with_context(
 pub(crate) fn run_direct(
     args: &[String],
     context: &tp_core::request_context::RequestContext,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     let options = parse(args)?;
     validate(&options)?;
     direct_with_deadline(&options, context, deadline)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single top-level direct CLI verb dispatch without router"
+)]
 fn direct_with_deadline(
     options: &Arguments,
     context: &tp_core::request_context::RequestContext,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     let verb = options
         .words
@@ -99,7 +99,12 @@ fn direct_with_deadline(
             .is_some_and(|target| tp_index::source::acquisition::is_current_path_target(target));
     if !matches!(verb, "serve" | "history-serve") {
         if let Some(config) = crate::workspace::resolve(options)? {
-            return crate::workspace::run_with_deadline(config, options, context, deadline.clone());
+            return crate::workspace::run_with_deadline(
+                &config,
+                options,
+                context,
+                deadline.clone(),
+            );
         }
         if options.member.is_some() || verb == "ws" {
             anyhow::bail!(coded!(
@@ -117,7 +122,7 @@ fn direct_with_deadline(
         return stateless_dispatch::run(&root, &cache, options, &deadline.capped(QUERY_DEADLINE));
     }
     if options.is_symbol_show()
-        && let Err(error) = tp_index::store::preflight_results_cache(&cache, Some(&deadline))
+        && let Err(error) = tp_index::store::preflight_results_cache(&cache, Some(deadline))
     {
         let error = deadline.classify(error);
         return if tp_index::store::is_index_cache_unavailable(&error) {
@@ -229,7 +234,7 @@ fn direct_with_deadline(
             match spawn {
                 Ok(child) => {
                     if let Some(response) = tp_core::daemon_transport::wait_for_index_owner_by(
-                        &cache, &args, context, &child, &deadline,
+                        &cache, &args, context, &child, deadline,
                     )? {
                         return root_reply(&root, &cache, options, response);
                     }
@@ -249,7 +254,7 @@ fn direct_with_deadline(
         context,
         None,
         None,
-        deadline.capped(QUERY_DEADLINE),
+        &deadline.capped(QUERY_DEADLINE),
     )
 }
 

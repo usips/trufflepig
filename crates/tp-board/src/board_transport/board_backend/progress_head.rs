@@ -38,12 +38,11 @@ impl BoardHost {
                 &target.registration.common_dir,
                 &["rev-parse", "--verify", "--end-of-options", &spec],
                 deadline.cap(Duration::from_secs(2)),
-            ) {
-                if String::from_utf8_lossy(&output).trim() == head.as_str() {
-                    let mut verified = request.clone();
-                    verified.trusted_head = Some(head);
-                    return Ok(Some(verified));
-                }
+            ) && String::from_utf8_lossy(&output).trim() == head.as_str()
+            {
+                let mut verified = request.clone();
+                verified.trusted_head = Some(head);
+                return Ok(Some(verified));
             }
         }
         Ok(None)

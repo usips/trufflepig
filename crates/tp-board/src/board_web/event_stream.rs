@@ -116,7 +116,7 @@ pub struct StreamRefusal {
 impl EventStreams {
     pub fn new(reader: FeedReader, wake: SequenceWake) -> Self {
         let ring = EventRing::new();
-        let filler = RingFiller::start(reader.clone(), wake.clone(), ring.clone());
+        let filler = RingFiller::start(reader.clone(), wake.clone(), &ring);
         Self {
             wake,
             ring,
@@ -148,7 +148,7 @@ impl EventStreams {
             ));
         }
         self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
                 (active < STREAM_LIMIT).then_some(active + 1)
             })
             .map_err(|_| {

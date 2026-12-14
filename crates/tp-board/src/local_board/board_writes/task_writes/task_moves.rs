@@ -1,11 +1,19 @@
 //! Role-specific task card transitions.
 
 use super::super::task_claims::{active_claim, claim_task, end_claim};
-use super::*;
+use super::{
+    BoardError, BoardRecipient, BoardReply, OptionalExtension, TaskId, Transaction, WriteContext,
+    insert_event, invalid, is_bound_worker, normalized_task_recipient, params, require_assignee,
+    require_task, sql_error, sql_number, task_entry,
+};
 use crate::board_protocol::BoardErrorCode;
 use crate::board_protocol::{AuthorityRole, AuthoritySource, ClaimEndReason, ClaimResume};
 use crate::board_vocabulary::{EntryKind, EntryText, TaskColumn};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split move_task per-column transition guards"
+)]
 pub(in crate::local_board) fn move_task(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -46,13 +54,14 @@ pub(in crate::local_board) fn move_task(
             format!("stale claim on {task} may only be released to todo or blocked"),
         ));
     }
-    if card.column == TaskColumn::Done && column != TaskColumn::Done {
-        if column != TaskColumn::Todo || decision_authority.is_none() {
-            return Err(invalid(
-                BoardErrorCode::InvalidState,
-                format!("{task} is done and can only be reopened to todo with decide authority"),
-            ));
-        }
+    if card.column == TaskColumn::Done
+        && column != TaskColumn::Done
+        && (column != TaskColumn::Todo || decision_authority.is_none())
+    {
+        return Err(invalid(
+            BoardErrorCode::InvalidState,
+            format!("{task} is done and can only be reopened to todo with decide authority"),
+        ));
     }
 
     let assigned_to_actor = card

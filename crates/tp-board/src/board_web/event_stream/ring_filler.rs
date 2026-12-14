@@ -34,7 +34,7 @@ pub(super) struct RingFiller {
 }
 
 impl RingFiller {
-    pub(super) fn start(reader: FeedReader, wake: SequenceWake, ring: EventRing) -> Self {
+    pub(super) fn start(reader: FeedReader, wake: SequenceWake, ring: &EventRing) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let spawned = {
             let stop = Arc::clone(&stop);
@@ -42,7 +42,7 @@ impl RingFiller {
             let ring = ring.clone();
             thread::Builder::new()
                 .name("board-ring-filler".into())
-                .spawn(move || run_filler(reader, wake, ring, stop))
+                .spawn(move || run_filler(&reader, &wake, &ring, &stop))
         };
         let thread = match spawned {
             Ok(thread) => Some(thread),
@@ -66,7 +66,7 @@ impl Drop for RingFiller {
     }
 }
 
-fn run_filler(reader: FeedReader, wake: SequenceWake, ring: EventRing, stop: Arc<AtomicBool>) {
+fn run_filler(reader: &FeedReader, wake: &SequenceWake, ring: &EventRing, stop: &AtomicBool) {
     let mut filled_at: Option<u64> = None;
     let mut retry_at: Option<Instant> = None;
     loop {
@@ -85,7 +85,7 @@ fn run_filler(reader: FeedReader, wake: SequenceWake, ring: EventRing, stop: Arc
             || ring.has_due_plans()
             || retry_at.is_some_and(|at| Instant::now() >= at);
         if due {
-            match catch_unwind(AssertUnwindSafe(|| fill_once(&reader, &ring))) {
+            match catch_unwind(AssertUnwindSafe(|| fill_once(reader, ring))) {
                 Ok(Ok(FillProgress::More)) => continue,
                 Ok(Ok(FillProgress::CaughtUp)) => {
                     ring.publish_available();

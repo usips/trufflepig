@@ -1,8 +1,15 @@
-use super::*;
+use super::{
+    GitOid, History, MAX_BLOB_BYTES, OutputBudget, Path, Result, Store, Value, commands,
+    comparison, staging, targets,
+};
 use anyhow::{Context, ensure};
 use serde_json::json;
 use tp_core::coded_error::CodedContext;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.10 Git blame porcelain parser and span projection"
+)]
 pub(super) fn blame(
     history: &History,
     store: &mut Store,

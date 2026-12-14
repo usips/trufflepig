@@ -29,7 +29,9 @@ struct DriverLibrary(NonNull<libc::c_void>);
 
 impl Drop for DriverLibrary {
     fn drop(&mut self) {
-        // Every symbol points into this handle, so it must outlive DriverLibrary.
+        #[expect(unsafe_code, reason = "release dlopen handle to libcuda.so.1 on drop")]
+        // SAFETY: `self.0` came from `libc::dlopen` and every symbol loaded from it
+        // lives in `DriverApi` whose `_library` field is dropped after use ends.
         unsafe {
             libc::dlclose(self.0.as_ptr());
         }
@@ -47,10 +49,12 @@ struct DriverApi {
 impl DriverApi {
     fn load() -> Result<Self> {
         let library_name = CString::new("libcuda.so.1").expect("static CUDA library name");
-        let handle = NonNull::new(unsafe {
-            libc::dlopen(library_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL)
-        })
-        .with_coded_context(|| coded!(CudaUnavailable, "libcuda.so.1 is unavailable"))?;
+        #[expect(unsafe_code, reason = "load libcuda.so.1 dynamically via dlopen")]
+        // SAFETY: `library_name` is a valid NUL-terminated C string.
+        let raw_handle =
+            unsafe { libc::dlopen(library_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        let handle = NonNull::new(raw_handle)
+            .with_coded_context(|| coded!(CudaUnavailable, "libcuda.so.1 is unavailable"))?;
         let library = DriverLibrary(handle);
 
         // The CUDA header aliases cuDeviceGetUuid to the v2 symbol. Resolve
@@ -70,12 +74,16 @@ impl DriverApi {
     }
 
     fn enumerate(&self) -> Result<Vec<DriverCudaDevice>> {
-        cuda_call("cuInit", unsafe { (self.cu_init)(0) })?;
+        #[expect(unsafe_code, reason = "call cuInit from libcuda.so.1")]
+        // SAFETY: `self.cu_init` was resolved from live `self._library` with the CUDA C ABI.
+        let status = unsafe { (self.cu_init)(0) };
+        cuda_call("cuInit", status)?;
 
         let mut count = 0_i32;
-        cuda_call("cuDeviceGetCount", unsafe {
-            (self.cu_device_get_count)(&mut count)
-        })?;
+        #[expect(unsafe_code, reason = "call cuDeviceGetCount from libcuda.so.1")]
+        // SAFETY: `count` is a valid aligned writable `i32` pointer for the C ABI call.
+        let status = unsafe { (self.cu_device_get_count)(&mut count) };
+        cuda_call("cuDeviceGetCount", status)?;
         if count < 0 {
             bail!(coded!(
                 CudaUnavailable,
@@ -98,15 +106,17 @@ impl DriverApi {
                 coded!(CudaUnavailable, "CUDA device ordinal does not fit i32")
             })?;
             let mut device = 0;
-            cuda_call("cuDeviceGet", unsafe {
-                (self.cu_device_get)(&mut device, ordinal_i32)
-            })?;
+            #[expect(unsafe_code, reason = "call cuDeviceGet from libcuda.so.1")]
+            // SAFETY: `device` is a valid aligned writable `CuDevice` pointer.
+            let status = unsafe { (self.cu_device_get)(&mut device, ordinal_i32) };
+            cuda_call("cuDeviceGet", status)?;
             let mut uuid = CuUuid {
                 bytes: [0; CUDA_UUID_BYTES],
             };
-            cuda_call("cuDeviceGetUuid_v2", unsafe {
-                (self.cu_device_get_uuid)(&mut uuid, device)
-            })?;
+            #[expect(unsafe_code, reason = "call cuDeviceGetUuid_v2 from libcuda.so.1")]
+            // SAFETY: `uuid` is a valid `#[repr(C)]` 16-byte buffer matching `CUuuid`.
+            let status = unsafe { (self.cu_device_get_uuid)(&mut uuid, device) };
+            cuda_call("cuDeviceGetUuid_v2", status)?;
             devices.push(DriverCudaDevice {
                 ordinal: u32::try_from(ordinal).with_coded_context(|| {
                     coded!(CudaUnavailable, "CUDA device ordinal overflow")
@@ -120,6 +130,8 @@ impl DriverApi {
 
 fn load_symbol<T>(handle: NonNull<libc::c_void>, name: &str) -> Result<T> {
     let name_c = CString::new(name).expect("static CUDA symbol name");
+    #[expect(unsafe_code, reason = "resolve CUDA driver symbol via dlsym")]
+    // SAFETY: `handle` is an open `dlopen` handle and `name_c` is NUL-terminated.
     let symbol = unsafe { libc::dlsym(handle.as_ptr(), name_c.as_ptr()) };
     if symbol.is_null() {
         bail!(coded!(
@@ -127,8 +139,11 @@ fn load_symbol<T>(handle: NonNull<libc::c_void>, name: &str) -> Result<T> {
             "CUDA driver symbol {name} is unavailable"
         ));
     }
-    // CUDA exposes these C functions from the same ABI as dlsym function pointers.
-    Ok(unsafe { std::mem::transmute_copy(&symbol) })
+    #[expect(unsafe_code, reason = "cast dlsym pointer to typed C function pointer")]
+    // SAFETY: POSIX guarantees `dlsym` returns a function pointer of the same size/ABI
+    // as `extern "C" fn(...)`, and `load_symbol` is only called with CUDA fn pointer types.
+    let typed = unsafe { std::mem::transmute_copy(&symbol) };
+    Ok(typed)
 }
 
 fn cuda_call(name: &str, status: CuResult) -> Result<()> {
@@ -173,22 +188,17 @@ where
 }
 
 fn parse_gpu_uuid(input: &str) -> Result<[u8; CUDA_UUID_BYTES]> {
-    let prefix = input
-        .get(..4)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("GPU-"))
-        .with_coded_context(|| {
-            coded!(
-                CudaUnavailable,
-                "configured gpu_uuid must be a canonical GPU UUID"
-            )
-        })?;
-    let _ = prefix;
-    let encoded = input.get(4..).with_coded_context(|| {
+    let invalid = || {
         coded!(
             CudaUnavailable,
             "configured gpu_uuid must be a canonical GPU UUID"
         )
-    })?;
+    };
+    let _prefix = input
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("GPU-"))
+        .with_coded_context(invalid)?;
+    let encoded = input.get(4..).with_coded_context(invalid)?;
     let group_lengths = [8, 4, 4, 4, 12];
     let mut offset = 0;
     let mut output = [0_u8; CUDA_UUID_BYTES];
@@ -196,44 +206,24 @@ fn parse_gpu_uuid(input: &str) -> Result<[u8; CUDA_UUID_BYTES]> {
     for (group_index, &group_length) in group_lengths.iter().enumerate() {
         let group = encoded
             .get(offset..offset + group_length)
-            .with_coded_context(|| {
-                coded!(
-                    CudaUnavailable,
-                    "configured gpu_uuid must be a canonical GPU UUID"
-                )
-            })?;
-        for pair in group.as_bytes().chunks_exact(2) {
-            let high = hex_nibble(pair[0]).with_coded_context(|| {
-                coded!(
-                    CudaUnavailable,
-                    "configured gpu_uuid must be a canonical GPU UUID"
-                )
-            })?;
-            let low = hex_nibble(pair[1]).with_coded_context(|| {
-                coded!(
-                    CudaUnavailable,
-                    "configured gpu_uuid must be a canonical GPU UUID"
-                )
-            })?;
+            .with_coded_context(invalid)?;
+        let (pairs, _) = group.as_bytes().as_chunks::<2>();
+        for pair in pairs {
+            let high = hex_nibble(pair[0]).with_coded_context(invalid)?;
+            let low = hex_nibble(pair[1]).with_coded_context(invalid)?;
             output[output_offset] = (high << 4) | low;
             output_offset += 1;
         }
         offset += group_length;
         if group_index + 1 != group_lengths.len() {
             if encoded.as_bytes().get(offset) != Some(&b'-') {
-                bail!(coded!(
-                    CudaUnavailable,
-                    "configured gpu_uuid must be a canonical GPU UUID"
-                ));
+                bail!(invalid());
             }
             offset += 1;
         }
     }
     if offset != encoded.len() {
-        bail!(coded!(
-            CudaUnavailable,
-            "configured gpu_uuid must be a canonical GPU UUID"
-        ));
+        bail!(invalid());
     }
     Ok(output)
 }

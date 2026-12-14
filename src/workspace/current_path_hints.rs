@@ -73,10 +73,10 @@ pub(super) fn decorate_source_unavailable(
             .join(" or ");
         help.push_str(&format!("; retry with {switches}"));
     }
-    if relative.components().count() == 1 {
-        if let Some(recipe) = owner_search_recipe(&relative) {
-            help.push_str(&format!("; discover its owner with {recipe}"));
-        }
+    if relative.components().count() == 1
+        && let Some(recipe) = owner_search_recipe(&relative)
+    {
+        help.push_str(&format!("; discover its owner with {recipe}"));
     }
     if deadline.expired() {
         return error;

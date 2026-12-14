@@ -104,6 +104,10 @@ const KNOWN_COMMANDS: &[&str] = &[
     after_help = QUERY_HELP
 )]
 /// Parsed command-line options for local and daemon-routed requests.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "cold CLI flag mirror parsed by clap"
+)]
 pub struct Arguments {
     /// Read-only capability used by board service installers.
     #[arg(long, hide = true)]

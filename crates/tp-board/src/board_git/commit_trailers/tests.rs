@@ -98,7 +98,7 @@ fn invalid_utf8_record_is_skipped_without_losing_raw_count() {
     let valid = format!("\0{oid}\01700000000\0Fixture <f@example.test>\0valid\0Plan: P7\0\0\0\0\n");
     let mut bytes = valid.as_bytes().to_vec();
     bytes.extend_from_slice(
-        b"\0\xff\01700000000\0Fixture <f@example.test>\0invalid oid\0Plan: P7\0\0\0\0",
+        b"\0\xff\x001700000000\0Fixture <f@example.test>\0invalid oid\0Plan: P7\0\0\0\0",
     );
     bytes.extend_from_slice(valid.as_bytes());
     let parsed = parse_log(&bytes, &key).unwrap();

@@ -249,7 +249,7 @@ impl PageParts<'_> {
                         rendered_entries,
                         detail,
                         &coverage_line,
-                        next,
+                        next.as_ref(),
                         any_omitted(count),
                     ))
                 }

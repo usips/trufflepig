@@ -155,6 +155,10 @@ fn claim_last_active(board: &LocalBoard, task: TaskId) -> i64 {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step task assignment authority test"
+)]
 fn creating_an_assigned_task_requires_and_audits_assign_authority() {
     let (_directory, mut board) = board();
     let plan = create_plan(&mut board);

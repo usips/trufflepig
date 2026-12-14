@@ -2,20 +2,14 @@
 
 mod cache_access;
 pub(crate) mod current_source;
-#[cfg(test)]
-mod incremental_tests;
 mod index_checkpoint;
 mod index_deadline;
 mod index_pass;
 mod inheritance;
-#[cfg(test)]
-mod inheritance_cache_tests;
 mod live_index;
 mod module_config;
 mod module_resolver;
 mod php_resolver;
-#[cfg(test)]
-mod publication_tests;
 mod publish;
 mod read_access;
 mod regions;
@@ -23,8 +17,6 @@ mod resolve;
 mod scan;
 mod schema;
 pub mod seed;
-#[cfg(test)]
-mod seed_tests;
 #[cfg(test)]
 mod tests;
 mod worktree_seed_source;
@@ -308,44 +300,52 @@ impl Store {
     }
 
     /// Reconciles within one request deadline, polling briefly for the writer lease.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public Store deadline methods take QueryDeadline consistently by value"
+    )]
     pub fn index_until(&mut self, deadline: QueryDeadline) -> Result<Option<Coverage>> {
-        self.index_with_deadline(deadline, true)
+        self.index_with_deadline(&deadline, true)
     }
 
     /// Makes one bounded indexing attempt without waiting for another writer.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public Store deadline methods take QueryDeadline consistently by value"
+    )]
     pub fn index_available_until(&mut self, deadline: QueryDeadline) -> Result<Option<Coverage>> {
-        self.index_with_deadline(deadline, false)
+        self.index_with_deadline(&deadline, false)
     }
 
     fn index_with_deadline(
         &mut self,
-        deadline: QueryDeadline,
+        deadline: &QueryDeadline,
         wait_for_writer: bool,
     ) -> Result<Option<Coverage>> {
         anyhow::ensure!(
             self.access == StoreAccess::Writer,
             coded!(ReadOnlyStore, "indexing requires Store::open_for_reconcile")
         );
-        index_deadline::check(&deadline)?;
+        index_deadline::check(deadline)?;
         let writer_lock = self
             .writer_lease_file()
-            .map_err(|error| index_deadline::classify(&deadline, error))?;
+            .map_err(|error| index_deadline::classify(deadline, error))?;
         loop {
-            index_deadline::check(&deadline)?;
+            index_deadline::check(deadline)?;
             match fs2::FileExt::try_lock_exclusive(&writer_lock) {
                 Ok(()) => {
-                    if let Err(error) = index_deadline::install(&self.conn, &deadline) {
+                    if let Err(error) = index_deadline::install(&self.conn, deadline) {
                         let _ = index_deadline::clear(&self.conn);
                         return Err(index_deadline::classify(
-                            &deadline,
+                            deadline,
                             cache_access::index_cache_unavailable(&self.cache, error),
                         ));
                     }
                     let result = self
-                        .index_leased(writer_lock, resolve_all, Some(&deadline))
+                        .index_leased(writer_lock, resolve_all, Some(deadline))
                         .map_err(|error| {
                             index_deadline::classify(
-                                &deadline,
+                                deadline,
                                 cache_access::index_cache_unavailable(&self.cache, error),
                             )
                         });
@@ -353,8 +353,8 @@ impl Store {
                     return match (result, clear) {
                         (Err(error), _) => Err(error),
                         (Ok(_), Err(error)) => Err(index_deadline::classify(
-                            &deadline,
-                            cache_access::index_cache_unavailable(&self.cache, error.into()),
+                            deadline,
+                            cache_access::index_cache_unavailable(&self.cache, error),
                         )),
                         (Ok(coverage), Ok(())) => Ok(coverage),
                     };
@@ -367,7 +367,7 @@ impl Store {
                 }
                 Err(error) => {
                     return Err(index_deadline::classify(
-                        &deadline,
+                        deadline,
                         cache_access::index_cache_unavailable(&self.cache, error.into()),
                     ));
                 }

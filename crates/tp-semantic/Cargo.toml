@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 [features]
 semantic = ["dep:fastembed", "dep:ort"]
 semantic-cuda = ["semantic", "ort/cuda"]

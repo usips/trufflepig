@@ -13,6 +13,10 @@ pub struct Heartbeat {
 }
 
 impl Heartbeat {
+    #[expect(
+        clippy::print_stderr,
+        reason = "background history heartbeat failure diagnostic"
+    )]
     pub fn start(root: &Path, cache: &Path) -> Result<Self> {
         super::start(root, cache)?;
         let root = root.canonicalize()?;

@@ -9,22 +9,28 @@ use review_packet_text::review_text;
 use serde::Serialize;
 use tp_core::output::OutputBudget;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split render_review section-trimming stages"
+)]
 pub fn render_review(
     packet: &ReviewPacket,
     budget: &OutputBudget,
     backend: &str,
 ) -> Result<RenderedBoard> {
-    let render = |packet: &ReviewPacket, omitted| review_text(packet, omitted, budget, backend);
+    let render = |packet: &ReviewPacket, omitted: &ReviewRenderOmitted| {
+        review_text(packet, omitted, budget, backend)
+    };
     let mut visible = packet.clone();
     let mut omitted = ReviewRenderOmitted::default();
-    let full = render(&visible, omitted)?;
+    let full = render(&visible, &omitted)?;
     if budget.fits(&full) {
         return Ok(RenderedBoard {
             text: full,
             acknowledge_seq: None,
         });
     }
-    let refit = |visible: &mut ReviewPacket, omitted| -> Result<String> {
+    let refit = |visible: &mut ReviewPacket, omitted: &ReviewRenderOmitted| -> Result<String> {
         let total = packet.entries.len();
         let kept = fit_items(total, budget, |kept| {
             let mut candidate = visible.clone();
@@ -42,7 +48,7 @@ pub fn render_review(
             2 => visible.trim_diff_body(),
             _ => {}
         }
-        let text = refit(&mut visible, omitted)?;
+        let text = refit(&mut visible, &omitted)?;
         if budget.fits(&text) {
             return Ok(RenderedBoard {
                 text,
@@ -93,10 +99,10 @@ pub fn render_review(
                 trim_commits(&mut candidate, &mut counts, kept);
                 candidate.entries.clear();
                 candidate.omitted.entries = packet.omitted.entries + packet.entries.len();
-                render(&candidate, counts)
+                render(&candidate, &counts)
             })?;
             trim_commits(&mut visible, &mut omitted, kept);
-            let text = refit(&mut visible, omitted)?;
+            let text = refit(&mut visible, &omitted)?;
             if budget.fits(&text) {
                 return Ok(RenderedBoard {
                     text,
@@ -115,12 +121,12 @@ pub fn render_review(
                         candidate.omitted.entries = packet.omitted.entries + packet.entries.len();
                         let mut candidate_omitted = omitted;
                         candidate_omitted.$counter += total - kept;
-                        render(&candidate, candidate_omitted)
+                        render(&candidate, &candidate_omitted)
                     })?
                     .max(floor);
                     visible.$field.drain(..total - kept);
                     omitted.$counter += total - kept;
-                    let text = refit(&mut visible, omitted)?;
+                    let text = refit(&mut visible, &omitted)?;
                     if budget.fits(&text) {
                         return Ok(RenderedBoard {
                             text,

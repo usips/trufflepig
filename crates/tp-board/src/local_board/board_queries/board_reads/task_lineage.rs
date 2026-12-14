@@ -1,6 +1,9 @@
 //! Immutable task succession lookups shared by task and reminder reads.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, Connection, EntryId, PlanId, invalid, params, row_number,
+    sql_error, sql_number, sqlite_u64,
+};
 use crate::board_ids::{EventSeq, TaskId};
 use rusqlite::OptionalExtension;
 

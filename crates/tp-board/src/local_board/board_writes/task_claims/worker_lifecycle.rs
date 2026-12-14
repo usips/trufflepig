@@ -18,6 +18,28 @@ use crate::board_protocol::{
 };
 use crate::board_vocabulary::{ENTRY_TEXT_LIMIT, EntryKind, EntryText};
 
+fn validate_worker_model_and_effort(model: &str, effort: Option<&str>) -> Result<(), BoardError> {
+    if model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
+        return Err(invalid(
+            BoardErrorCode::InvalidOptions,
+            "worker model must contain 1..256 bytes without control characters",
+        ));
+    }
+    if let Some(effort) = effort
+        && (effort.trim().is_empty() || effort.len() > 128 || effort.chars().any(char::is_control))
+    {
+        return Err(invalid(
+            BoardErrorCode::InvalidOptions,
+            "worker effort must contain 1..128 bytes without control characters",
+        ));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parameters mirror BoardOp::WorkerAdd fields"
+)]
 pub(in crate::local_board) fn add_worker(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -33,20 +55,7 @@ pub(in crate::local_board) fn add_worker(
     let write_ctx = worker_manager_context(tx, ctx, task, &holder)?;
     let handle = WorkerHandle::parse(handle.as_str()).map_err(BoardError::from)?;
     validate_worker_files(files)?;
-    if model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
-        return Err(invalid(
-            BoardErrorCode::InvalidOptions,
-            "worker model must contain 1..256 bytes without control characters",
-        ));
-    }
-    if let Some(effort) = effort
-        && (effort.trim().is_empty() || effort.len() > 128 || effort.chars().any(char::is_control))
-    {
-        return Err(invalid(
-            BoardErrorCode::InvalidOptions,
-            "worker effort must contain 1..128 bytes without control characters",
-        ));
-    }
+    validate_worker_model_and_effort(model, effort)?;
     let duplicate: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM claim_workers WHERE plan_id=?1 AND task_ordinal=?2 AND handle=?3)",

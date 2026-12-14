@@ -41,7 +41,7 @@ trait BoardGateway {
 
 /// Routes through the system router; `ensure_router` starts it when absent.
 struct SystemGateway {
-    ensure_router: fn(QueryDeadline) -> Result<()>,
+    ensure_router: fn(&QueryDeadline) -> Result<()>,
 }
 impl BoardGateway for SystemGateway {
     fn request(
@@ -53,7 +53,7 @@ impl BoardGateway for SystemGateway {
         tp_core::daemon_transport::router_request_by(args, context, deadline.clone())
     }
     fn ensure(&mut self, deadline: &QueryDeadline) -> Result<()> {
-        (self.ensure_router)(deadline.clone())
+        (self.ensure_router)(deadline)
     }
 }
 
@@ -65,8 +65,8 @@ impl BoardClientTransport {
         forwarded: &[String],
         options: &BoardArguments,
         context: &RequestContext,
-        ensure_router: fn(QueryDeadline) -> Result<()>,
-        deadline: QueryDeadline,
+        ensure_router: fn(&QueryDeadline) -> Result<()>,
+        deadline: &QueryDeadline,
     ) -> Result<String> {
         let command = board_grammar::parse(options, None)?;
         let encoded = tp_core::daemon_transport::request_encoded_size(forwarded, context)?;
@@ -87,9 +87,13 @@ impl BoardClientTransport {
             &mut BoardConfig::load,
             tp_core::runtime_paths::system_dir().as_deref(),
             &tp_core::runtime_paths::spool_dir(),
-            &deadline,
+            deadline,
         )
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: P98.7 bundle prepared transport arguments"
+    )]
     fn run_prepared(
         &mut self,
         forwarded: &[String],
@@ -119,6 +123,14 @@ impl BoardClientTransport {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: P98.7 bundle prepared transport arguments"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split run_prepared_inner probe and dispatch stages"
+    )]
     fn run_prepared_inner(
         &mut self,
         forwarded: &[String],
@@ -177,13 +189,11 @@ impl BoardClientTransport {
             }
             let Some(status) = status else {
                 check_deadline(deadline)?;
-                if !recent {
-                    if let Some(runtime) = runtime {
-                        let _ = crate::board_runtime_markers::mark_board_router_unavailable(
-                            runtime,
-                            SystemTime::now(),
-                        );
-                    }
+                if !recent && let Some(runtime) = runtime {
+                    let _ = crate::board_runtime_markers::mark_board_router_unavailable(
+                        runtime,
+                        SystemTime::now(),
+                    );
                 }
                 return local_reply(options, command, context, load, runtime, spool, deadline);
             };
@@ -267,6 +277,10 @@ fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: P98.7 bundle failed request classification parameters"
+)]
 fn failed_request(
     command: &BoardCommand,
     options: &BoardArguments,
@@ -520,7 +534,7 @@ fn local_reply(
     check_deadline(deadline)?;
     // A live router owns migration: feedback queues for it to import while
     // other operations run without migrating and refuse stale storage only.
-    if runtime.is_some_and(|runtime| tp_core::daemon_transport::running(runtime)) {
+    if runtime.is_some_and(tp_core::daemon_transport::running) {
         if matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) {
             check_deadline(deadline)?;
             let config = load()?;
@@ -583,7 +597,7 @@ fn refuse_stale_storage_beside_router(
         Err(error) => {
             let error = anyhow::Error::from(error);
             if local_access::is_storage_access_failure(&error) {
-                return Err(local_access::storage_access_advice(error, config, runtime));
+                return Err(local_access::storage_access_advice(&error, config, runtime));
             }
             crate::unavailable_or_queue(command, options, context, config, spool, deadline, error)
                 .map(|_| ())
@@ -607,7 +621,7 @@ fn run_local(
             if local_access::is_storage_access_failure(&error)
                 && !matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) =>
         {
-            Err(local_access::storage_access_advice(error, config, runtime))
+            Err(local_access::storage_access_advice(&error, config, runtime))
         }
         Err(error) => {
             crate::unavailable_or_queue(command, options, context, config, spool, deadline, error)

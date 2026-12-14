@@ -1,11 +1,14 @@
 //! Permanent feedback import aliases and replay receipts.
 
-use super::*;
+use super::{
+    BoardChange, BoardError, BoardReply, BoardResult, Connection, EntryId, FeedbackImportKey,
+    OptionalExtension, Transaction, params, read_entry, sql_error, sqlite_id, sqlite_u64,
+};
 
 /// Aliases include content-deduped requests, so their UUIDs never expire.
 pub(in crate::local_board) fn remember_import(
     tx: &Transaction<'_>,
-    key: &FeedbackImportKey,
+    key: FeedbackImportKey,
     entry: EntryId,
 ) -> Result<(), BoardError> {
     tx.execute(
@@ -18,7 +21,7 @@ pub(in crate::local_board) fn remember_import(
 
 pub(in crate::local_board) fn imported_reply(
     conn: &Connection,
-    key: &FeedbackImportKey,
+    key: FeedbackImportKey,
 ) -> Result<Option<BoardReply>, BoardError> {
     let id: Option<i64> = conn
         .query_row(

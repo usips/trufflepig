@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Connection, GitOid, GitRepository, History, MAX_COMMITS, MAX_DATABASE_BYTES, MAX_WAL_BYTES,
+    Path, Result, Value, commands, history_worker,
+};
 use anyhow::ensure;
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
@@ -115,6 +118,10 @@ pub(super) fn index(history: &mut History) -> Result<Value> {
     status(history)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.10 transactional history commit batch indexer"
+)]
 fn index_batch(history: &mut History) -> Result<()> {
     let (cutoff, visited, complete): (i64, usize, bool) = history.conn.query_row(
         "SELECT cutoff,visited,complete FROM views WHERE tip=?1",

@@ -1,6 +1,9 @@
 //! Review scans and packet rendering within the request deadline.
 
-use super::*;
+use super::{
+    BoardHost, BoardHostBackendAccess, BoardRequest, BoardResult, Duration, OutputBudget,
+    QueryDeadline, Result, bail,
+};
 use crate::{board_ids::PlanRevision, commit_ingest::IngestReport};
 use std::time::Instant;
 use tp_core::request_context::HarnessLabel;
@@ -9,7 +12,7 @@ impl BoardHost {
     pub(super) fn run_review(
         &self,
         request: &BoardRequest,
-        base: &PlanRevision,
+        base: PlanRevision,
         agent: Option<&HarnessLabel>,
         budget: &OutputBudget,
         deadline: &QueryDeadline,

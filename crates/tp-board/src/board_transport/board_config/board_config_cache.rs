@@ -76,8 +76,10 @@ impl BoardConfigCache {
                 .map_err(BoardError::from)?;
             return Ok(config.clone());
         }
-        if self.cached.is_some() && self.next_check.is_some_and(|next| now < next) {
-            return self.cached.as_ref().expect("cached snapshot").clone();
+        if let Some(cached) = &self.cached
+            && self.next_check.is_some_and(|next| now < next)
+        {
+            return cached.clone();
         }
         self.next_check = Some(now + CONFIG_CHECK_INTERVAL);
         if self.source.is_none() {

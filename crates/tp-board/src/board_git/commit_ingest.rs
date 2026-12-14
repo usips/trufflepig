@@ -147,6 +147,10 @@ impl RepoIngestor {
         Ok(report)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split RepoIngestor::ingest_one into scan and link phases"
+    )]
     fn ingest_one(
         &mut self,
         backend: &mut dyn BoardBackend,
@@ -348,7 +352,7 @@ pub fn find_unlinked(
 /// Reads one commit's metadata exactly as a scan does, without trailer links.
 pub fn read_commit(
     registration: &RepoRegistration,
-    oid: tp_core::identity::GitOid,
+    oid: &tp_core::identity::GitOid,
     timeout: Duration,
 ) -> Result<LinkedCommit> {
     commit_scanner::read_commit(registration, oid, Instant::now() + timeout)

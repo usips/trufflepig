@@ -1,6 +1,12 @@
 //! Plan review windows and durable proposal, feedback, and commit evidence.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardReply, BoardResult, Connection, EntryId, EntryRecord,
+    EntryState, FeedbackMetadata, FeedbackRecord, HarnessLabel, LinkedCommit, OPEN_QUESTION,
+    PlanId, PlanRevision, PlanText, ProposalRecord, ProposalState, ReviewEvidence, Transaction,
+    WriteContext, decode_json, entries, invalid, params, plan, revision, row_number, sql_error,
+    sql_number, sqlite_u64, task_claims,
+};
 
 pub(in crate::local_board) fn review(
     tx: &Transaction<'_>,
@@ -168,7 +174,7 @@ fn feedback_for_plan(conn: &Connection, plan: PlanId) -> Result<Vec<FeedbackReco
                     repo_key: entry.repo_key.clone(),
                     cwd: row.get(3).map_err(sql_error)?,
                     steer_mode: row.get(4).map_err(sql_error)?,
-                    recent_calls: decode_json(row.get(5).map_err(sql_error)?)?,
+                    recent_calls: decode_json(&row.get::<_, String>(5).map_err(sql_error)?)?,
                 },
                 entry,
             })

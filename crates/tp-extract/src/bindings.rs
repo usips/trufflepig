@@ -73,7 +73,7 @@ fn add_binding(
     node: Node<'_>,
     name: Node<'_>,
     kind: &str,
-    container: &Option<String>,
+    container: Option<&str>,
     source: &[u8],
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
@@ -144,14 +144,14 @@ fn add_binding(
         kind: kind.into(),
         start: node.start_byte(),
         end: node.end_byte(),
-        container: container.clone(),
+        container: container.map(str::to_owned),
     });
 }
 
 pub(super) fn collect(
     node: Node<'_>,
     source: &[u8],
-    container: Option<String>,
+    container: Option<&str>,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
 ) {
@@ -161,35 +161,30 @@ pub(super) fn collect(
     ) {
         return;
     }
-    let mut next_container = container.clone();
+    let mut owned_container: Option<String> = None;
+    let mut static_container: Option<&str> = None;
     // An `impl` header names its items' container (`impl Trait for A`), which
     // `sym:A::b` reads; `extern` block items carry the foreign-item marker `map` omits.
     if node.kind() == "foreign_mod_item" || is_unsafe_extern_block(node) {
-        next_container = Some(super::FOREIGN_ITEM_CONTAINER.into());
+        static_container = Some(super::FOREIGN_ITEM_CONTAINER);
     } else if node.kind() == "impl_item" {
-        let header_end = node
-            .child_by_field_name("body")
-            .map_or(node.end_byte(), |n| n.start_byte());
-        next_container = Some(
-            String::from_utf8_lossy(&source[node.start_byte()..header_end])
-                .trim()
-                .into(),
-        );
+        owned_container = Some(impl_header_container(node, source));
     }
     if let Some((kind, name)) = declaration(node) {
         let mut names = Vec::with_capacity(4);
         name_tokens(name, &mut names);
         for token in names {
-            add_binding(node, token, kind, &container, source, result, bindings);
+            add_binding(node, token, kind, container, source, result, bindings);
         }
         if matches!(
             kind,
             "function" | "method" | "class" | "struct" | "enum" | "trait" | "module" | "interface"
         ) {
-            next_container = Some(match &container {
+            owned_container = Some(match container {
                 Some(parent) => format!("{parent}::{}", text(name, source)),
                 None => text(name, source).into(),
             });
+            static_container = None;
         }
     }
     if node.kind() == "variable_list" && ancestor_kind(node, "variable_declaration") {
@@ -201,7 +196,7 @@ pub(super) fn collect(
                     declaration,
                     name,
                     "variable",
-                    &container,
+                    container,
                     source,
                     result,
                     bindings,
@@ -214,14 +209,14 @@ pub(super) fn collect(
             .child_by_field_name("name")
             .filter(|n| n.kind() == "identifier")
     {
-        add_binding(node, name, "field", &container, source, result, bindings);
+        add_binding(node, name, "field", container, source, result, bindings);
     }
     if node.kind() == "identifier"
         && node
             .parent()
             .is_some_and(|parent| matches!(parent.kind(), "import_clause" | "namespace_import"))
     {
-        add_binding(node, node, "import", &container, source, result, bindings);
+        add_binding(node, node, "import", container, source, result, bindings);
     }
     if matches!(
         node.kind(),
@@ -234,26 +229,31 @@ pub(super) fn collect(
         let mut names = Vec::with_capacity(4);
         name_tokens(node, &mut names);
         for name in names {
-            add_binding(
-                node,
-                name,
-                "parameter",
-                &container,
-                source,
-                result,
-                bindings,
-            );
+            add_binding(node, name, "parameter", container, source, result, bindings);
         }
     }
     if node.kind() == "use_declaration"
         && let Some(argument) = node.child_by_field_name("argument")
     {
-        collect_use(argument, source, &container, result, bindings);
+        collect_use(argument, source, container, result, bindings);
     }
+    let next_container = owned_container
+        .as_deref()
+        .or(static_container)
+        .or(container);
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect(child, source, next_container.clone(), result, bindings);
+        collect(child, source, next_container, result, bindings);
     }
+}
+
+fn impl_header_container(node: Node<'_>, source: &[u8]) -> String {
+    let header_end = node
+        .child_by_field_name("body")
+        .map_or(node.end_byte(), |n| n.start_byte());
+    String::from_utf8_lossy(&source[node.start_byte()..header_end])
+        .trim()
+        .into()
 }
 
 /// Rust 2024 `unsafe extern "C" { .. }` parses in the pinned grammar as an
@@ -286,7 +286,7 @@ fn conditional(node: Node<'_>, source: &[u8]) -> bool {
 fn collect_use(
     node: Node<'_>,
     source: &[u8],
-    container: &Option<String>,
+    container: Option<&str>,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
 ) {

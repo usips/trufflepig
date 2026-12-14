@@ -20,7 +20,7 @@ fn unlink_cli_from_an_unrelated_checkout_preserves_registrations() {
         .map(|table| fixture.scalar(&format!("SELECT COUNT(*) FROM {table}")));
     let reply = fixture
         .run_options(
-            fixture.options_at(&other, &["board", "unlink", &oid, "P1.1"]),
+            &fixture.options_at(&other, &["board", "unlink", &oid, "P1.1"]),
             "human",
             "owner",
             None,
@@ -37,7 +37,7 @@ fn unlink_cli_from_an_unrelated_checkout_preserves_registrations() {
     );
     let replay = fixture
         .run_options(
-            fixture.options_at(&other, &["board", "unlink", &oid, "P1.1"]),
+            &fixture.options_at(&other, &["board", "unlink", &oid, "P1.1"]),
             "codex",
             "second-caller",
             None,
@@ -64,7 +64,7 @@ fn unlink_cli_rejects_unknown_links_without_registration() {
     let before = fixture.scalar("SELECT COUNT(*) FROM events");
     let error = fixture
         .run_options(
-            fixture.options(&["board", "unlink", &"f".repeat(40), "P1.1"]),
+            &fixture.options(&["board", "unlink", &"f".repeat(40), "P1.1"]),
             "human",
             "owner",
             None,

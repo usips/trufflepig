@@ -61,8 +61,7 @@ pub struct ForegroundSession {
 
 impl ForegroundSession {
     pub fn open(root_id: &Path) -> Result<Self> {
-        #[cfg(not(feature = "semantic"))]
-        {
+        if !cfg!(feature = "semantic") {
             let _ = root_id;
             return Err(crate::unavailable());
         }
@@ -96,8 +95,7 @@ impl EmbedKind {
 
 /// Start the worker without waiting for model initialization.
 pub fn ensure_started(cache_identity: &Path) -> Result<WorkerStatus> {
-    #[cfg(not(feature = "semantic"))]
-    {
+    if !cfg!(feature = "semantic") {
         let _ = cache_identity;
         return Err(crate::unavailable());
     }
@@ -118,7 +116,7 @@ fn start_worker(cache_identity: &Path, config: &InferenceConfig, cache: &Path) -
     };
     let mut command = Command::new(&executable);
     command.arg(WORKER_COMMAND);
-    command.env("TRUFFLEPIG_WORKER_CACHE", &cache);
+    command.env("TRUFFLEPIG_WORKER_CACHE", cache);
     command.env("TRUFFLEPIG_WORKER_ROOT", cache_identity);
     if let Some(visible) = config.cuda_visible_devices() {
         // A UUID visibility mask makes CUDA ordinals refer to the configured
@@ -140,8 +138,7 @@ fn start_worker(cache_identity: &Path, config: &InferenceConfig, cache: &Path) -
 
 /// Return worker state without opening its model.
 pub fn status(_: &Path) -> Result<WorkerStatus> {
-    #[cfg(not(feature = "semantic"))]
-    {
+    if !cfg!(feature = "semantic") {
         return Err(crate::unavailable());
     }
     let config = InferenceConfig::load()?;
@@ -155,8 +152,7 @@ pub fn status(_: &Path) -> Result<WorkerStatus> {
 
 /// Ask the worker to exit. This operation never initializes inference.
 pub fn stop(_: &Path) -> Result<WorkerStatus> {
-    #[cfg(not(feature = "semantic"))]
-    {
+    if !cfg!(feature = "semantic") {
         return Err(crate::unavailable());
     }
     let config = InferenceConfig::load()?;
@@ -177,7 +173,7 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     let request = WorkerRequest::new(&config, WorkerCommand::Stop);
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
-        WorkerReply::Status(status) => Ok(status),
+        WorkerReply::Status(status) => Ok(*status),
         WorkerReply::Error { message } => bail!(coded!(SemanticWorker, "{message}")),
         WorkerReply::Embeddings { .. } | WorkerReply::Scores { .. } => {
             bail!(coded!(SemanticWorker, "invalid stop response"))
@@ -197,8 +193,7 @@ pub fn embed_query(cache_identity: &Path, text: &str) -> Result<Embedding> {
 
 /// Submit a bounded batch to the shared worker.
 pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Embedding>> {
-    #[cfg(not(feature = "semantic"))]
-    {
+    if !cfg!(feature = "semantic") {
         let _ = (kind, root_id, texts);
         return Err(crate::unavailable());
     }
@@ -261,8 +256,7 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
 /// Run the worker command in the foreground. Both configured models begin
 /// loading on their executor threads at startup while the socket serves status.
 pub fn serve(cache_override: Option<&Path>) -> Result<()> {
-    #[cfg(not(feature = "semantic"))]
-    {
+    if !cfg!(feature = "semantic") {
         let _ = cache_override;
         return Err(crate::unavailable());
     }
@@ -281,10 +275,14 @@ pub fn serve(cache_override: Option<&Path>) -> Result<()> {
     state.run(&socket)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "set ORT_DYLIB_PATH single-threaded before worker loader threads spawn"
+)]
 fn prepare_runtime(config: &InferenceConfig) -> Result<()> {
     if let Some(runtime) = config.runtime_library.as_deref() {
-        // Called before a worker loader thread is created. The runtime reads this
-        // value when SemanticInferenceEngine initializes ONNX Runtime.
+        // SAFETY: called at worker process startup before any background or
+        // loader thread is spawned; ONNX Runtime reads ORT_DYLIB_PATH later.
         unsafe {
             env::set_var("ORT_DYLIB_PATH", runtime);
         }

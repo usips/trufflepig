@@ -52,7 +52,7 @@ pub fn serve(root: &Path, cache: &Path, handler: impl DaemonHandler) -> Result<(
         spool: None,
         idle_timeout: configured_idle_timeout("TRUFFLEPIG_ROOT_IDLE_SECS", DEFAULT_ROOT_IDLE_SECS),
     };
-    server::serve(root, cache, profile, handler)
+    server::serve(root, cache, &profile, handler)
 }
 
 /// Serves a workspace coordinator without watching or indexing a root.
@@ -68,7 +68,7 @@ pub fn serve_coordinator(root: &Path, cache: &Path, handler: impl DaemonHandler)
             DEFAULT_COORDINATOR_IDLE_SECS,
         ),
     };
-    server::serve(root, cache, profile, handler)
+    server::serve(root, cache, &profile, handler)
 }
 
 /// Serves the per-user router on `dir`'s socket and the `spool` directory.
@@ -81,7 +81,7 @@ pub fn serve_router(dir: &Path, spool: &Path, handler: impl DaemonHandler) -> Re
         spool: Some(spool),
         idle_timeout: None,
     };
-    server::serve(Path::new("/"), dir, profile, handler)
+    server::serve(Path::new("/"), dir, &profile, handler)
 }
 
 struct DaemonSocket {

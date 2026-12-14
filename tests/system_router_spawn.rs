@@ -38,10 +38,15 @@ impl Drop for EnsureProcess {
 struct RouterProcess(Option<u32>);
 
 impl RouterProcess {
+    #[expect(
+        unsafe_code,
+        reason = "poll subreaped test router child via libc::waitpid"
+    )]
     fn reap(&mut self, deadline: Instant) {
         let pid = self.0.unwrap();
         loop {
             let mut status = 0;
+            // SAFETY: pid is a direct subreaped test router child owned by this process.
             let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
             if waited == pid as libc::pid_t {
                 self.0 = None;
@@ -70,14 +75,20 @@ impl RouterProcess {
 }
 
 impl Drop for RouterProcess {
+    #[expect(
+        unsafe_code,
+        reason = "terminate and reap subreaped test router child on drop"
+    )]
     fn drop(&mut self) {
         if let Some(pid) = self.0 {
             let mut status = 0;
+            // SAFETY: pid is a direct subreaped test router child owned by this process.
             let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
             if waited == 0 {
-                // The subreaper owns this child after the ensure process exits.
+                // SAFETY: child has not exited yet and is owned by this subreaper process.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
                 loop {
+                    // SAFETY: blocking wait for our own killed child pid.
                     let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
                     if waited != -1
                         || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
@@ -93,29 +104,40 @@ impl Drop for RouterProcess {
 struct RouterSubreaper(libc::c_int);
 
 impl RouterSubreaper {
+    #[expect(
+        unsafe_code,
+        reason = "install Linux PR_SET_CHILD_SUBREAPER for router spawn test"
+    )]
     fn install() -> Self {
         let mut previous = 0;
-        assert_eq!(
-            unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut previous) },
-            0
-        );
-        assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) }, 0);
+        // SAFETY: PR_GET_CHILD_SUBREAPER writes a single c_int into `previous`.
+        let get_rc = unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut previous) };
+        assert_eq!(get_rc, 0);
+        // SAFETY: PR_SET_CHILD_SUBREAPER takes a scalar flag with no pointer arguments.
+        let set_rc = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
+        assert_eq!(set_rc, 0);
         Self(previous)
     }
 }
 
 impl Drop for RouterSubreaper {
+    #[expect(unsafe_code, reason = "restore Linux PR_SET_CHILD_SUBREAPER on drop")]
     fn drop(&mut self) {
-        assert_eq!(
-            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, self.0) },
-            0
-        );
+        // SAFETY: restores the previously saved c_int subreaper state.
+        let rc = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, self.0) };
+        assert_eq!(rc, 0);
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "read SO_PEERCRED from test UnixStream via libc::getsockopt"
+)]
 fn peer_pid(stream: &UnixStream) -> u32 {
+    // SAFETY: libc::ucred is plain C POD valid when zero-initialized.
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: stream owns a live AF_UNIX descriptor and both output pointers match length.
     let result = unsafe {
         libc::getsockopt(
             stream.as_raw_fd(),
@@ -134,6 +156,10 @@ fn scratch() -> tempfile::TempDir {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end subprocess test verifies real system router spawn, migration, and readiness"
+)]
 fn ensure_spawns_and_waits_for_a_real_router() {
     use std::os::unix::fs::PermissionsExt;
     let _subreaper = RouterSubreaper::install();

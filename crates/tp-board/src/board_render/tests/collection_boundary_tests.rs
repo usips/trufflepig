@@ -55,6 +55,10 @@ fn feed_prefix_preserves_boundary_actor_and_outbox_warning() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step collection boundary scenario test"
+)]
 fn internal_collections_keep_frozen_bounds_without_cli_hints() {
     let plan = PlanId::new(7).unwrap();
     let tasks = (6..36)
@@ -194,6 +198,10 @@ fn internal_collections_keep_frozen_bounds_without_cli_hints() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step overview fallback scenario test"
+)]
 fn overview_nested_fallback_keeps_task_membership_ceiling() {
     let plan = PlanId::new(7).unwrap();
     let next_plan = PlanId::new(8).unwrap();

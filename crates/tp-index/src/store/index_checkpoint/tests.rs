@@ -132,9 +132,7 @@ fn bounded_slices_with_a_save_budget_reuse_retained_extractions_until_publish() 
         let result = store.index_until(QueryDeadline::start());
         let progress = crate::store::read_index_progress(&root, &cache);
         if slice < slices {
-            let error = result
-                .err()
-                .expect("a slice stops once its save budget is spent");
+            let error = result.expect_err("a slice stops once its save budget is spent");
             assert!(
                 tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
                 "{error:#}"

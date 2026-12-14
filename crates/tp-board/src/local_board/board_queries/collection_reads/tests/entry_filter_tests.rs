@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step entry filter test"
+)]
 fn collection_entry_filters_match_all_actor_fields_and_task_links() {
     let (_directory, board) = database();
     seed_task(&board.conn, 1);

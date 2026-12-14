@@ -57,35 +57,13 @@ pub(super) fn render_inbox(
             .open_omitted
             .saturating_add(inbox.open.len() - open_count);
         if omitted_open > 0 {
-            let mut hints = inbox.open[open_count..]
-                .iter()
-                .filter_map(|entry| entry.plan)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .take(5)
-                .map(|plan| format!("board show {plan}"))
-                .collect::<Vec<_>>();
-            hints.push(format!("board show{scope_flag}"));
-            if inbox.open[open_count..]
-                .iter()
-                .any(|entry| entry.kind == EntryKind::Feedback)
-                || inbox.open_omitted > 0
-            {
-                hints.push("feedback ls".into());
-            }
-            let bound = if inbox.open_omitted_lower_bound {
-                " (lower bound)"
-            } else {
-                ""
-            };
-            candidate.warnings.push(format!(
-                "open evidence omitted{bound}; inspect {}",
-                hints.join(", ")
-            ));
+            candidate
+                .warnings
+                .push(omitted_open_warning(inbox, open_count, &scope_flag));
         }
         render_complete(
             &candidate,
-            BoardOmitted {
+            &BoardOmitted {
                 events: inbox.events.len() - count,
                 open_entries: omitted_open,
                 ..BoardOmitted::default()
@@ -115,4 +93,29 @@ pub(super) fn render_inbox(
             (inbox.scanned_through > inbox.cursor).then_some(inbox.scanned_through)
         },
     })
+}
+
+fn omitted_open_warning(inbox: &InboxReply, open_count: usize, scope_flag: &str) -> String {
+    let mut hints = inbox.open[open_count..]
+        .iter()
+        .filter_map(|entry| entry.plan)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(5)
+        .map(|plan| format!("board show {plan}"))
+        .collect::<Vec<_>>();
+    hints.push(format!("board show{scope_flag}"));
+    if inbox.open[open_count..]
+        .iter()
+        .any(|entry| entry.kind == EntryKind::Feedback)
+        || inbox.open_omitted > 0
+    {
+        hints.push("feedback ls".into());
+    }
+    let bound = if inbox.open_omitted_lower_bound {
+        " (lower bound)"
+    } else {
+        ""
+    };
+    format!("open evidence omitted{bound}; inspect {}", hints.join(", "))
 }

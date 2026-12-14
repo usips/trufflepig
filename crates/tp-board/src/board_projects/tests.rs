@@ -121,7 +121,7 @@ fn existing_corrupt_board_is_not_treated_as_absent() {
     fs::write(&fixture.config.db_path, before).unwrap();
     let error = fixture
         .resolver
-        .resolve(&fixture.config, "fixture-host", QueryDeadline::start())
+        .resolve(&fixture.config, "fixture-host", &QueryDeadline::start())
         .unwrap_err();
     assert_eq!(
         error.code,
@@ -145,7 +145,7 @@ fn existing_unreadable_board_is_not_treated_as_absent() {
     fs::set_permissions(&fixture.config.db_path, fs::Permissions::from_mode(0o000)).unwrap();
     let result = fixture
         .resolver
-        .resolve(&fixture.config, "fixture-host", QueryDeadline::start());
+        .resolve(&fixture.config, "fixture-host", &QueryDeadline::start());
     fs::set_permissions(&fixture.config.db_path, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(
         result.is_err(),
@@ -160,7 +160,7 @@ fn dangling_board_symlink_is_not_treated_as_absent() {
     std::os::unix::fs::symlink(&target, &fixture.config.db_path).unwrap();
     let error = fixture
         .resolver
-        .resolve(&fixture.config, "fixture-host", QueryDeadline::start())
+        .resolve(&fixture.config, "fixture-host", &QueryDeadline::start())
         .unwrap_err();
     assert!(error.message.contains("symbolic link"));
     assert!(!target.exists());

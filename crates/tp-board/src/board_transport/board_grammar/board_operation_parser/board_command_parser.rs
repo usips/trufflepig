@@ -20,6 +20,10 @@ use anyhow::{Result, bail};
 use tp_core::coded_error::CodedContext;
 use tp_core::request_context::HarnessLabel;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive board CLI subcommand parser dispatch"
+)]
 pub(super) fn parse_board(
     options: &BoardArguments,
     payload: &BoardTextPayload,

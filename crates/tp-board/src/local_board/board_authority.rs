@@ -158,6 +158,10 @@ fn authority_for_owner(
 }
 
 /// Builds the shared SQLite predicate used by attention and task reads.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "SQL template binds distinct SQLite column and parameter expressions for one authority predicate"
+)]
 pub(crate) fn authority_predicate_sql(
     role: AuthorityRole,
     plan_id_sql: &str,

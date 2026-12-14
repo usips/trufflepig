@@ -47,7 +47,6 @@ use path_prior::PathPrior;
 
 use crate::{
     results::{Hit, MAX_HITS, ResultSet},
-    source,
     store::Store,
 };
 use anyhow::{Result, bail};
@@ -128,6 +127,14 @@ pub fn search(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: P98.9 replace semantic/rerank flags and bundle session search options"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "debt: P98.9 replace semantic/rerank bool flags with typed lane policy"
+)]
 pub fn search_with_session(
     store: &Store,
     query: &Query,
@@ -155,7 +162,15 @@ pub fn search_with_session(
     }
     let preparation_us = trace.query_preparation_us;
     let reranker = (rerank && query.semantic_eligible()).then_some(&*session as &dyn RerankScorer);
-    let mut output = search_prepared(store, query, cache, prepared, reranker, trace, deadline);
+    let mut output = search_prepared(
+        store,
+        query,
+        cache,
+        prepared.as_ref(),
+        reranker,
+        trace,
+        deadline,
+    );
     if let (Some((status, locked)), Ok(result)) = (&semantic_status, &mut output) {
         result.coverage["semantic_status"] = if *locked { "partial" } else { "unavailable" }.into();
         result.coverage["semantic_reason"] = status.clone().into();
@@ -179,21 +194,17 @@ pub fn search_prepared(
     store: &Store,
     query: &Query,
     cache: &std::path::Path,
-    semantic_query: Option<tp_semantic::Embedding>,
+    semantic_query: Option<&tp_semantic::Embedding>,
     reranker: Option<&dyn RerankScorer>,
     trace: &mut telemetry::RetrievalTrace,
     deadline: &tp_core::query_deadline::QueryDeadline,
 ) -> Result<ResultSet> {
-    use std::time::Instant;
-    use telemetry::{Lane, LaneOutcome};
     trace.begin(&store.root);
     let snapshot = store.conn.unchecked_transaction()?;
     let generation = store.generation()?;
     let mut coverage = serde_json::to_value(store.coverage()?)?;
     trace.snapshot(generation, &coverage);
     let paths = query.path.bind(&store.conn)?;
-    let mut hits = Vec::with_capacity(128);
-    let mut truncated = false;
     let concept = ConceptQuery::parse(&query.text);
     let prior = PathPrior::for_query(query);
     let policy = FusionPolicy {
@@ -202,57 +213,21 @@ pub fn search_prepared(
         prior: &prior,
         prior_from_lane: 0,
     };
-    if query.regex {
-        let started = Instant::now();
-        let outcome = live::live_regex(
-            store,
-            query,
-            &paths,
-            cache,
-            &mut hits,
-            &mut coverage,
-            &mut truncated,
-            deadline,
-        );
-        trace.record(
-            Lane::LiveRegex,
-            started,
-            &hits,
-            LaneOutcome::from_result(
-                &outcome,
-                coverage["live_read_failures"].as_u64().unwrap_or(0) > 0
-                    || coverage["live_walk_failures"].as_u64().unwrap_or(0) > 0,
-            ),
-            truncated,
-        );
-        trace.snapshot(generation, &coverage);
-        outcome?;
-    } else {
-        let exact = concept_query::recorded(trace, Lane::ExactIdentifier, || {
-            exact_hits(store, query, &paths)
-        })?;
-        if !query.exact && !query.text.is_empty() {
-            let (lanes, lanes_truncated) =
-                concept_query::concept_lanes(store, query, &paths, &concept, exact, trace)?;
-            truncated |= lanes_truncated;
-            hits = fuse_file_lanes(lanes, &policy);
-        } else if !query.exact && (query.kind.is_empty() || query.kind == "file") {
-            let files =
-                concept_query::recorded(trace, Lane::File, || file_hits(store, query, &paths))?;
-            truncated |= exact.truncated || files.truncated;
-            hits = fuse_file_lanes([exact.hits, files.hits], &policy);
-        } else {
-            truncated |= exact.truncated;
-            hits = exact.hits;
-            if query.exact {
-                // `sym:` pages lead with declarations, not imports that share the name.
-                rank_definitions(&mut hits, &InvocationDirectory::root());
-            }
-        }
-    }
+    let (mut hits, mut truncated) = run_primary_lanes(
+        store,
+        query,
+        &paths,
+        &concept,
+        &policy,
+        cache,
+        generation,
+        &mut coverage,
+        trace,
+        deadline,
+    )?;
     if query.semantic_eligible()
         && !concept.literal
-        && let Some(vector) = semantic_query.as_ref()
+        && let Some(vector) = semantic_query
     {
         let refusion = FusionPolicy {
             lane_weights: false,
@@ -317,6 +292,75 @@ pub fn search_prepared(
         truncated,
         hits,
     })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper carries borrowed search state for lexical and regex lanes"
+)]
+fn run_primary_lanes(
+    store: &Store,
+    query: &Query,
+    paths: &BoundPathFilter,
+    concept: &ConceptQuery,
+    policy: &FusionPolicy,
+    cache: &std::path::Path,
+    generation: i64,
+    coverage: &mut serde_json::Value,
+    trace: &mut telemetry::RetrievalTrace,
+    deadline: &tp_core::query_deadline::QueryDeadline,
+) -> Result<(Vec<Hit>, bool)> {
+    use std::time::Instant;
+    use telemetry::{Lane, LaneOutcome};
+    if query.regex {
+        let mut hits = Vec::with_capacity(128);
+        let mut truncated = false;
+        let started = Instant::now();
+        let outcome = live::live_regex(
+            store,
+            query,
+            paths,
+            cache,
+            &mut hits,
+            coverage,
+            &mut truncated,
+            deadline,
+        );
+        trace.record(
+            Lane::LiveRegex,
+            started,
+            &hits,
+            LaneOutcome::from_result(
+                &outcome,
+                coverage["live_read_failures"].as_u64().unwrap_or(0) > 0
+                    || coverage["live_walk_failures"].as_u64().unwrap_or(0) > 0,
+            ),
+            truncated,
+        );
+        trace.snapshot(generation, coverage);
+        outcome?;
+        return Ok((hits, truncated));
+    }
+    let exact = concept_query::recorded(trace, Lane::ExactIdentifier, || {
+        exact_hits(store, query, paths)
+    })?;
+    if !query.exact && !query.text.is_empty() {
+        let (lanes, truncated) =
+            concept_query::concept_lanes(store, query, paths, concept, exact, trace)?;
+        return Ok((fuse_file_lanes(lanes, policy), truncated));
+    }
+    if !query.exact && (query.kind.is_empty() || query.kind == "file") {
+        let files = concept_query::recorded(trace, Lane::File, || file_hits(store, query, paths))?;
+        let truncated = exact.truncated || files.truncated;
+        return Ok((fuse_file_lanes([exact.hits, files.hits], policy), truncated));
+    }
+    let truncated = exact.truncated;
+    let mut hits = exact.hits;
+    if query.exact {
+        // `sym:` pages lead with declarations, not imports that share the name.
+        rank_definitions(&mut hits, &InvocationDirectory::root());
+    }
+    Ok((hits, truncated))
 }
 
 /// Every indexed definition named exactly `query.text` (or `Qualifier::name`),

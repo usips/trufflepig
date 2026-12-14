@@ -98,7 +98,7 @@ impl BoardHost {
         let config = self.config()?;
         let mut projects = board_writer::lock_before(&self.inner.projects, deadline, "projects")?;
         projects
-            .resolve(&config, host, deadline.clone())
+            .resolve(&config, host, deadline)
             .map_err(Into::into)
     }
 

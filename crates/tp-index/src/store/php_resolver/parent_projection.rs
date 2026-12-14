@@ -65,7 +65,7 @@ pub(super) fn resolve_parent_calls(
             marker.owner_class_id,
             &call.method_name,
         );
-        projections.push(project_call(marker, call, lookup, budget)?);
+        projections.push(project_call(&marker, &call, lookup, budget)?);
     }
     drop(occurrence_query);
 
@@ -178,8 +178,8 @@ fn indexed_call(
 }
 
 fn project_call(
-    marker: ParentCallMarker,
-    call: IndexedCall,
+    marker: &ParentCallMarker,
+    call: &IndexedCall,
     lookup: parent_lookup::ParentLookup,
     budget: &mut DerivedBudget,
 ) -> Result<ParentCallProjection> {

@@ -1,6 +1,6 @@
 use super::super::admission_refusal::{AdmissionRefusal, RefusalCause};
 use super::super::refuse_busy_nonblocking;
-use std::io::{Error, ErrorKind};
+use std::io::Error;
 use std::os::unix::net::UnixStream;
 use tp_core::daemon_transport::daemon_wire_protocol::{self, DaemonReply};
 use tp_core::request_context::RequestContext;
@@ -11,12 +11,12 @@ fn refused_socket_reply_keeps_busy_code_and_bounded_queue_diagnostics() {
     let refusal = AdmissionRefusal::new("daemon-ingress", 8, 8, RefusalCause::QueueFull)
         .with_active_verb(Some("search"));
     let refusal_message = refusal.message();
-    refuse_busy_nonblocking(&server, refusal);
+    refuse_busy_nonblocking(&server, &refusal);
 
     daemon_wire_protocol::write_request(
         &mut client,
         &daemon_wire_protocol::DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: vec!["search".to_owned(), "private query".to_owned()],
         },
     )
@@ -50,7 +50,7 @@ fn clone_failure_classifies_only_descriptor_exhaustion() {
     let message = AdmissionRefusal::clone_failed("ingress", 2, 4, &error).message();
     assert!(message.contains("cause=stream_clone_failed"), "{message}");
 
-    let error = Error::new(ErrorKind::Other, "private query and source path");
+    let error = Error::other("private query and source path");
     let message = AdmissionRefusal::clone_failed("ingress", 2, 4, &error).message();
     assert!(message.contains("cause=stream_clone_failed"), "{message}");
     assert!(!message.contains("private query"));

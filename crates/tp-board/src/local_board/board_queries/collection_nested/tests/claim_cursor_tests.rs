@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step claim cursor pagination test"
+)]
 fn collection_claims_preserve_duplicate_entry_ids_and_actual_actor_scope() {
     let (_directory, mut board) = database();
     for ordinal in 1..=6 {

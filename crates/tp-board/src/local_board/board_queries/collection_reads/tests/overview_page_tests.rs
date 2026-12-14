@@ -115,6 +115,10 @@ fn collection_overview_scoped_scope_keeps_unlinked_plans() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step overview paging scenario test"
+)]
 fn collection_overview_orders_and_pages_by_latest_event() {
     let (_directory, board) = database();
     seed_task(&board.conn, 1);

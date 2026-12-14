@@ -22,7 +22,7 @@ fn commit_graph_warning_keeps_links_and_completes_scan() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -63,7 +63,7 @@ fn stats_failure_keeps_links_and_reports_warning() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -159,7 +159,7 @@ fn capped_scan_links_bounded_records_without_advancing_digest() {
             .ingest(
                 &mut backend,
                 &actor(),
-                &[target.clone()],
+                std::slice::from_ref(&target),
                 Duration::from_secs(10),
             )
             .unwrap();

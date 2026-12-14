@@ -207,6 +207,10 @@ impl MemberFusion {
     /// Records the implicit home scope after home answered; returns whether
     /// the query widens to the other members. `resolved` marks a home answer
     /// that stands without rows, such as a `map` of an existing empty outline.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "debt: P98.9 replace home scope bools with typed HomeScopeInput"
+    )]
     pub fn settle_home_scope(
         &mut self,
         other_members: usize,

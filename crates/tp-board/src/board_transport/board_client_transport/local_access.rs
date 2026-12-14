@@ -11,6 +11,10 @@ use std::{
 };
 
 /// Uses a nonblocking Unix connect so the diagnostic cannot stall on a full backlog.
+#[expect(
+    unsafe_code,
+    reason = "nonblocking AF_UNIX connect probe requires POSIX socket syscalls"
+)]
 pub(super) fn probe_socket(path: &Path) -> io::Result<()> {
     let bytes = path.as_os_str().as_bytes();
     // SAFETY: Every field in sockaddr_un is an integer or byte array, so zero is valid.
@@ -25,6 +29,7 @@ pub(super) fn probe_socket(path: &Path) -> io::Result<()> {
     for (target, source) in address.sun_path.iter_mut().zip(bytes) {
         *target = *source as libc::c_char;
     }
+    // SAFETY: libc::socket takes constant flags and returns a new descriptor or -1.
     let raw_fd = unsafe {
         libc::socket(
             libc::AF_UNIX,
@@ -112,7 +117,7 @@ pub(super) fn is_storage_access_failure(error: &anyhow::Error) -> bool {
 }
 
 pub(super) fn storage_access_advice(
-    error: anyhow::Error,
+    error: &anyhow::Error,
     config: &BoardConfig,
     runtime: Option<&Path>,
 ) -> anyhow::Error {

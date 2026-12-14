@@ -34,11 +34,11 @@ pub(super) fn render_task(
         commits: view.commits.len(),
         deduplicate_shared_progress: false,
     };
-    let render = |trim: TaskTrim| {
+    let render = |trim: &TaskTrim| {
         let (visible, omitted) = trimmed_view(view, trim);
         let mut candidate = reply.clone();
         candidate.result = BoardResult::TaskView(visible);
-        render_complete(&candidate, omitted, None, None, budget)
+        render_complete(&candidate, &omitted, None, None, budget)
     };
 
     // Fit the primary claim's worker before adding older claims or evidence.
@@ -55,64 +55,64 @@ pub(super) fn render_task(
         deduplicate_shared_progress: false,
     };
     trim.workers = fit_items(full.workers, budget, |workers| {
-        render(TaskTrim { workers, ..trim })
+        render(&TaskTrim { workers, ..trim })
     })?;
     if trim.workers == 0 && full.workers > 0 && budget.format == OutputFormat::Json {
         // A claim and its worker can expose the same progress snapshot. The
         // claim fact names the worker, so it can carry that evidence once.
         trim.deduplicate_shared_progress = true;
         trim.workers = fit_items(full.workers, budget, |workers| {
-            render(TaskTrim { workers, ..trim })
+            render(&TaskTrim { workers, ..trim })
         })?;
     }
     trim.files = fit_items(full.files, budget, |files| {
-        render(TaskTrim { files, ..trim })
+        render(&TaskTrim { files, ..trim })
     })?;
     trim.gates = fit_items(full.gates, budget, |gates| {
-        render(TaskTrim { gates, ..trim })
+        render(&TaskTrim { gates, ..trim })
     })?;
     trim.entries = fit_items(full.entries, budget, |entries| {
-        render(TaskTrim { entries, ..trim })
+        render(&TaskTrim { entries, ..trim })
     })?;
     trim.claims = fit_items(full.claims, budget, |claims| {
-        render(TaskTrim { claims, ..trim })
+        render(&TaskTrim { claims, ..trim })
     })?;
     trim.commits = fit_items(full.commits, budget, |commits| {
-        render(TaskTrim { commits, ..trim })
+        render(&TaskTrim { commits, ..trim })
     })?;
     trim.commit_worker_refs = fit_items(full.commit_worker_refs, budget, |refs| {
-        render(TaskTrim {
+        render(&TaskTrim {
             commit_worker_refs: refs,
             ..trim
         })
     })?;
     trim.commit_claim_links = fit_items(full.commit_claim_links, budget, |links| {
-        render(TaskTrim {
+        render(&TaskTrim {
             commit_claim_links: links,
             ..trim
         })
     })?;
 
-    let (visible, omitted) = trimmed_view(view, trim);
+    let (visible, omitted) = trimmed_view(view, &trim);
     let mut candidate = reply.clone();
     candidate.result = BoardResult::TaskView(visible);
     Ok(RenderedBoard {
         text: require_fits(
-            render_complete(&candidate, omitted, None, None, budget)?,
+            render_complete(&candidate, &omitted, None, None, budget)?,
             budget,
         )?,
         acknowledge_seq: None,
     })
 }
 
-fn trimmed_view(view: &TaskView, trim: TaskTrim) -> (TaskView, BoardOmitted) {
+fn trimmed_view(view: &TaskView, trim: &TaskTrim) -> (TaskView, BoardOmitted) {
     let mut visible = view.clone();
     visible
         .entries
-        .sort_by(|left, right| right.seq.cmp(&left.seq));
+        .sort_by_key(|entry| std::cmp::Reverse(entry.seq));
     visible
         .commits
-        .sort_by(|left, right| right.committed_at.cmp(&left.committed_at));
+        .sort_by_key(|commit| std::cmp::Reverse(commit.committed_at));
 
     if trim.deduplicate_shared_progress {
         for claim in visible

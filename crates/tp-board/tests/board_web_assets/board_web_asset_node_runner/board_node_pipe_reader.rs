@@ -65,8 +65,12 @@ pub(super) fn read_pipe(
 }
 
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "set O_NONBLOCK on owned pipe descriptor via POSIX fcntl"
+)]
 fn prepare_pipe(pipe: &impl NodePipe) -> io::Result<()> {
-    // The pipe is owned by this reader; changing its flags cannot affect a writer.
+    // SAFETY: pipe.descriptor() is a live owned pipe fd; F_GETFL/F_SETFL operate on its file status flags.
     let result = unsafe {
         let flags = libc::fcntl(pipe.descriptor(), libc::F_GETFL);
         if flags < 0 {
@@ -93,6 +97,10 @@ fn read_available(pipe: &mut impl NodePipe, buffer: &mut [u8]) -> io::Result<usi
 }
 
 #[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "poll Windows pipe readability via Win32 PeekNamedPipe"
+)]
 fn read_available(pipe: &mut impl NodePipe, buffer: &mut [u8]) -> io::Result<usize> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -106,6 +114,7 @@ fn read_available(pipe: &mut impl NodePipe, buffer: &mut [u8]) -> io::Result<usi
         ) -> i32;
     }
     let mut available = 0;
+    // SAFETY: pipe.handle() is a live owned pipe handle and &mut available points to an initialized u32.
     let result = unsafe {
         PeekNamedPipe(
             pipe.handle(),

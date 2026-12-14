@@ -82,9 +82,9 @@ impl ProjectResolver {
         &mut self,
         config: &BoardConfig,
         host: &str,
-        deadline: QueryDeadline,
+        deadline: &QueryDeadline,
     ) -> Result<Vec<ResolvedProject>, BoardError> {
-        check_deadline(&deadline)?;
+        check_deadline(deadline)?;
         config.ensure_local().map_err(BoardError::from)?;
         let registry = self
             .registry
@@ -98,21 +98,20 @@ impl ProjectResolver {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(BoardError::from(anyhow::Error::new(error))),
         };
-        if let Some(cached) = &self.cached {
-            if cached.expires > Instant::now()
-                && cached.registry == registry_stamp
-                && cached.host == host
-                && cached.database == config.db_path
-                && cached.database_present == database_present
-                && cached.overrides == config.repos
-                && cached
-                    .configs
-                    .iter()
-                    .all(|(path, stamp)| file_stamp(path) == *stamp)
-            {
-                check_deadline(&deadline)?;
-                return Ok(cached.projects.clone());
-            }
+        if let Some(cached) = &self.cached
+            && cached.expires > Instant::now()
+            && cached.registry == registry_stamp
+            && cached.host == host
+            && cached.database == config.db_path
+            && cached.database_present == database_present
+            && cached.overrides == config.repos
+            && cached
+                .configs
+                .iter()
+                .all(|(path, stamp)| file_stamp(path) == *stamp)
+        {
+            check_deadline(deadline)?;
+            return Ok(cached.projects.clone());
         }
         let workspaces = registry
             .as_deref()
@@ -120,7 +119,7 @@ impl ProjectResolver {
             .transpose()
             .map_err(BoardError::from)?
             .unwrap_or_default();
-        check_deadline(&deadline)?;
+        check_deadline(deadline)?;
         let configs = workspaces
             .iter()
             .map(|workspace| {
@@ -135,17 +134,17 @@ impl ProjectResolver {
             .transpose()?;
         let mut projects = Vec::with_capacity(workspaces.len());
         for workspace in workspaces {
-            check_deadline(&deadline)?;
+            check_deadline(deadline)?;
             projects.push(self.resolve_workspace(
                 workspace,
                 reader.as_ref(),
                 config,
                 host,
-                &deadline,
+                deadline,
             )?);
         }
         disambiguate_names(&mut projects);
-        check_deadline(&deadline)?;
+        check_deadline(deadline)?;
         self.cached = Some(CachedProjects {
             registry: registry_stamp,
             configs,
@@ -219,10 +218,10 @@ impl ProjectResolver {
         let Ok(common_dir) = common_dir else {
             return Ok(None);
         };
-        if let Some(reader) = reader {
-            if let Some(key) = reader.repo_key_at(host, &common_dir)? {
-                return Ok(Some(key));
-            }
+        if let Some(reader) = reader
+            && let Some(key) = reader.repo_key_at(host, &common_dir)?
+        {
+            return Ok(Some(key));
         }
         let probe = self.registrations.register(
             root,

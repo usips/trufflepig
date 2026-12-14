@@ -40,7 +40,7 @@ pub(super) struct AdmittedRequest {
 }
 
 pub(super) enum AdmissionDecision {
-    Admitted(AdmittedRequest),
+    Admitted(Box<AdmittedRequest>),
     RootLimit(RootLimitRefusal),
 }
 
@@ -119,17 +119,17 @@ impl RequestAdmission {
 
     pub(super) fn admit(
         &self,
-        classified: ClassifiedDaemonRequest,
+        classified: &ClassifiedDaemonRequest,
         args: Vec<String>,
     ) -> Result<AdmissionDecision> {
         let class = classified.class;
         match self.reserve_roots(class, &classified.roots) {
-            Ok(permit) => Ok(AdmissionDecision::Admitted(AdmittedRequest {
+            Ok(permit) => Ok(AdmissionDecision::Admitted(Box::new(AdmittedRequest {
                 class,
                 args,
                 permit,
                 fallback: None,
-            })),
+            }))),
             Err(limit)
                 if class.lane == RequestLane::Semantic
                     && class.verb == "search"
@@ -155,12 +155,12 @@ impl RequestAdmission {
                                 refusal.limit
                             ))
                         })?;
-                Ok(AdmissionDecision::Admitted(AdmittedRequest {
+                Ok(AdmissionDecision::Admitted(Box::new(AdmittedRequest {
                     class: lexical.class,
                     args: fallback_args,
                     permit,
                     fallback: Some(fallback),
-                }))
+                })))
             }
             Err(limit) => Ok(AdmissionDecision::RootLimit(limit)),
         }

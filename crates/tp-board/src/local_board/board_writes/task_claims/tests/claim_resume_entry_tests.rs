@@ -55,7 +55,7 @@ fn ended_session_claim_rejects_resume_and_explains_fresh_claim() {
         .unwrap()
         .record;
 
-    write(&mut conn, &lead, 1010, |tx, ctx| bye(tx, ctx)).unwrap();
+    write(&mut conn, &lead, 1010, bye).unwrap();
 
     let error = write(&mut conn, &lead, 1020, |tx, ctx| {
         claim_task(tx, ctx, task, None, ClaimResume::Idle, None)

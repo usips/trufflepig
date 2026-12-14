@@ -46,6 +46,10 @@ impl scheduler::RootIdent for QueuedConnection {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "debt: P98.9 replace WorkerRuntime bool flags with typed lane state enum"
+)]
 pub(super) struct WorkerRuntime {
     config: InferenceConfig,
     cache: PathBuf,
@@ -82,14 +86,16 @@ enum ExecutorCommand {
     Shutdown,
 }
 
+struct CompletedEmbed {
+    request: protocol::WorkerRequest,
+    stream: UnixStream,
+    inflight: admission::InflightTicket,
+    result: Result<Vec<Embedding>, String>,
+}
+
 enum ExecutorEvent {
     Loaded(Result<(), String>),
-    Completed {
-        request: protocol::WorkerRequest,
-        stream: UnixStream,
-        inflight: admission::InflightTicket,
-        result: Result<Vec<Embedding>, String>,
-    },
+    Completed(Box<CompletedEmbed>),
     Unloaded,
 }
 
@@ -99,7 +105,7 @@ impl WorkerRuntime {
         let (executor_events, executor_receive) = mpsc::channel();
         thread::Builder::new()
             .name("semantic-inference".into())
-            .spawn(move || inference_loop(executor_commands, executor_events))
+            .spawn(move || inference_loop(executor_commands, &executor_events))
             .expect("start semantic inference thread");
         let rerank_lane = RerankLane::new(config.clone());
         Self {
@@ -138,7 +144,7 @@ impl WorkerRuntime {
                     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
                     stream.set_read_timeout(Some(FRAME_READ_TIMEOUT))?;
                     if frame_readers
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                             (count < MAX_FRAME_READERS).then_some(count + 1)
                         })
                         .is_err()
@@ -174,11 +180,13 @@ impl WorkerRuntime {
                 self.last_activity = Instant::now();
                 did_work = true;
             }
-            if !self.stopping && !self.active && (!self.loading || self.engine_loaded) {
-                if let Some(item) = self.scheduler.pop() {
-                    did_work = true;
-                    self.process(item);
-                }
+            if !self.stopping
+                && !self.active
+                && (!self.loading || self.engine_loaded)
+                && let Some(item) = self.scheduler.pop()
+            {
+                did_work = true;
+                self.process(item);
             }
             if !self.stopping {
                 did_work = self.rerank_lane.poll() || did_work;
@@ -218,7 +226,7 @@ impl WorkerRuntime {
             WorkerCommand::Status => {
                 let _ = write_reply(
                     &mut stream,
-                    &WorkerReply::Status(self.status(handshake_match)),
+                    &WorkerReply::Status(Box::new(self.status(handshake_match))),
                 );
             }
             WorkerCommand::Stop => {
@@ -226,7 +234,7 @@ impl WorkerRuntime {
                 // accepting it across config changes prevents orphaning a lease.
                 let _ = write_reply(
                     &mut stream,
-                    &WorkerReply::Status(WorkerStatus::not_running(&self.config)),
+                    &WorkerReply::Status(Box::new(WorkerStatus::not_running(&self.config))),
                 );
                 self.stopping = true;
             }
@@ -448,12 +456,13 @@ impl WorkerRuntime {
                 Ok(ExecutorEvent::Loaded(Err(error))) => {
                     self.record_load_failure(error, Instant::now());
                 }
-                Ok(ExecutorEvent::Completed {
-                    request,
-                    mut stream,
-                    inflight,
-                    result,
-                }) => {
+                Ok(ExecutorEvent::Completed(completed)) => {
+                    let CompletedEmbed {
+                        request,
+                        mut stream,
+                        inflight,
+                        result,
+                    } = *completed;
                     self.active = false;
                     let now = Instant::now();
                     self.last_used = Some(now);
@@ -525,7 +534,7 @@ impl WorkerRuntime {
     }
 }
 
-fn inference_loop(commands: Receiver<ExecutorCommand>, events: Sender<ExecutorEvent>) {
+fn inference_loop(commands: Receiver<ExecutorCommand>, events: &Sender<ExecutorEvent>) {
     let mut engine: Option<Box<dyn Engine>> = None;
     // Lives as long as this thread, so a reload skips re-hashing unchanged assets.
     let mut digests = VerifiedAssetDigests::default();
@@ -555,12 +564,12 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: Sender<ExecutorEv
                     (None, _) => Err("semantic_worker: engine unavailable".into()),
                     (Some(_), _) => Err("semantic_worker: invalid inference command".into()),
                 };
-                let _ = events.send(ExecutorEvent::Completed {
+                let _ = events.send(ExecutorEvent::Completed(Box::new(CompletedEmbed {
                     request,
                     stream,
                     inflight,
                     result,
-                });
+                })));
             }
             ExecutorCommand::Unload => {
                 engine = None;
@@ -573,6 +582,10 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: Sender<ExecutorEv
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[expect(
+    unsafe_code,
+    reason = "glibc malloc_trim(0) hint after unloading embedding model"
+)]
 fn trim_allocator() {
     // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
     unsafe {

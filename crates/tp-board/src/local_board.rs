@@ -23,7 +23,13 @@ use super::board_config::BoardConfig;
 use super::board_ids::{
     BoardRef, EntryId, EventSeq, PlanId, PlanRevision, RepoKey, TaskId, extract_refs,
 };
-use super::board_protocol::*;
+use super::board_protocol::{
+    AuthorityRole, AuthoritySource, BOARD_API, BOARD_WRITE_RECEIPT_RETENTION_SECS, BoardChange,
+    BoardError, BoardErrorCode, BoardOp, BoardReceipt, BoardReceiptState, BoardReply, BoardRequest,
+    BoardRequestKey, BoardResult, CommitLinkResult, EntryRecord, EventRecord, FeedbackVia,
+    LinkedCommit, ProgressInput, ReadScope, RepoRegistration, ReviewVerdict, RevisionSource,
+    SessionRecord, WorkerAddress,
+};
 use super::board_vocabulary::EntryKind;
 #[cfg(test)]
 use board_authority::authority_for;

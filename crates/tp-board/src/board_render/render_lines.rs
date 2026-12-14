@@ -18,6 +18,10 @@ use record_lines::{plan_lines, revision_lines};
 use std::fmt::Write;
 use task_lines::{pending_lines as render_pending_lines, task_lines as render_task_lines};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive BoardResult line formatting match"
+)]
 pub(super) fn lines_result(result: &BoardResult) -> String {
     let mut text = String::new();
     match result {

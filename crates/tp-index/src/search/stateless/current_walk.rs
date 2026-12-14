@@ -114,9 +114,7 @@ pub(crate) fn walk_error_path(error: &ignore::Error, root: &Path) -> Option<Stri
             walk_error_path(err, root)
         }
         ignore::Error::Loop { child, .. } => Some(encode_error_path(child, root)),
-        ignore::Error::Partial(errors) => {
-            errors.iter().find_map(|err| walk_error_path(err, root))
-        }
+        ignore::Error::Partial(errors) => errors.iter().find_map(|err| walk_error_path(err, root)),
         _ => None,
     }
 }

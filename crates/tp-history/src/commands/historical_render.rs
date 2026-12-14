@@ -1,4 +1,4 @@
-use super::*;
+use super::{History, OutputBudget, Result, ResultEntry, Value, json, staging};
 
 pub(super) fn scoped_hunks(
     history: &History,

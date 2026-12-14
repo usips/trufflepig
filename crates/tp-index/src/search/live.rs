@@ -1,5 +1,9 @@
-use super::*;
+mod live_scan;
+
+use super::{BoundPathFilter, Query};
+use crate::{results::Hit, source, store::Store};
 use anyhow::{Result, bail};
+use live_scan::{LiveScanStats, live_regex_walker, scan_file_matches};
 use std::path::Path;
 use tp_core::coded_error::CodedContext;
 use tp_core::query_deadline::QueryDeadline;
@@ -21,6 +25,10 @@ enum LiveRegexCheckpoint {
     MatchBatch,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal live regex lane takes borrowed search inputs and mutable output buffers"
+)]
 pub(super) fn live_regex(
     store: &Store,
     query: &Query,
@@ -60,6 +68,10 @@ fn check_live_deadline(deadline: &QueryDeadline, checkpoint: LiveRegexCheckpoint
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal checkpoint hook mirrors live_regex arguments for deadline testing"
+)]
 fn live_regex_with_checkpoint(
     store: &Store,
     query: &Query,
@@ -86,6 +98,10 @@ fn live_regex_with_checkpoint(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal scan loop mirrors live_regex_with_checkpoint arguments"
+)]
 fn live_regex_scan(
     store: &Store,
     query: &Query,
@@ -102,39 +118,9 @@ fn live_regex_scan(
         .multi_line(true)
         .size_limit(8 * 1024 * 1024)
         .build()?;
-    let mut failures = 0usize;
-    let mut excluded = 0usize;
-    let mut walk_failures = 0usize;
-    let mut walk_entries = 0usize;
-    let mut checked = 0usize;
+    let mut stats = LiveScanStats::default();
     let mut match_iterations = 0usize;
-    let mut unsearched_paths: Vec<String> = Vec::new();
-    let record_unsearched = |paths: &mut Vec<String>, path: &str, reason: &str| {
-        if paths.len() >= 5 {
-            return;
-        }
-        let label = format!("{path} ({reason})");
-        if !paths.contains(&label) {
-            paths.push(label);
-        }
-    };
-    // Neither the index cache nor a worktree view's own cache is source.
-    let caches = [cache, store.results_cache()]
-        .map(|cache| cache.canonicalize().unwrap_or_else(|_| cache.to_owned()));
-    let mut walker = ignore::WalkBuilder::new(&store.root);
-    walker
-        .hidden(false)
-        .require_git(false)
-        .follow_links(false)
-        .sort_by_file_path(|a, b| a.cmp(b));
-    walker.filter_entry(move |entry| {
-        !caches.iter().any(|cache| entry.path().starts_with(cache))
-            && (!entry.file_type().is_some_and(|kind| kind.is_dir())
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | "target" | "node_modules" | ".trufflepig")
-                ))
-    });
+    let walker = live_regex_walker(store, cache);
     for entry in walker.build() {
         let checkpoint_path = entry
             .as_ref()
@@ -142,18 +128,16 @@ fn live_regex_scan(
             .unwrap_or_else(|_| store.root.as_path());
         checkpoint(checkpoint_path, LiveRegexCheckpoint::WalkEntry)?;
         // Filter-rejected entries never reach a read, so poll the peer on a walk cadence too.
-        walk_entries += 1;
-        if walk_entries % 1024 == 0 {
+        stats.walk_entries += 1;
+        if stats.walk_entries.is_multiple_of(1024) {
             checkpoint(checkpoint_path, LiveRegexCheckpoint::WalkBatch)?;
         }
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                walk_failures += 1;
-                if let Some(path) =
-                    super::stateless::walk_error_path(&error, &store.root)
-                {
-                    record_unsearched(&mut unsearched_paths, &path, "walk_error");
+                stats.walk_failures += 1;
+                if let Some(path) = super::stateless::walk_error_path(&error, &store.root) {
+                    stats.record_unsearched(&path, "walk_error");
                 }
                 continue;
             }
@@ -174,111 +158,36 @@ fn live_regex_scan(
         let source = match read {
             Ok(bytes) => bytes,
             Err(error) if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) => {
-                excluded += 1;
+                stats.excluded += 1;
                 continue;
             }
             Err(_) => {
-                failures += 1;
-                record_unsearched(&mut unsearched_paths, &path, "read_error");
+                stats.failures += 1;
+                stats.record_unsearched(&path, "read_error");
                 continue;
             }
         };
         if source.contains(&0) {
-            excluded += 1;
+            stats.excluded += 1;
             continue;
         }
-        checked += 1;
-        checkpoint(entry.path(), LiveRegexCheckpoint::BeforeMatchScan)?;
-        let mut matches = regex.find_iter(&source);
-        let first_match = matches.next();
-        checkpoint(entry.path(), LiveRegexCheckpoint::AfterMatchScan)?;
-        let Some(first_match) = first_match else {
-            continue;
-        };
-        checkpoint(entry.path(), LiveRegexCheckpoint::BeforeHash)?;
-        let revision = blake3::hash(&source).to_hex().to_string();
-        checkpoint(entry.path(), LiveRegexCheckpoint::AfterHash)?;
-        let extraction = if query.kind.is_empty() {
-            None
-        } else {
-            checkpoint(entry.path(), LiveRegexCheckpoint::BeforeExtract)?;
-            let extraction = Some(tp_extract::extract(&path, &source));
-            checkpoint(entry.path(), LiveRegexCheckpoint::AfterExtract)?;
-            extraction
-        };
-        // One hit per matching line: later matches on the same line add nothing.
-        let mut previous_line = None;
-        for matched in std::iter::once(first_match).chain(matches) {
-            checkpoint(entry.path(), LiveRegexCheckpoint::RegexMatch)?;
-            match_iterations += 1;
-            if match_iterations % 64 == 0 {
-                checkpoint(entry.path(), LiveRegexCheckpoint::MatchBatch)?;
-            }
-            let (start_line, end_line) = source::line_span(&source, matched.start(), matched.end());
-            if previous_line == Some(start_line) {
-                continue;
-            }
-            let definition = extraction.as_ref().and_then(|e| {
-                e.definitions
-                    .iter()
-                    .filter(|d| {
-                        d.start <= matched.start()
-                            && d.end >= matched.end()
-                            && (query.kind.is_empty() || query.kind == d.kind)
-                    })
-                    .min_by_key(|d| d.end - d.start)
-            });
-            if !query.kind.is_empty() && definition.is_none() {
-                continue;
-            }
-            if hits.len() >= MAX_HITS {
-                *truncated = true;
-                break;
-            }
-            previous_line = Some(start_line);
-            hits.push(Hit {
-                handle: String::new(),
-                path: path.clone(),
-                revision: Some(revision.clone()),
-                start: matched.start(),
-                end: matched.end(),
-                start_line,
-                end_line,
-                name: String::from_utf8_lossy(matched.as_bytes())
-                    .chars()
-                    .take(96)
-                    .collect(),
-                kind: definition
-                    .map(|d| d.kind.clone())
-                    .unwrap_or_else(|| "region".into()),
-                container: definition.map(|d| d.name.clone()),
-                provenance: Some("live_regex".into()),
-                resolution: None,
-                candidates: Vec::new(),
-                target: None,
-                repeats: None,
-                snippet: super::snippets::preview(
-                    &source,
-                    matched.start(),
-                    matched.end(),
-                    start_line,
-                    &[],
-                    "",
-                ),
-                differs: false,
-            });
-        }
+        stats.checked += 1;
+        scan_file_matches(
+            entry.path(),
+            &path,
+            &source,
+            &regex,
+            query,
+            hits,
+            truncated,
+            &mut match_iterations,
+            checkpoint,
+        )?;
         if *truncated {
             break;
         }
     }
-    coverage["live_checked_files"] = checked.into();
-    coverage["live_read_failures"] = failures.into();
-    coverage["live_excluded_files"] = excluded.into();
-    coverage["live_walk_failures"] = walk_failures.into();
-    if !unsearched_paths.is_empty() {
-        coverage["unsearched_paths"] = unsearched_paths.into();
-    }
+    stats.write_coverage(coverage);
     Ok(())
 }
 

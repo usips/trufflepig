@@ -25,8 +25,11 @@ pub fn record_board_database(runtime: &Path, database: &Path) -> Result<()> {
     let bytes = serde_json::to_vec(&BoardDatabaseMarker {
         database: database.to_owned(),
     })?;
-    // SAFETY: getuid has no preconditions and cannot fail.
-    if board_database_marker_matches(&marker, &bytes, unsafe { libc::getuid() })? {
+    #[expect(unsafe_code, reason = "query process uid via POSIX getuid")]
+    let uid =
+        // SAFETY: getuid has no preconditions and cannot fail.
+        unsafe { libc::getuid() };
+    if board_database_marker_matches(&marker, &bytes, uid)? {
         return Ok(());
     }
     let temporary = runtime.join(format!("board-backend-{}.pending", uuid::Uuid::new_v4()));

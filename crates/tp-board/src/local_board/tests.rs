@@ -8,7 +8,10 @@ mod wal_checkpoint_tests;
 
 use super::*;
 use crate::board_actor::BoardRecipient;
-use crate::board_protocol::AuthorityRole;
+use crate::board_protocol::{
+    AgentClaims, AuthorityRole, ClaimResume, CommitCoauthor, CommitPlanLink, FeedbackMetadata,
+    TaskOrder,
+};
 use crate::board_vocabulary::{EntryText, PlanText, PlanTitle};
 
 fn actor(harness: &str, session: &str) -> BoardActor {

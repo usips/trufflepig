@@ -25,6 +25,10 @@ pub(super) struct DmLine {
     pub tokens: Vec<DmToken>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.9 DreamMaker single-pass line lexer state machine"
+)]
 pub(super) fn tokenize(source: &[u8]) -> (Vec<DmLine>, bool) {
     let mut lines = Vec::with_capacity(source.iter().filter(|&&b| b == b'\n').count() + 1);
     let mut offset = usize::from(source.starts_with(&[0xef, 0xbb, 0xbf])) * 3;

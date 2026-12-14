@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split nested session lifecycle scenario test"
+)]
 fn nested_coder_and_lead_byes_keep_cleanup_at_each_session_boundary() {
     let fixture = ByeFixture::new();
     let config = BoardConfig::for_database(&fixture.database);

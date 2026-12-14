@@ -75,7 +75,13 @@ pub(super) fn project(conn: &Connection, prepared: &PreparedChainProjection) -> 
     drop(insert_relationship);
 
     project_class_occurrence_updates(conn, prepared)?;
+    project_placeholder_updates(conn, prepared)
+}
 
+fn project_placeholder_updates(
+    conn: &Connection,
+    prepared: &PreparedChainProjection,
+) -> Result<()> {
     let mut update_placeholder = conn.prepare(
         "UPDATE occurrences SET target=NULL,candidates=?1,provenance=provenance || ';' || ?2 WHERE id=?3 AND file_id=?4 AND start=?5 AND end=?6 AND role='type'",
     )?;
@@ -195,21 +201,7 @@ fn project_class_occurrence_updates(
             "XenForo class occurrence has no unique extension declaration"
         );
         let extension = extension.context("XenForo extension declaration has no definition")?;
-        let (candidate_kind, unresolved_kind) = if update.role == "xenforo_extension_base" {
-            (
-                "xenforo_class_extension_candidate",
-                "xenforo_class_extension",
-            )
-        } else {
-            ensure!(
-                update.role == "xenforo_extension_implementation",
-                "unsupported XenForo class occurrence role"
-            );
-            (
-                "xenforo_class_extension_implementation_candidate",
-                "xenforo_class_extension_implementation",
-            )
-        };
+        let (candidate_kind, unresolved_kind) = class_occurrence_kinds(update.role)?;
         delete_relationships.execute(params![
             extension,
             update.file_id,
@@ -237,4 +229,21 @@ fn project_class_occurrence_updates(
         }
     }
     Ok(())
+}
+
+fn class_occurrence_kinds(role: &str) -> Result<(&'static str, &'static str)> {
+    if role == "xenforo_extension_base" {
+        return Ok((
+            "xenforo_class_extension_candidate",
+            "xenforo_class_extension",
+        ));
+    }
+    ensure!(
+        role == "xenforo_extension_implementation",
+        "unsupported XenForo class occurrence role"
+    );
+    Ok((
+        "xenforo_class_extension_implementation_candidate",
+        "xenforo_class_extension_implementation",
+    ))
 }

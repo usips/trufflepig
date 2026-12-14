@@ -6,7 +6,7 @@
 mod benchmark_inputs;
 mod benchmark_scenarios;
 
-use benchmark_inputs::{load_inputs, mixed_inputs, parse_args, take_bytes};
+use benchmark_inputs::{Args, FrozenRegion, load_inputs, mixed_inputs, parse_args, take_bytes};
 use benchmark_scenarios::{
     run_batches, run_long_probe, synthetic_batch, synthetic_tokens, with_shape,
 };
@@ -59,95 +59,7 @@ fn run() -> anyhow::Result<serde_json::Value> {
         &mut tp_semantic::VerifiedAssetDigests::default(),
     )?;
     let initialize_ms = started.elapsed().as_millis();
-    let source_texts = inputs
-        .iter()
-        .map(|input| input.text.as_str())
-        .collect::<Vec<_>>();
-    let short_inputs = source_texts[..8]
-        .iter()
-        .map(|text| take_bytes(text, 512))
-        .collect::<Vec<_>>();
-
-    let mut scenarios = Vec::new();
-    scenarios.push(run_batches(
-        &mut engine,
-        "safe_8xshort",
-        &short_inputs,
-        args.iterations,
-    ));
-    scenarios.push(run_batches(
-        &mut engine,
-        "mixed_length",
-        &mixed_inputs(&inputs),
-        args.iterations,
-    ));
-    // These synthetic shapes use the pinned tokenizer's three special tokens
-    // so their model lengths are exact while remaining bounded by the public
-    // 4096-token per-input contract.
-    scenarios.push(with_shape(
-        run_batches(
-            &mut engine,
-            "exact_1x4096_singleton",
-            &[synthetic_tokens(4096)],
-            args.iterations,
-        ),
-        &[4096],
-    ));
-    scenarios.push(with_shape(
-        run_batches(
-            &mut engine,
-            "exact_2x4096_padded8192",
-            &synthetic_batch(&[4096, 4096]),
-            args.iterations,
-        ),
-        &[4096, 4096],
-    ));
-    scenarios.push(with_shape(
-        run_batches(
-            &mut engine,
-            "exact_8x1024_padded8192",
-            &synthetic_batch(&[1024; 8]),
-            args.iterations,
-        ),
-        &[1024; 8],
-    ));
-    let mixed = run_batches(
-        &mut engine,
-        "mixed_1024_4096_padded8192",
-        &synthetic_batch(&[4096, 1024]),
-        args.iterations,
-    );
-    scenarios.push(with_shape(mixed, &[4096, 1024]));
-    scenarios.push(run_batches(
-        &mut engine,
-        "generic_8_inputs_realistic",
-        &source_texts[..8],
-        args.iterations,
-    ));
-    scenarios.push(run_batches(
-        &mut engine,
-        "frozen_256_regions",
-        &source_texts,
-        args.iterations,
-    ));
-    scenarios.push(run_batches(
-        &mut engine,
-        "repeated_batch",
-        &source_texts[..8],
-        args.iterations.saturating_mul(2).max(2),
-    ));
-    scenarios.push(if args.include_long {
-        run_long_probe(&mut engine)
-    } else {
-        serde_json::json!({
-            "name": "8192_tokens_singleton",
-            "status": "skipped",
-            "requested_token_count": 8192,
-            "token_count": null,
-            "reason": "explicit --include-long is required; long-shape memory can exceed 16 GiB"
-        })
-    });
-
+    let scenarios = run_scenarios(&mut engine, &inputs, &args);
     let failed = scenarios
         .iter()
         .any(|scenario| matches!(scenario["status"].as_str(), Some("failed" | "error")));
@@ -176,4 +88,90 @@ fn run() -> anyhow::Result<serde_json::Value> {
         "scenarios": scenarios,
         "scope": "actual SemanticInferenceEngine::embed_batch_uncached calls; throughput excludes model initialization"
     }))
+}
+
+fn run_scenarios(
+    engine: &mut tp_semantic::SemanticInferenceEngine,
+    inputs: &[FrozenRegion],
+    args: &Args,
+) -> Vec<serde_json::Value> {
+    let source_texts = inputs
+        .iter()
+        .map(|input| input.text.as_str())
+        .collect::<Vec<_>>();
+    let short_inputs = source_texts[..8]
+        .iter()
+        .map(|text| take_bytes(text, 512))
+        .collect::<Vec<_>>();
+    // These synthetic shapes use the pinned tokenizer's three special tokens
+    // so their model lengths are exact while remaining bounded by the public
+    // 4096-token per-input contract.
+    let mixed = run_batches(
+        engine,
+        "mixed_1024_4096_padded8192",
+        &synthetic_batch(&[4096, 1024]),
+        args.iterations,
+    );
+    let long_probe = if args.include_long {
+        run_long_probe(engine)
+    } else {
+        serde_json::json!({
+            "name": "8192_tokens_singleton",
+            "status": "skipped",
+            "requested_token_count": 8192,
+            "token_count": null,
+            "reason": "explicit --include-long is required; long-shape memory can exceed 16 GiB"
+        })
+    };
+    vec![
+        run_batches(engine, "safe_8xshort", &short_inputs, args.iterations),
+        run_batches(
+            engine,
+            "mixed_length",
+            &mixed_inputs(inputs),
+            args.iterations,
+        ),
+        with_shape(
+            run_batches(
+                engine,
+                "exact_1x4096_singleton",
+                &[synthetic_tokens(4096)],
+                args.iterations,
+            ),
+            &[4096],
+        ),
+        with_shape(
+            run_batches(
+                engine,
+                "exact_2x4096_padded8192",
+                &synthetic_batch(&[4096, 4096]),
+                args.iterations,
+            ),
+            &[4096, 4096],
+        ),
+        with_shape(
+            run_batches(
+                engine,
+                "exact_8x1024_padded8192",
+                &synthetic_batch(&[1024; 8]),
+                args.iterations,
+            ),
+            &[1024; 8],
+        ),
+        with_shape(mixed, &[4096, 1024]),
+        run_batches(
+            engine,
+            "generic_8_inputs_realistic",
+            &source_texts[..8],
+            args.iterations,
+        ),
+        run_batches(engine, "frozen_256_regions", &source_texts, args.iterations),
+        run_batches(
+            engine,
+            "repeated_batch",
+            &source_texts[..8],
+            args.iterations.saturating_mul(2).max(2),
+        ),
+        long_probe,
+    ]
 }

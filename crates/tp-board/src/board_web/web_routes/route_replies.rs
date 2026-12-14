@@ -15,11 +15,11 @@ pub(super) fn send_json_result(
             }
             Err(error) => send_error(stream, 503, "board_unavailable", &error.to_string()),
         },
-        Err(error) => send_board_error(stream, error),
+        Err(error) => send_board_error(stream, &error),
     }
 }
 
-pub(super) fn send_board_error(stream: &mut TcpStream, error: BoardError) -> u16 {
+pub(super) fn send_board_error(stream: &mut TcpStream, error: &BoardError) -> u16 {
     let status = match error.code {
         BoardErrorCode::StaleRevision | BoardErrorCode::ClaimConflict => 409,
         BoardErrorCode::BoardUnavailable
@@ -31,7 +31,7 @@ pub(super) fn send_board_error(stream: &mut TcpStream, error: BoardError) -> u16
     send_error(stream, status, error.code.as_str(), &error.message)
 }
 
-pub(super) fn send_http_error(stream: &mut TcpStream, error: HttpError) -> u16 {
+pub(super) fn send_http_error(stream: &mut TcpStream, error: &HttpError) -> u16 {
     let code = match error.status {
         403 => "forbidden",
         408 => "timed_out",

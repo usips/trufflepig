@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split duplicate repository migration scenario test"
+)]
 fn populated_v1_duplicate_checkout_paths_keep_first_key_and_all_evidence() {
     use crate::board_ids::RepoKey;
     use tp_core::identity::GitOid;

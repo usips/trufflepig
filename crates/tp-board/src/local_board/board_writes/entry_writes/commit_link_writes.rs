@@ -1,6 +1,11 @@
 //! Idempotent commit links and their task activity evidence.
 
-use super::*;
+use super::{
+    BoardChange, BoardError, BoardErrorCode, BoardReply, BoardResult, CommitLinkResult, EntryDraft,
+    EntryId, EntryKind, LinkedCommit, OptionalExtension, PlanId, RepoKey, TaskId, Transaction,
+    WriteContext, bounded_summary, insert_entry, insert_event, invalid, params, row_number,
+    sql_error, sql_number, sqlite_u64, task_claims,
+};
 use crate::board_actor::{BoardActor, claim_vendor};
 use crate::board_protocol::WorkerAddress;
 use crate::commit_trailers::coauthors_prove_claim;
@@ -15,6 +20,10 @@ struct ClaimAttribution {
     actor_id: i64,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split link_commits per-plan and task attribution steps"
+)]
 pub(in crate::local_board) fn link_commits(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -64,7 +73,7 @@ pub(in crate::local_board) fn link_commits(
 
             for ordinal in tasks {
                 let task = TaskId::new(plan, ordinal).map_err(BoardError::from)?;
-                if task_link_suppressed(tx, &commit.repo_key, commit.oid, task)? {
+                if task_link_suppressed(tx, &commit.repo_key, &commit.oid, task)? {
                     continue;
                 }
                 let attribution = task_claim_attribution(tx, commit, task, ctx.now)?;
@@ -237,7 +246,7 @@ fn plan_link_restorable(
     }
     for ordinal in ordinals {
         let task = TaskId::new(plan, *ordinal).map_err(BoardError::from)?;
-        if !task_link_suppressed(tx, &commit.repo_key, commit.oid, task)? {
+        if !task_link_suppressed(tx, &commit.repo_key, &commit.oid, task)? {
             return Ok(true);
         }
     }
@@ -315,7 +324,7 @@ fn ensure_scan_plan_link(
 fn task_link_suppressed(
     tx: &Transaction<'_>,
     repo: &RepoKey,
-    oid: tp_core::identity::GitOid,
+    oid: &tp_core::identity::GitOid,
     task: TaskId,
 ) -> Result<bool, BoardError> {
     tx.query_row(
@@ -511,68 +520,10 @@ pub(in crate::local_board) fn backfill_commit_claim_links(
             "ORDER BY c.committed_at,c.repo_key,c.oid,t.plan_id,t.task_ordinal"
         ))
         .map_err(sql_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, i64>(7)?,
-                row.get::<_, i64>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, i64>(10)?,
-                row.get::<_, i64>(11)?,
-            ))
-        })
-        .map_err(sql_error)?;
+    let mut rows = statement.query([]).map_err(sql_error)?;
     let mut pending = Vec::new();
-    for row in rows {
-        let (
-            repo,
-            oid,
-            subject,
-            committed_at,
-            author,
-            coauthors,
-            files,
-            insertions,
-            deletions,
-            workers,
-            plan,
-            ordinal,
-        ) = row.map_err(sql_error)?;
-        let repo_key = RepoKey::parse(&repo).map_err(BoardError::from)?;
-        let oid = oid
-            .parse::<tp_core::identity::GitOid>()
-            .map_err(BoardError::from)?;
-        let coauthors: Vec<crate::board_protocol::CommitCoauthor> =
-            serde_json::from_str(&coauthors)
-                .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;
-        let worker_refs: Vec<WorkerAddress> = serde_json::from_str(&workers)
-            .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;
-        let commit = LinkedCommit {
-            repo_key,
-            oid,
-            subject,
-            committed_at,
-            author,
-            coauthors,
-            files: sqlite_u64(files)?,
-            insertions: sqlite_u64(insertions)?,
-            deletions: sqlite_u64(deletions)?,
-            plans: Vec::new(),
-            worker_refs,
-            claim_links: Vec::new(),
-        };
-        let task = TaskId::new(
-            PlanId::new(sqlite_u64(plan)?).map_err(BoardError::from)?,
-            sqlite_u64(ordinal)?,
-        )
-        .map_err(BoardError::from)?;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let (commit, task) = parse_backfill_commit_row(row)?;
         if let Some(claim) = task_claim_attribution(tx, &commit, task, now)?
             && worker_refs_match_claim(tx, &commit, task, &claim)?
         {
@@ -585,6 +536,7 @@ pub(in crate::local_board) fn backfill_commit_claim_links(
             ));
         }
     }
+    drop(rows);
     drop(statement);
     let mut updated = 0;
     for (repo, oid, task, claim, actor_id) in pending {
@@ -607,6 +559,52 @@ pub(in crate::local_board) fn backfill_commit_claim_links(
             .map_err(sql_error)?;
     }
     Ok(updated)
+}
+
+fn parse_backfill_commit_row(
+    row: &rusqlite::Row<'_>,
+) -> Result<(LinkedCommit, TaskId), BoardError> {
+    let repo: String = row.get(0).map_err(sql_error)?;
+    let oid: String = row.get(1).map_err(sql_error)?;
+    let subject: String = row.get(2).map_err(sql_error)?;
+    let committed_at: i64 = row.get(3).map_err(sql_error)?;
+    let author: String = row.get(4).map_err(sql_error)?;
+    let coauthors: String = row.get(5).map_err(sql_error)?;
+    let files: i64 = row.get(6).map_err(sql_error)?;
+    let insertions: i64 = row.get(7).map_err(sql_error)?;
+    let deletions: i64 = row.get(8).map_err(sql_error)?;
+    let workers: String = row.get(9).map_err(sql_error)?;
+    let plan: i64 = row.get(10).map_err(sql_error)?;
+    let ordinal: i64 = row.get(11).map_err(sql_error)?;
+
+    let repo_key = RepoKey::parse(&repo).map_err(BoardError::from)?;
+    let oid = oid
+        .parse::<tp_core::identity::GitOid>()
+        .map_err(BoardError::from)?;
+    let coauthors: Vec<crate::board_protocol::CommitCoauthor> = serde_json::from_str(&coauthors)
+        .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;
+    let worker_refs: Vec<WorkerAddress> = serde_json::from_str(&workers)
+        .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;
+    let commit = LinkedCommit {
+        repo_key,
+        oid,
+        subject,
+        committed_at,
+        author,
+        coauthors,
+        files: sqlite_u64(files)?,
+        insertions: sqlite_u64(insertions)?,
+        deletions: sqlite_u64(deletions)?,
+        plans: Vec::new(),
+        worker_refs,
+        claim_links: Vec::new(),
+    };
+    let task = TaskId::new(
+        PlanId::new(sqlite_u64(plan)?).map_err(BoardError::from)?,
+        sqlite_u64(ordinal)?,
+    )
+    .map_err(BoardError::from)?;
+    Ok((commit, task))
 }
 
 #[cfg(test)]

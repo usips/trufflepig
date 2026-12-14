@@ -3,7 +3,11 @@
 #[cfg(test)]
 mod tests;
 
-use super::super::*;
+use super::super::{
+    BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, BoardResult, EventRecord,
+    EventSeq, LocalBoard, PlanId, ReadScope, WriteContext, board_feed, board_writes, invalid,
+    lookup_actor, max_seq, require_plan, sql_error, unix_now,
+};
 use super::{board_reads, board_search, collection_nested, collection_reads};
 
 impl LocalBoard {
@@ -29,6 +33,10 @@ impl LocalBoard {
         Ok((latest, events))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive read-only BoardOp dispatch"
+    )]
     pub(in crate::local_board) fn dispatch_read(
         &mut self,
         request: &BoardRequest,
@@ -155,7 +163,7 @@ impl LocalBoard {
                 *ceiling,
                 *through,
                 *limit,
-                collection_nested::TaskSelection {
+                &collection_nested::TaskSelection {
                     column: *column,
                     order: *order,
                     before: *before,

@@ -77,15 +77,15 @@ pub(super) fn parse_claim(options: &BoardArguments, payload: &BoardTextPayload) 
                     "claiming a task requires scope or --resume"
                 ));
             }
-            if resume == ClaimResume::Idle {
-                if let Some(scope) = &scope {
-                    let token = scope.as_str().trim();
-                    if token.parse::<EntryId>().is_ok() {
-                        bail!(coded!(
-                            InvalidOptions,
-                            "--resume {token} passes scope text, not a resume target; use --resume={token}"
-                        ));
-                    }
+            if resume == ClaimResume::Idle
+                && let Some(scope) = &scope
+            {
+                let token = scope.as_str().trim();
+                if token.parse::<EntryId>().is_ok() {
+                    bail!(coded!(
+                        InvalidOptions,
+                        "--resume {token} passes scope text, not a resume target; use --resume={token}"
+                    ));
                 }
             }
             let delegate = options

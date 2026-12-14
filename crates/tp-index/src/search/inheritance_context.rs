@@ -197,25 +197,21 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
         ],
         |row| row.get::<_, i64>(0),
     )?;
-    let mut hit_classes = 0;
-    for id in ids {
+    for (hit_classes, id) in ids.enumerate() {
         let id = id?;
         if hit_classes == MAX_VISITED {
             seeds.truncated = true;
             break;
         }
-        hit_classes += 1;
         seeds.add_class(id);
     }
     drop(stmt);
 
-    let mut target_count = 0;
-    for target in hit.target.iter().chain(hit.candidates.iter()) {
+    for (target_count, target) in hit.target.iter().chain(hit.candidates.iter()).enumerate() {
         if target_count == MAX_SEED_WORK || seeds.work == MAX_SEED_WORK {
             seeds.truncated = true;
             break;
         }
-        target_count += 1;
         let mut target_ids = target_definition_ids(store, target)?;
         if target_ids.len() > MAX_VISITED {
             seeds.truncated = true;
@@ -243,18 +239,16 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
         ],
         |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?)),
     )?;
-    let mut occurrence_count = 0;
-    for row in rows {
+    for (occurrence_count, row) in rows.enumerate() {
         if occurrence_count == MAX_SEED_WORK || seeds.work == MAX_SEED_WORK {
             seeds.truncated = true;
             break;
         }
-        occurrence_count += 1;
         let (target, candidates) = row?;
-        if let Some(target) = target {
-            if !seeds.add_definition(store, target)? {
-                break;
-            }
+        if let Some(target) = target
+            && !seeds.add_definition(store, target)?
+        {
+            break;
         }
         for id in serde_json::from_str::<Vec<i64>>(&candidates)? {
             if !seeds.add_definition(store, id)? {

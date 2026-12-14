@@ -50,25 +50,29 @@ const ROUTER_STATUS_PROBE: Duration = Duration::from_millis(250);
 /// binds its socket before it migrates, so the wait covers migration. Board
 /// configuration resolves lazily inside the spawned router, never here.
 pub fn ensure() -> Result<()> {
-    ensure_by(QueryDeadline::after(ROUTER_START_WAIT))
+    ensure_by(&QueryDeadline::after(ROUTER_START_WAIT))
 }
 
 /// Ensures a router under the caller's absolute request deadline.
-pub(crate) fn ensure_by(deadline: QueryDeadline) -> Result<()> {
+pub(crate) fn ensure_by(deadline: &QueryDeadline) -> Result<()> {
     let start_wait = deadline.cap(ROUTER_START_WAIT);
-    ensure_until(deadline.capped(ROUTER_START_WAIT), start_wait, start_router)
+    ensure_until(
+        &deadline.capped(ROUTER_START_WAIT),
+        start_wait,
+        start_router,
+    )
 }
 
 /// Starts the router through the installed unit when it owns this runtime
 /// directory, else as a detached `system-serve`.
-fn start_router(deadline: QueryDeadline) -> Result<managed_unit::RouterStart<'static>> {
+fn start_router(deadline: &QueryDeadline) -> Result<managed_unit::RouterStart<'static>> {
     let dir = system_dir().with_coded_context(|| coded!(SystemUnavailable, "no runtime dir"))?;
     let unit = managed_unit::installed_unit_text()?;
     let systemctl_deadline = deadline.clone();
     managed_unit::start_router_with(
         unit.as_deref(),
         &dir,
-        &deadline,
+        deadline,
         move |args| managed_unit::run_systemctl(args, &systemctl_deadline),
         spawn_router,
     )
@@ -85,21 +89,21 @@ fn spawn_router() -> Result<BackgroundChild> {
 /// Starts the router with `start`, then polls its status. A detached child is
 /// watched for exit; an installed unit is watched through its systemd state.
 fn ensure_until<'run>(
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     start_wait: Duration,
-    start: impl FnOnce(QueryDeadline) -> Result<managed_unit::RouterStart<'run>>,
+    start: impl FnOnce(&QueryDeadline) -> Result<managed_unit::RouterStart<'run>>,
 ) -> Result<()> {
     let ping = ["system".to_owned(), "status".to_owned()];
     let context = RequestContext::new(None, None);
-    if poll(&ping, &context, deadline.capped(ROUTER_STATUS_PROBE))?.is_some() {
+    if poll(&ping, &context, &deadline.capped(ROUTER_STATUS_PROBE))?.is_some() {
         return Ok(());
     }
-    ensure_router_starting(deadline.clone(), start_wait)?;
+    ensure_router_starting(deadline, start_wait)?;
     let dir = system_dir().with_coded_context(|| coded!(SystemUnavailable, "no runtime dir"))?;
-    let started = if tp_core::daemon_transport::running_by(&dir, &deadline)? {
+    let started = if tp_core::daemon_transport::running_by(&dir, deadline)? {
         None
     } else {
-        ensure_router_starting(deadline.clone(), start_wait)?;
+        ensure_router_starting(deadline, start_wait)?;
         fs::create_dir_all(&dir).with_coded_context(|| {
             coded!(
                 RouterCacheCreateFailed,
@@ -107,8 +111,8 @@ fn ensure_until<'run>(
                 dir.display()
             )
         })?;
-        ensure_router_starting(deadline.clone(), start_wait)?;
-        Some(start(deadline.clone())?)
+        ensure_router_starting(deadline, start_wait)?;
+        Some(start(deadline)?)
     };
     let (child, mut unit) = match started {
         Some(managed_unit::RouterStart::Child(child)) => (Some(child), None),
@@ -116,15 +120,15 @@ fn ensure_until<'run>(
         None => (None, None),
     };
     loop {
-        ensure_router_starting(deadline.clone(), start_wait)?;
-        if poll(&ping, &context, deadline.clone())?.is_some() {
+        ensure_router_starting(deadline, start_wait)?;
+        if poll(&ping, &context, deadline)?.is_some() {
             return Ok(());
         }
-        ensure_router_starting(deadline.clone(), start_wait)?;
+        ensure_router_starting(deadline, start_wait)?;
         // A racing spawn exits on the socket bind while its winner serves; a
         // spawn that is gone with no listener fails before the cap.
         if child.as_ref().is_some_and(BackgroundChild::exited)
-            && !tp_core::daemon_transport::running_by(&dir, &deadline)?
+            && !tp_core::daemon_transport::running_by(&dir, deadline)?
         {
             bail!(coded!(
                 SystemUnavailable,
@@ -135,7 +139,7 @@ fn ensure_until<'run>(
         // A unit that failed or crash-loops has no child to exit, so its state
         // decides the start; a router that already answers is left to the poll.
         if let Some(state) = unit.as_mut().and_then(|unit| unit.failure(Instant::now()))
-            && !tp_core::daemon_transport::running_by(&dir, &deadline)?
+            && !tp_core::daemon_transport::running_by(&dir, deadline)?
         {
             return Err(managed_unit::did_not_start(&state));
         }
@@ -144,7 +148,7 @@ fn ensure_until<'run>(
 }
 
 /// Reports the existing startup failure after the one absolute deadline expires.
-fn ensure_router_starting(deadline: QueryDeadline, start_wait: Duration) -> Result<()> {
+fn ensure_router_starting(deadline: &QueryDeadline, start_wait: Duration) -> Result<()> {
     if deadline.expired() {
         let cache = system_dir()
             .map(|cache| cache.display().to_string())
@@ -162,7 +166,7 @@ fn ensure_router_starting(deadline: QueryDeadline, start_wait: Duration) -> Resu
 fn poll(
     ping: &[String],
     context: &RequestContext,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<Option<String>> {
     if deadline.expired() {
         return Ok(None);
@@ -181,7 +185,7 @@ fn poll_at(
     spool: &std::path::Path,
     ping: &[String],
     context: &RequestContext,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<Option<String>> {
     if deadline.expired() {
         return Ok(None);
@@ -276,8 +280,8 @@ impl DaemonHandler for SystemRouter {
             &self.board,
             &self.lifecycle,
             self.runtime.as_deref(),
-            request.args,
-            request.context,
+            &request.args,
+            &request.context,
             request.deadline,
         )
     }

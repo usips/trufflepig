@@ -117,6 +117,10 @@ impl RequestPool {
         })
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon worker spawn failure diagnostic on stderr"
+    )]
     fn ensure_workers(&self, needed: usize) {
         let target = needed.min(self.max_workers);
         let mut workers = self

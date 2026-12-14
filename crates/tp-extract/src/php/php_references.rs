@@ -17,10 +17,10 @@ fn collect_at(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Ext
     }
     match node.kind() {
         "function_call_expression" => {
-            if let Some(function) = node.child_by_field_name("function") {
-                if let Some(name) = static_name(function) {
-                    observe_call(name, "function", source, node, catalog, result);
-                }
+            if let Some(function) = node.child_by_field_name("function")
+                && let Some(name) = static_name(function)
+            {
+                observe_call(name, "function", source, node, catalog, result);
             }
         }
         "member_call_expression" | "nullsafe_member_call_expression" | "scoped_call_expression" => {

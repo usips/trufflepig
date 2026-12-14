@@ -137,7 +137,7 @@ impl DaemonHandler for RootDaemon {
             &request.context,
             self.log_queue().as_deref(),
             Some(&self.preparation),
-            request.deadline,
+            &request.deadline,
         );
         if output.is_ok()
             && options
@@ -158,6 +158,10 @@ impl DaemonHandler for RootDaemon {
         schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "background daemon preparation diagnostic on stderr"
+    )]
     fn idle(&self) {
         let Ok(mut clock) = self.maintenance.lock() else {
             return;

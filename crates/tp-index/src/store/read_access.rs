@@ -68,7 +68,7 @@ impl Store {
             cache,
             result_sets: std::cell::OnceCell::new(),
             access: StoreAccess::Reader,
-            query_deadline: Some(deadline.clone()),
+            query_deadline: Some(deadline),
         })
     }
 

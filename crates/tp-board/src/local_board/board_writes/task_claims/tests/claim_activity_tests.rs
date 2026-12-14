@@ -57,9 +57,9 @@ fn commit_activity_requires_current_task_matching_coauthor_and_time() {
         ..coauthor.clone()
     };
     for (coauthors, committed_at, now) in [
-        (&[coauthor.clone()][..], 999, 1100),
-        (&[wrong][..], 1050, 1100),
-        (&[coauthor.clone()][..], 1200, 1100),
+        (std::slice::from_ref(&coauthor), 999, 1100),
+        (std::slice::from_ref(&wrong), 1050, 1100),
+        (std::slice::from_ref(&coauthor), 1200, 1100),
     ] {
         write(&mut conn, &holder, now, |tx, ctx| {
             refresh_commit_claims(tx, task.plan, task.ordinal, coauthors, committed_at, now)?;
@@ -72,7 +72,14 @@ fn commit_activity_requires_current_task_matching_coauthor_and_time() {
         1000
     );
     write(&mut conn, &holder, 1100, |tx, ctx| {
-        refresh_commit_claims(tx, task.plan, task.ordinal, &[coauthor.clone()], 1050, 1100)?;
+        refresh_commit_claims(
+            tx,
+            task.plan,
+            task.ordinal,
+            std::slice::from_ref(&coauthor),
+            1050,
+            1100,
+        )?;
         Ok(ctx.change_reply(EntryId::new(1).unwrap(), Some(task.plan), None, Some(task)))
     })
     .unwrap();
@@ -135,7 +142,7 @@ fn delayed_commit_activity_keeps_silent_claim_stale() {
                 tx,
                 task.plan,
                 task.ordinal,
-                &[coauthor.clone()],
+                std::slice::from_ref(&coauthor),
                 committed_at,
                 ctx.now,
             )?;

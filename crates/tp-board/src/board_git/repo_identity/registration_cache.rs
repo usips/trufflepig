@@ -1,5 +1,8 @@
 //! Cached Git registration, invalidated by local HEAD and ref storage metadata.
-use super::*;
+use super::{
+    BTreeMap, Duration, Instant, Path, PathBuf, PlanId, RepoKey, RepoRegistration, Result,
+    output_path, register_repository_with_overrides,
+};
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
 use tp_core::coded_error::CodedContext;
@@ -104,10 +107,9 @@ fn head_fingerprint(root: &Path) -> HeadFingerprint {
     ];
     if let Some(head) =
         bounded_metadata(&git_dir.join("HEAD")).and_then(|bytes| String::from_utf8(bytes).ok())
+        && let Some(reference) = head.trim().strip_prefix("ref: ")
     {
-        if let Some(reference) = head.trim().strip_prefix("ref: ") {
-            paths.push(common.join(reference));
-        }
+        paths.push(common.join(reference));
     }
     paths
         .into_iter()

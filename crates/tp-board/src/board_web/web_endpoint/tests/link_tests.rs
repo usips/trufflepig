@@ -4,7 +4,7 @@ use super::*;
 fn web_link_uses_actual_ephemeral_listener_and_bootstrap_reference() {
     let (_directory, runtime, config) = fixture();
     let (address, worker) = listening_fixture(&runtime, &config, BOARD_API);
-    let url = link_at(&runtime, &config, Some(BoardRef::parse("P7@2").unwrap())).unwrap();
+    let url = link_at(&runtime, &config, Some(&BoardRef::parse("P7@2").unwrap())).unwrap();
     worker.join().unwrap();
     assert!(url.starts_with(&format!("http://{address}/?ref=P7@2#token=")));
     assert_eq!(url.split_once("#token=").unwrap().1.len(), 64);

@@ -186,10 +186,10 @@ pub fn wait_timeout(
                 status,
             });
         }
-        if let Some(run) = preparation.run(captured_generation)? {
-            if run.state.terminal() {
-                return Ok(wait_from_run(captured_generation, run));
-            }
+        if let Some(run) = preparation.run(captured_generation)?
+            && run.state.terminal()
+        {
+            return Ok(wait_from_run(captured_generation, run));
         }
         if current_generation < captured_generation {
             bail!(coded!(
@@ -298,7 +298,7 @@ impl PreparationManager {
             let worker_active = Arc::clone(&self.active);
             let thread = thread::Builder::new()
                 .name("trufflepig-semantic-preparation".into())
-                .spawn(move || worker_loop(receiver, worker, worker_wake, worker_active))
+                .spawn(move || worker_loop(&receiver, worker, &worker_wake, &worker_active))
                 .context("start semantic preparation thread")?;
             *slot = WorkerSlot::Running {
                 commands: sender,
@@ -408,10 +408,10 @@ struct WorkerContext {
 }
 
 fn worker_loop(
-    receiver: mpsc::Receiver<Command>,
+    receiver: &mpsc::Receiver<Command>,
     mut worker: Box<dyn EmbeddingWorker>,
-    wake: Arc<Wake>,
-    active: Arc<AtomicBool>,
+    wake: &Wake,
+    active: &Arc<AtomicBool>,
 ) {
     // Background preparation yields to the daemon's request workers.
     tp_core::background_priority::lower_current_thread();
@@ -425,7 +425,7 @@ fn worker_loop(
                 reset_terminal,
             } => {
                 active.store(true, Ordering::Release);
-                let _busy = ActiveGuard(Arc::clone(&active));
+                let _busy = ActiveGuard(Arc::clone(active));
                 let same_context = context
                     .as_ref()
                     .is_some_and(|context| context.root == root && context.cache == cache);
@@ -444,14 +444,14 @@ fn worker_loop(
                                     preparation,
                                 }),
                                 (Err(error), _) | (_, Err(error)) => {
-                                    record_worker_error(&cache, error.to_string());
+                                    record_worker_error(&cache, &error.to_string());
                                     None
                                 }
                             }
                         }
                         Ok(None) => None,
                         Err(error) => {
-                            record_worker_error(&cache, error.to_string());
+                            record_worker_error(&cache, &error.to_string());
                             None
                         }
                     };
@@ -466,7 +466,7 @@ fn worker_loop(
                         reset_terminal,
                     )
                 {
-                    record_worker_error_in_cache(&mut context.preparation, error.to_string());
+                    record_worker_error_in_cache(&mut context.preparation, &error.to_string());
                 }
                 if let Ok(mut epoch) = wake.epoch.lock() {
                     *epoch = epoch.wrapping_add(1);
@@ -553,7 +553,7 @@ fn prepare_generation<W: EmbeddingWorker + ?Sized>(
             total,
             "source generation changed before preparation started",
         )?;
-        return Ok(preparation.run(generation)?);
+        return preparation.run(generation);
     }
     let existing = preparation.run(generation)?;
     if reset_terminal || existing.as_ref().is_none_or(|run| !run.state.terminal()) {
@@ -564,7 +564,7 @@ fn prepare_generation<W: EmbeddingWorker + ?Sized>(
                 total,
                 "source generation changed before preparation started",
             )?;
-            return Ok(preparation.run(generation)?);
+            return preparation.run(generation);
         }
         preparation.prune_completions(current_keys.iter())?;
     }
@@ -572,143 +572,184 @@ fn prepare_generation<W: EmbeddingWorker + ?Sized>(
     if run.state.terminal() {
         return Ok(Some(run));
     }
-    let mut cursor = run.cursor.min(total);
-    let mut cached = run.cached;
-    let mut missing = run.missing;
-    let mut failures = run.failures;
-    while cursor < total {
+    let mut progress = RunCounters {
+        cursor: run.cursor.min(total),
+        cached: run.cached,
+        missing: run.missing,
+        failures: run.failures,
+    };
+    while progress.cursor < total {
         if read_generation(index)? != generation {
-            preparation.finish(
+            return finish_run(
+                preparation,
                 generation,
                 PreparationState::Superseded,
-                cursor,
+                &progress,
                 total,
-                cached,
-                missing,
-                failures,
                 Some("source generation superseded during preparation"),
-            )?;
-            return Ok(preparation.run(generation)?);
+            );
         }
-        let (observed, units) = snapshot_units(index, generation, cursor)?;
+        let (observed, units) = snapshot_units(index, generation, progress.cursor)?;
         if observed != generation {
-            preparation.finish(
+            return finish_run(
+                preparation,
                 generation,
                 PreparationState::Superseded,
-                cursor,
+                &progress,
                 total,
-                cached,
-                missing,
-                failures,
                 Some("source generation superseded during snapshot"),
-            )?;
-            return Ok(preparation.run(generation)?);
+            );
         }
         if units.is_empty() {
             break;
         }
         let pending = pending_inputs(preparation, &units)?;
-        let retry_started = Instant::now();
-        let mut retry_delay = Duration::from_millis(50);
-        loop {
-            let inference =
-                preparation_worker::run_batches_grouped(worker, &pending, |batch, results| {
-                    let mut completed = Vec::with_capacity(results.len());
-                    for (input, result) in batch.iter().zip(results) {
-                        match result {
-                            Ok(embedding) => completed.push((input.content_key.clone(), embedding)),
-                            Err(error) => {
-                                preparation.fail(&input.content_key, &error.to_string())?
-                            }
-                        }
-                    }
-                    preparation.complete_many(completed.into_iter())
-                });
-            match inference {
-                Ok(()) => break,
-                Err(error) if worker.is_retryable_batch_error(&error) => {
-                    if retry_started.elapsed() >= RETRY_WINDOW {
-                        preparation.finish(
-                            generation,
-                            PreparationState::Failed,
-                            cursor,
-                            total,
-                            cached,
-                            missing,
-                            failures,
-                            Some("preparation_worker_timeout: retry window exhausted"),
-                        )?;
-                        return Ok(preparation.run(generation)?);
-                    }
-                    thread::sleep(retry_delay);
-                    retry_delay = (retry_delay * 2).min(Duration::from_secs(1));
-                }
-                Err(error) if worker.batch_error_is_unit_failure(&error) => {
-                    for input in &pending {
-                        preparation.fail(&input.content_key, &error.to_string())?;
-                    }
-                    break;
-                }
-                Err(error) => {
-                    preparation.finish(
-                        generation,
-                        PreparationState::Failed,
-                        cursor,
-                        total,
-                        cached,
-                        missing,
-                        failures,
-                        Some(&error.to_string()),
-                    )?;
-                    return Ok(preparation.run(generation)?);
-                }
-            }
+        if let Some(error) = run_pending_with_retry(preparation, worker, &pending)? {
+            return finish_run(
+                preparation,
+                generation,
+                PreparationState::Failed,
+                &progress,
+                total,
+                Some(&error),
+            );
         }
         let cache_snapshot = preparation.snapshot()?;
         let (window_cached, window_missing, window_failures) =
             classify_units(preparation, &units, &cache_snapshot)?;
-        cached = cached.saturating_add(window_cached);
-        missing = missing.saturating_add(window_missing);
-        failures = failures.saturating_add(window_failures);
-        cursor = cursor.saturating_add(units.len());
-        preparation.progress(generation, cursor, total, cached, missing, failures)?;
+        progress.cached = progress.cached.saturating_add(window_cached);
+        progress.missing = progress.missing.saturating_add(window_missing);
+        progress.failures = progress.failures.saturating_add(window_failures);
+        progress.cursor = progress.cursor.saturating_add(units.len());
+        preparation.progress(
+            generation,
+            progress.cursor,
+            total,
+            progress.cached,
+            progress.missing,
+            progress.failures,
+        )?;
     }
+    finalize_generation(index, preparation, generation, &progress, total)
+}
+
+fn finalize_generation(
+    index: &mut Connection,
+    preparation: &mut preparation_cache::PreparationCache,
+    generation: i64,
+    progress: &RunCounters,
+    total: usize,
+) -> Result<Option<preparation_cache::RunRecord>> {
     let (observed, _, final_cached, final_missing, final_failures) =
         current_counts(index, preparation, generation)?;
     if observed != generation {
-        preparation.finish(
+        return finish_run(
+            preparation,
             generation,
             PreparationState::Superseded,
-            cursor,
+            progress,
             total,
-            cached,
-            missing,
-            failures,
             Some("source generation superseded after inference"),
-        )?;
-        return Ok(preparation.run(generation)?);
+        );
     }
-    cached = final_cached;
-    missing = final_missing;
-    failures = final_failures;
-    let state = if failures > 0 {
-        PreparationState::Failed
-    } else if missing > 0 {
+    let final_progress = RunCounters {
+        cursor: progress.cursor,
+        cached: final_cached,
+        missing: final_missing,
+        failures: final_failures,
+    };
+    let (state, error) = if final_failures > 0 {
+        (
+            PreparationState::Failed,
+            Some("one or more content units failed inference"),
+        )
+    } else if final_missing > 0 {
         // A finite sweep that cannot retain its vectors must terminate rather
         // than evicting and recomputing forever.
-        PreparationState::Capacity
+        (
+            PreparationState::Capacity,
+            Some("embedding cache capacity cannot retain all content"),
+        )
     } else {
-        PreparationState::Completed
+        (PreparationState::Completed, None)
     };
-    let error = match state {
-        PreparationState::Capacity => Some("embedding cache capacity cannot retain all content"),
-        PreparationState::Failed => Some("one or more content units failed inference"),
-        _ => None,
-    };
+    finish_run(
+        preparation,
+        generation,
+        state,
+        &final_progress,
+        total,
+        error,
+    )
+}
+
+struct RunCounters {
+    cursor: usize,
+    cached: usize,
+    missing: usize,
+    failures: usize,
+}
+
+fn finish_run(
+    preparation: &mut preparation_cache::PreparationCache,
+    generation: i64,
+    state: PreparationState,
+    progress: &RunCounters,
+    total: usize,
+    error: Option<&str>,
+) -> Result<Option<preparation_cache::RunRecord>> {
     preparation.finish(
-        generation, state, cursor, total, cached, missing, failures, error,
+        generation,
+        state,
+        progress.cursor,
+        total,
+        progress.cached,
+        progress.missing,
+        progress.failures,
+        error,
     )?;
-    Ok(preparation.run(generation)?)
+    preparation.run(generation)
+}
+
+fn run_pending_with_retry<W: EmbeddingWorker + ?Sized>(
+    preparation: &mut preparation_cache::PreparationCache,
+    worker: &mut W,
+    pending: &[EmbeddingInput],
+) -> Result<Option<String>> {
+    let retry_started = Instant::now();
+    let mut retry_delay = Duration::from_millis(50);
+    loop {
+        let inference =
+            preparation_worker::run_batches_grouped(worker, pending, |batch, results| {
+                let mut completed = Vec::with_capacity(results.len());
+                for (input, result) in batch.iter().zip(results) {
+                    match result {
+                        Ok(embedding) => completed.push((input.content_key.clone(), embedding)),
+                        Err(error) => preparation.fail(&input.content_key, &error.to_string())?,
+                    }
+                }
+                preparation.complete_many(completed)
+            });
+        match inference {
+            Ok(()) => return Ok(None),
+            Err(error) if worker.is_retryable_batch_error(&error) => {
+                if retry_started.elapsed() >= RETRY_WINDOW {
+                    return Ok(Some(
+                        "preparation_worker_timeout: retry window exhausted".to_owned(),
+                    ));
+                }
+                thread::sleep(retry_delay);
+                retry_delay = (retry_delay * 2).min(Duration::from_secs(1));
+            }
+            Err(error) if worker.batch_error_is_unit_failure(&error) => {
+                for input in pending {
+                    preparation.fail(&input.content_key, &error.to_string())?;
+                }
+                return Ok(None);
+            }
+            Err(error) => return Ok(Some(error.to_string())),
+        }
+    }
 }
 
 fn pending_inputs(
@@ -850,17 +891,17 @@ fn timeout_wait(generation: i64) -> PreparationWait {
 
 fn record_worker_error_in_cache(
     preparation: &mut preparation_cache::PreparationCache,
-    message: String,
+    message: &str,
 ) {
     let Ok(requested) = preparation.requested_generation() else {
         return;
     };
     if requested > 0 {
-        let _ = preparation.record_worker_error(requested, &message);
+        let _ = preparation.record_worker_error(requested, message);
     }
 }
 
-fn record_worker_error(cache: &Path, message: String) {
+fn record_worker_error(cache: &Path, message: &str) {
     let Ok(mut preparation) = preparation_cache::PreparationCache::open(cache) else {
         return;
     };

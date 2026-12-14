@@ -121,14 +121,15 @@ pub fn capture(
             &mut stderr_closed,
             output_limit.saturating_sub(stdout_bytes.len()),
         )?;
-        if let Some(status) = child.0.try_wait().map_err(CaptureError::Io)? {
-            if stdout_closed && stderr_closed {
-                return Ok(CapturedProcess {
-                    stdout: stdout_bytes,
-                    stderr: stderr_bytes,
-                    status,
-                });
-            }
+        if let Some(status) = child.0.try_wait().map_err(CaptureError::Io)?
+            && stdout_closed
+            && stderr_closed
+        {
+            return Ok(CapturedProcess {
+                stdout: stdout_bytes,
+                stderr: stderr_bytes,
+                status,
+            });
         }
         std::thread::sleep(deadline.cap(POLL_INTERVAL));
     }
@@ -137,7 +138,12 @@ pub fn capture(
 struct OwnedProcessGroup(Child);
 
 impl Drop for OwnedProcessGroup {
+    #[expect(
+        unsafe_code,
+        reason = "terminate owned child process group via negative-pid kill"
+    )]
     fn drop(&mut self) {
+        // SAFETY: child was spawned into its own process group (pgid == pid) and has not been reaped yet.
         unsafe {
             libc::kill(-(self.0.id() as i32), libc::SIGKILL);
         }
@@ -145,9 +151,12 @@ impl Drop for OwnedProcessGroup {
     }
 }
 
+#[expect(unsafe_code, reason = "set O_NONBLOCK on child pipe via fcntl")]
 fn nonblocking(pipe: &impl AsRawFd) -> Result<(), CaptureError> {
     let descriptor = pipe.as_raw_fd();
+    // SAFETY: descriptor is borrowed from a live owned pipe handle.
     let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    // SAFETY: descriptor is live and flags was returned by F_GETFL.
     if flags < 0 || unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
     {
         return Err(CaptureError::ConfigurePipe(io::Error::last_os_error()));

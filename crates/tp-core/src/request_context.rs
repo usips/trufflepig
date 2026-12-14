@@ -35,15 +35,11 @@ struct RequestContextRecord {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
+#[derive(Default)]
 enum StoredDiagnosticSession {
     Present(Option<String>),
+    #[default]
     Missing,
-}
-
-impl Default for StoredDiagnosticSession {
-    fn default() -> Self {
-        Self::Missing
-    }
 }
 
 impl From<RequestContextRecord> for RequestContext {

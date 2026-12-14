@@ -230,3 +230,22 @@ WHERE linked.source='manual';
 pub(super) const SCHEMA_V9: &str = r#"
 DROP INDEX events_manual_commit_lookup;
 "#;
+
+pub(super) fn migration_step(from: i64) -> Option<&'static str> {
+    match from {
+        0 => Some(SCHEMA_V1),
+        1 => Some(SCHEMA_V2),
+        2 => Some(SCHEMA_V3),
+        3 => Some(SCHEMA_V4),
+        4 => Some(SCHEMA_V5),
+        5 => Some(SCHEMA_V6),
+        6 => Some(SCHEMA_V7),
+        7 => Some(SCHEMA_V8),
+        8 => Some(SCHEMA_V9),
+        9 => Some(SCHEMA_V10),
+        10 => Some(SCHEMA_V11),
+        11 => Some(SCHEMA_V12),
+        12 => Some(SCHEMA_V13),
+        _ => None,
+    }
+}

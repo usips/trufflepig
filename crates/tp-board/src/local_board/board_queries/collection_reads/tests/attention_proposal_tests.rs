@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step attention proposal authority test"
+)]
 fn collection_attention_filters_current_proposal_authority_before_limit_and_count() {
     let (_directory, board) = database();
     seed_entry(

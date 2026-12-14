@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step collection snapshot dispatch test"
+)]
 fn collection_dispatch_reports_snapshot_without_registering_reader_actor() {
     let (mut board, path) = database();
     let plan = new_plan(&mut board, actor("human", "owner"), "Read collections")

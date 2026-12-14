@@ -140,7 +140,6 @@ impl PartialOrd for SemanticHit {
     }
 }
 
-#[cfg(not(feature = "semantic"))]
 pub fn unavailable() -> anyhow::Error {
     anyhow::anyhow!(coded!(
         SemanticUnavailable,

@@ -68,19 +68,19 @@ impl BoardConfig {
         let mut repos = BTreeMap::new();
         for (origin, key) in file.repos {
             let origin = crate::repo_identity::normalize_origin_label(&origin)?;
-            if let Some(previous) = repos.insert(origin.clone(), key.clone()) {
-                if previous != key {
-                    bail!(coded!(
-                        InvalidOptions,
-                        concat!(
-                            "repository origin {origin} has conflicting identity ",
-                            "overrides {previous} and {key}"
-                        ),
-                        origin = origin,
-                        previous = previous,
-                        key = key
-                    ));
-                }
+            if let Some(previous) = repos.insert(origin.clone(), key.clone())
+                && previous != key
+            {
+                bail!(coded!(
+                    InvalidOptions,
+                    concat!(
+                        "repository origin {origin} has conflicting identity ",
+                        "overrides {previous} and {key}"
+                    ),
+                    origin = origin,
+                    previous = previous,
+                    key = key
+                ));
             }
         }
         defaults.repos = repos;
@@ -153,10 +153,10 @@ impl BoardConfig {
                 ));
             }
         }
-        if let Some(url) = &self.url {
-            if url.is_empty() || url.len() > 2048 || url.chars().any(char::is_control) {
-                bail!(coded!(InvalidOptions, "invalid board URL"));
-            }
+        if let Some(url) = &self.url
+            && (url.is_empty() || url.len() > 2048 || url.chars().any(char::is_control))
+        {
+            bail!(coded!(InvalidOptions, "invalid board URL"));
         }
         Ok(())
     }
@@ -222,13 +222,17 @@ struct PasswdAccount {
 }
 
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "resolve current Unix user and home directory via POSIX getpwuid_r"
+)]
 fn passwd_account() -> Result<PasswdAccount> {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt};
     let mut buffer = vec![0u8; 16384];
     loop {
         let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
         let mut result = std::ptr::null_mut();
-        // getpwuid_r writes the record and pointers into the owned buffer; both outlive all reads below.
+        // SAFETY: getpwuid_r writes the record and pointers into the owned buffer; both outlive all reads below.
         let status = unsafe {
             libc::getpwuid_r(
                 libc::getuid(),
@@ -252,17 +256,17 @@ fn passwd_account() -> Result<PasswdAccount> {
         if result.is_null() {
             bail!(coded!(InvalidActor, "current uid has no passwd entry"));
         }
-        // A non-null successful result guarantees initialization of the passwd record.
+        // SAFETY: a non-null successful result guarantees initialization of the passwd record.
         let record = unsafe { record.assume_init() };
         if record.pw_name.is_null() || record.pw_dir.is_null() {
             bail!(coded!(InvalidActor, "passwd entry lacks user or home"));
         }
-        // These NUL-terminated strings belong to buffer and are copied before it is dropped.
+        // SAFETY: pw_name is non-null, NUL-terminated inside buffer, and copied before buffer drops.
         let user = unsafe { CStr::from_ptr(record.pw_name) }
             .to_str()
             .with_coded_context(|| coded!(InvalidActor, "passwd user is not UTF-8"))?
             .to_owned();
-        // pw_dir is a filesystem path and may contain non-UTF-8 bytes.
+        // SAFETY: pw_dir is non-null, NUL-terminated inside buffer, and copied before buffer drops.
         let home = unsafe { CStr::from_ptr(record.pw_dir) };
         let home = PathBuf::from(std::ffi::OsStr::from_bytes(home.to_bytes()));
         if !home.is_absolute() {
@@ -274,9 +278,10 @@ fn passwd_account() -> Result<PasswdAccount> {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "query host name via POSIX gethostname")]
 fn machine_hostname() -> Result<String> {
     let mut buffer = [0u8; 256];
-    // gethostname receives a writable fixed-size buffer with its exact capacity.
+    // SAFETY: gethostname receives a writable fixed-size buffer with its exact capacity.
     let status = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
     if status != 0 {
         return Err(std::io::Error::last_os_error())

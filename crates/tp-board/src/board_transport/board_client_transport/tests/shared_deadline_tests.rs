@@ -27,7 +27,7 @@ fn capability_probe_and_dispatch_share_the_callers_remaining_budget() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_secs(1)),
+        &QueryDeadline::after(Duration::from_secs(1)),
     )
     .unwrap();
 
@@ -57,7 +57,7 @@ fn router_ensure_and_status_retry_keep_the_callers_deadline() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_secs(1)),
+        &QueryDeadline::after(Duration::from_secs(1)),
     )
     .unwrap();
 
@@ -84,7 +84,7 @@ fn expired_capability_probe_does_not_dispatch_the_board_command() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_millis(100)),
+        &QueryDeadline::after(Duration::from_millis(100)),
     )
     .unwrap_err();
 
@@ -156,7 +156,7 @@ fn expired_router_ensure_spools_feedback_once_without_dispatch() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_millis(500)),
+        &QueryDeadline::after(Duration::from_millis(500)),
         Duration::ZERO,
     )
     .unwrap();
@@ -189,7 +189,7 @@ fn expired_status_probe_spools_feedback_once_without_dispatch() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_millis(500)),
+        &QueryDeadline::after(Duration::from_millis(500)),
         Duration::ZERO,
     )
     .unwrap();
@@ -230,7 +230,7 @@ fn expired_probe_preserves_board_api_mismatch_for_feedback() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_millis(500)),
+        &QueryDeadline::after(Duration::from_millis(500)),
         Duration::ZERO,
     )
     .unwrap_err();
@@ -263,7 +263,7 @@ fn expired_local_socket_access_check_spools_feedback_once() {
         &mut BoardClientTransport::default(),
         &database,
         Some(&runtime),
-        QueryDeadline::after(Duration::from_millis(500)),
+        &QueryDeadline::after(Duration::from_millis(500)),
         Duration::from_millis(750),
     )
     .unwrap();

@@ -124,7 +124,7 @@ impl ParentIndexIdentity {
 pub(crate) fn standalone_parent_view(
     root: &Path,
     cache: &Path,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Option<ParentIndexView> {
     if deadline.expired() {
         return None;
@@ -152,7 +152,7 @@ pub(super) fn resolve_home_index(
     member_cache: &Path,
     explicit_cache: Option<&Path>,
     policy: HomeIndexPolicy,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> HomeIndexSource {
     match resolve(
         member,

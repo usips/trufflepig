@@ -131,9 +131,12 @@ fn validate_file(file: &File, existing: bool) -> Result<()> {
         metadata.file_type().is_file(),
         coded!(BoardWebToken, "token is not a regular file")
     );
-    // SAFETY: geteuid has no preconditions and cannot fail.
+    #[expect(unsafe_code, reason = "query effective uid via POSIX geteuid")]
+    let euid =
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        unsafe { libc::geteuid() };
     ensure!(
-        metadata.uid() == unsafe { libc::geteuid() },
+        metadata.uid() == euid,
         coded!(BoardWebToken, "wrong token owner")
     );
     ensure!(

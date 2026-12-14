@@ -54,7 +54,7 @@ pub(super) fn parse_stats(bytes: &[u8]) -> Result<HashMap<GitOid, (u64, u64, u64
         coded!(BoardScan, "incomplete Git stats record")
     );
     let mut stats = HashMap::with_capacity(fields.len() / 2);
-    for record in fields.chunks_exact(2) {
+    for record in fields.as_chunks::<2>().0 {
         let oid = GitOid::parse(std::str::from_utf8(record[0])?)?;
         let text = String::from_utf8_lossy(record[1]);
         stats.insert(oid, shortstat(&text).unwrap_or_default());
@@ -75,7 +75,7 @@ pub(super) fn parse_grep_log(bytes: &[u8]) -> Result<Vec<GitOid>> {
         coded!(BoardScan, "incomplete Git grep record")
     );
     let mut oids = Vec::with_capacity(fields.len() / 5);
-    for record in fields.chunks_exact(5) {
+    for record in fields.as_chunks::<5>().0 {
         let oid = GitOid::parse(std::str::from_utf8(record[0])?)?;
         if record[2].is_empty()
             && record[3].is_empty()
@@ -95,6 +95,6 @@ fn subject_matches(subject: &str) -> bool {
     (key.eq_ignore_ascii_case("Plan") || key.eq_ignore_ascii_case("Plan-Task"))
         && value
             .first()
-            .is_some_and(|byte| byte.to_ascii_uppercase() == b'P')
+            .is_some_and(|byte| byte.eq_ignore_ascii_case(&b'P'))
         && value.get(1).is_some_and(u8::is_ascii_digit)
 }

@@ -74,6 +74,13 @@ struct RegistrationEvidence {
     priority: i64,
 }
 
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct ImplementationCacheKey {
+    raw_class: String,
+    canonical_class: String,
+    expected_proxy: String,
+}
+
 #[derive(Clone)]
 struct ImplementationLookup {
     classes: Vec<ImplementationClass>,

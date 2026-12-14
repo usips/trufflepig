@@ -368,11 +368,8 @@ pub(crate) fn local(
                 args.push("--wait".into());
             }
             // Direct: the router may be the caller still proxying this request.
-            let mut value: Value = serde_json::from_str(&crate::cli::run_direct(
-                &args,
-                context,
-                incoming_deadline.clone(),
-            )?)?;
+            let mut value: Value =
+                serde_json::from_str(&crate::cli::run_direct(&args, context, &incoming_deadline)?)?;
             // Owner commands budget their payload again after adding mandatory provenance.
             value["member"] = member.name().into();
             value["repository"] = encode_path(&member.root).into();

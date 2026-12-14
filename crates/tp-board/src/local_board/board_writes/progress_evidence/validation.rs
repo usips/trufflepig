@@ -13,6 +13,10 @@ pub(super) struct StoredProgressFields {
     pub eta_at: Option<i64>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split validate_progress field validation helpers"
+)]
 pub(super) fn validate_progress(
     input: &ProgressInput,
     trusted_head: Option<&GitOid>,

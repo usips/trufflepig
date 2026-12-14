@@ -65,7 +65,7 @@ pub(in crate::store::php_resolver) fn project(
                     });
                 }
             } else {
-                let code = issue_code(parent.status, parent.conditional, targets.is_empty());
+                let code = issue_code(parent.status, parent.conditional, targets.len());
                 stage_issue(
                     &mut staged,
                     child.definition_id,
@@ -123,12 +123,12 @@ fn stage_issue(
     Ok(())
 }
 
-fn issue_code(status: PhpParentStatus, conditional: bool, no_candidates: bool) -> &'static str {
+fn issue_code(status: PhpParentStatus, conditional: bool, candidate_count: usize) -> &'static str {
     if conditional {
         return "conditional";
     }
     match status {
-        PhpParentStatus::Candidates if no_candidates => "missing",
+        PhpParentStatus::Candidates if candidate_count == 0 => "missing",
         PhpParentStatus::Candidates => "incomplete",
         PhpParentStatus::Missing => "missing",
         PhpParentStatus::Ambiguous => "ambiguous",

@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "trufflepig"
 path = "src/main.rs"
@@ -24,6 +27,45 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# organization
+mod_module_files = "warn"
+wildcard_imports = "warn"
+too_many_lines = "warn"
+# suppressions expire: #[expect(lint, reason = "...")], never #[allow]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# safety
+undocumented_unsafe_blocks = "warn"
+# the size ladder (thresholds in clippy.toml)
+large_types_passed_by_value = "warn"
+trivially_copy_pass_by_ref = "warn"
+needless_pass_by_value = "warn"
+large_enum_variant = "warn"
+result_large_err = "warn"
+large_futures = "warn"
+large_stack_arrays = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
+# pointless indirection
+box_collection = "warn"
+vec_box = "warn"
+rc_buffer = "warn"
+redundant_allocation = "warn"
+# concurrency
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+mutex_atomic = "warn"
+# build time
+inline_always = "warn"
+# diagnostics
+dbg_macro = "warn"
+print_stderr = "warn"
 
 [workspace.dependencies]
 anyhow = "1"

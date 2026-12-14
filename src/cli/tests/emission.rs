@@ -1,4 +1,4 @@
-use super::emission::*;
+use crate::cli::emission::*;
 use std::io::{self, Write};
 
 fn args(cache: &std::path::Path, extra: &[&str]) -> Vec<String> {
@@ -129,25 +129,28 @@ fn budget_retry_hint_uses_effective_budget_and_respects_maximum() {
     let cache = scratch.path().join("cache");
 
     let default_board_show = args(&cache, &["board", "show", "P10"]);
-    assert_eq!(super::parse(&default_board_show).unwrap().budget, 4_000);
     assert_eq!(
-        super::emission::retry_hint_for_args(&default_board_show, 600),
+        crate::cli::parse(&default_board_show).unwrap().budget,
+        4_000
+    );
+    assert_eq!(
+        crate::cli::emission::retry_hint_for_args(&default_board_show, 600),
         "retry with -b 8000"
     );
 
     let explicit_board_budget = args(&cache, &["--budget", "1000", "board", "show", "P10"]);
     assert_eq!(
-        super::emission::retry_hint_for_args(&explicit_board_budget, 600),
+        crate::cli::emission::retry_hint_for_args(&explicit_board_budget, 600),
         "retry with -b 2000"
     );
 
     let maximum = tp_core::output::MAX_BUDGET;
     assert_eq!(
-        super::emission::retry_hint(maximum - 1),
+        crate::cli::emission::retry_hint(maximum - 1),
         format!("retry with -b {maximum}")
     );
     assert_eq!(
-        super::emission::retry_hint(maximum),
+        crate::cli::emission::retry_hint(maximum),
         format!("maximum budget is {maximum}; narrow the request")
     );
 }
@@ -159,8 +162,8 @@ fn emission_warming_read_refusal_names_index_free_reads() {
     let warming =
         anyhow::anyhow!(coded!(IndexWarming, "initial index is not published")).context("daemon");
     let hint = |extra: &[&str]| {
-        let options = super::parse(&args(&cache, extra)).unwrap();
-        super::emission::warming_read_hint(&options, &warming)
+        let options = crate::cli::parse(&args(&cache, extra)).unwrap();
+        crate::cli::emission::warming_read_hint(&options, &warming)
     };
     let map = hint(&["map", "src/lib.rs"]).expect("map refusal carries a hint");
     assert!(
@@ -171,8 +174,8 @@ fn emission_warming_read_refusal_names_index_free_reads() {
     assert!(hint(&["--no-cache", "map", "src/lib.rs"]).is_none());
     assert!(hint(&["status"]).is_none());
     let other = anyhow::anyhow!(coded!(TimedOut, "query deadline expired"));
-    let options = super::parse(&args(&cache, &["map", "src/lib.rs"])).unwrap();
-    assert!(super::emission::warming_read_hint(&options, &other).is_none());
+    let options = crate::cli::parse(&args(&cache, &["map", "src/lib.rs"])).unwrap();
+    assert!(crate::cli::emission::warming_read_hint(&options, &other).is_none());
 }
 
 #[test]
@@ -204,10 +207,7 @@ fn emission_unknown_command_is_usage_failure() {
     for (verb, hint) in [
         ("next", "page with `more CURSOR`"),
         ("page", "page with `more CURSOR`"),
-        (
-            "000000000000@20",
-            "use `more 000000000000@20`",
-        ),
+        ("000000000000@20", "use `more 000000000000@20`"),
     ] {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         execute(

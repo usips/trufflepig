@@ -175,15 +175,14 @@ pub(crate) fn enrich_feedback_cwd(
     timeout: std::time::Duration,
 ) {
     metadata.cwd.clear();
-    if let Ok(Some(root)) = repo_identity::repository_root(directory, timeout) {
-        if let Ok(directory) = directory.canonicalize() {
-            if let Ok(relative) = directory.strip_prefix(root) {
-                metadata.cwd = if relative.as_os_str().is_empty() {
-                    ".".to_owned()
-                } else {
-                    relative.to_string_lossy().into_owned()
-                };
-            }
-        }
+    if let Ok(Some(root)) = repo_identity::repository_root(directory, timeout)
+        && let Ok(directory) = directory.canonicalize()
+        && let Ok(relative) = directory.strip_prefix(root)
+    {
+        metadata.cwd = if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            relative.to_string_lossy().into_owned()
+        };
     }
 }

@@ -1,3 +1,5 @@
+mod chain_projection;
+
 use super::resolve;
 use rusqlite::{Connection, OptionalExtension, params};
 

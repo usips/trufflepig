@@ -82,7 +82,10 @@ impl RerankOutcome {
 }
 
 /// Reranks one root's fused hits in place under the worker's rerank deadline.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal search pipeline stage takes borrowed store, policy, scorer, and output buffers"
+)]
 pub(super) fn apply(
     store: &Store,
     query_text: &str,

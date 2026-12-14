@@ -168,7 +168,7 @@ fn phrase_match_leads_scattered_terms_and_its_line_is_the_snippet() {
 }
 
 #[test]
-fn test_files_lead_when_the_query_asks_for_tests() {
+fn spec_files_lead_when_the_query_asks_for_tests() {
     let files: [(&str, &[u8]); 2] = [
         ("src/sim/tests.rs", b"fn refill_slot_test() { refill(); }\n"),
         ("src/sim/refill.rs", b"pub fn refill() { slot(); }\n"),

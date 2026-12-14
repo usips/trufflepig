@@ -12,6 +12,14 @@ use tp_index::{
     store::{Store, is_index_cache_unavailable, is_index_cannot_open, is_index_warming},
 };
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal read helper threads borrowed store, fallback, session, and budget"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single read-verb dispatch with worktree fallback and diagnostics"
+)]
 pub(super) fn retrieve_read(
     root: &Path,
     cache: &Path,
@@ -67,7 +75,7 @@ pub(super) fn retrieve_read(
                 };
             let mut result = search::search_with_session(
                 store,
-                &query,
+                query,
                 options.sem,
                 options.rerank && fallback.is_none(),
                 store.index_cache(),
@@ -101,7 +109,7 @@ pub(super) fn retrieve_read(
             });
         let changed = fallback.complete_answer(
             store,
-            (verb, request_words, request_query, &origin),
+            &(verb, request_words, request_query, &origin),
             &mut set,
             &mut hashes,
             rerank,
@@ -184,7 +192,7 @@ pub(super) fn show_read(
     fallback: Option<crate::workspace::ParentFallback>,
     options: &Arguments,
     budget: &OutputBudget,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<String> {
     let target = source::acquisition::show_target(&options.words)
         .with_coded_context(|| coded!(Usage, "command requires an explicit argument"))?;
@@ -198,7 +206,7 @@ pub(super) fn show_read(
         let mut view = crate::workspace::ParentIndexView { store, fallback };
         let identity = crate::workspace::ParentIndexIdentity::capture(&view.store, &view.fallback)?;
         let (mut source, read) =
-            crate::workspace::acquire_through_parent(&mut view, &target, side, &origin, &deadline)?;
+            crate::workspace::acquire_through_parent(&mut view, &target, side, &origin, deadline)?;
         source.handle = save_parent_identity(&view.store, &source.handle, &identity)?;
         let mut metadata = serde_json::json!({"served_from":identity.served_from.clone()});
         if let Some(read) = read {
@@ -273,7 +281,7 @@ pub(super) fn context_read(
     cache: &Path,
     store: &Store,
     handle: &str,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     budget: &OutputBudget,
 ) -> Result<String> {
     ensure!(
@@ -306,7 +314,7 @@ fn parent_result_store(
     cache: &Path,
     store: &Store,
     handle: &str,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<Option<(Store, crate::workspace::ParentIndexIdentity)>> {
     parent_result_store_for_set(root, cache, store, &result_set_id(handle)?, deadline)
 }
@@ -325,7 +333,7 @@ fn parent_result_store_for_set(
     cache: &Path,
     store: &Store,
     set_id: &str,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> Result<Option<(Store, crate::workspace::ParentIndexIdentity)>> {
     let set = results::load_entries(store, set_id)?;
     let Some(value) = set.coverage.get("parent_index").cloned() else {
@@ -347,7 +355,7 @@ fn parent_result_store_for_set(
     let parent_cache = crate::cli::cache_path(&parent_root, None)?;
     let parent =
         Store::open_read(&parent_root, &parent_cache, deadline.clone()).map_err(|error| {
-            let error = super::classify_query_error(&deadline, error);
+            let error = super::classify_query_error(deadline, error);
             if tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
                 error
             } else {

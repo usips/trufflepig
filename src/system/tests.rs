@@ -9,8 +9,8 @@ use std::path::Path;
 
 fn ensure_with<'run>(
     start_wait: Duration,
-    start: impl FnOnce(QueryDeadline) -> Result<managed_unit::RouterStart<'run>>,
+    start: impl FnOnce(&QueryDeadline) -> Result<managed_unit::RouterStart<'run>>,
 ) -> Result<()> {
     let deadline = QueryDeadline::after(start_wait);
-    ensure_until(deadline, start_wait, start)
+    ensure_until(&deadline, start_wait, start)
 }

@@ -83,6 +83,10 @@ fn shipped_migration_steps_are_byte_pinned() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split populated v1 schema migration scenario test"
+)]
 fn populated_v1_migration_preserves_durable_evidence() {
     let directory = directory();
     let path = directory.path().join("board.sqlite3");

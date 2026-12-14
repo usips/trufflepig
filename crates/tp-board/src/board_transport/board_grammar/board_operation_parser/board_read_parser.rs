@@ -2,8 +2,6 @@
 use crate::board_protocol::ReadScope;
 use tp_core::coded_error::CodedContext;
 #[cfg(test)]
-mod done_grammar_tests;
-#[cfg(test)]
 mod tests;
 use super::{
     BoardTextPayload,
@@ -17,6 +15,10 @@ use crate::board_protocol::{
 use crate::board_vocabulary::TaskColumn;
 use anyhow::{Result, bail, ensure};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive board read subcommand parser dispatch"
+)]
 pub(super) fn parse_read(
     options: &BoardArguments,
     payload: &BoardTextPayload,

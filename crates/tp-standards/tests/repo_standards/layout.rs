@@ -4,27 +4,8 @@
 
 use tp_standards::repo_files::{Found, crate_rust_files, ratchet, read, report};
 
-/// Legacy `*_tests.rs` files outside `tests/`; retired into `xyz/tests.rs` in P98.4.
-const GRANDFATHERED_STAR_TESTS: &[&str] = &[
-    "crates/tp-board/src/board_transport/board_grammar/board_operation_parser/board_read_parser/done_grammar_tests.rs",
-    "crates/tp-extract/src/resolution_tests.rs",
-    "crates/tp-history/src/command_tests.rs",
-    "crates/tp-history/src/history_worker/replaced_executable_tests.rs",
-    "crates/tp-index/src/search/navigation/xfcp_tests.rs",
-    "crates/tp-index/src/store/incremental_tests.rs",
-    "crates/tp-index/src/store/inheritance_cache_tests.rs",
-    "crates/tp-index/src/store/php_resolver/chain_projection_tests.rs",
-    "crates/tp-index/src/store/publication_tests.rs",
-    "crates/tp-index/src/store/seed/seed_deadline_tests.rs",
-    "crates/tp-index/src/store/seed/seed_memo_tests.rs",
-    "crates/tp-index/src/store/seed_tests.rs",
-    "src/cli/dispatch/cache_read_tests.rs",
-    "src/cli/dispatch/cache_recovery_tests.rs",
-    "src/cli/emission_tests.rs",
-    "src/cli/workspace_emission_tests.rs",
-    "src/workspace/result_cache/deadline_tests.rs",
-    "src/workspace/result_cache/progress_refresh_tests.rs",
-];
+/// Retired: all unit tests live inline or in `xyz/tests.rs` / `xyz/tests/`.
+const GRANDFATHERED_STAR_TESTS: &[&str] = &[];
 
 #[test]
 fn no_module_is_a_mod_rs_or_uses_path_attr() {

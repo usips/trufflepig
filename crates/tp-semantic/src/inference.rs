@@ -99,13 +99,13 @@ impl SemanticProviderConfig {
                 "provider arena limit must be positive"
             ));
         }
-        if let SemanticProvider::Cuda { device_ordinal } = self.provider {
-            if device_ordinal < 0 {
-                anyhow::bail!(coded!(
-                    SemanticUnavailable,
-                    "CUDA device ordinal must be non-negative, got {device_ordinal}"
-                ));
-            }
+        if let SemanticProvider::Cuda { device_ordinal } = self.provider
+            && device_ordinal < 0
+        {
+            anyhow::bail!(coded!(
+                SemanticUnavailable,
+                "CUDA device ordinal must be non-negative, got {device_ordinal}"
+            ));
         }
         Ok(())
     }

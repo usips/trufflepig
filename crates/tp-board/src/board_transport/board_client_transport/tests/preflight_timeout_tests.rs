@@ -193,11 +193,7 @@ fn read_timeout_and_unrelated_write_error_keep_their_original_classification() {
 fn preflight_feedback_timeout_still_queues_durable_outbox_record() {
     let directory = scratch();
     let database = directory.path().join("board.sqlite3");
-    let args = feedback_args(
-        &directory.path(),
-        "preflight feedback",
-        "preserve this body",
-    );
+    let args = feedback_args(directory.path(), "preflight feedback", "preserve this body");
     let mut gateway = FakeGateway {
         replies: VecDeque::from([Err(daemon_timeout())]),
         ..Default::default()

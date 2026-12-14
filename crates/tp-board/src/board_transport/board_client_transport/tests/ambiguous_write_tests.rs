@@ -123,7 +123,7 @@ fn ambiguous_feedback_timeout_still_uses_its_durable_outbox() {
         &mut BoardClientTransport::default(),
         &database,
         None,
-        QueryDeadline::after(Duration::from_secs(30)),
+        &QueryDeadline::after(Duration::from_secs(30)),
         Duration::ZERO,
     )
     .unwrap();

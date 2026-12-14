@@ -96,7 +96,7 @@ pub(in crate::local_board) fn tasks_page(
     ceiling: Option<TaskCeiling>,
     through: Option<EventSeq>,
     limit: usize,
-    selection: TaskSelection,
+    selection: &TaskSelection,
 ) -> Result<BoardReply, BoardError> {
     BoardOp::Tasks {
         plan,

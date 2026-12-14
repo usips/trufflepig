@@ -65,6 +65,10 @@ pub struct Hit {
     pub differs: bool,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires &bool"
+)]
 fn is_false(value: &bool) -> bool {
     !value
 }

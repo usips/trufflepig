@@ -1,3 +1,5 @@
+mod resolution;
+
 use super::extract;
 
 #[test]

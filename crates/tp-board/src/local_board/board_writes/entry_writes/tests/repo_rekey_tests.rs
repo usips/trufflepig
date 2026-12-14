@@ -2,6 +2,10 @@ use super::*;
 use crate::repo_identity::tests::FixtureRegistration;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step repository rekey scenario test"
+)]
 fn common_directory_rekeys_when_unrelated_repository_replaces_content() {
     let fixture = tp_test_support::GitFixture::new();
     fixture.commit("original root");

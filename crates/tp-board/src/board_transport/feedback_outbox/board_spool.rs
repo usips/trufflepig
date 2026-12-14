@@ -21,21 +21,22 @@ pub(super) fn publish_atomic(path: &Path, bytes: &[u8]) -> Result<(), BoardError
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temporary)
-            .map_err(io_error)?;
-        file.write_all(bytes).map_err(io_error)?;
-        file.sync_all().map_err(io_error)?;
+            .map_err(|error| io_error(&error))?;
+        file.write_all(bytes).map_err(|error| io_error(&error))?;
+        file.sync_all().map_err(|error| io_error(&error))?;
         match fs::hard_link(&temporary, path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let old = read_record(path)?;
-                let new: QueuedFeedback = serde_json::from_slice(bytes).map_err(json_error)?;
+                let new: QueuedFeedback =
+                    serde_json::from_slice(bytes).map_err(|error| json_error(&error))?;
                 if old != new.request {
                     return Err(invalid_record(
                         "queued UUID already names different feedback",
                     ));
                 }
             }
-            Err(error) => return Err(io_error(error)),
+            Err(error) => return Err(io_error(&error)),
         }
         sync_directory(parent)
     })();
@@ -43,6 +44,7 @@ pub(super) fn publish_atomic(path: &Path, bytes: &[u8]) -> Result<(), BoardError
     result
 }
 
+#[expect(unsafe_code, reason = "query process uid via POSIX getuid")]
 pub(super) fn private_directory(path: &Path) -> Result<(), BoardError> {
     // SAFETY: getuid has no preconditions and cannot fail.
     private_directory_owned_by(path, unsafe { libc::getuid() })
@@ -53,10 +55,10 @@ pub(super) fn private_directory_owned_by(path: &Path, owner: u32) -> Result<(), 
         .recursive(true)
         .mode(0o700)
         .create(path)
-        .map_err(io_error)?;
+        .map_err(|error| io_error(&error))?;
     if !path
         .symlink_metadata()
-        .map_err(io_error)?
+        .map_err(|error| io_error(&error))?
         .file_type()
         .is_dir()
     {
@@ -68,18 +70,18 @@ pub(super) fn private_directory_owned_by(path: &Path, owner: u32) -> Result<(), 
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-        .map_err(io_error)?;
-    let metadata = directory.metadata().map_err(io_error)?;
+        .map_err(|error| io_error(&error))?;
+    let metadata = directory.metadata().map_err(|error| io_error(&error))?;
     if metadata.uid() != owner {
         return Err(invalid_record("spool must be owned by the current user"));
     }
     directory
         .set_permissions(fs::Permissions::from_mode(0o700))
-        .map_err(io_error)
+        .map_err(|error| io_error(&error))
 }
 
 pub(super) fn sync_directory(path: &Path) -> Result<(), BoardError> {
     File::open(path)
         .and_then(|file| file.sync_all())
-        .map_err(io_error)
+        .map_err(|error| io_error(&error))
 }

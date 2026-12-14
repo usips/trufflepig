@@ -1,6 +1,10 @@
 //! Typed entry and event persistence with plan authority checks.
 
-use super::*;
+use super::{
+    AuthorityRole, AuthoritySource, BoardActor, BoardError, BoardErrorCode, BoardRecipient,
+    BoardRef, Connection, EntryDraft, EntryId, EntryKind, PlanId, RepoKey, Transaction,
+    WriteContext, extract_refs, invalid, params, row_number, sql_error, sql_number, sqlite_id,
+};
 
 pub(crate) fn insert_entry(
     tx: &Transaction<'_>,

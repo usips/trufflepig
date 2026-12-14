@@ -14,14 +14,14 @@ pub(super) struct Target {
     pub commit: Option<tp_core::identity::GitOid>,
 }
 pub(super) enum Selection {
-    Target(Target),
+    Target(Box<Target>),
     Candidates(Vec<Hit>),
 }
 
 pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
     if value.parse::<ResultHandle>().is_ok() {
         let (_, entry) = results::entry(store, value)?;
-        return Ok(Selection::Target(match entry {
+        return Ok(Selection::Target(Box::new(match entry {
             ResultEntry::LiveSource(hit) => Target {
                 path: hit.path,
                 revision: hit.revision,
@@ -49,7 +49,7 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
                     "commit handle is not a source selector"
                 ))
             }
-        }));
+        })));
     }
     if let Some(name) = value.strip_prefix("sym:") {
         let mut query = store.conn.prepare("SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.name=?1 ORDER BY f.path,d.start")?;
@@ -91,13 +91,13 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
             return Ok(Selection::Candidates(hits));
         }
         let hit = &hits[0];
-        return Ok(Selection::Target(Target {
+        return Ok(Selection::Target(Box::new(Target {
             path: hit.path.clone(),
             revision: hit.revision.clone(),
             commit: None,
             symbol: Some(name.into()),
             span: Some(ByteSpan::new(hit.start, hit.end)?),
-        }));
+        })));
     }
     let path = value.strip_prefix("path:").unwrap_or(value).to_owned();
     let decoded = tp_core::path_codec::decode_path(&path)?;
@@ -108,11 +108,11 @@ pub(super) fn resolve(store: &Store, value: &str) -> Result<Selection> {
             && !decoded.as_os_str().is_empty(),
         coded!(InvalidPath, "expected confined root-relative path")
     );
-    Ok(Selection::Target(Target {
+    Ok(Selection::Target(Box::new(Target {
         path,
         revision: None,
         commit: None,
         symbol: None,
         span: None,
-    }))
+    })))
 }

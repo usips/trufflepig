@@ -45,10 +45,7 @@ fn join_pipe_readers(
         .map_err(|error| format!("collect {invocation} output: {error}"))
 }
 
-fn append_output_diagnostics(
-    message: String,
-    streams: Result<(Vec<u8>, Vec<u8>), String>,
-) -> String {
+fn append_output_diagnostics(message: &str, streams: Result<(Vec<u8>, Vec<u8>), String>) -> String {
     match streams {
         Ok((stdout, stderr)) => format!(
             "{message}\nstdout:\n{}\nstderr:\n{}",
@@ -76,8 +73,13 @@ fn own_process_group(command: &mut Command) {
 #[cfg(not(unix))]
 fn own_process_group(_command: &mut Command) {}
 
+#[cfg_attr(
+    unix,
+    expect(unsafe_code, reason = "kill owned child process group via POSIX kill")
+)]
 fn terminate_owned_process_tree(child: &mut Child) {
     #[cfg(unix)]
+    // SAFETY: own_process_group placed the child into its own process group keyed by child.id().
     unsafe {
         let process_group = -(child.id() as libc::pid_t);
         libc::kill(process_group, libc::SIGKILL);
@@ -142,7 +144,7 @@ fn run_node_process(
                         let streams =
                             join_pipe_readers(stdout_reader, stderr_reader, invocation, true);
                         return Err(append_output_diagnostics(
-                            format!("poll {invocation}: {error}"),
+                            &format!("poll {invocation}: {error}"),
                             streams,
                         ));
                     }
@@ -170,7 +172,7 @@ fn run_node_process(
                 let message = format!("{invocation} timed out after {} s", timeout.as_secs_f64());
                 #[cfg(unix)]
                 let message = format!("{message}\nNODE_PROCESS_GROUP_ID={}", child.id());
-                return Err(append_output_diagnostics(message, streams));
+                return Err(append_output_diagnostics(&message, streams));
             }
 
             thread::sleep((deadline - now).min(Duration::from_millis(10)));

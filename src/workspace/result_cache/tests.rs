@@ -1,3 +1,6 @@
+mod deadline;
+mod progress_refresh;
+
 use super::*;
 use tp_core::query_deadline::QueryDeadline;
 
@@ -226,9 +229,12 @@ fn stale_workspace_result_schema_rebuilds_and_issues_12_hex_ids() -> Result<()> 
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))?;
     assert_eq!(version, WORKSPACE_RESULT_SCHEMA_VERSION);
-    let count: i64 = results
-        .conn
-        .query_row("SELECT count(*) FROM workspace_results", [], |row| row.get(0))?;
+    let count: i64 =
+        results
+            .conn
+            .query_row("SELECT count(*) FROM workspace_results", [], |row| {
+                row.get(0)
+            })?;
     assert_eq!(count, 0);
 
     let id = results.save(empty_set())?;

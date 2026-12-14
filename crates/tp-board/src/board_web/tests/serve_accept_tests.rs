@@ -209,7 +209,7 @@ fn transient_accept_errors_do_not_stop_the_server() {
     tx.send(Ok(server)).unwrap();
     let worker = {
         let state = Arc::clone(state);
-        std::thread::spawn(move || serve_connections(rx.into_iter(), &state))
+        std::thread::spawn(move || serve_connections(rx, &state))
     };
     client
         .set_read_timeout(Some(Duration::from_secs(5)))

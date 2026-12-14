@@ -105,11 +105,7 @@ pub(super) fn bind_listener(runtime: &Path, requested: SocketAddr) -> std::io::R
             Ok(listener) => listener,
             Err(error) => {
                 let fallback = TcpListener::bind(requested)?;
-                eprintln!(
-                    "board-serve: recorded port {} unusable ({error}); using {}",
-                    candidate.port(),
-                    fallback.local_addr()?.port()
-                );
+                report_port_fallback(candidate.port(), &error, fallback.local_addr()?.port());
                 fallback
             }
         },
@@ -117,6 +113,14 @@ pub(super) fn bind_listener(runtime: &Path, requested: SocketAddr) -> std::io::R
     };
     port_file::record(runtime, listener.local_addr()?.port()).map_err(std::io::Error::other)?;
     Ok(listener)
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "board-serve reports fallback from an unusable recorded port on stderr"
+)]
+fn report_port_fallback(recorded: u16, error: &std::io::Error, fallback: u16) {
+    eprintln!("board-serve: recorded port {recorded} unusable ({error}); using {fallback}");
 }
 
 /// Remove a private regular descriptor only while it still names `address`;
@@ -169,13 +173,13 @@ impl Drop for EndpointGuard {
     }
 }
 
-pub(super) fn link(target: Option<BoardRef>) -> Result<String> {
+pub(super) fn link(target: Option<&BoardRef>) -> Result<String> {
     let runtime = tp_core::runtime_paths::system_dir()
         .with_coded_context(|| coded!(BoardUnavailable, "no runtime directory"))?;
     link_at(&runtime, &BoardConfig::load()?, target)
 }
 
-fn link_at(runtime: &Path, config: &BoardConfig, target: Option<BoardRef>) -> Result<String> {
+fn link_at(runtime: &Path, config: &BoardConfig, target: Option<&BoardRef>) -> Result<String> {
     config.ensure_local()?;
     if let Some(target) = target {
         target.validate()?;
@@ -268,10 +272,12 @@ fn open_private(path: &Path) -> Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
-    ensure!(
-        metadata.is_file() && metadata.mode() & 0o7777 == 0o600
+    #[expect(unsafe_code, reason = "query effective uid via POSIX geteuid")]
+    let euid =
         // SAFETY: geteuid has no preconditions and cannot fail.
-        && metadata.uid() == unsafe { libc::geteuid() },
+        unsafe { libc::geteuid() };
+    ensure!(
+        metadata.is_file() && metadata.mode() & 0o7777 == 0o600 && metadata.uid() == euid,
         coded!(
             BoardUnavailable,
             "endpoint must be an owned regular 0600 file"

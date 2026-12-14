@@ -629,7 +629,7 @@ fn current_path_fallback_under_held_router(budget: Duration) -> Vec<Vec<String>>
         &args,
         &options,
         &context,
-        Some(QueryDeadline::after(budget)),
+        Some(&QueryDeadline::after(budget)),
     );
     stopping.store(true, Ordering::Release);
     router.join().expect("join retry test router");

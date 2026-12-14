@@ -67,6 +67,10 @@ pub fn sweep(base: &Path, home: Option<&Path>, now: SystemTime, grace: Duration)
     report
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "router cache eviction diagnostic on stderr"
+)]
 fn evict_entry(
     base: &Path,
     home: Option<&Path>,
@@ -110,6 +114,10 @@ fn evict_entry(
     })
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "router stale stage cleanup diagnostics on stderr"
+)]
 fn remove_stale_stages(cache: &Path) -> Vec<PathBuf> {
     match tp_index::store::sweep_stale_stages(cache) {
         Ok(Some(removed)) => {

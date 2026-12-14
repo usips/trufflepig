@@ -92,6 +92,10 @@ struct BinaryWatch {
 
 impl BinaryWatch {
     /// Samples at most once per [`CHECK_INTERVAL`]; returns a restart once.
+    #[expect(
+        clippy::print_stderr,
+        reason = "router binary-replacement restart diagnostics on stderr"
+    )]
     fn tick(&mut self, now: Instant, wall: SystemTime) -> Option<RouterRestart> {
         if self.phase == RestartPhase::Exiting || self.next_check.is_some_and(|next| now < next) {
             return None;
@@ -243,7 +247,8 @@ impl RouterLifecycle {
             .unwrap_or_default();
         let deadline = Instant::now() + wait;
         let (done, finished) = mpsc::channel();
-        for cache in caches.iter().cloned() {
+        for cache in &caches {
+            let cache = cache.clone();
             let done = done.clone();
             std::thread::spawn(move || {
                 if tp_core::daemon_transport::running(&cache) {

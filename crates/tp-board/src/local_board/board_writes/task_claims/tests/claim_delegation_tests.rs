@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step delegated claim commit refresh test"
+)]
 fn delegated_claim_refreshes_on_holder_commits_not_delegator_commits() {
     let database = ClaimDatabase::new();
     let mut backend =

@@ -48,7 +48,7 @@ fn member_summary_labels_substituted_worktree_root() {
     );
 }
 
-fn fallback(differs: Value) -> Value {
+fn fallback(differs: &Value) -> Value {
     json!({"member":"lunatic","worktree":"lunatic-w3-L1","state":"parent_fallback",
            "home_state":"warming","served_from":"lunatic index","differs":differs,
            "partial":false})
@@ -57,19 +57,19 @@ fn fallback(differs: Value) -> Value {
 #[test]
 fn member_summary_names_parent_fallback_and_what_differs() {
     assert_eq!(
-        member_coverage_summary(&[fallback(json!(3))]),
+        member_coverage_summary(&[fallback(&json!(3))]),
         "lunatic@lunatic-w3-L1 warming → served from lunatic index (3 files differ)"
     );
     assert_eq!(
-        member_coverage_summary(&[fallback(json!(1))]),
+        member_coverage_summary(&[fallback(&json!(1))]),
         "lunatic@lunatic-w3-L1 warming → served from lunatic index (1 file differs)"
     );
     assert_eq!(
-        member_coverage_summary(&[fallback(json!(0))]),
+        member_coverage_summary(&[fallback(&json!(0))]),
         "lunatic@lunatic-w3-L1 warming → served from lunatic index (no files differ)"
     );
     assert_eq!(
-        member_coverage_summary(&[fallback(Value::Null)]),
+        member_coverage_summary(&[fallback(&Value::Null)]),
         "lunatic@lunatic-w3-L1 warming → served from lunatic index (differences unknown)"
     );
 }

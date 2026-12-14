@@ -7,8 +7,6 @@ mod csharp;
 mod dreammaker;
 mod php;
 pub mod php_markers;
-#[cfg(test)]
-mod resolution_tests;
 mod syntax;
 mod syntax_modules;
 mod syntax_names;

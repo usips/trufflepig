@@ -6,7 +6,10 @@ use crate::local_board::{
     BoardError, WriteContext, actor_from_row, delegated_actor_from_row, row_number, sql_error,
     sql_number,
 };
-use crate::{board_actor::claim_vendor, board_protocol::*};
+use crate::{
+    board_actor::claim_vendor,
+    board_protocol::{ClaimEndReason, ClaimRecord},
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(in crate::local_board) fn question_summary(

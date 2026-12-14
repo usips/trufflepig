@@ -14,7 +14,7 @@ impl BoardHost {
     pub(super) fn resolve_link_commit(
         &self,
         request: &BoardRequest,
-        oid: GitOid,
+        oid: &GitOid,
         task: TaskId,
         deadline: &QueryDeadline,
     ) -> Result<BoardRequest> {
@@ -73,7 +73,7 @@ impl BoardHost {
         };
         let mut request = request.clone();
         request.op = BoardOp::LinkCommit {
-            oid,
+            oid: *oid,
             task,
             resolution: Some(Box::new(commit)),
         };

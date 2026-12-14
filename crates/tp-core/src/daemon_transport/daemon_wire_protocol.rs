@@ -13,7 +13,7 @@ const ARGUMENT_LIMIT: usize = 256;
 #[serde(tag = "command", content = "arguments", deny_unknown_fields)]
 pub enum DaemonRequest {
     Arguments {
-        context: crate::request_context::RequestContext,
+        context: Box<crate::request_context::RequestContext>,
         args: Vec<String>,
     },
     Stop,
@@ -146,14 +146,14 @@ mod escaped_frame_tests {
     fn escaped_text_round_trips_through_a_raised_request_frame() {
         let text = "\u{1}".repeat(ESCAPED_TEXT_CHARS);
         let request = DaemonRequest::Arguments {
-            context: crate::request_context::RequestContext {
+            context: Box::new(crate::request_context::RequestContext {
                 request_id: "00000000-0000-4000-8000-000000000000".to_owned(),
                 created_unix_micros: 1,
                 session: None,
                 client: None,
                 diagnostic_session: None,
                 origin: None,
-            },
+            }),
             args: vec![
                 "board".into(),
                 "post".into(),

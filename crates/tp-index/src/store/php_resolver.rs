@@ -6,8 +6,6 @@ mod php_parents;
 mod xenforo;
 
 #[cfg(test)]
-mod chain_projection_tests;
-#[cfg(test)]
 mod tests;
 
 use crate::store::inheritance::DerivedBudget;

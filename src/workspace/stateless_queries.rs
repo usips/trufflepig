@@ -121,6 +121,10 @@ pub(super) fn run_after_router_replacement(
     run_query(config, options, &deadline, None, Some(failed_member.name()))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single cache-free workspace query across member roots"
+)]
 fn run_query(
     config: &WorkspaceConfig,
     options: &Arguments,
@@ -220,9 +224,8 @@ fn run_query(
                 } else if empty_home && member.worktree.is_some() && roots.len() > 1 {
                     let others = roots.len() - 1;
                     let plural = if others == 1 { "" } else { "s" };
-                    scope_label = format!(
-                        "home (linked worktree; ws:all searches {others} member{plural})"
-                    );
+                    scope_label =
+                        format!("home (linked worktree; ws:all searches {others} member{plural})");
                 }
             }
             Err(error) => {

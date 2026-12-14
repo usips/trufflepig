@@ -14,6 +14,10 @@ use crate::board_protocol::{AuthorityRole, AuthoritySource, BoardChange, BoardRe
 use crate::board_vocabulary::{EntryKind, EntryText, PlanTitle, TaskColumn};
 use rusqlite::{OptionalExtension, Transaction, params};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split transfer_task claim handoff and lineage recording"
+)]
 pub(in crate::local_board) fn transfer_task(
     tx: &Transaction<'_>,
     ctx: &WriteContext,

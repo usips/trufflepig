@@ -89,8 +89,11 @@ fn idle_maintenance_schedules_a_blocked_loader_without_waiting() {
     let directory = tp_test_support::scratch("board-runtime-");
     let source = directory.path().join("blocked-board.toml");
     let name = std::ffi::CString::new(source.as_os_str().as_bytes()).unwrap();
-    // SAFETY: CString is NUL terminated and mkfifo only creates this test path.
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    #[expect(unsafe_code, reason = "create FIFO fixture via POSIX mkfifo")]
+    let created =
+        // SAFETY: CString is NUL terminated and mkfifo only creates this test path.
+        unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+    assert_eq!(created, 0);
     let host = BoardHost::default();
     *host.inner.config.lock().unwrap() = BoardConfigCache::with_source(
         source.clone(),

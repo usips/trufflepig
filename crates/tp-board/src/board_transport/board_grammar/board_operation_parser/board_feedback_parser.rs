@@ -8,7 +8,7 @@ use crate::{
     {
         board_ids::{EntryId, PlanId},
         board_protocol::{BoardOp, FeedbackMetadata, RecentCall},
-        board_vocabulary::{EntryText, FeedbackImportKey, FeedbackKind, FeedbackState},
+        board_vocabulary::{EntryText, FeedbackKind, FeedbackState},
     },
 };
 use anyhow::Result;
@@ -58,7 +58,7 @@ pub(super) fn parse_feedback(
         }
         _ => {
             check_flags(options, &["body", "plan", "recent-calls", "text"])?;
-            let import_key = payload.import_key.unwrap_or_else(FeedbackImportKey::new);
+            let import_key = payload.import_key.unwrap_or_default();
             BoardOp::Feedback {
                 kind: verb.parse::<FeedbackKind>()?,
                 summary: EntryText::new(payload.text)?,

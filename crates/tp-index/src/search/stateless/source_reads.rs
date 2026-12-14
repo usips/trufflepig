@@ -54,38 +54,10 @@ pub(super) fn read_current_sources_tracked(
             current.stop_with_paths(LIMIT_FILES, remaining, &paths[index..]);
             break;
         }
-        let relative = tp_core::path_codec::decode_path(encoded_path)?;
-        cutoff.record_read();
-        // The prefilter can rule out files too large to extract.
-        let read_limit = if prefilter.is_some() {
-            source::MAX_READ_BYTES
-        } else {
-            MAX_CURRENT_FILE_BYTES
-        };
-        let bytes = match source::read_contained(&store.root, &relative, read_limit) {
-            Ok(bytes) => bytes,
-            Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
-                store::current_source::mark_unavailable(store, encoded_path, "source_excluded", 0)?;
-                current.excluded_files += 1;
-                current.oversized_unsearched += 1;
-                current.complete = false;
-                current.limit.get_or_insert(LIMIT_OVERSIZED);
-                current.record_unsearched_path(encoded_path, LIMIT_OVERSIZED);
-                continue;
-            }
-            Err(_) => {
-                store::current_source::mark_unavailable(
-                    store,
-                    encoded_path,
-                    "source_unavailable",
-                    0,
-                )?;
-                current.read_failures += 1;
-                current.complete = false;
-                current.limit.get_or_insert(LIMIT_SOURCE_FAILURES);
-                current.record_unsearched_path(encoded_path, "read_error");
-                continue;
-            }
+        let Some(bytes) =
+            read_source_bytes(store, encoded_path, prefilter.is_some(), cutoff, current)?
+        else {
+            continue;
         };
         if let Some(prefilter) = prefilter.as_deref_mut() {
             let scanned_bytes = current.prefilter_bytes.saturating_add(bytes.len());
@@ -118,17 +90,7 @@ pub(super) fn read_current_sources_tracked(
             continue;
         }
         if bytes.len() > MAX_CURRENT_FILE_BYTES {
-            store::current_source::mark_unavailable(
-                store,
-                encoded_path,
-                "source_excluded",
-                bytes.len(),
-            )?;
-            current.excluded_files += 1;
-            current.oversized_unsearched += 1;
-            current.complete = false;
-            current.limit.get_or_insert(LIMIT_OVERSIZED);
-            current.record_unsearched_path(encoded_path, LIMIT_OVERSIZED);
+            mark_oversized(store, encoded_path, bytes.len(), current)?;
             continue;
         }
         let next_bytes = current.bytes_read.saturating_add(bytes.len());
@@ -158,6 +120,53 @@ pub(super) fn read_current_sources_tracked(
         current.bytes_read = next_bytes;
         current.facts_indexed = next_facts;
     }
+    Ok(())
+}
+
+fn read_source_bytes(
+    store: &Store,
+    encoded_path: &str,
+    has_prefilter: bool,
+    cutoff: &mut ReadCutoff,
+    current: &mut CurrentCoverage,
+) -> Result<Option<Vec<u8>>> {
+    let relative = tp_core::path_codec::decode_path(encoded_path)?;
+    cutoff.record_read();
+    // The prefilter can rule out files too large to extract.
+    let read_limit = if has_prefilter {
+        source::MAX_READ_BYTES
+    } else {
+        MAX_CURRENT_FILE_BYTES
+    };
+    match source::read_contained(&store.root, &relative, read_limit) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if ErrorCode::SourceExcluded.is_code_of(&error) => {
+            mark_oversized(store, encoded_path, 0, current)?;
+            Ok(None)
+        }
+        Err(_) => {
+            store::current_source::mark_unavailable(store, encoded_path, "source_unavailable", 0)?;
+            current.read_failures += 1;
+            current.complete = false;
+            current.limit.get_or_insert(LIMIT_SOURCE_FAILURES);
+            current.record_unsearched_path(encoded_path, "read_error");
+            Ok(None)
+        }
+    }
+}
+
+fn mark_oversized(
+    store: &Store,
+    encoded_path: &str,
+    bytes: usize,
+    current: &mut CurrentCoverage,
+) -> Result<()> {
+    store::current_source::mark_unavailable(store, encoded_path, "source_excluded", bytes)?;
+    current.excluded_files += 1;
+    current.oversized_unsearched += 1;
+    current.complete = false;
+    current.limit.get_or_insert(LIMIT_OVERSIZED);
+    current.record_unsearched_path(encoded_path, LIMIT_OVERSIZED);
     Ok(())
 }
 

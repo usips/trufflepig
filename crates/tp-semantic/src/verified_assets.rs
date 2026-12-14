@@ -33,7 +33,13 @@ pub struct VerifiedAssetDigests {
     verified: Vec<(AssetFileIdentity, String)>,
 }
 
-#[cfg_attr(not(feature = "semantic"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "semantic"),
+    expect(
+        dead_code,
+        reason = "used only when semantic feature verifies ONNX assets"
+    )
+)]
 impl VerifiedAssetDigests {
     /// True when a file with this identity already hashed to `sha256`.
     pub(crate) fn contains(&self, metadata: &Metadata, sha256: &str) -> bool {

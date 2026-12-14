@@ -13,7 +13,7 @@ pub(super) fn inline_member_index(
     member_cache: &std::path::Path,
     explicit_cache: Option<&std::path::Path>,
     deadline: &QueryDeadline,
-    maintenance: QueryDeadline,
+    maintenance: &QueryDeadline,
 ) -> Result<HomeIndexSource> {
     let mut own_view = None;
     let mut parent_view = None;
@@ -22,7 +22,7 @@ pub(super) fn inline_member_index(
         member_cache,
         explicit_cache,
         HomeIndexPolicy::AwaitDaemon(std::time::Duration::ZERO),
-        deadline.clone(),
+        deadline,
     ) {
         HomeIndexSource::Own(store) => own_view = Some(store),
         HomeIndexSource::Parent(view) => parent_view = Some(view),
@@ -40,7 +40,7 @@ pub(super) fn inline_member_index(
             parent.store.index_cache(),
             &member.root,
             member_cache,
-            &maintenance,
+            maintenance,
             deadline,
         );
         if deadline.expired() {
@@ -58,7 +58,7 @@ pub(super) fn inline_member_index(
     let mut writer =
         match Store::open_for_reconcile(&member.root, member_cache, maintenance.clone()) {
             Ok(writer) => writer,
-            Err(error) if maintenance_slice_ended(&maintenance, deadline, &error) => {
+            Err(error) if maintenance_slice_ended(maintenance, deadline, &error) => {
                 return available_home_or_warming(
                     own_view,
                     parent_view,
@@ -90,7 +90,7 @@ pub(super) fn inline_member_index(
             parent_view,
             "inline index preparation remains; run `trufflepig index`",
         ),
-        Err(error) if maintenance_slice_ended(&maintenance, deadline, &error) => {
+        Err(error) if maintenance_slice_ended(maintenance, deadline, &error) => {
             available_home_or_warming(
                 own_view,
                 parent_view,

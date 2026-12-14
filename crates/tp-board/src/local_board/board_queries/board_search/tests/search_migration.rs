@@ -8,6 +8,10 @@ fn api11_counts(mut prior: Vec<i64>) -> Vec<i64> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split populated search schema migration scenario test"
+)]
 fn board_search_migrates_populated_v1_through_v11_without_losing_rows() {
     let directory = tp_test_support::scratch("board-search-");
     let (path, before) = legacy_search_fixture::populated_v1(&directory);

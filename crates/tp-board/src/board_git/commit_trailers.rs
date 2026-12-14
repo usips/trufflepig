@@ -60,7 +60,7 @@ pub fn parse_log(bytes: &[u8], repo_key: &RepoKey) -> Result<ParsedLog> {
         record_count: fields.len() / RECORD_FIELDS,
         warnings: Vec::new(),
     };
-    for record in fields.chunks_exact(RECORD_FIELDS) {
+    for record in fields.as_chunks::<RECORD_FIELDS>().0 {
         let oid = String::from_utf8_lossy(record[0]).into_owned();
         match parse_record(record, repo_key) {
             Ok(parsed) => {

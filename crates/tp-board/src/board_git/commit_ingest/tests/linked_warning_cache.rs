@@ -12,7 +12,7 @@ fn cached_warning_tracks_current_task_links() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -23,7 +23,7 @@ fn cached_warning_tracks_current_task_links() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();

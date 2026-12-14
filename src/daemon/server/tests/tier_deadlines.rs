@@ -62,21 +62,21 @@ fn start_budget_server(tier: AdmissionTier, budget: Duration, reply: Reply) -> B
     }
 }
 
-fn query_reply(cache: PathBuf) -> Result<DaemonReply> {
+fn query_reply(cache: &Path) -> Result<DaemonReply> {
     query_words(cache, &["status"])
 }
 
-fn query_words(cache: PathBuf, words: &[&str]) -> Result<DaemonReply> {
+fn query_words(cache: &Path, words: &[&str]) -> Result<DaemonReply> {
     let mut stream = UnixStream::connect(cache.join(SOCKET_NAME))?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     daemon_wire_protocol::write_request(
         &mut stream,
         &DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: words.iter().map(|word| (*word).to_owned()).collect(),
         },
     )?;
-    Ok(daemon_wire_protocol::read_reply(&mut stream)?)
+    daemon_wire_protocol::read_reply(&mut stream)
 }
 
 /// A root-tier server whose handler only succeeds after its deadline has passed.
@@ -96,7 +96,7 @@ fn late_success_server() -> BudgetServer {
 #[test]
 fn late_success_of_a_history_verb_still_reaches_the_client() {
     let mut root = late_success_server();
-    let reply = query_words(root.cache.clone(), &["blame", "src/lib.rs"]).unwrap();
+    let reply = query_words(&root.cache, &["blame", "src/lib.rs"]).unwrap();
     assert!(
         matches!(&reply, DaemonReply::Success { output } if output == "late success"),
         "history verbs do not observe the deadline; their finished result must arrive"
@@ -107,7 +107,7 @@ fn late_success_of_a_history_verb_still_reaches_the_client() {
 #[test]
 fn late_success_of_a_regex_search_becomes_timed_out() {
     let mut root = late_success_server();
-    let reply = query_words(root.cache.clone(), &["search", "re:late"]).unwrap();
+    let reply = query_words(&root.cache, &["search", "re:late"]).unwrap();
     let DaemonReply::Failure { message } = reply else {
         panic!("regex work honours its deadline and must not deliver a late success");
     };
@@ -176,7 +176,7 @@ fn shorter_root_budget_expires_before_coordinator_and_router_on_socket_path() {
     );
 
     let client_cache = router.cache.clone();
-    let client = std::thread::spawn(move || query_reply(client_cache));
+    let client = std::thread::spawn(move || query_reply(&client_cache));
     let DaemonReply::Failure { message } = client.join().unwrap().unwrap() else {
         panic!("root work must expire before its reply");
     };
@@ -230,7 +230,7 @@ fn expired_router_budget_leads_over_a_later_root_reply_timeout() {
 
     let started = Instant::now();
     let client_cache = router.cache.clone();
-    let client = std::thread::spawn(move || query_reply(client_cache));
+    let client = std::thread::spawn(move || query_reply(&client_cache));
     root_entries
         .recv_timeout(Duration::from_secs(2))
         .expect("router did not forward the request to the root");

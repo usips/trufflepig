@@ -66,7 +66,8 @@ fn coded_context_renders_like_anyhow_context() {
     let plain = Err::<(), _>(io())
         .context("source_unavailable: path missing or unsafe")
         .unwrap_err();
-    for (coded, plain) in [(&coded, &plain)] {
+    {
+        let (coded, plain) = (&coded, &plain);
         assert_eq!(coded.to_string(), plain.to_string());
         assert_eq!(format!("{coded:#}"), format!("{plain:#}"));
     }

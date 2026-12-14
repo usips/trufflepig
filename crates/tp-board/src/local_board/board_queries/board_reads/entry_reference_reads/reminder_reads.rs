@@ -1,5 +1,8 @@
 //! Open-reminder predicate and capped reminder totals.
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, Connection, EntryRecord, EventSeq, OPEN_QUESTION, ReadScope,
+    WriteContext, entries, invalid, params, sql_error, sql_number,
+};
 use crate::local_board::board_queries::board_reads::recipient_predicates::{
     addressed_to_actor_sql, task_entry_sql, task_owner_human_question_sql,
 };
@@ -97,4 +100,26 @@ pub(in crate::local_board) fn open_entries(
         .map_err(|_| invalid(BoardErrorCode::BoardUnavailable, "invalid reminder count"))?;
     let omitted = total.saturating_sub(records.len());
     Ok((records, omitted, total == OPEN_REMINDER_COUNT_CAP as usize))
+}
+
+pub(super) fn read_entry_refs(
+    conn: &Connection,
+    id: super::EntryId,
+) -> Result<Vec<crate::board_ids::BoardRef>, BoardError> {
+    let mut references = conn
+        .prepare("SELECT target FROM entry_refs WHERE entry_id=?1 ORDER BY target")
+        .map_err(sql_error)?;
+    let mut rows = references
+        .query([sql_number(id.get())])
+        .map_err(sql_error)?;
+    let mut refs = Vec::new();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        refs.push(
+            row.get::<_, String>(0)
+                .map_err(sql_error)?
+                .parse()
+                .map_err(BoardError::from)?,
+        );
+    }
+    Ok(refs)
 }

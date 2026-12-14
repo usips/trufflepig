@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step review window scenario test"
+)]
 fn review_preserves_overlapping_ended_claims_and_other_agents_open_work() {
     let (_directory, mut board) = database();
     let plan = new_plan(&mut board);

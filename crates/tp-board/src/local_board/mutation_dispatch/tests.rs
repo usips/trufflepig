@@ -298,6 +298,10 @@ fn structured_post_receipt_is_scoped_to_the_current_claim_after_bye() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step bound worker refresh scenario test"
+)]
 fn bound_worker_post_refreshes_only_its_parent_claim() {
     let (_directory, mut board) = database();
     let plan = create_plan(&mut board);

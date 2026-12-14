@@ -21,6 +21,10 @@ pub(super) const LIMIT_PARSE_FAILURE: &str = "parse_failure";
 pub(super) const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "debt: P98.9 replace CurrentCoverage booleans with typed coverage state"
+)]
 pub(super) struct CurrentCoverage {
     pub walked_files: usize,
     pub read_files: usize,
@@ -183,6 +187,10 @@ impl FollowUp<'_> {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "debt: P98.9 replace semantic/rerank bool flags with typed lane policy"
+)]
 pub(super) fn apply(
     set: &mut ResultSet,
     current: &CurrentCoverage,
@@ -191,7 +199,11 @@ pub(super) fn apply(
     rerank_requested: bool,
 ) {
     let structural = follow_up.requires_parsed_syntax();
-    let parse_unsearched = if structural { current.parse_failures } else { 0 };
+    let parse_unsearched = if structural {
+        current.parse_failures
+    } else {
+        0
+    };
     let unsearched = current
         .unsearched_files
         .saturating_add(current.read_failures)

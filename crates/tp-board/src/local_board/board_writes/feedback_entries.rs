@@ -44,10 +44,10 @@ pub(in crate::local_board) fn write_feedback(
         ));
     };
     op.validate().map_err(BoardError::from)?;
-    if let Some(key) = import_key {
-        if let Some(reply) = imported_reply(tx, key)? {
-            return Ok(reply);
-        }
+    if let Some(key) = import_key
+        && let Some(reply) = imported_reply(tx, *key)?
+    {
+        return Ok(reply);
     }
     if let Some(plan) = plan {
         require_plan(tx, *plan)?;
@@ -104,7 +104,7 @@ pub(in crate::local_board) fn write_feedback(
     )
     .map_err(sql_error)?;
     if let Some(key) = import_key {
-        remember_import(tx, key, entry)?;
+        remember_import(tx, *key, entry)?;
     }
     insert_event(
         tx,

@@ -122,7 +122,7 @@ fn selected_hit(store: &Store, path: &str, kind: &str, name: &str) -> (i64, Hit)
     (set.generation, hit)
 }
 
-fn context_json(store: &Store, generation: i64, hit: Hit, tokens: usize) -> Value {
+fn context_json(store: &Store, generation: i64, hit: &Hit, tokens: usize) -> Value {
     let budget = OutputBudget::new(tokens).unwrap();
     let output = context_entry(store, generation, hit, &budget, &serde_json::json!({})).unwrap();
     assert!(budget.fits(&output));
@@ -207,7 +207,7 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
     assert!(foreign_parent_call);
 
     let (generation, inner_class) = selected_hit(&store, INNER_PHP, "class", "Builder");
-    let class_context = context_json(&store, generation, inner_class.clone(), 6000);
+    let class_context = context_json(&store, generation, &inner_class, 6000);
     assert!(has_kind(&class_context, "framework_parent_candidate"));
     assert!(mentions_path(&class_context, OUTER_PHP));
     assert!(!mentions_path(
@@ -218,7 +218,7 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
 
     let (method_generation, inner_method) = selected_hit(&store, INNER_PHP, "method", "run");
     assert_eq!(method_generation, generation);
-    let method_context = context_json(&store, generation, inner_method, 6000);
+    let method_context = context_json(&store, generation, &inner_method, 6000);
     assert!(has_kind(&method_context, "php_parent_call_candidate"));
     assert!(mentions_path(&method_context, OUTER_PHP));
 
@@ -226,11 +226,11 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
     let (metadata_generation, metadata_hit) =
         selected_hit(&store, metadata_path, "xenforo_class_extension", INNER);
     assert_eq!(metadata_generation, generation);
-    let metadata_context = context_json(&store, generation, metadata_hit, 6000);
+    let metadata_context = context_json(&store, generation, &metadata_hit, 6000);
     assert!(mentions_path(&metadata_context, INNER_PHP));
 
-    let placeholders = references(&store, &reference_query("XFCP_Builder").unwrap()).unwrap();
-    let placeholder = placeholders
+    let placeholder = references(&store, &reference_query("XFCP_Builder").unwrap())
+        .unwrap()
         .hits
         .into_iter()
         .find(|hit| hit.path == INNER_PHP)
@@ -252,14 +252,14 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
             .unwrap()
             .is_empty()
     );
-    let placeholder_context = context_json(&store, generation, placeholder, 6000);
+    let placeholder_context = context_json(&store, generation, &placeholder, 6000);
     assert!(has_kind(&placeholder_context, "framework_parent_candidate"));
     assert!(mentions_path(&placeholder_context, OUTER_PHP));
 
     let (base_generation, base_hit) =
         selected_hit(&store, "src/XF/Permission/Builder.php", "class", "Builder");
     assert_eq!(base_generation, generation);
-    let base_context = context_json(&store, generation, base_hit, 6000);
+    let base_context = context_json(&store, generation, &base_hit, 6000);
     assert!(has_kind(&base_context, "php_extends_candidate"));
     assert!(mentions_path(
         &base_context,
@@ -272,16 +272,15 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
         &store,
         &reference_query("Fixture\\Orphan\\MissingBase").unwrap(),
     )
-    .unwrap();
-    let unresolved = unresolved
-        .hits
-        .into_iter()
-        .find(|hit| hit.path == "src/Fixture/Orphan.php")
-        .expect("missing parent occurrence");
+    .unwrap()
+    .hits
+    .into_iter()
+    .find(|hit| hit.path == "src/Fixture/Orphan.php")
+    .expect("missing parent occurrence");
     assert_eq!(unresolved.resolution.as_deref(), Some("unresolved"));
     assert!(unresolved.target.is_none());
     assert!(unresolved.candidates.is_empty());
-    let unresolved_json = serde_json::to_value(unresolved).unwrap();
+    let unresolved_json = serde_json::to_value(&unresolved).unwrap();
     assert_eq!(unresolved_json["resolution"], "unresolved");
     assert!(unresolved_json.get("target").is_none());
     assert!(unresolved_json.get("candidates").is_none());
@@ -289,8 +288,12 @@ fn context_follows_framework_and_php_parents_from_class_method_metadata_and_plac
     let (orphan_generation, orphan_class) =
         selected_hit(&store, "src/Fixture/Orphan.php", "class", "Child");
     assert_eq!(orphan_generation, generation);
-    let orphan_context = context_json(&store, generation, orphan_class, 6000);
-    let issue = edges(&orphan_context)
+    let orphan_context = context_json(&store, generation, &orphan_class, 6000);
+    assert_orphan_and_no_synthetic_proxies(&store, &orphan_context);
+}
+
+fn assert_orphan_and_no_synthetic_proxies(store: &Store, orphan_context: &Value) {
+    let issue = edges(orphan_context)
         .iter()
         .find(|edge| edge["kind"] == "inheritance_issue")
         .expect("unresolved inheritance issue");
@@ -313,8 +316,8 @@ fn tied_framework_parents_are_repeatable_candidates_without_an_order_claim() {
     let (_directory, store) = fixture();
     let (generation, base_hit) =
         selected_hit(&store, "src/XF/Pub/Controller/Forum.php", "class", "Forum");
-    let first = context_json(&store, generation, base_hit.clone(), 6000);
-    let second = context_json(&store, generation, base_hit, 6000);
+    let first = context_json(&store, generation, &base_hit, 6000);
+    let second = context_json(&store, generation, &base_hit, 6000);
     assert_eq!(first, second);
     assert!(has_kind(&first, "framework_parent_candidate"));
     assert!(mentions_path(
@@ -350,7 +353,7 @@ fn inherited_evidence_precedes_context_noise_and_relationships_are_bounded() {
             .unwrap();
     }
 
-    let value = context_json(&store, generation, hit, 100_000);
+    let value = context_json(&store, generation, &hit, 100_000);
     assert!(has_kind(&value, "framework_parent_candidate"));
     let kinds: Vec<_> = edges(&value)
         .iter()
@@ -369,7 +372,7 @@ fn inherited_evidence_precedes_context_noise_and_relationships_are_bounded() {
     let value = context_json(
         &store,
         generation,
-        selected_hit(&store, INNER_PHP, "class", "Builder").1,
+        &selected_hit(&store, INNER_PHP, "class", "Builder").1,
         100_000,
     );
     assert!(edges(&value).len() <= 100);
@@ -384,7 +387,7 @@ fn context_rejects_stale_generation_and_source_revision() {
     let stale_generation = context_entry(
         &store,
         generation - 1,
-        hit.clone(),
+        &hit,
         &budget,
         &serde_json::json!({}),
     )
@@ -396,7 +399,7 @@ fn context_rejects_stale_generation_and_source_revision() {
     let stale_source = context_entry(
         &store,
         generation,
-        stale_source,
+        &stale_source,
         &budget,
         &serde_json::json!({}),
     )

@@ -1,5 +1,8 @@
 //! Delegated holder resolution and holder-conflict errors.
-use super::*;
+use super::{
+    BoardActor, BoardError, ClaimDelegate, ClaimRecord, OptionalExtension, TaskId, Transaction,
+    WriteContext, ensure_actor_without_seen_bump, invalid, sql_error, sql_number,
+};
 use crate::board_protocol::BoardErrorCode;
 
 pub(super) struct ResolvedDelegate {

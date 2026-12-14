@@ -131,7 +131,7 @@ fn malformed_commit_is_isolated_and_valid_metadata_is_bounded() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -210,7 +210,7 @@ fn misplaced_plan_trailers_warn_through_scan_reports_without_linking() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();

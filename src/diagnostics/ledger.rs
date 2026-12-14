@@ -20,6 +20,10 @@ pub struct ObservationLedger {
     pub unpublished_intermediate_edits_observable: bool,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single session-vs-delivery ledger comparison loop"
+)]
 pub(super) fn compare(sessions: &Value, deliveries: &[&RequestEvent]) -> ObservationLedger {
     let mut ledger = ObservationLedger::default();
     let Some(sessions) = sessions["sessions"].as_array() else {

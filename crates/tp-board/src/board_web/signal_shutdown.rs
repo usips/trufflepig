@@ -32,6 +32,10 @@ pub(crate) fn spawn_exit_waiter(published: Arc<PublishedEndpoint>) -> Result<Joi
     })
 }
 
+#[expect(
+    unsafe_code,
+    reason = "block termination signals via POSIX pthread_sigmask"
+)]
 fn block(signals: &[i32]) -> Result<()> {
     let set = signal_set(signals)?;
     // SAFETY: set is fully initialized; pthread_sigmask changes only the
@@ -56,6 +60,10 @@ fn spawn_waiter(
     }))
 }
 
+#[expect(
+    unsafe_code,
+    reason = "await blocked termination signals via POSIX sigwait"
+)]
 fn wait_for_signal(set: &libc::sigset_t) -> bool {
     let mut received = 0;
     // SAFETY: set is fully initialized and its signals are blocked in this
@@ -63,6 +71,10 @@ fn wait_for_signal(set: &libc::sigset_t) -> bool {
     unsafe { libc::sigwait(set, &mut received) == 0 }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "construct POSIX sigset_t via sigemptyset and sigaddset"
+)]
 fn signal_set(signals: &[i32]) -> Result<libc::sigset_t> {
     // SAFETY: set is zero-initialized, then filled by sigemptyset/sigaddset;
     // every signal number is a libc constant.
@@ -96,24 +108,39 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let cleanup_path = descriptor.clone();
         let waiter = thread::spawn(move || {
-            // SAFETY: pthread_self has no preconditions and cannot fail.
-            sender.send(unsafe { libc::pthread_self() }).unwrap();
+            #[expect(
+                unsafe_code,
+                reason = "query waiter thread id in test via POSIX pthread_self"
+            )]
+            let self_tid =
+                // SAFETY: pthread_self has no preconditions and cannot fail.
+                unsafe { libc::pthread_self() };
+            sender.send(self_tid).unwrap();
             let set = signal_set(&[libc::SIGUSR1]).unwrap();
             assert!(wait_for_signal(&set));
             std::fs::remove_file(&cleanup_path).unwrap();
         });
         let target = receiver.recv().unwrap();
-        // SAFETY: target is the live pthread handle of our own waiter thread;
-        // the signal is thread-directed, so no other thread can receive it.
-        assert_eq!(unsafe { libc::pthread_kill(target, libc::SIGUSR1) }, 0);
+        #[expect(
+            unsafe_code,
+            reason = "send thread-directed test signal via POSIX pthread_kill"
+        )]
+        let killed =
+            // SAFETY: target is the live pthread handle of our own waiter thread;
+            // the signal is thread-directed, so no other thread can receive it.
+            unsafe { libc::pthread_kill(target, libc::SIGUSR1) };
+        assert_eq!(killed, 0);
         waiter.join().unwrap();
         assert!(!descriptor.exists(), "cleanup removed the descriptor");
         let set = signal_set(&[libc::SIGUSR1]).unwrap();
-        // SAFETY: set is fully initialized; restoring the mask after the
-        // consumed signal cannot deliver anything.
-        assert_eq!(
-            unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut()) },
-            0
-        );
+        #[expect(
+            unsafe_code,
+            reason = "restore thread signal mask in test via POSIX pthread_sigmask"
+        )]
+        let unblocked =
+            // SAFETY: set is fully initialized; restoring the mask after the
+            // consumed signal cannot deliver anything.
+            unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut()) };
+        assert_eq!(unblocked, 0);
     }
 }

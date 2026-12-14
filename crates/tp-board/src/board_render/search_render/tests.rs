@@ -84,7 +84,7 @@ fn search_budget_fits_long_json_and_lines_results_without_losing_hit_fields() {
                 visible,
                 original.hits[..visible.len()]
                     .iter()
-                    .map(|hit| hit.target.clone())
+                    .map(|hit| hit.target)
                     .collect::<Vec<_>>()
             );
             assert!(rendered.text.contains("search truncated=true"));

@@ -92,16 +92,21 @@ fn body_reads_share_the_original_header_deadline() {
 fn slow_response_peer_has_a_total_write_deadline() {
     let (mut server, _unread_client) = tcp_pair();
     let send_buffer: libc::c_int = 4096;
-    // SAFETY: the live socket and pointer/length describe an initialized integer.
-    let result = unsafe {
-        libc::setsockopt(
-            server.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_SNDBUF,
-            (&send_buffer as *const libc::c_int).cast(),
-            std::mem::size_of_val(&send_buffer) as libc::socklen_t,
-        )
-    };
+    #[expect(
+        unsafe_code,
+        reason = "lower socket send buffer in test via POSIX setsockopt"
+    )]
+    let result =
+        // SAFETY: the live socket and pointer/length describe an initialized integer.
+        unsafe {
+            libc::setsockopt(
+                server.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&send_buffer as *const libc::c_int).cast(),
+                std::mem::size_of_val(&send_buffer) as libc::socklen_t,
+            )
+        };
     assert_eq!(result, 0);
     let body = vec![b'x'; 2 * 1024 * 1024];
     let started = Instant::now();

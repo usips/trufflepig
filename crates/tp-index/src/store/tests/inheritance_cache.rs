@@ -1,4 +1,4 @@
-use super::{Store, live_index, php_resolver, scan, schema};
+use crate::store::{Store, live_index, php_resolver, scan, schema};
 use rusqlite::{Connection, params};
 use tp_extract::{Extraction, Occurrence, php_markers::MARKER_KIND};
 

@@ -99,7 +99,7 @@ impl TreeObservation {
             match root.join(&file.relative).symlink_metadata() {
                 Ok(metadata) => {
                     let stat = FileStat::of(&metadata);
-                    if !file.reuse_published(stat) {
+                    if !file.reuse_published(&stat) {
                         file.stat = (!stat.is_racy(pass_start)).then_some(stat);
                         file.length = metadata.len();
                         file.source = FileSource::Pending;
@@ -189,7 +189,7 @@ impl StatRefresh {
         }
         let transaction = live.unchecked_transaction()?;
         for (path, revision, stat) in &self.entries {
-            let [size, mtime, ctime, inode, device] = FileStat::columns(Some(*stat));
+            let [size, mtime, ctime, inode, device] = FileStat::columns(Some(stat));
             transaction
                 .prepare_cached(
                     "UPDATE files SET stat_size=?1,stat_mtime_ns=?2,stat_ctime_ns=?3,stat_inode=?4,stat_device=?5
@@ -204,7 +204,7 @@ impl StatRefresh {
 
 impl ObservedFile {
     /// Takes the published revision when the recorded stat still matches.
-    fn reuse_published(&mut self, stat: FileStat) -> bool {
+    fn reuse_published(&mut self, stat: &FileStat) -> bool {
         let Some(published) = self.published.as_ref() else {
             return false;
         };
@@ -214,13 +214,13 @@ impl ObservedFile {
             (None, "binary_excluded") => "binary_excluded",
             _ => return false,
         };
-        if published.stat != Some(stat) || published.status == "cancelled" {
+        if published.stat.as_ref() != Some(stat) || published.status == "cancelled" {
             return false;
         }
         self.read_status = read_status;
         self.length = published.bytes;
         self.revision = published.revision.clone();
-        self.stat = Some(stat);
+        self.stat = Some(*stat);
         self.source = FileSource::Published;
         true
     }

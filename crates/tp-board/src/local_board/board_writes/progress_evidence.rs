@@ -81,7 +81,7 @@ pub(in crate::local_board) fn write_verdict(
     ctx: &WriteContext,
     entry: EntryId,
     task: TaskId,
-    verdict: &ReviewVerdict,
+    verdict: ReviewVerdict,
 ) -> Result<(), BoardError> {
     let entry_worker = task_entry_worker(tx, entry, task, EntryKind::Review)?;
     let (claim, claim_id) = current_claim(tx, ctx, task)?;
@@ -89,8 +89,8 @@ pub(in crate::local_board) fn write_verdict(
 
     let (kind, count) = match verdict {
         ReviewVerdict::Clean => ("clean", None),
-        ReviewVerdict::Findings(count) => ("findings", Some(i64::from(*count))),
-        ReviewVerdict::Blocking(count) => ("blocking", Some(i64::from(*count))),
+        ReviewVerdict::Findings(count) => ("findings", Some(i64::from(count))),
+        ReviewVerdict::Blocking(count) => ("blocking", Some(i64::from(count))),
     };
     let already_recorded: bool = tx
         .query_row(

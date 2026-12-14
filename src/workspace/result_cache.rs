@@ -245,7 +245,9 @@ impl WorkspaceResults {
         let conn = Connection::open(cache.join("workspace.sqlite3"))
             .map_err(|error| classify_db_error(deadline, error.into()))?;
         install_deadline(&conn, deadline)?;
-        execute_workspace_sql(&conn, deadline, || conn.execute_batch("PRAGMA journal_mode=WAL;"))?;
+        execute_workspace_sql(&conn, deadline, || {
+            conn.execute_batch("PRAGMA journal_mode=WAL;")
+        })?;
         ensure_workspace_schema(&conn, deadline)?;
         check_deadline(deadline)?;
         Ok(())
@@ -318,11 +320,9 @@ impl WorkspaceResults {
             )
         })?;
         while execute_workspace_sql(&self.conn, &self.deadline, || {
-            tx.query_row(
-                "SELECT 1 FROM workspace_results WHERE id=?1",
-                [&id],
-                |_| Ok(()),
-            )
+            tx.query_row("SELECT 1 FROM workspace_results WHERE id=?1", [&id], |_| {
+                Ok(())
+            })
             .optional()
         })?
         .is_some()
@@ -446,15 +446,16 @@ impl WorkspaceResults {
                 OutputFormat::Lines => {
                     let cursor =
                         results::result_lines::next_cursor(id, offset, count, set.hits.len());
+                    let next = cursor.as_deref().map(|cursor| {
+                        results::result_lines::more_command(cursor, offset, count, limit)
+                    });
                     let text = results::result_lines::page_text(
                         set.hits[offset..offset + count].iter().map(|owned| {
                             (Some(set.owners[owned.owner].name.as_str()), &owned.entry)
                         }),
                         detail,
                         &coverage_line,
-                        cursor.as_deref().map(|cursor| {
-                            results::result_lines::more_command(cursor, offset, count, limit)
-                        }),
+                        next.as_ref(),
                         set.truncated,
                     );
                     Ok(mark_worktree_differs(
@@ -694,9 +695,5 @@ fn refresh_retained_counts(set: &mut WorkspaceSet) {
     }
 }
 
-#[cfg(test)]
-mod deadline_tests;
-#[cfg(test)]
-mod progress_refresh_tests;
 #[cfg(test)]
 mod tests;

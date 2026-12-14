@@ -110,8 +110,13 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
         buffer.clear();
     }
     ensure!(saw_root && root_closed, "incomplete class extension XML");
+    mark_duplicate_extensions(&mut extensions);
+    Ok(extensions)
+}
+
+fn mark_duplicate_extensions(extensions: &mut [ClassExtension]) {
     let mut occurrences = HashMap::<(String, String), usize>::with_capacity(extensions.len());
-    for extension in &extensions {
+    for extension in extensions.iter() {
         *occurrences
             .entry((
                 class_key(&extension.from_class),
@@ -119,7 +124,7 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
             ))
             .or_default() += 1;
     }
-    for extension in &mut extensions {
+    for extension in extensions {
         extension.duplicate = occurrences
             .get(&(
                 class_key(&extension.from_class),
@@ -129,7 +134,6 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
             .unwrap_or(0)
             > 1;
     }
-    Ok(extensions)
 }
 
 fn class_key(name: &str) -> String {

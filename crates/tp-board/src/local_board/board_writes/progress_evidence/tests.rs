@@ -25,9 +25,9 @@ fn write_context(now: i64) -> WriteContext {
     }
 }
 
-fn input(head: Option<GitOid>, step: Option<ProgressStep>) -> ProgressInput {
+fn input(head: Option<&GitOid>, step: Option<ProgressStep>) -> ProgressInput {
     ProgressInput {
-        head,
+        head: head.copied(),
         step,
         tests: Some(ProgressTests {
             passed: 2,
@@ -58,18 +58,18 @@ fn an_unresolved_head_is_kept_unverified_and_trusted_mismatch_fails() {
     let context = write_context(100);
     let reported = GitOid::parse(&"a".repeat(40)).unwrap();
     let unverified =
-        validation::validate_progress(&input(Some(reported), None), None, &context).unwrap();
+        validation::validate_progress(&input(Some(&reported), None), None, &context).unwrap();
     assert_eq!(unverified.head_oid.as_deref(), Some(reported.as_str()));
     assert_eq!(unverified.head_verified, Some(0));
 
     let verified =
-        validation::validate_progress(&input(Some(reported), None), Some(&reported), &context)
+        validation::validate_progress(&input(Some(&reported), None), Some(&reported), &context)
             .unwrap();
     assert_eq!(verified.head_verified, Some(1));
 
     let different = GitOid::parse(&"b".repeat(40)).unwrap();
     assert!(
-        validation::validate_progress(&input(Some(reported), None), Some(&different), &context,)
+        validation::validate_progress(&input(Some(&reported), None), Some(&different), &context,)
             .is_err()
     );
 }

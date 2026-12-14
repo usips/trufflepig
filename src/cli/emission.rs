@@ -12,6 +12,10 @@ use std::{io::Write, time::Instant};
 use tp_core::build_identity::BuildIdentity;
 use tp_core::output::OutputBudget;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single top-level CLI execution, error formatting, and exit-code emission"
+)]
 pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) -> i32 {
     BuildIdentity::install_current_exe(env!("CARGO_PKG_VERSION"));
     if let Some(answer) = super::board_api_probe::probe_board_api(args) {

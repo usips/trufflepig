@@ -43,7 +43,12 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
             } else {
                 0
             };
-        // Each open is relative to the held directory descriptor; symlinks are never followed.
+        #[expect(
+            unsafe_code,
+            reason = "openat confines relative path traversal to the held root fd"
+        )]
+        // SAFETY: `file` holds a live directory descriptor, `name` is a single NUL-terminated
+        // normal path component, and `O_NOFOLLOW` prevents escaping via symlinks.
         let fd = unsafe { libc::openat(file.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error()).with_coded_context(|| {
@@ -51,8 +56,13 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
                     .with_detail(CodeDetail::PathMissingOrUnsafe)
             });
         }
-        // openat returned a new owned descriptor.
-        file = unsafe { File::from_raw_fd(fd) };
+        #[expect(
+            unsafe_code,
+            reason = "take ownership of the file descriptor returned by openat"
+        )]
+        // SAFETY: `openat` succeeded (`fd >= 0`) and transferred ownership of a fresh descriptor.
+        let opened = unsafe { File::from_raw_fd(fd) };
+        file = opened;
     }
     let metadata = file.metadata()?;
     if !metadata.is_file() {

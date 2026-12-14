@@ -42,7 +42,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_and_doc_paths_are_classified_by_convention() {
+    fn doc_and_test_paths_are_classified_by_convention() {
         for path in [
             "src/sim/tests.rs",
             "crates/core/tests/motion.rs",

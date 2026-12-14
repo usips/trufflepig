@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split populated v9-to-v10 migration scenario test"
+)]
 fn populated_v9_upgrade_preserves_history_and_migrates_legacy_steward() {
     let directory = directory();
     let path = directory.path().join("board.sqlite3");

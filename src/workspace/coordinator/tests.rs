@@ -262,8 +262,7 @@ fn current_path_show_and_continuation_bypass_a_blocked_workspace_cache() {
     options.no_daemon = true;
 
     let first =
-        super::run_with_deadline(config.clone(), &options, &context, QueryDeadline::start())
-            .unwrap();
+        super::run_with_deadline(&config, &options, &context, QueryDeadline::start()).unwrap();
     let first: serde_json::Value = serde_json::from_str(&first).unwrap();
     assert_eq!(first["path"], "large.rs");
     assert_eq!(first["source"], "current_file");
@@ -288,8 +287,7 @@ fn current_path_show_and_continuation_bypass_a_blocked_workspace_cache() {
     options.words[1] = continuation.to_owned();
     options.no_daemon = false;
     let second =
-        super::run_with_deadline(config.clone(), &options, &context, QueryDeadline::start())
-            .unwrap();
+        super::run_with_deadline(&config, &options, &context, QueryDeadline::start()).unwrap();
     let second: serde_json::Value = serde_json::from_str(&second).unwrap();
     assert_eq!(second["start"].as_u64().unwrap(), first_offset, "{second}");
     assert_eq!(second["member"], "engine");
@@ -322,7 +320,7 @@ fn current_path_show_and_continuation_bypass_a_blocked_workspace_cache() {
 
     options.words[1] = "large.rs".into();
     let expired = super::run_with_deadline(
-        config,
+        &config,
         &options,
         &context,
         QueryDeadline::after(Duration::ZERO),

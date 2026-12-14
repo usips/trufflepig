@@ -3,6 +3,10 @@ use super::{author, cell, claim_line, entry_line, source_suffix, vendor_suffix};
 use crate::board_protocol::{BoardResult, FeedbackVia};
 use std::fmt::Write;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive collection BoardResult line formatting match"
+)]
 pub(super) fn lines(text: &mut String, result: &BoardResult) {
     match result {
         BoardResult::Overview(page) => {

@@ -10,8 +10,8 @@ fn failed_program_prints_tail_and_every_not_ok() {
     if env::var_os("TRUFFLEPIG_NODE_DIAGNOSTIC_PROBE").is_some() {
         let node =
             crate::resolve_on_path("node").expect("node on PATH: the test checked Node >=20");
-        let fixture =
-            tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/diagnostic_failure.mjs");
+        let fixture = tp_test_support::repo_root()
+            .join("crates/tp-board/tests/fixtures/diagnostic_failure.mjs");
         let output = run_node_program(&node, &fixture, Duration::from_secs(10))
             .expect("nonzero exit still returns Output");
         assert_eq!(output.status.code(), Some(23));

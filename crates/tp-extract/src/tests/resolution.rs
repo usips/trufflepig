@@ -1,4 +1,4 @@
-use super::extract;
+use crate::extract;
 
 #[test]
 fn destructured_javascript_bindings_shadow_outer_values() {

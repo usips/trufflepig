@@ -1,6 +1,9 @@
 use super::{Definition, DmDefinition, DmToken, Extraction};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal DreamMaker declaration builder passes borrowed extraction state"
+)]
 pub(super) fn add_definition(
     result: &mut Extraction,
     definitions: &mut Vec<DmDefinition>,

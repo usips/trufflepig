@@ -114,8 +114,7 @@ fn create_probe(cache: &Path) -> io::Result<PathBuf> {
             Err(error) => return Err(error),
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::Other,
+    Err(io::Error::other(
         "could not choose a unique result-cache probe path",
     ))
 }

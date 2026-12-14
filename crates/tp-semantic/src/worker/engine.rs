@@ -32,13 +32,19 @@ struct ModelEngine {
 struct DynamicLibraryGuard(*mut libc::c_void);
 
 #[cfg(feature = "semantic")]
+#[expect(
+    unsafe_code,
+    reason = "dlopen handle is an opaque OS token safe to transfer across threads"
+)]
+// SAFETY: `libc::dlclose` may be called from any thread once `ModelEngine` drops.
 unsafe impl Send for DynamicLibraryGuard {}
 
 #[cfg(feature = "semantic")]
 impl Drop for DynamicLibraryGuard {
     fn drop(&mut self) {
-        // The model has already been dropped because `engine` is declared
-        // before `_preload` and Rust drops fields in declaration order.
+        #[expect(unsafe_code, reason = "close preloaded CUDA library handle on drop")]
+        // SAFETY: `self.0` is a valid handle returned by `libc::dlopen`, and `engine`
+        // drops before `_preload` by Rust field drop order.
         unsafe {
             libc::dlclose(self.0);
         }
@@ -50,6 +56,11 @@ fn preload_library(path: &Path) -> Result<DynamicLibraryGuard> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let path = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| anyhow::anyhow!(coded!(SemanticUnavailable, "invalid CUDA preload path")))?;
+    #[expect(
+        unsafe_code,
+        reason = "preload CUDA shared library with RTLD_GLOBAL before ORT init"
+    )]
+    // SAFETY: `path` is a valid NUL-terminated C string.
     let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
     if handle.is_null() {
         bail!(coded!(

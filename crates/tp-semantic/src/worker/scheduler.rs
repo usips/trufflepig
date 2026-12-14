@@ -83,9 +83,7 @@ impl<T> FairScheduler<T> {
                 break;
             }
         }
-        let Some((item, class, index)) = selected else {
-            return None;
-        };
+        let (item, class, index) = selected?;
         if class == RequestClass::Query {
             self.query_turns = self.query_turns.saturating_add(1);
         } else {
@@ -93,7 +91,7 @@ impl<T> FairScheduler<T> {
         }
         self.cursor = (index + 1) % self.order.len();
         self.remove_empty_roots();
-        return Some(item);
+        Some(item)
     }
 
     pub fn pending(&self) -> usize {

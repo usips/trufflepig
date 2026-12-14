@@ -26,7 +26,7 @@ pub(super) fn verify_asset_digest(
         return Ok(());
     }
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
     loop {
         let read = file
             .read(&mut buffer)

@@ -65,6 +65,10 @@ pub struct EntryRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "debt: P98.9 pack EntryView capability flags in layout pass"
+)]
 pub struct EntryView {
     pub entry: EntryRecord,
     pub replies: Vec<EntryRecord>,

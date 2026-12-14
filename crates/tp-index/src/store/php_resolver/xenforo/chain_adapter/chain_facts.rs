@@ -1,8 +1,9 @@
 use super::super::MAX_CANDIDATES;
 use super::proxy_validation::{class_key, join_reasons, proxy_readiness_issues};
 use super::{
-    ClassTarget, ImplementationClass, ImplementationLookup, PendingRow, PreparedChainIssue,
-    PreparedChainProjection, PreparedParentEdge, PreparedPlaceholderUpdate, RegistrationEvidence,
+    ClassTarget, ImplementationCacheKey, ImplementationClass, ImplementationLookup, PendingRow,
+    PreparedChainIssue, PreparedChainProjection, PreparedParentEdge, PreparedPlaceholderUpdate,
+    RegistrationEvidence,
 };
 use crate::store::inheritance::DerivedBudget;
 use crate::store::inheritance::ordered_chains::{
@@ -18,7 +19,7 @@ pub(super) fn project_base_graph(
     graph: &crate::store::inheritance::ordered_chains::ChainGraph<'_, RegistrationEvidence>,
     indices: &[RegistrationIndex],
     registrations: &[Registration<RegistrationEvidence>],
-    implementation_cache: &HashMap<(String, String, String), ImplementationLookup>,
+    implementation_cache: &HashMap<ImplementationCacheKey, ImplementationLookup>,
     base_cache: &HashMap<String, (Vec<ClassTarget>, bool)>,
 ) -> Result<PreparedChainProjection> {
     let mut prepared = empty_projection();
@@ -72,184 +73,251 @@ pub(super) fn project_base_graph(
     }
 
     let mut targets_by_child = HashMap::<i64, ChildProjection>::new();
-    let mut edge_dedup = HashSet::<(i64, i64, i64, usize, usize)>::new();
-    let mut issue_dedup = HashSet::<(i64, usize, usize, String)>::new();
+    let mut edge_dedup = HashSet::<EdgeDedupKey>::new();
+    let mut issue_dedup = HashSet::<IssueDedupKey>::new();
     for edge in &graph.edges {
-        let child_registration = registrations
-            .get(edge.child.0)
-            .context("ordered chain child registration is missing")?;
-        let child = &child_registration.evidence;
-        let child_lookup = implementation_cache
-            .get(&implementation_cache_key(child))
-            .context("ordered chain child implementation lookup is missing")?;
-        let (targets, target_truncated, target_identity_ambiguous, predecessor) =
-            match edge.predecessor {
-                PredecessorCandidate::Base => {
-                    let (targets, truncated) = base_cache
-                        .get(&class_key(edge.base))
-                        .context("ordered chain base class lookup is missing")?;
-                    (targets.clone(), *truncated, targets.len() > 1, None)
-                }
-                PredecessorCandidate::Registration(index) => {
-                    let predecessor_registration = registrations
-                        .get(index.0)
-                        .context("ordered chain predecessor registration is missing")?;
-                    let predecessor = &predecessor_registration.evidence;
-                    let lookup = implementation_cache
-                        .get(&implementation_cache_key(predecessor))
-                        .context("ordered chain predecessor implementation lookup is missing")?;
-                    (
-                        lookup
-                            .classes
-                            .iter()
-                            .filter(|class| class.proxy_matches)
-                            .map(|class| ClassTarget {
-                                definition_id: class.definition_id,
-                                kind: class.kind,
-                                role: class.role,
-                                complete: class.complete,
-                                conditional: class.conditional,
-                            })
-                            .collect(),
-                        lookup.truncated,
-                        lookup.classes.len() > 1,
-                        Some(predecessor),
-                    )
-                }
-            };
+        project_chain_edge(
+            edge,
+            registrations,
+            implementation_cache,
+            base_cache,
+            &tied_priorities,
+            &mut prepared,
+            &mut targets_by_child,
+            &mut edge_dedup,
+            &mut issue_dedup,
+        )?;
+    }
 
-        let mut target_issues = Vec::<&str>::new();
-        if target_identity_ambiguous {
-            target_issues.push("predecessor_class_identity_ambiguous");
+    finalize_registration_projections(
+        indices,
+        registrations,
+        implementation_cache,
+        &tied_priorities,
+        &mut targets_by_child,
+        &mut prepared,
+    )?;
+    Ok(prepared)
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct EdgeDedupKey {
+    child_class_id: i64,
+    target_id: i64,
+    file_id: i64,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct IssueDedupKey {
+    child_class_id: i64,
+    start: usize,
+    end: usize,
+    reason: String,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper carries chain graph caches and deduplication tables across edges"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single edge projection couples predecessor validation, child checks, and issue dedup"
+)]
+fn project_chain_edge(
+    edge: &crate::store::inheritance::ordered_chains::CandidateEdge<'_, RegistrationEvidence>,
+    registrations: &[Registration<RegistrationEvidence>],
+    implementation_cache: &HashMap<ImplementationCacheKey, ImplementationLookup>,
+    base_cache: &HashMap<String, (Vec<ClassTarget>, bool)>,
+    tied_priorities: &HashMap<RegistrationIndex, i64>,
+    prepared: &mut PreparedChainProjection,
+    targets_by_child: &mut HashMap<i64, ChildProjection>,
+    edge_dedup: &mut HashSet<EdgeDedupKey>,
+    issue_dedup: &mut HashSet<IssueDedupKey>,
+) -> Result<()> {
+    let child_registration = registrations
+        .get(edge.child.0)
+        .context("ordered chain child registration is missing")?;
+    let child = &child_registration.evidence;
+    let child_lookup = implementation_cache
+        .get(&implementation_cache_key(child))
+        .context("ordered chain child implementation lookup is missing")?;
+    let (targets, target_truncated, target_identity_ambiguous, predecessor) = match edge.predecessor
+    {
+        PredecessorCandidate::Base => {
+            let (targets, truncated) = base_cache
+                .get(&class_key(edge.base))
+                .context("ordered chain base class lookup is missing")?;
+            (targets.clone(), *truncated, targets.len() > 1, None)
         }
-        if target_truncated {
-            target_issues.push("predecessor_candidates_truncated");
+        PredecessorCandidate::Registration(index) => {
+            let predecessor_registration = registrations
+                .get(index.0)
+                .context("ordered chain predecessor registration is missing")?;
+            let predecessor = &predecessor_registration.evidence;
+            let lookup = implementation_cache
+                .get(&implementation_cache_key(predecessor))
+                .context("ordered chain predecessor implementation lookup is missing")?;
+            (
+                lookup
+                    .classes
+                    .iter()
+                    .filter(|class| class.proxy_matches)
+                    .map(|class| ClassTarget {
+                        definition_id: class.definition_id,
+                        kind: class.kind,
+                        role: class.role,
+                        complete: class.complete,
+                        conditional: class.conditional,
+                    })
+                    .collect(),
+                lookup.truncated,
+                lookup.classes.len() > 1,
+                Some(predecessor),
+            )
         }
-        if targets.is_empty() {
-            target_issues.push(match edge.predecessor {
-                PredecessorCandidate::Base => "declared_base_class_missing",
-                PredecessorCandidate::Registration(_) => "immediate_predecessor_class_missing",
+    };
+
+    let mut target_issues = Vec::<&str>::new();
+    if target_identity_ambiguous {
+        target_issues.push("predecessor_class_identity_ambiguous");
+    }
+    if target_truncated {
+        target_issues.push("predecessor_candidates_truncated");
+    }
+    if targets.is_empty() {
+        target_issues.push(match edge.predecessor {
+            PredecessorCandidate::Base => "declared_base_class_missing",
+            PredecessorCandidate::Registration(_) => "immediate_predecessor_class_missing",
+        });
+    } else if targets.len() == 1 {
+        let target = &targets[0];
+        if target.kind != PhpClassKind::Class || target.role != PhpClassRole::Ordinary {
+            target_issues.push("predecessor_not_ordinary_class");
+        }
+        if target.conditional {
+            target_issues.push("predecessor_class_conditional");
+        } else if !target.complete {
+            target_issues.push("predecessor_class_incomplete");
+        }
+    }
+
+    let tie_priority =
+        tied_priorities
+            .get(&edge.child)
+            .copied()
+            .or_else(|| match edge.predecessor {
+                PredecessorCandidate::Registration(index) => tied_priorities.get(&index).copied(),
+                PredecessorCandidate::Base => None,
             });
-        } else if targets.len() == 1 {
-            let target = &targets[0];
-            if target.kind != PhpClassKind::Class || target.role != PhpClassRole::Ordinary {
-                target_issues.push("predecessor_not_ordinary_class");
-            }
-            if target.conditional {
-                target_issues.push("predecessor_class_conditional");
-            } else if !target.complete {
-                target_issues.push("predecessor_class_incomplete");
-            }
-        }
 
-        let tie_priority =
-            tied_priorities
-                .get(&edge.child)
-                .copied()
-                .or_else(|| match edge.predecessor {
-                    PredecessorCandidate::Registration(index) => {
-                        tied_priorities.get(&index).copied()
-                    }
-                    PredecessorCandidate::Base => None,
-                });
+    let child_identity_ambiguous = child_lookup.classes.len() > 1 || child_lookup.truncated;
+    let child_class = (child_lookup.classes.len() == 1 && !child_lookup.truncated)
+        .then(|| &child_lookup.classes[0]);
+    let mut reasons = target_issues;
+    if child_identity_ambiguous {
+        reasons.push("implementation_class_identity_ambiguous");
+    }
+    if child_lookup.classes.is_empty() {
+        reasons.push("implementation_class_missing");
+    }
+    if let Some(implementation) = child_class {
+        let readiness = proxy_readiness_issues(implementation, &child.expected_proxy);
+        reasons.extend(readiness.iter().copied());
+        if implementation.kind != PhpClassKind::Class
+            || implementation.role != PhpClassRole::Ordinary
+        {
+            reasons.push("implementation_not_ordinary_class");
+        }
+        if implementation.conditional {
+            reasons.push("implementation_class_conditional");
+        } else if !implementation.complete {
+            reasons.push("implementation_class_incomplete");
+        }
+    }
+    let mut candidate_ids = if reasons.is_empty() {
+        targets
+            .first()
+            .map(|target| vec![target.definition_id])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if let Some(implementation) = child_class
+        && candidate_ids.contains(&implementation.definition_id)
+    {
+        reasons.push("implementation_is_its_own_predecessor");
+        candidate_ids.clear();
+    }
+    candidate_ids.sort_unstable();
+    candidate_ids.dedup();
 
-        let child_identity_ambiguous = child_lookup.classes.len() > 1 || child_lookup.truncated;
-        let child_class = (child_lookup.classes.len() == 1 && !child_lookup.truncated)
-            .then(|| &child_lookup.classes[0]);
-        let mut reasons = target_issues.clone();
-        if child_identity_ambiguous {
-            reasons.push("implementation_class_identity_ambiguous");
-        }
-        if child_lookup.classes.is_empty() {
-            reasons.push("implementation_class_missing");
-        }
-        if let Some(implementation) = child_class {
-            let readiness = proxy_readiness_issues(implementation, &child.expected_proxy);
-            reasons.extend(readiness.iter().copied());
-            if implementation.kind != PhpClassKind::Class
-                || implementation.role != PhpClassRole::Ordinary
-            {
-                reasons.push("implementation_not_ordinary_class");
-            }
-            if implementation.conditional {
-                reasons.push("implementation_class_conditional");
-            } else if !implementation.complete {
-                reasons.push("implementation_class_incomplete");
-            }
-        }
-        let mut candidate_ids = if reasons.is_empty() {
-            targets
-                .first()
-                .map(|target| vec![target.definition_id])
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        if let Some(implementation) = child_class {
-            if candidate_ids.contains(&implementation.definition_id) {
-                reasons.push("implementation_is_its_own_predecessor");
-                candidate_ids.clear();
-            }
-        }
-        candidate_ids.sort_unstable();
-        candidate_ids.dedup();
+    let mut provenance = edge_provenance(child, predecessor, tie_priority);
+    if reasons.is_empty() {
+        provenance.push_str(";immediate_parent_candidate");
+    } else {
+        provenance.push_str(";incomplete=");
+        provenance.push_str(&join_reasons(&reasons));
+    }
 
-        let mut provenance = edge_provenance(child, predecessor, tie_priority);
+    if let Some(implementation) = child_class {
+        let state = targets_by_child
+            .entry(implementation.definition_id)
+            .or_default();
+        state.target_ids.extend(candidate_ids.iter().copied());
+        state.tie_priority = state.tie_priority.or(tie_priority);
+        state.incomplete |= !reasons.is_empty();
+        state.conditional |=
+            implementation.conditional || targets.iter().any(|target| target.conditional);
+
         if reasons.is_empty() {
-            provenance.push_str(";immediate_parent_candidate");
-        } else {
-            provenance.push_str(";incomplete=");
-            provenance.push_str(&join_reasons(&reasons));
-        }
-
-        if let Some(implementation) = child_class {
-            let state = targets_by_child
-                .entry(implementation.definition_id)
-                .or_default();
-            state.target_ids.extend(candidate_ids.iter().copied());
-            state.tie_priority = state.tie_priority.or(tie_priority);
-            state.incomplete |= !reasons.is_empty();
-            state.conditional |=
-                implementation.conditional || targets.iter().any(|target| target.conditional);
-
-            if reasons.is_empty() {
-                let target_id = candidate_ids[0];
-                if edge_dedup.insert((
-                    implementation.definition_id,
-                    target_id,
-                    child.file_id,
-                    child.tag_span.start,
-                    child.tag_span.end,
-                )) {
-                    prepared.parent_edges.push(PreparedParentEdge {
-                        child_class_id: implementation.definition_id,
-                        predecessor_class_id: target_id,
-                        file_id: child.file_id,
-                        span: child.tag_span.clone(),
-                        provenance: provenance.clone(),
-                    });
-                }
-            }
-        }
-
-        for reason in reasons {
-            let identity = (
-                child_class.map_or(0, |implementation| implementation.definition_id),
-                child.tag_span.start,
-                child.tag_span.end,
-                reason.to_owned(),
-            );
-            if issue_dedup.insert(identity) {
-                push_registration_issue(
-                    &mut prepared,
-                    child_class.map(|implementation| implementation.definition_id),
-                    child,
-                    &format!("{};incomplete={reason}", registration_provenance(child)),
-                );
+            let target_id = candidate_ids[0];
+            if edge_dedup.insert(EdgeDedupKey {
+                child_class_id: implementation.definition_id,
+                target_id,
+                file_id: child.file_id,
+                start: child.tag_span.start,
+                end: child.tag_span.end,
+            }) {
+                prepared.parent_edges.push(PreparedParentEdge {
+                    child_class_id: implementation.definition_id,
+                    predecessor_class_id: target_id,
+                    file_id: child.file_id,
+                    span: child.tag_span.clone(),
+                    provenance: provenance.clone(),
+                });
             }
         }
     }
 
+    for reason in reasons {
+        let identity = IssueDedupKey {
+            child_class_id: child_class.map_or(0, |implementation| implementation.definition_id),
+            start: child.tag_span.start,
+            end: child.tag_span.end,
+            reason: reason.to_owned(),
+        };
+        if issue_dedup.insert(identity) {
+            push_registration_issue(
+                prepared,
+                child_class.map(|implementation| implementation.definition_id),
+                child,
+                &format!("{};incomplete={reason}", registration_provenance(child)),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn finalize_registration_projections(
+    indices: &[RegistrationIndex],
+    registrations: &[Registration<RegistrationEvidence>],
+    implementation_cache: &HashMap<ImplementationCacheKey, ImplementationLookup>,
+    tied_priorities: &HashMap<RegistrationIndex, i64>,
+    targets_by_child: &mut HashMap<i64, ChildProjection>,
+    prepared: &mut PreparedChainProjection,
+) -> Result<()> {
     for &index in indices {
         let registration = registrations
             .get(index.0)
@@ -260,7 +328,7 @@ pub(super) fn project_base_graph(
             .context("ordered chain implementation lookup is missing")?;
         if lookup.classes.is_empty() {
             push_registration_issue(
-                &mut prepared,
+                prepared,
                 None,
                 evidence,
                 &format!(
@@ -289,33 +357,26 @@ pub(super) fn project_base_graph(
                 PhpParentStatus::Ambiguous
             } else if implementation.conditional || state.conditional {
                 PhpParentStatus::Conditional
-            } else if incomplete {
-                PhpParentStatus::Incomplete
-            } else if state.target_ids.is_empty() {
+            } else if incomplete || state.target_ids.is_empty() {
                 PhpParentStatus::Incomplete
             } else {
                 PhpParentStatus::Candidates
             };
+            let provenance = registration_provenance(evidence);
             if candidate_limit {
                 push_registration_issue(
-                    &mut prepared,
+                    prepared,
                     Some(implementation.definition_id),
                     evidence,
-                    &format!(
-                        "{};incomplete=predecessor_candidates_truncated",
-                        registration_provenance(evidence)
-                    ),
+                    &format!("{provenance};incomplete=predecessor_candidates_truncated"),
                 );
             }
             if state.target_ids.is_empty() && !incomplete {
                 push_registration_issue(
-                    &mut prepared,
+                    prepared,
                     Some(implementation.definition_id),
                     evidence,
-                    &format!(
-                        "{};incomplete=predecessor_class_missing",
-                        registration_provenance(evidence)
-                    ),
+                    &format!("{provenance};incomplete=predecessor_class_missing"),
                 );
             }
             let tie_priority = state
@@ -337,26 +398,22 @@ pub(super) fn project_base_graph(
                         span: span.clone(),
                         target_class_ids: state.target_ids,
                         provenance: format!(
-                            "xenforo_generated_placeholder;{};framework_parent_candidate;runtime_order_unverified",
-                            registration_provenance(evidence)
+                            "xenforo_generated_placeholder;{provenance};framework_parent_candidate;runtime_order_unverified"
                         ),
                     });
                 }
             } else {
                 add_incomplete_registration(
-                    &mut prepared,
+                    prepared,
                     implementation,
                     evidence,
-                    &format!(
-                        "{};incomplete=proxy_parent_unverified",
-                        registration_provenance(evidence)
-                    ),
+                    &format!("{provenance};incomplete=proxy_parent_unverified"),
                     tie_priority,
                 )?;
             }
         }
     }
-    Ok(prepared)
+    Ok(())
 }
 
 #[derive(Default)]
@@ -368,12 +425,12 @@ struct ChildProjection {
     tie_priority: Option<i64>,
 }
 
-fn implementation_cache_key(evidence: &RegistrationEvidence) -> (String, String, String) {
-    (
-        evidence.implementation_raw_lookup.clone(),
-        evidence.implementation_lookup.clone(),
-        class_key(&evidence.expected_proxy),
-    )
+fn implementation_cache_key(evidence: &RegistrationEvidence) -> ImplementationCacheKey {
+    ImplementationCacheKey {
+        raw_class: evidence.implementation_raw_lookup.clone(),
+        canonical_class: evidence.implementation_lookup.clone(),
+        expected_proxy: class_key(&evidence.expected_proxy),
+    }
 }
 
 fn edge_provenance(
@@ -444,7 +501,7 @@ pub(super) fn add_incomplete_proxy_edge(
     prepared: &mut PreparedChainProjection,
     implementation: &ImplementationClass,
     pending: &PendingRow<'_>,
-    reason: String,
+    reason: &str,
     target_class_ids: Vec<i64>,
     tie_priority: Option<i64>,
 ) -> Result<()> {
@@ -458,27 +515,27 @@ pub(super) fn add_incomplete_proxy_edge(
     );
     parent.conditional |= implementation.conditional;
     prepared.hierarchy_edges.push(parent);
-    if implementation.proxy_matches {
-        if let Some((occurrence_id, span)) = &implementation.proxy_occurrence {
-            prepared
-                .placeholder_updates
-                .push(PreparedPlaceholderUpdate {
-                    occurrence_id: *occurrence_id,
-                    file_id: implementation.file_id,
-                    span: span.clone(),
-                    target_class_ids,
-                    provenance: format!(
-                        "xenforo_generated_placeholder;{};incomplete",
-                        issue_provenance(pending, &reason)
-                    ),
-                });
-        }
+    if implementation.proxy_matches
+        && let Some((occurrence_id, span)) = &implementation.proxy_occurrence
+    {
+        prepared
+            .placeholder_updates
+            .push(PreparedPlaceholderUpdate {
+                occurrence_id: *occurrence_id,
+                file_id: implementation.file_id,
+                span: span.clone(),
+                target_class_ids,
+                provenance: format!(
+                    "xenforo_generated_placeholder;{};incomplete",
+                    issue_provenance(pending, reason)
+                ),
+            });
     }
     push_issue(
         prepared,
         Some(implementation.definition_id),
         pending,
-        issue_provenance(pending, &reason),
+        &issue_provenance(pending, reason),
     );
     Ok(())
 }
@@ -498,20 +555,20 @@ fn add_incomplete_registration(
         evidence.priority,
         tie_priority,
     ));
-    if implementation.proxy_matches {
-        if let Some((occurrence_id, span)) = &implementation.proxy_occurrence {
-            prepared
-                .placeholder_updates
-                .push(PreparedPlaceholderUpdate {
-                    occurrence_id: *occurrence_id,
-                    file_id: implementation.file_id,
-                    span: span.clone(),
-                    target_class_ids: Vec::new(),
-                    provenance: format!(
-                        "xenforo_generated_placeholder;{reason};runtime_order_unverified"
-                    ),
-                });
-        }
+    if implementation.proxy_matches
+        && let Some((occurrence_id, span)) = &implementation.proxy_occurrence
+    {
+        prepared
+            .placeholder_updates
+            .push(PreparedPlaceholderUpdate {
+                occurrence_id: *occurrence_id,
+                file_id: implementation.file_id,
+                span: span.clone(),
+                target_class_ids: Vec::new(),
+                provenance: format!(
+                    "xenforo_generated_placeholder;{reason};runtime_order_unverified"
+                ),
+            });
     }
     push_registration_issue(
         prepared,
@@ -526,7 +583,7 @@ pub(super) fn push_issue(
     prepared: &mut PreparedChainProjection,
     child_class_id: Option<i64>,
     pending: &PendingRow<'_>,
-    provenance: String,
+    provenance: &str,
 ) {
     prepared.issues.push(PreparedChainIssue {
         child_class_id,

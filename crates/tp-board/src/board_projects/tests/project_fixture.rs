@@ -88,7 +88,7 @@ impl ProjectFixture {
 
     pub fn resolve(&mut self, host: &str) -> Vec<ResolvedProject> {
         self.resolver
-            .resolve(&self.config, host, QueryDeadline::start())
+            .resolve(&self.config, host, &QueryDeadline::start())
             .unwrap()
     }
 }

@@ -85,7 +85,10 @@ fn workspace_sources(root: &Path) -> Vec<PathBuf> {
     let mut found = rust_sources(&root.join("src"));
     for entry in std::fs::read_dir(root.join("crates")).unwrap() {
         let path = entry.unwrap().path();
-        if path.file_name().is_some_and(|name| name == "tp-test-support") {
+        if path
+            .file_name()
+            .is_some_and(|name| name == "tp-test-support")
+        {
             continue;
         }
         found.extend(rust_sources(&path.join("src")));

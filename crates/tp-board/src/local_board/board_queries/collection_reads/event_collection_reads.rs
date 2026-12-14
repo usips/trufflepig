@@ -111,7 +111,10 @@ pub(in crate::local_board) fn history(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "query parameters mirror BoardOp::Entries filter and keyset window"
+)]
 pub(in crate::local_board) fn entries_page(
     conn: &Connection,
     plan: Option<PlanId>,

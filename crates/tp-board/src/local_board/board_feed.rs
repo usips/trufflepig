@@ -161,6 +161,10 @@ pub(super) fn inbox(
 }
 
 /// Reads addressed work and open reminders without changing session or claim state.
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split pending notice hydration and generation calculation"
+)]
 pub(super) fn pending(
     conn: &Connection,
     ctx: &WriteContext,
@@ -311,6 +315,10 @@ pub(super) fn pending(
     ))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single pending-candidate SQL CTE template"
+)]
 fn pending_candidates() -> String {
     let identity = "?2";
     let user = "?3";

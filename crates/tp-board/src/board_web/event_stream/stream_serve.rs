@@ -15,6 +15,10 @@ use std::{
 };
 
 impl EventStreams {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split EventStreams::serve replay and live-tail loop"
+    )]
     pub(super) fn serve(
         &self,
         mut socket: TcpStream,

@@ -94,9 +94,7 @@ fn failed_schema_eight_migration_rolls_back_and_reopens_after_repair() {
         .unwrap();
     drop(legacy);
 
-    let error = open(&path)
-        .err()
-        .expect("conflicting index must reject migration");
+    let error = open(&path).expect_err("conflicting index must reject migration");
     assert!(error.to_string().contains("events_manual_commit_lookup"));
     let rolled_back = Connection::open(&path).unwrap();
     let version: i64 = rolled_back

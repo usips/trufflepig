@@ -132,7 +132,7 @@ pub(super) const REFUSAL_DRAIN_LIMIT: usize = 16;
 /// Admits one drain thread while fewer than `limit` are running.
 pub(super) fn try_admit_drain(active: &AtomicUsize, limit: usize) -> bool {
     active
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < limit).then_some(active + 1)
         })
         .is_ok()

@@ -29,6 +29,7 @@ pub(crate) fn dir_from(
 
 /// The login session's `/run/user/<uid>` when it exists, is owned by us,
 /// and is mode 0700.
+#[expect(unsafe_code, reason = "query current uid via libc::getuid")]
 fn login_session_runtime_dir() -> Option<PathBuf> {
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
@@ -52,6 +53,7 @@ pub(crate) fn spool_dir_from(get: impl Fn(&str) -> Option<OsString>, uid: u32) -
 }
 
 /// Spool directory for sandboxed clients; `/tmp` is what such sandboxes leave writable.
+#[expect(unsafe_code, reason = "query current uid via libc::getuid")]
 pub fn spool_dir() -> PathBuf {
     // SAFETY: getuid has no preconditions and cannot fail.
     spool_dir_from(|name| std::env::var_os(name), unsafe { libc::getuid() })

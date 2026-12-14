@@ -93,6 +93,10 @@ impl BoardReply {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", content = "data", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "debt: P98.9 box large BoardResult variants in layout pass"
+)]
 pub enum BoardResult {
     Session(SessionRecord),
     Bye(ByeReply),

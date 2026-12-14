@@ -25,7 +25,7 @@ fn plan_filtered_stream_replays_annotated_relevance_and_advances_cursor() {
     let data = replay
         .lines()
         .filter_map(|line| line.strip_prefix("data: "))
-        .last()
+        .next_back()
         .unwrap();
     let delivered: EventRecord = serde_json::from_str(data).unwrap();
     assert_eq!(delivered.kind, EntryKind::Commit);

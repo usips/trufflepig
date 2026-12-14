@@ -59,7 +59,7 @@ pub(super) fn send_response_until(
         retry_after_seconds: None,
         allow: None,
     };
-    write_response(stream, headers, body, deadline)
+    write_response(stream, &headers, body, deadline)
 }
 
 /// 405 replies list the methods the route permits.
@@ -74,7 +74,7 @@ pub(crate) fn send_method_refusal(
         retry_after_seconds: None,
         allow: Some(allow),
     };
-    write_response(stream, headers, body, Instant::now() + WRITE_TIMEOUT)
+    write_response(stream, &headers, body, Instant::now() + WRITE_TIMEOUT)
 }
 
 pub(crate) fn send_unavailable(
@@ -83,23 +83,23 @@ pub(crate) fn send_unavailable(
     body: &[u8],
 ) -> io::Result<()> {
     let headers = ResponseHeaders::unavailable(retry_after_seconds);
-    write_response(stream, headers, body, Instant::now() + WRITE_TIMEOUT)
+    write_response(stream, &headers, body, Instant::now() + WRITE_TIMEOUT)
 }
 
 /// Precompute once for the accept loop's single nonblocking busy-response write.
 pub(crate) fn unavailable_response(retry_after_seconds: u32, body: &[u8]) -> Vec<u8> {
     let header = encode_headers(
-        ResponseHeaders::unavailable(retry_after_seconds),
+        &ResponseHeaders::unavailable(retry_after_seconds),
         body.len(),
     )
     .expect("fixed JSON response headers are valid");
-    response_bytes(header, body)
+    response_bytes(&header, body)
 }
 
 /// Precompute a fixed JSON response with the shared response security headers.
 pub(crate) fn fixed_json_response(status: u16, body: &[u8]) -> Vec<u8> {
     let header = encode_headers(
-        ResponseHeaders {
+        &ResponseHeaders {
             status,
             content_type: "application/json",
             retry_after_seconds: None,
@@ -108,10 +108,10 @@ pub(crate) fn fixed_json_response(status: u16, body: &[u8]) -> Vec<u8> {
         body.len(),
     )
     .expect("fixed JSON response headers are valid");
-    response_bytes(header, body)
+    response_bytes(&header, body)
 }
 
-fn response_bytes(header: String, body: &[u8]) -> Vec<u8> {
+fn response_bytes(header: &str, body: &[u8]) -> Vec<u8> {
     let mut response = Vec::with_capacity(header.len() + body.len());
     response.extend_from_slice(header.as_bytes());
     response.extend_from_slice(body);
@@ -120,7 +120,7 @@ fn response_bytes(header: String, body: &[u8]) -> Vec<u8> {
 
 fn write_response(
     stream: &mut TcpStream,
-    headers: ResponseHeaders<'_>,
+    headers: &ResponseHeaders<'_>,
     body: &[u8],
     deadline: Instant,
 ) -> io::Result<()> {
@@ -129,8 +129,8 @@ fn write_response(
     write_before(stream, body, deadline)
 }
 
-fn encode_headers(headers: ResponseHeaders<'_>, content_length: usize) -> io::Result<String> {
-    let ResponseHeaders {
+fn encode_headers(headers: &ResponseHeaders<'_>, content_length: usize) -> io::Result<String> {
+    let &ResponseHeaders {
         status,
         content_type,
         retry_after_seconds,

@@ -21,11 +21,16 @@ pub(super) fn require_owned_listener(address: &SocketAddr) -> Result<()> {
     require_owned_listener_at(address, table)
 }
 
+#[expect(unsafe_code, reason = "query effective uid via POSIX geteuid")]
+fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 fn require_owned_listener_at(address: &SocketAddr, table: &Path) -> Result<()> {
     let content = std::fs::read_to_string(table)
         .with_coded_context(|| coded!(BoardUnavailable, "cannot inspect {}", table.display()))?;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let euid = unsafe { libc::geteuid() };
+    let euid = current_euid();
     match listener_uid(&content, address) {
         Some(uid) if uid == euid => Ok(()),
         Some(uid) => bail!(coded!(
@@ -133,8 +138,7 @@ mod tests {
     fn owned_listen_row_is_accepted_and_foreign_uid_is_refused() {
         let directory = tp_test_support::scratch("web-listener-");
         let address: SocketAddr = "127.0.0.1:7341".parse().unwrap();
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let euid = unsafe { libc::geteuid() };
+        let euid = current_euid();
         let table = write_table(&directory, &[row("0100007F:1CAD", "0A", euid)]);
         require_owned_listener_at(&address, &table).unwrap();
         let foreign = write_table(&directory, &[row("0100007F:1CAD", "0A", euid + 1)]);
@@ -146,8 +150,7 @@ mod tests {
     fn non_listen_states_and_other_addresses_do_not_count() {
         let directory = tp_test_support::scratch("web-listener-");
         let address: SocketAddr = "127.0.0.1:7341".parse().unwrap();
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let euid = unsafe { libc::geteuid() };
+        let euid = current_euid();
         let rows = [
             row("0100007F:1CAD", "06", euid), // same address, TIME_WAIT
             row("0100007F:1CAE", "0A", euid), // different port, LISTEN
@@ -163,8 +166,7 @@ mod tests {
     fn ipv6_loopback_rows_parse_from_tcp6_tables() {
         let directory = tp_test_support::scratch("web-listener-");
         let address: SocketAddr = "[::1]:7341".parse().unwrap();
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let euid = unsafe { libc::geteuid() };
+        let euid = current_euid();
         let table = write_table(
             &directory,
             &[row("00000000000000000000000001000000:1CAD", "0A", euid)],

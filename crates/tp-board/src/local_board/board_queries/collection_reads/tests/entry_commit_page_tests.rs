@@ -4,6 +4,10 @@ use crate::board_protocol::{BoardOp, BoardRequest, CommitCoauthor, CommitPlanLin
 use tp_core::identity::GitOid;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step commit entry paging test"
+)]
 fn collection_entries_page_shared_sequence_commits_without_skips() {
     let (_directory, mut board) = database();
     let root = GitOid::parse("1111111111111111111111111111111111111111").unwrap();

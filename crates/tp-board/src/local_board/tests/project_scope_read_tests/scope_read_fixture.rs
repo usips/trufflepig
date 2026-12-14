@@ -136,6 +136,10 @@ impl ScopeFixture {
         self.board.handle(&request).unwrap()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split scoped read assertion fixture helper"
+    )]
     pub(super) fn assert_reads(&mut self, scope: Value, admitted: &[PlanId]) {
         let expected: BTreeSet<_> = admitted.iter().copied().collect();
         let reply = self.read(

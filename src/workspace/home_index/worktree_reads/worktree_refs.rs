@@ -22,6 +22,10 @@ use tp_index::{
 impl ParentFallback {
     /// Updates `parent` reference sites against worktree bytes and discovers
     /// newly added sites in divergent files.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single worktree reference recheck and divergent-file discovery pass"
+    )]
     pub(super) fn worktree_refs(
         &mut self,
         store: &Store,
@@ -52,7 +56,8 @@ impl ParentFallback {
         let remaining = deadline.remaining();
         let recheck_deadline = deadline.capped(remaining.saturating_sub(remaining / 4));
         let cross_file = search::refs_requires_cross_file_resolution(query);
-        let mut prefilter = search::LiteralPrefilter::for_name(search::reference_target_name(query));
+        let mut prefilter =
+            search::LiteralPrefilter::for_name(search::reference_target_name(query));
         let mut changed: Vec<(String, Option<Vec<u8>>)> =
             Vec::with_capacity(divergent.len().min(MAX_RECHECKED_FILES));
         let mut selected: HashSet<String> =
@@ -85,8 +90,9 @@ impl ParentFallback {
                 }
                 continue;
             }
-            let read = decode_path(path)
-                .and_then(|relative| source::read_contained(root, &relative, source::MAX_READ_BYTES));
+            let read = decode_path(path).and_then(|relative| {
+                source::read_contained(root, &relative, source::MAX_READ_BYTES)
+            });
             let bytes = match read {
                 Ok(bytes) => bytes,
                 Err(error) if path_missing(&error) => {

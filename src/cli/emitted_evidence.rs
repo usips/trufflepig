@@ -57,16 +57,20 @@ impl SavedEntries {
         }
     }
 
-    fn resolve(&self, handle: &ResultHandle) -> Option<ResolvedEntry> {
+    fn resolve(&self, handle: ResultHandle) -> Option<ResolvedEntry> {
         if self.deadline.expired() {
             return None;
         }
-        if let Some(connection) = &self.workspace {
-            if let Some(resolved) = resolve_workspace(connection, handle, &self.deadline) {
-                return Some(resolved);
-            }
+        if let Some(connection) = &self.workspace
+            && let Some(resolved) = resolve_workspace(connection, handle, &self.deadline)
+        {
+            return Some(resolved);
         }
-        let set = self.singleton.as_ref()?.load(&handle.set.to_string()).ok()?;
+        let set = self
+            .singleton
+            .as_ref()?
+            .load(&handle.set.to_string())
+            .ok()?;
         let entry = set.hits.get(handle.ordinal.checked_sub(1)?)?.clone();
         Some(ResolvedEntry {
             owner_root: encode_path(&self.root),
@@ -105,7 +109,7 @@ struct WorkspacePayload {
 
 fn resolve_workspace(
     connection: &Connection,
-    handle: &ResultHandle,
+    handle: ResultHandle,
     deadline: &QueryDeadline,
 ) -> Option<ResolvedEntry> {
     if deadline.expired() {
@@ -148,7 +152,7 @@ pub(super) fn capture_emitted(
     requested_target: Option<&str>,
 ) {
     let mut resolve = |handle: &ResultHandle| match saved {
-        Some(saved) => saved.resolve(handle).ok_or_else(|| {
+        Some(saved) => saved.resolve(*handle).ok_or_else(|| {
             if saved.deadline.expired() {
                 LookupFailure::Expired
             } else {
@@ -166,6 +170,10 @@ enum LookupFailure {
     Unavailable,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single audit capture pass over emitted JSON and lines payloads"
+)]
 fn capture_emitted_with_resolver(
     root: &Path,
     response: &str,
@@ -207,10 +215,10 @@ fn capture_emitted_with_resolver(
             event.emitted.push(identity);
         }
     }
-    if let Some(hit) = value.get("hit") {
-        if let Some(identity) = resolved_identity(resolve, event, hit, false, None) {
-            event.emitted.push(identity);
-        }
+    if let Some(hit) = value.get("hit")
+        && let Some(identity) = resolved_identity(resolve, event, hit, false, None)
+    {
+        event.emitted.push(identity);
     }
     if let Some(edges) = value["relationships"].as_array() {
         if edges.len() > 50 {
@@ -292,7 +300,7 @@ fn capture_emitted_with_resolver(
                 // source body is still the final response's own identity.
                 requested_target
                     .is_some_and(|target| base_handle(target).is_none())
-                    .then(|| direct_identity(&repository, &value))
+                    .then(|| direct_identity(repository, &value))
                     .flatten()
             })
         {

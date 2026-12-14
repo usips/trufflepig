@@ -5,6 +5,7 @@ use crate::{
     board_ids::{BoardRef, TaskId},
     board_protocol::{BoardReceiptState, BoardRequestKey, ClaimDelegate, ClaimResume},
     board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle},
+    local_board::{BOARD_WRITE_RECEIPT_RETENTION_SECS, sql_number},
 };
 use std::time::Duration;
 use tp_core::request_context::HarnessLabel;

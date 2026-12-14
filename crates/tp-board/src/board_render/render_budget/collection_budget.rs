@@ -31,7 +31,7 @@ pub(in crate::board_render) fn render_collections(
         let (candidate, omitted) = prefix(reply, 1, 0, true);
         budget.fits(&render_complete(
             &candidate,
-            omitted,
+            &omitted,
             None,
             next_hint(&candidate.result, project),
             budget,
@@ -43,7 +43,7 @@ pub(in crate::board_render) fn render_collections(
         let (candidate, omitted) = prefix(reply, count, claims, with_nested);
         render_complete(
             &candidate,
-            omitted,
+            &omitted,
             None,
             next_hint(&candidate.result, project),
             budget,
@@ -69,6 +69,10 @@ pub(in crate::board_render) fn render_collections(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive collection BoardResult prefix-trimming match"
+)]
 fn prefix(
     reply: &BoardReply,
     count: usize,

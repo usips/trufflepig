@@ -36,7 +36,7 @@ fn branch_and_main_and_linked_detached_commits_are_all_scanned() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -65,7 +65,7 @@ fn missing_common_directory_is_removed_only_after_grace() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();

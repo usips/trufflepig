@@ -112,6 +112,51 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             parts.push(format!("{} {value}", key.trim_end_matches("_files")));
         }
     }
+    if let Some(partial) = partial_coverage_summary(coverage) {
+        parts.push(partial);
+    }
+    for (label, key, reason) in [
+        ("semantic", "semantic_status", "semantic_reason"),
+        ("rerank", "rerank_status", "rerank_reason"),
+    ] {
+        if let Some(status) = coverage[key].as_str()
+            && status != "ready"
+            && !unconfigured(coverage[reason].as_str())
+        {
+            parts.push(format!("{label} {status}"));
+        }
+    }
+    if coverage.get("semantic_preparation_error").is_some() {
+        parts.push("semantic preparation_error".to_owned());
+    }
+    if let Some(endpoint) = coverage["endpoint"].as_str() {
+        parts.push(format!("endpoint {endpoint}"));
+    }
+    if let Some(progress) = coverage
+        .get("index_progress")
+        .and_then(index_progress_summary)
+    {
+        parts.push(progress);
+    }
+    if coverage["state"] == "parent_fallback" {
+        if let Some(served_from) = coverage["served_from"].as_str() {
+            parts.push(format!("worktree index warming; served from {served_from}"));
+        }
+        if let Some(differing_hits) = coverage["differing_hits"].as_u64()
+            && differing_hits > 0
+        {
+            parts.push(format!("{differing_hits} differing hits"));
+        }
+    }
+    if let Some(diagnosis) = coverage["filter_diagnosis"].as_str() {
+        parts.push(diagnosis.to_owned());
+    }
+    parts.extend(crate::search::reference_summary(coverage));
+    parts.join("; ")
+}
+
+fn partial_coverage_summary(coverage: &Value) -> Option<String> {
+    let count = |key: &str| coverage[key].as_u64().unwrap_or(0);
     let mut partial = Vec::with_capacity(4);
     let unsearched = count("current_source_unsearched");
     let unsearched_unknown = coverage["current_source"]["unsearched_unknown"] == true;
@@ -154,50 +199,13 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             partial.push(format!("{label} {value}"));
         }
     }
-    if !partial.is_empty() {
-        if let Some(paths) = format_unsearched_paths(coverage) {
-            partial.push(format!("paths: {paths}"));
-        }
-        parts.push(format!("partial ({})", partial.join("; ")));
+    if partial.is_empty() {
+        return None;
     }
-    for (label, key, reason) in [
-        ("semantic", "semantic_status", "semantic_reason"),
-        ("rerank", "rerank_status", "rerank_reason"),
-    ] {
-        if let Some(status) = coverage[key].as_str()
-            && status != "ready"
-            && !unconfigured(coverage[reason].as_str())
-        {
-            parts.push(format!("{label} {status}"));
-        }
+    if let Some(paths) = format_unsearched_paths(coverage) {
+        partial.push(format!("paths: {paths}"));
     }
-    if coverage.get("semantic_preparation_error").is_some() {
-        parts.push("semantic preparation_error".to_owned());
-    }
-    if let Some(endpoint) = coverage["endpoint"].as_str() {
-        parts.push(format!("endpoint {endpoint}"));
-    }
-    if let Some(progress) = coverage
-        .get("index_progress")
-        .and_then(index_progress_summary)
-    {
-        parts.push(progress);
-    }
-    if coverage["state"] == "parent_fallback" {
-        if let Some(served_from) = coverage["served_from"].as_str() {
-            parts.push(format!("worktree index warming; served from {served_from}"));
-        }
-        if let Some(differing_hits) = coverage["differing_hits"].as_u64()
-            && differing_hits > 0
-        {
-            parts.push(format!("{differing_hits} differing hits"));
-        }
-    }
-    if let Some(diagnosis) = coverage["filter_diagnosis"].as_str() {
-        parts.push(diagnosis.to_owned());
-    }
-    parts.extend(crate::search::reference_summary(coverage));
-    parts.join("; ")
+    Some(format!("partial ({})", partial.join("; ")))
 }
 
 /// Summarizes retained index preparation without presenting it as published
@@ -225,7 +233,7 @@ pub fn page_text<'a>(
     entries: impl ExactSizeIterator<Item = (Option<&'a str>, &'a ResultEntry)>,
     detail: HitDetail,
     coverage: &str,
-    next: Option<NextCommand<'_>>,
+    next: Option<&NextCommand<'_>>,
     truncated: bool,
 ) -> String {
     let mut out = String::with_capacity(entries.len() * 160 + coverage.len() + 64);
@@ -413,11 +421,12 @@ mod tests {
     fn page_text_ends_with_coverage_and_footer() {
         let entries = [hit("a"), hit("b")];
         let next = next_cursor("000000000000", 0, 2, 5).unwrap();
+        let command = more_command(&next, 0, 2, 2);
         let text = page_text(
             entries.iter().map(|entry| (None, entry)),
             named(true),
             "indexed 1/1",
-            Some(more_command(&next, 0, 2, 2)),
+            Some(&command),
             true,
         );
         let lines: Vec<_> = text.lines().collect();

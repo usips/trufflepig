@@ -343,20 +343,19 @@ fn publication_copies_staged_columns_by_name() {
     )
     .unwrap();
 
-    type FileRow = (i64, String, String, String, String, i64);
-    let file: FileRow = store
+    let file: (i64, String, String, String, String, i64) = store
         .conn
         .query_row(
             "SELECT id,path,revision,language,status,bytes FROM files",
             [],
-            |row| {
+            |r| {
                 Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
                 ))
             },
         )
@@ -377,24 +376,20 @@ fn publication_copies_staged_columns_by_name() {
         .query_row(
             "SELECT stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device FROM files",
             [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .unwrap();
     assert_eq!(stat, (2, 6, 7, 8, 9));
+    assert_permuted_publication_rows(&store);
+}
+
+fn assert_permuted_publication_rows(store: &Store) {
     let occurrence: (i64, String, String, String) = store
         .conn
         .query_row(
             "SELECT file_id,name,candidates,provenance FROM occurrences WHERE id=11",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap();
     assert_eq!(
@@ -406,7 +401,7 @@ fn publication_copies_staged_columns_by_name() {
         .query_row(
             "SELECT rowid FROM documents WHERE documents MATCH 'expanded:rs'",
             [],
-            |row| row.get(0),
+            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(matched, 13);
@@ -415,7 +410,7 @@ fn publication_copies_staged_columns_by_name() {
         .query_row(
             "SELECT version FROM extraction_cache WHERE revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
             [],
-            |row| row.get(0),
+            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(version, 1);

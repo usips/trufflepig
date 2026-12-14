@@ -86,7 +86,7 @@ fn normalized_markdown_and_body_preserve_client_context_and_ssot() {
     proposal.board.body = Some(PathBuf::from("also-client-only.md"));
     let change = fixture
         .run_options(
-            proposal,
+            &proposal,
             "codex",
             "actual-session",
             Some("# Changed\n- New body\n"),
@@ -124,7 +124,7 @@ fn feedback_forwarding_keeps_audit_body_and_model_claims_with_local_repo_context
     options.board.recent_calls = Some(audit.into());
     let body = "Tried show.\nGot stale_source.\nUsed a targeted read.\n";
     fixture
-        .run_options(options, "codex", "feedback-session", Some(body))
+        .run_options(&options, "codex", "feedback-session", Some(body))
         .unwrap();
     let listed = fixture.run(&["feedback", "ls", "--open"], "codex", "feedback-session");
     let reports = data(&listed)["feedback"].as_array().unwrap();

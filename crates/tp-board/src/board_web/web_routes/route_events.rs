@@ -37,7 +37,7 @@ pub(super) fn stream_subscription(
             }
         }
         Err(error) => {
-            let status = send_board_error(&mut stream, error);
+            let status = send_board_error(&mut stream, &error);
             let mut audit = audit;
             audit.finish(status);
             status

@@ -1,4 +1,4 @@
-use super::*;
+use super::{ByteSpan, History, Result, ResultEntry, Target, ensure_diff_capacity, source_diff};
 use tp_core::coded_error::CodedContext;
 
 pub(super) fn symbol_entries(

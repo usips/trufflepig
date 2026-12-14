@@ -508,6 +508,10 @@ fn worker_end_requires_manager_authority_and_preserves_its_note() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step worker bye lifecycle scenario test"
+)]
 fn worker_bye_stops_only_its_node_and_ends_its_lead_claims() {
     let database = ClaimDatabase::new();
     let mut conn = database.connect();
@@ -558,7 +562,7 @@ fn worker_bye_stops_only_its_node_and_ends_its_lead_claims() {
     )
     .unwrap();
 
-    let first = write(&mut conn, &worker_actor, 1010, |tx, ctx| bye(tx, ctx)).unwrap();
+    let first = write(&mut conn, &worker_actor, 1010, bye).unwrap();
     let BoardResult::Bye(first_bye) = first.result else {
         panic!("expected bye result")
     };
@@ -623,7 +627,7 @@ fn worker_bye_stops_only_its_node_and_ends_its_lead_claims() {
         })
         .unwrap();
     assert_eq!(first_bye_events, 1);
-    let second = write(&mut conn, &worker_actor, 1011, |tx, ctx| bye(tx, ctx)).unwrap();
+    let second = write(&mut conn, &worker_actor, 1011, bye).unwrap();
     let BoardResult::Bye(second_bye) = second.result else {
         panic!("expected idempotent bye result")
     };
@@ -677,7 +681,7 @@ fn lead_bye_ends_its_claim_and_preserves_review_and_done_cards() {
     )
     .unwrap();
 
-    write(&mut conn, &lead, 1010, |tx, ctx| bye(tx, ctx)).unwrap();
+    write(&mut conn, &lead, 1010, bye).unwrap();
 
     let history =
         read_claims_window(&conn, doing_task.plan, i64::MIN, i64::MAX, 1010, 120).unwrap();

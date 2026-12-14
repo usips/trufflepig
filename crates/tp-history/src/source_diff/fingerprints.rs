@@ -85,8 +85,7 @@ pub fn diff_fingerprints(
 pub fn correspond_fingerprints(
     before: &[FingerprintFact],
     after: &[FingerprintFact],
-    before_complete: bool,
-    after_complete: bool,
+    both_complete: bool,
     before_lines: Option<&FingerprintLines>,
     after_lines: Option<&FingerprintLines>,
 ) -> Result<Vec<DeclarationCorrespondence>> {
@@ -125,7 +124,7 @@ pub fn correspond_fingerprints(
         &after_facts,
         before_lines.map_or(&[0], |lines| lines.offsets.as_slice()),
         after_lines.map_or(&[0], |lines| lines.offsets.as_slice()),
-        before_complete && after_complete,
+        both_complete,
         &diff,
     ))
 }

@@ -139,6 +139,10 @@ pub fn write_slow_reconcile_fixture(root: &Path, name: &str) {
 }
 
 /// A listening Unix socket with a zero backlog so a second connect stalls.
+#[expect(
+    unsafe_code,
+    reason = "raw AF_UNIX bind and listen(0) syscall not exposed by std"
+)]
 pub fn backlog_zero_listener(path: &Path) -> UnixListener {
     let bytes = path.as_os_str().as_bytes();
     // SAFETY: sockaddr_un is a plain C POD struct valid when zero-initialized.

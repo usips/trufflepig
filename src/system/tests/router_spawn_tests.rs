@@ -114,7 +114,7 @@ fn status_probe_uses_spool_without_a_runtime_directory() {
         &spool,
         &["system".into(), "status".into()],
         &RequestContext::new(None, None),
-        QueryDeadline::after(Duration::from_secs(2)),
+        &QueryDeadline::after(Duration::from_secs(2)),
     );
     stopped.store(true, Ordering::Release);
     worker.join().unwrap();
@@ -144,13 +144,13 @@ fn managed_start_waits_for_the_unit_router_without_a_child() {
     let worker = std::cell::RefCell::new(None);
     let spawned_before = tp_core::background_process::spawned_count();
     let ensured = ensure_until(
-        QueryDeadline::after(Duration::from_secs(10)),
+        &QueryDeadline::after(Duration::from_secs(10)),
         Duration::from_secs(10),
         |deadline| {
             managed_unit::start_router_with(
                 Some(&unit),
                 &runtime,
-                &deadline,
+                deadline,
                 |args| {
                     if args.contains(&"start") {
                         *worker.borrow_mut() = Some(std::thread::spawn(|| {
@@ -193,13 +193,13 @@ fn unit_that_fails_at_startup_bails_before_the_deadline() {
     ]);
     let started = Instant::now();
     let error = ensure_until(
-        QueryDeadline::after(Duration::from_secs(10)),
+        &QueryDeadline::after(Duration::from_secs(10)),
         Duration::from_secs(10),
         |deadline| {
             managed_unit::start_router_with(
                 Some(&unit),
                 &runtime,
-                &deadline,
+                deadline,
                 |args| systemctl.run(args),
                 || panic!("the unit owns this router; no detached spawn"),
             )
@@ -230,13 +230,13 @@ fn unit_that_keeps_restarting_bails_once_nrestarts_passes_its_baseline() {
     ]);
     let started = Instant::now();
     let error = ensure_until(
-        QueryDeadline::after(Duration::from_secs(10)),
+        &QueryDeadline::after(Duration::from_secs(10)),
         Duration::from_secs(10),
         |deadline| {
             managed_unit::start_router_with(
                 Some(&unit),
                 &runtime,
-                &deadline,
+                deadline,
                 |args| systemctl.run(args),
                 || panic!("the unit owns this router; no detached spawn"),
             )

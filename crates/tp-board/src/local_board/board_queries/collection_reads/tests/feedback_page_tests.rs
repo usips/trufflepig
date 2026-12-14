@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step feedback page filtering test"
+)]
 fn collection_feedback_pages_filter_states_and_keep_frozen_shared_sequences() {
     let (_directory, mut board) = database();
     let repo = register_repositories(&board.conn);

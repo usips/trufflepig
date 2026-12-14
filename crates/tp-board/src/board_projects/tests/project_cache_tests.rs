@@ -131,7 +131,7 @@ fn missing_registry_is_empty_and_malformed_registry_is_an_error() {
     assert!(
         fixture
             .resolver
-            .resolve(&fixture.config, "fixture-host", QueryDeadline::start())
+            .resolve(&fixture.config, "fixture-host", &QueryDeadline::start())
             .is_err()
     );
     assert!(!fixture.config.db_path.exists());
@@ -145,7 +145,7 @@ fn expired_project_resolution_does_not_create_storage() {
         .resolve(
             &fixture.config,
             "fixture-host",
-            QueryDeadline::after(Duration::ZERO),
+            &QueryDeadline::after(Duration::ZERO),
         )
         .unwrap_err();
     assert!(error.message.contains("timed_out"));

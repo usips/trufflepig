@@ -237,10 +237,11 @@ fn exact_renames<'a>(
         .count();
     let mut renames = HashMap::with_capacity(candidates);
     for (revision, path) in before_unique {
-        if let (Some(path), Some(Some(after_path))) = (path, after_unique.get(&revision)) {
-            if !after.files.contains_key(path) && !before.files.contains_key(*after_path) {
-                renames.insert(path, *after_path);
-            }
+        if let (Some(path), Some(Some(after_path))) = (path, after_unique.get(&revision))
+            && !after.files.contains_key(path)
+            && !before.files.contains_key(*after_path)
+        {
+            renames.insert(path, *after_path);
         }
     }
     renames
@@ -254,13 +255,12 @@ fn source_changes(before: &SessionFile, after: &SessionFile) -> Result<Value> {
 }
 
 fn fact_changes(before: &SessionFile, after: &SessionFile) -> Result<Value> {
-    let before_facts: Vec<_> = before.facts.iter().map(|fact| fact.fact.clone()).collect();
-    let after_facts: Vec<_> = after.facts.iter().map(|fact| fact.fact.clone()).collect();
+    let before_facts: Vec<_> = before.facts.iter().map(|fact| fact.fact).collect();
+    let after_facts: Vec<_> = after.facts.iter().map(|fact| fact.fact).collect();
     let correspondence = correspond_fingerprints(
         &before_facts,
         &after_facts,
-        before.status == "complete",
-        after.status == "complete",
+        before.status == "complete" && after.status == "complete",
         Some(&before.lines),
         Some(&after.lines),
     )?;

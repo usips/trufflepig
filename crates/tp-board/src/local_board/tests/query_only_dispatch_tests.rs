@@ -22,6 +22,10 @@ fn show_uses_read_connection_while_writer_transaction_is_held() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step readonly dispatch scenario test"
+)]
 fn readonly_dispatch_leaves_actors_sessions_and_claims_untouched() {
     let (mut board, path) = database();
     let created = new_plan(&mut board, actor("human", "h1"), "Read evidence");
@@ -125,14 +129,13 @@ fn readonly_dispatch_leaves_actors_sessions_and_claims_untouched() {
             .unwrap(),
         9
     );
-    assert_eq!(
+    assert!(
         board
             .reader
             .as_ref()
             .unwrap()
             .pragma_query_value(None, "query_only", |row| row.get::<_, bool>(0))
-            .unwrap(),
-        true
+            .unwrap()
     );
     board.conn.execute_batch("ROLLBACK").unwrap();
     drop(board);

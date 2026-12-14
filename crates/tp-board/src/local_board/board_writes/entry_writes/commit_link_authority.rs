@@ -1,6 +1,11 @@
 //! Manual link authority and relink dedupe decisions.
 
-use super::*;
+use super::{
+    AuthorityRole, AuthoritySource, BoardActor, BoardError, BoardErrorCode, EntryDraft, EntryId,
+    EntryKind, EventSeq, LinkedCommit, LocalBoard, OptionalExtension, PlanId, RepoKey, TaskId,
+    Transaction, WriteContext, bounded_summary, insert_entry, invalid, params, sql_error,
+    sql_number, sqlite_u64,
+};
 
 impl LocalBoard {
     /// Checks manual link authority without creating actor or event state.
@@ -84,7 +89,7 @@ pub(in crate::local_board) fn plan_commit_entry(
 pub(in crate::local_board) fn task_link_receipt(
     tx: &Transaction<'_>,
     repo: &RepoKey,
-    oid: tp_core::identity::GitOid,
+    oid: &tp_core::identity::GitOid,
     task: TaskId,
 ) -> Result<Option<TaskLinkReceipt>, BoardError> {
     let row: Option<(String, Option<i64>)> = tx

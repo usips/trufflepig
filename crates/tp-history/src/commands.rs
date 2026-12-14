@@ -5,10 +5,12 @@ mod historical_render;
 mod historical_symbols;
 use historical_symbols::{symbol_correspondence, symbol_entries};
 
-use super::*;
 use super::{
+    GitOid, History, OutputBudget, Result, Store, Value,
     comparison::{self, FileChange},
-    targets::{Selection, Target},
+    source_diff, staging,
+    targets::{self, Selection, Target},
+    working_tree,
 };
 use anyhow::Context;
 use serde_json::json;
@@ -31,7 +33,7 @@ pub(super) fn select(
             )?;
             Ok(Err(results::page(store, &id, 0, 20, budget)?))
         }
-        Some(Selection::Target(target)) => Ok(Ok(Some(target))),
+        Some(Selection::Target(target)) => Ok(Ok(Some(*target))),
         None => Ok(Ok(None)),
     }
 }
@@ -105,6 +107,10 @@ pub(super) fn diff(
     historical_render::scoped_hunks(history, response, budget)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.10 first-parent history traversal and result-set persistence"
+)]
 pub(super) fn hist(
     history: &History,
     store: &mut Store,

@@ -61,6 +61,10 @@ pub(in crate::local_board) fn carve_claim(
     claim_task(tx, ctx, task, Some(scope), ClaimResume::No, None)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split claim_task resume, takeover, and delegation branches"
+)]
 pub(in crate::local_board) fn claim_task(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -159,13 +163,13 @@ pub(in crate::local_board) fn claim_task(
             };
             return Err(invalid(BoardErrorCode::InvalidState, message));
         };
-        if let ClaimResume::Entry(entry) = resume {
-            if previous.record.entry != entry {
-                return Err(invalid(
-                    BoardErrorCode::InvalidReference,
-                    format!("{entry} is not the current claim for {task}"),
-                ));
-            }
+        if let ClaimResume::Entry(entry) = resume
+            && previous.record.entry != entry
+        {
+            return Err(invalid(
+                BoardErrorCode::InvalidReference,
+                format!("{entry} is not the current claim for {task}"),
+            ));
         }
         if previous.record.actor.user != ctx.actor.user
             || previous.record.actor.host != ctx.actor.host
@@ -177,17 +181,18 @@ pub(in crate::local_board) fn claim_task(
             ));
         }
     }
-    if delegation.is_none() && (resume.is_resuming() || scope.is_some()) {
-        if let Some(holder) = holder
+    if delegation.is_none()
+        && (resume.is_resuming() || scope.is_some())
+        && let Some(holder) = holder
             .as_ref()
             .filter(|claim| claim.actor_id == ctx.actor_id)
-        {
-            // The caller already holds the lease: refresh it in place, keeping
-            // the claim row, entry, claimed_at, and bound workers. No event is
-            // written, so the receipt points at the claim entry's own seq.
-            let entry = holder.record.entry;
-            if let Some(text) = scope {
-                tx.execute(
+    {
+        // The caller already holds the lease: refresh it in place, keeping
+        // the claim row, entry, claimed_at, and bound workers. No event is
+        // written, so the receipt points at the claim entry's own seq.
+        let entry = holder.record.entry;
+        if let Some(text) = scope {
+            tx.execute(
                     "UPDATE claims SET scope=?4,last_active=?5 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
                     params![
                         sql_number(task.plan.get()),
@@ -198,8 +203,8 @@ pub(in crate::local_board) fn claim_task(
                     ],
                 )
                 .map_err(sql_error)?;
-            } else {
-                tx.execute(
+        } else {
+            tx.execute(
                     "UPDATE claims SET last_active=?4 WHERE plan_id=?1 AND task_ordinal=?2 AND entry_id=?3 AND ended_at IS NULL",
                     params![
                         sql_number(task.plan.get()),
@@ -209,17 +214,16 @@ pub(in crate::local_board) fn claim_task(
                     ],
                 )
                 .map_err(sql_error)?;
-            }
-            let seq = EventSeq::new(
-                tx.query_row(
-                    "SELECT seq FROM entries WHERE id=?1",
-                    [sql_number(entry.get())],
-                    |row| row_number(row, 0),
-                )
-                .map_err(sql_error)?,
-            );
-            return Ok(ctx.change_reply_at(seq, entry, Some(task.plan), Some(task)));
         }
+        let seq = EventSeq::new(
+            tx.query_row(
+                "SELECT seq FROM entries WHERE id=?1",
+                [sql_number(entry.get())],
+                |row| row_number(row, 0),
+            )
+            .map_err(sql_error)?,
+        );
+        return Ok(ctx.change_reply_at(seq, entry, Some(task.plan), Some(task)));
     }
     let scope = scope
         .or_else(|| {

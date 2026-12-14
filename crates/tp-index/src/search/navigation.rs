@@ -21,13 +21,13 @@ use tp_core::output::OutputBudget;
 
 pub fn context(store: &Store, handle: &str, budget: &OutputBudget) -> Result<String> {
     let (generation, hit) = results::handle(store, handle)?;
-    context_entry(store, generation, hit, budget, &serde_json::json!({}))
+    context_entry(store, generation, &hit, budget, &serde_json::json!({}))
 }
 
 pub fn context_entry(
     store: &Store,
     generation: i64,
-    hit: Hit,
+    hit: &Hit,
     budget: &OutputBudget,
     metadata: &serde_json::Value,
 ) -> Result<String> {
@@ -56,7 +56,7 @@ pub fn context_entry(
             "result source is outside current graph revision; search again"
         ));
     }
-    let inheritance = super::inheritance_context::collect(store, &hit)?;
+    let inheritance = super::inheritance_context::collect(store, hit)?;
     let mut stmt=store.conn.prepare("SELECT r.kind,r.provenance,f.path,r.start,r.end,r.source,r.target FROM relationships r JOIN files f ON f.id=r.file_id WHERE r.source IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3) OR r.target IN (SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.start<=?2 AND d.end>=?3) ORDER BY f.path,r.start,r.kind,r.source,r.target LIMIT 101")?;
     let rows = stmt.query_map(params![hit.path, hit.start as i64, hit.end as i64], |r| {
         Ok((
@@ -137,50 +137,4 @@ pub(super) fn definition_target(store: &Store, id: i64) -> Result<DefinitionTarg
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn owned_context_preserves_provenance_and_rejects_generation_drift() {
-        let root = tp_test_support::scratch_dir();
-        let cache = tp_test_support::scratch_dir();
-        std::fs::write(root.path().join("lib.rs"), "struct Engine {}\n").unwrap();
-        let mut store = Store::open(root.path(), cache.path()).unwrap();
-        store.index().unwrap();
-        let mut set = map(&store, "").unwrap();
-        let mut hit = set.hits.pop().unwrap();
-        hit.handle = format!("{}:1", tp_core::identity::ResultSetId::generate());
-        let metadata = serde_json::json!({"member":"engine"});
-        let budget = OutputBudget::new(600).unwrap();
-        let output =
-            context_entry(&store, set.generation, hit.clone(), &budget, &metadata).unwrap();
-        assert!(budget.fits(&output));
-        let response: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert_eq!(response["member"], "engine");
-        assert_eq!(response["hit"]["handle"], hit.handle);
-
-        assert!(
-            context_entry(
-                &store,
-                set.generation,
-                hit.clone(),
-                &OutputBudget::new(1).unwrap(),
-                &metadata
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("budget_too_small")
-        );
-        std::fs::write(root.path().join("lib.rs"), "struct Replacement {}\n").unwrap();
-        store.index().unwrap();
-        assert!(
-            context_entry(&store, set.generation, hit, &budget, &metadata)
-                .unwrap_err()
-                .to_string()
-                .contains("stale_result")
-        );
-    }
-}
-
-#[cfg(test)]
-mod xfcp_tests;
+mod tests;

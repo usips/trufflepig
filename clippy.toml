@@ -1,0 +1,25 @@
+# Thresholds for the rust-standards size ladder.
+# A crate-local clippy.toml replaces the root one; keep thresholds centralized here.
+
+avoid-breaking-exported-api = false
+too-many-lines-threshold = 100
+
+trivial-copy-size-limit = 16
+pass-by-value-size-limit = 32
+
+# <= 64 B fits one cache line; clippy warns at >= threshold (rusqlite::Error is 64 B).
+enum-variant-size-threshold = 65
+large-error-threshold = 65
+future-size-threshold = 4096
+
+max-struct-bools = 3
+max-fn-params-bools = 1
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+
+disallowed-methods = [
+  { path = "std::env::temp_dir", reason = "test scratch goes under target/t via tp-test-support" },
+]

@@ -105,8 +105,7 @@ fn partial_text(value: &Value) -> String {
         Some(count) if count > 0 => detail.push(format!("{count} unsearched")),
         _ => {}
     }
-    if let Some(paths) =
-        tp_index::results::result_lines::format_unsearched_paths(&value["issues"])
+    if let Some(paths) = tp_index::results::result_lines::format_unsearched_paths(&value["issues"])
     {
         detail.push(format!("paths: {paths}"));
     }

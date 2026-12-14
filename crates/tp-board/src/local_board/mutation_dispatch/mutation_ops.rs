@@ -1,7 +1,14 @@
 //! Mutation operation application inside the serialized dispatch transaction.
 
-use super::*;
+use super::{
+    BoardError, BoardErrorCode, BoardOp, BoardReply, BoardRequest, Transaction, WriteContext,
+    board_feed, board_writes, invalid, write_grant, write_revoke,
+};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive mutating BoardOp dispatch"
+)]
 pub(super) fn apply_mutation(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
@@ -210,7 +217,7 @@ pub(super) fn apply_mutation(
             board_writes::entry_writes::link_commit(tx, ctx, *task, commit)
         }
         BoardOp::UnlinkCommit { oid, task } => {
-            board_writes::entry_writes::unlink_commit(tx, ctx, *oid, *task)
+            board_writes::entry_writes::unlink_commit(tx, ctx, oid, *task)
         }
     }
 }

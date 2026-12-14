@@ -70,7 +70,7 @@ fn check_real_retry() {
         UnixListener::bind(runtime.join(tp_core::daemon_transport::SOCKET_NAME)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let status = serde_json::json!({"board_api": BOARD_API, "board_db": database}).to_string();
-    let server = std::thread::spawn(move || serve_attempts(listener, status));
+    let server = std::thread::spawn(move || serve_attempts(&listener, &status));
     let args = [
         "--client",
         "codex",
@@ -109,7 +109,7 @@ fn check_real_retry() {
     println!("real CLI retry: one probe, fresh request ids");
 }
 
-fn serve_attempts(listener: UnixListener, status: String) -> Vec<serde_json::Value> {
+fn serve_attempts(listener: &UnixListener, status: &str) -> Vec<serde_json::Value> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut requests = Vec::with_capacity(4);
     let mut attempts = 0;

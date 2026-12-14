@@ -7,9 +7,13 @@ use anyhow::Result;
 use std::fmt::Write;
 use tp_core::output::{OutputBudget, OutputFormat};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split review_text JSON and line formatting paths"
+)]
 pub(super) fn review_text(
     packet: &ReviewPacket,
-    omitted: ReviewRenderOmitted,
+    omitted: &ReviewRenderOmitted,
     budget: &OutputBudget,
     backend: &str,
 ) -> Result<String> {

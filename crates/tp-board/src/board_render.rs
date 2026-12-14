@@ -83,7 +83,7 @@ pub(crate) fn render_cli_reply(
         ),
         BoardResult::Diff(diff) => render_diff(reply, diff, budget),
         _ => {
-            let text = render_complete(reply, BoardOmitted::default(), None, None, budget)?;
+            let text = render_complete(reply, &BoardOmitted::default(), None, None, budget)?;
             let text = if budget.fits(&text) {
                 text
             } else if let Some(receipt) = committed_receipt(&reply.result) {

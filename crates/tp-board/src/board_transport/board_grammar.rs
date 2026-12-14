@@ -14,6 +14,10 @@ use crate::{board_ids::BoardRef, board_protocol::BoardOp};
 
 /// Backend operations and commands handled by the client.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "debt: P98.9 BoardCommand::Op inherits BoardOp size until layout pass"
+)]
 pub enum BoardCommand {
     Op(BoardOp),
     Ingest,

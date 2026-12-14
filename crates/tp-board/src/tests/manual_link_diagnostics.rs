@@ -58,7 +58,7 @@ fn manual_link_checks_authority_before_git_resolution() {
     let events_before = fixture.scalar("SELECT COUNT(*) FROM events");
     let error = fixture
         .run_options(
-            fixture.options(&["board", "link", &tag, "P1.1"]),
+            &fixture.options(&["board", "link", &tag, "P1.1"]),
             "kimi",
             "unauthorized",
             None,
@@ -114,7 +114,7 @@ fn manual_link_cli_rejection_explains_missing_link_authority() {
     let (fixture, oid) = link_diagnostics_fixture();
     let error = fixture
         .run_options(
-            fixture.options(&["board", "link", &oid, "P1.1"]),
+            &fixture.options(&["board", "link", &oid, "P1.1"]),
             "cli",
             "terminal",
             None,

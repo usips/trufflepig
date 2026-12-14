@@ -26,7 +26,7 @@ fn fixture() -> SeedDeadlineFixture {
     fs::write(worktree_root.join("lib.rs"), "fn seeded_value() {}\n").unwrap();
     let member_cache = directory.path().join("member-cache");
     let worktree_cache = directory.path().join("worktree-cache");
-    super::super::Store::open(&member_root, &member_cache)
+    crate::store::Store::open(&member_root, &member_cache)
         .unwrap()
         .index()
         .unwrap();
@@ -108,7 +108,7 @@ fn expired_seed_deadline_cleans_staging_without_publishing() {
         &fixture.worktree_root,
         &fixture.worktree_cache,
         MAX_SEED_SOURCE_BYTES,
-        QueryDeadline::after(Duration::ZERO),
+        &QueryDeadline::after(Duration::ZERO),
         &mut record,
     );
 
@@ -134,7 +134,7 @@ fn busy_source_aborts_seed_within_the_shared_deadline() {
         &fixture.worktree_root,
         &fixture.worktree_cache,
         MAX_SEED_SOURCE_BYTES,
-        QueryDeadline::after(Duration::from_millis(40)),
+        &QueryDeadline::after(Duration::from_millis(40)),
     );
 
     assert_eq!(outcome, SeedOutcome::Skipped("seed failed"));

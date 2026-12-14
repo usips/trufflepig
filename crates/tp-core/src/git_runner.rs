@@ -242,6 +242,10 @@ fn execute_bounded(
     execute_with_program(directory, args, input, timeout, policy, OsStr::new("git"))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single security-hardened Git plumbing command builder"
+)]
 fn execute_with_program(
     directory: &Path,
     args: &[&OsStr],

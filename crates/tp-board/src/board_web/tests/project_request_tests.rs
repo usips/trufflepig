@@ -3,8 +3,8 @@ use crate::board_ids::PlanId;
 use crate::repo_identity::tests::FixtureRegistration;
 use serde_json::{Value, json};
 use std::fs;
-use tp_test_support::GitFixture;
 use tp_core::workspace_config::WorkspaceConfig;
+use tp_test_support::GitFixture;
 
 struct WebProjectFixture {
     store: WebStore,
@@ -92,7 +92,7 @@ impl WebProjectFixture {
         }
     }
 
-    fn execute(&self, project: Option<&str>, op: Value) -> Result<BoardReply, BoardError> {
+    fn execute(&self, project: Option<&str>, op: &Value) -> Result<BoardReply, BoardError> {
         let request =
             serde_json::from_value(json!({"api":BOARD_API, "project":project, "op":op})).unwrap();
         web_ops::execute(
@@ -114,7 +114,7 @@ fn web_project_id_and_name_resolve_before_local_dispatch() {
         let reply = fixture
             .execute(
                 Some(selector),
-                json!({
+                &json!({
                     "op":"overview", "scope":"all", "after":null, "through":null, "limit":100
                 }),
             )
@@ -132,7 +132,7 @@ fn web_project_id_and_name_resolve_before_local_dispatch() {
         );
         assert!(matches!(overview.scope, ReadScope::Keys(_)));
     }
-    let reply = fixture.execute(None, json!({"op":"projects"})).unwrap();
+    let reply = fixture.execute(None, &json!({"op":"projects"})).unwrap();
     let wire = serde_json::to_value(&reply).unwrap();
     assert_eq!(wire["api"], BOARD_API);
     let BoardResult::Projects(projects) = reply.result else {
@@ -143,7 +143,7 @@ fn web_project_id_and_name_resolve_before_local_dispatch() {
     let reply = fixture
         .execute(
             Some(&fixture.ids[0]),
-            json!({
+            &json!({
                 "op":"feed", "plan":fixture.plans[2], "scope":"all", "after":null,
                 "through":null, "limit":100
             }),
@@ -156,7 +156,7 @@ fn web_project_id_and_name_resolve_before_local_dispatch() {
     let reply = fixture
         .execute(
             None,
-            json!({
+            &json!({
                 "op":"overview", "scope":"unscoped", "after":null, "through":null, "limit":100
             }),
         )
@@ -182,7 +182,7 @@ fn web_project_rejects_unsupported_and_conflicting_scopes_before_registry_read()
         let error = fixture
             .execute(
                 Some(&fixture.ids[0]),
-                json!({
+                &json!({
                     "op":"overview", "scope":scope, "after":null, "through":null, "limit":100
                 }),
             )
@@ -191,7 +191,7 @@ fn web_project_rejects_unsupported_and_conflicting_scopes_before_registry_read()
         assert!(error.message.starts_with("project cannot be combined"));
     }
     let error = fixture
-        .execute(Some(&fixture.ids[0]), json!({"op":"projects"}))
+        .execute(Some(&fixture.ids[0]), &json!({"op":"projects"}))
         .unwrap_err();
     assert_eq!(error.code, BoardErrorCode::InvalidOptions);
     assert_eq!(error.message, "project requires a scoped read");
@@ -201,7 +201,7 @@ fn web_project_rejects_unsupported_and_conflicting_scopes_before_registry_read()
     let error = fixture
         .execute(
             Some("Unknown"),
-            json!({
+            &json!({
                 "op":"overview", "scope":"all", "after":null, "through":null, "limit":100
             }),
         )

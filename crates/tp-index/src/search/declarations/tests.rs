@@ -19,7 +19,7 @@ fn locations(store: &Store, text: &str, origin: &InvocationDirectory) -> Vec<Str
 }
 
 #[test]
-fn test_paths_and_invocation_depth_follow_conventions() {
+fn classified_test_paths_and_invocation_depth_follow_conventions() {
     for path in [
         "tests/a.rs",
         "src/store/tests.rs",

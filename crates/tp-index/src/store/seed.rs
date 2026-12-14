@@ -106,7 +106,7 @@ pub fn ensure_seeded_with_limit(
         worktree_root,
         worktree_cache,
         max_source_bytes,
-        QueryDeadline::after(SEED_DEADLINE),
+        &QueryDeadline::after(SEED_DEADLINE),
     )
 }
 
@@ -169,7 +169,7 @@ pub fn ensure_seeded_within(
         worktree_root,
         worktree_cache,
         MAX_SEED_SOURCE_BYTES,
-        seed_deadline,
+        &seed_deadline,
         identity.as_ref(),
         Some(caller),
     )
@@ -180,7 +180,7 @@ fn ensure_seeded_with_deadline(
     worktree_root: &Path,
     worktree_cache: &Path,
     max_source_bytes: u64,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> SeedOutcome {
     ensure_seeded_recorded(
         member_cache,
@@ -198,7 +198,7 @@ fn ensure_seeded_recorded(
     worktree_root: &Path,
     worktree_cache: &Path,
     max_source_bytes: u64,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     memo_identity: Option<&SeedMemoIdentity>,
     caller_deadline: Option<&QueryDeadline>,
 ) -> SeedOutcome {
@@ -404,7 +404,7 @@ fn seed(
     worktree_root: &Path,
     worktree_cache: &Path,
     max_source_bytes: u64,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
     record: &mut Value,
 ) -> Result<SeedOutcome> {
     fs::create_dir_all(worktree_cache)?;
@@ -429,7 +429,7 @@ fn seed(
     let mut embeddings_published = false;
     let mut index_published = false;
     let result = (|| {
-        ensure_seed_deadline(&deadline)?;
+        ensure_seed_deadline(deadline)?;
         if destination.exists() {
             return Ok(SeedOutcome::Present);
         }
@@ -444,9 +444,9 @@ fn seed(
         let root = worktree_root
             .canonicalize()
             .context("canonicalize worktree root")?;
-        let extraction_rows = copy_extraction_facts(&source, &root, worktree_cache, &deadline)?;
-        ensure_seed_deadline(&deadline)?;
-        let embeddings = match copy_embeddings(member_cache, worktree_cache, &deadline) {
+        let extraction_rows = copy_extraction_facts(&source, &root, worktree_cache, deadline)?;
+        ensure_seed_deadline(deadline)?;
+        let embeddings = match copy_embeddings(member_cache, worktree_cache, deadline) {
             Ok(copied) => copied,
             Err(error) => {
                 if deadline.expired() {
@@ -457,17 +457,17 @@ fn seed(
                 false
             }
         };
-        ensure_seed_deadline(&deadline)?;
+        ensure_seed_deadline(deadline)?;
         if embeddings {
-            ensure_seed_deadline(&deadline)?;
+            ensure_seed_deadline(deadline)?;
             fs::rename(&staged_embeddings, &embeddings_destination)?;
             embeddings_published = true;
         }
-        ensure_seed_deadline(&deadline)?;
+        ensure_seed_deadline(deadline)?;
         let staged_index = seed_path(worktree_cache, INDEX_NAME);
         fs::rename(&staged_index, &destination)?;
         index_published = true;
-        ensure_seed_deadline(&deadline)?;
+        ensure_seed_deadline(deadline)?;
         Ok(SeedOutcome::Seeded {
             extraction_rows,
             embeddings,
@@ -653,6 +653,4 @@ fn utf8_path(path: &Path) -> Result<&str> {
 }
 
 #[cfg(test)]
-mod seed_deadline_tests;
-#[cfg(test)]
-mod seed_memo_tests;
+mod tests;

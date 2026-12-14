@@ -98,7 +98,10 @@ pub(super) fn id(number: u64) -> EntryId {
     EntryId::new(number).unwrap()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture seeds full entry row directly"
+)]
 pub(super) fn seed_entry(
     conn: &Connection,
     entry: u64,

@@ -63,6 +63,10 @@ fn resolve_on_path(name: &str) -> Option<PathBuf> {
 
 /// The `node` on `PATH` when it is Node >=20. Otherwise prints why `test`
 /// skips; the build never probes tools on `PATH`.
+#[expect(
+    clippy::print_stderr,
+    reason = "integration test reports skipped Node >=20 requirement on stderr"
+)]
 fn node_20(test: &str) -> Option<PathBuf> {
     let node = resolve_on_path("node");
     let major = node
@@ -184,7 +188,8 @@ fn chatty_suite_passes_within_deadline() {
     let Some(node) = node_20("chatty_suite_passes_within_deadline") else {
         return;
     };
-    let fixture = tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/noisy_pass.mjs");
+    let fixture =
+        tp_test_support::repo_root().join("crates/tp-board/tests/fixtures/noisy_pass.mjs");
     let output = run_node_program(&node, &fixture, Duration::from_secs(10))
         .expect("noisy passing Node test completes");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -267,14 +272,26 @@ fn timeout_bounds_escaped_descendant_pipe_wait() {
                 std::thread::sleep(Duration::from_millis(10));
             };
             let _ = cleanup_request.recv_timeout(Duration::from_secs(3));
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
-            }
+            #[expect(
+                unsafe_code,
+                reason = "terminate escaped test descendant via POSIX kill"
+            )]
+            let _ =
+                // SAFETY: pid was published by this test's own escaped descendant fixture.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             let deadline = std::time::Instant::now() + Duration::from_secs(1);
             loop {
                 #[cfg(target_os = "linux")]
-                unsafe {
-                    libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG);
+                {
+                    #[expect(
+                        unsafe_code,
+                        reason = "reap terminated test descendant via POSIX waitpid"
+                    )]
+                    let _ =
+                        // SAFETY: pid is our isolated test descendant and null status discards wait status.
+                        unsafe {
+                            libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG)
+                        };
                 }
                 if unix_process_is_absent(pid) {
                     break;
@@ -311,7 +328,9 @@ fn timeout_bounds_escaped_descendant_pipe_wait() {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "probe test process liveness via POSIX kill(0)")]
 fn unix_process_is_absent(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks whether the test process still exists.
     let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
     result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }

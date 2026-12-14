@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step overview attention scenario test"
+)]
 fn collection_attention_uses_actual_actor_and_excludes_feedback() {
     let (_directory, board) = database();
     let repo = register_repositories(&board.conn);

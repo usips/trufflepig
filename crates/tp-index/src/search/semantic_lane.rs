@@ -13,7 +13,10 @@ use tp_semantic::Embedding;
 mod tests;
 
 /// Fuses cached-vector hits after the lexical order under `policy`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal search pipeline stage takes borrowed store, query, vector, policy, and output buffers"
+)]
 pub(super) fn append(
     store: &Store,
     query: &Query,

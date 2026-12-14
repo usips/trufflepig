@@ -114,6 +114,10 @@ impl<'a> AdmissionRefusal<'a> {
     }
 
     /// Logs the exact diagnostic text included in a refusal reply.
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon admission refusal diagnostic on stderr"
+    )]
     pub(crate) fn log(&self) {
         eprintln!("trufflepig: {}", self.message());
     }

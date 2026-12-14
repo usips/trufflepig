@@ -65,24 +65,13 @@ impl Store {
         let observation =
             scan::TreeObservation::observe(&self.conn, &self.index_root, &self.cache, deadline)
                 .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-        if let Some((coverage, scan_fingerprint)) = observation.unchanged_tally() {
-            let fingerprint = scan::resolved_fingerprint(
-                &scan_fingerprint,
-                php_resolver::SHARED_RESOLVER_REVISION,
-            );
-            let unchanged = self
-                .publication_unchanged(&fingerprint, &coverage)
-                .and_then(|unchanged| {
-                    if unchanged {
-                        observation.stat_refresh().apply(&self.conn)?;
-                    }
-                    Ok(unchanged)
-                })
-                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-            if unchanged {
-                checkpoint.mark_complete()?;
-                return Ok(Some(coverage));
-            }
+        if let Some((coverage, scan_fingerprint)) = observation.unchanged_tally()
+            && self
+                .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &observation.stat_refresh())
+                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
+        {
+            checkpoint.mark_complete()?;
+            return Ok(Some(coverage));
         }
         let use_checkpoint = deadline.is_some() || checkpoint.has_retained_facts();
         if use_checkpoint {
@@ -119,16 +108,10 @@ impl Store {
         let fingerprint =
             scan::resolved_fingerprint(&scan_fingerprint, php_resolver::SHARED_RESOLVER_REVISION);
         let capture_completed_ms = publish::timestamp_ms()?.max(capture_started_ms);
-        let unchanged = self
-            .publication_unchanged(&fingerprint, &coverage)
-            .and_then(|unchanged| {
-                if unchanged {
-                    stat_refresh.apply(&self.conn)?;
-                }
-                Ok(unchanged)
-            })
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-        if unchanged {
+        if self
+            .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &stat_refresh)
+            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
+        {
             checkpoint.mark_complete()?;
             return Ok(Some(coverage));
         }
@@ -138,9 +121,37 @@ impl Store {
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         check_slice(&mut checkpoint, deadline)?;
         drop(staged);
+        self.publish_staged(
+            &mut checkpoint,
+            directory,
+            &staged_path,
+            &coverage,
+            &fingerprint,
+            capture_started_ms,
+            capture_completed_ms,
+            deadline,
+        )?;
+        Ok(Some(coverage))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal publish step carries checkpoint, staged dir, timestamps, and deadline"
+    )]
+    fn publish_staged(
+        &mut self,
+        checkpoint: &mut IndexCheckpoint,
+        directory: tempfile::TempDir,
+        staged_path: &std::path::Path,
+        coverage: &Coverage,
+        fingerprint: &str,
+        capture_started_ms: u64,
+        capture_completed_ms: u64,
+        deadline: Option<&QueryDeadline>,
+    ) -> Result<()> {
         let (index_epoch, generation) = self
             .next_publication_identity()
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+            .map_err(|error| interrupted(checkpoint, deadline, error))?;
         let publication = Publication {
             index_epoch,
             generation,
@@ -149,28 +160,48 @@ impl Store {
             capture_completed_ms,
         };
         if let Some(deadline) = deadline {
-            check_slice(&mut checkpoint, Some(deadline))?;
+            check_slice(checkpoint, Some(deadline))?;
             index_deadline::install(&self.conn, deadline)
-                .map_err(|error| interrupted(&mut checkpoint, Some(deadline), error))?;
+                .map_err(|error| interrupted(checkpoint, Some(deadline), error))?;
         }
         publish::publish(
             &mut self.conn,
-            &staged_path,
-            &coverage,
-            &fingerprint,
+            staged_path,
+            coverage,
+            fingerprint,
             &publication,
         )
-        .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+        .map_err(|error| interrupted(checkpoint, deadline, error))?;
         drop(directory);
         if let Err(error) = live_index::reclaim_after_publish(&self.conn, deadline)
             && !index_deadline::is_deadline_interruption(&error)
         {
-            eprintln!("trufflepig: index space reclamation skipped: {error:#}");
+            #[expect(
+                clippy::print_stderr,
+                reason = "best-effort diagnostic warning when post-publish space reclamation fails"
+            )]
+            {
+                eprintln!("trufflepig: index space reclamation skipped: {error:#}");
+            }
         }
         checkpoint
             .mark_complete()
-            .context("index published; clearing its preparation failed")?;
-        Ok(Some(coverage))
+            .context("index published; clearing its preparation failed")
+    }
+
+    fn is_unchanged_and_refresh(
+        &self,
+        scan_fingerprint: &str,
+        coverage: &Coverage,
+        stat_refresh: &scan::StatRefresh,
+    ) -> Result<bool> {
+        let fingerprint =
+            scan::resolved_fingerprint(scan_fingerprint, php_resolver::SHARED_RESOLVER_REVISION);
+        let unchanged = self.publication_unchanged(&fingerprint, coverage)?;
+        if unchanged {
+            stat_refresh.apply(&self.conn)?;
+        }
+        Ok(unchanged)
     }
 
     /// Whether the published index already matches this scan.
@@ -252,7 +283,13 @@ fn interrupted(
     if let Some(deadline) = deadline.filter(|deadline| deadline.expired())
         && let Err(record) = checkpoint.note_interruption(deadline, &error)
     {
-        eprintln!("trufflepig: index checkpoint progress not recorded: {record:#}");
+        #[expect(
+            clippy::print_stderr,
+            reason = "best-effort diagnostic warning when checkpoint progress cannot be recorded"
+        )]
+        {
+            eprintln!("trufflepig: index checkpoint progress not recorded: {record:#}");
+        }
     }
     error
 }

@@ -20,7 +20,7 @@ pub(super) fn render_pending(
         candidate.result = BoardResult::Pending(visible);
         render_complete(
             &candidate,
-            BoardOmitted {
+            &BoardOmitted {
                 notices: omitted,
                 ..BoardOmitted::default()
             },

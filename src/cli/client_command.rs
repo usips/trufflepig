@@ -1,6 +1,9 @@
 //! Client dispatch with board capability state owned across retries.
 
-use super::*;
+use super::{
+    Arguments, PathBuf, Result, board_api_probe, normalized_args, parse, semantic_commands,
+    system_command, system_reply, system_routes, validate,
+};
 use tp_board::board_transport::board_client_transport::BoardClientTransport;
 use tp_core::coded_error::CodedContext;
 use tp_core::coded_error::ErrorCode;
@@ -34,6 +37,10 @@ pub(super) struct ClientCommand {
 }
 
 impl ClientCommand {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single top-level CLI verb dispatch and retry routing"
+    )]
     pub(super) fn run(
         &mut self,
         args: &[String],
@@ -102,11 +109,11 @@ impl ClientCommand {
                 &replay.board_arguments(),
                 context,
                 crate::system::ensure_by,
-                deadline,
+                &deadline,
             );
         }
         if options.no_cache {
-            return super::direct_with_deadline(&options, context, deadline);
+            return super::direct_with_deadline(&options, context, &deadline);
         }
         if system_routes(&options, verb)
             && let Ok(root) = options.root.canonicalize()
@@ -128,7 +135,7 @@ impl ClientCommand {
                     .and_then(|reply| match reply {
                         Some(reply) => Ok(Some(reply)),
                         None if !deadline.expired() => {
-                            let _ = crate::system::ensure_by(deadline.clone());
+                            let _ = crate::system::ensure_by(&deadline);
                             tp_core::daemon_transport::router_request_by(
                                 &forwarded,
                                 context,
@@ -143,10 +150,10 @@ impl ClientCommand {
                 }
                 Err(error) => {
                     if let Some(fallback_options) = index_cache_fallback_options(args, &error) {
-                        return super::direct_with_deadline(&fallback_options, context, deadline);
+                        return super::direct_with_deadline(&fallback_options, context, &deadline);
                     }
                     if let Some(fallback_options) = replaced_binary_read_options(&options, &error) {
-                        return super::direct_with_deadline(&fallback_options, context, deadline);
+                        return super::direct_with_deadline(&fallback_options, context, &deadline);
                     }
                     if !leaves_router_for_direct_execution(&error) {
                         return Err(error);
@@ -155,14 +162,14 @@ impl ClientCommand {
                 _ => {}
             }
         }
-        super::direct_with_deadline(&options, context, deadline)
+        super::direct_with_deadline(&options, context, &deadline)
     }
 
     pub(super) fn run_after_busy_exhaustion(
         &mut self,
         args: &[String],
         context: &tp_core::request_context::RequestContext,
-        deadline: tp_core::query_deadline::QueryDeadline,
+        deadline: &tp_core::query_deadline::QueryDeadline,
     ) -> Option<Result<String>> {
         let options = local_path_show_fallback_options(args)?;
         Some(super::direct_with_deadline(&options, context, deadline))

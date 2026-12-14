@@ -15,17 +15,21 @@ use tp_core::{
     request_context::RequestContext,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single system router verb dispatch and daemon spawn forwarding"
+)]
 pub(super) fn route(
     board: &tp_board::BoardHost,
     lifecycle: &super::RouterLifecycle,
     runtime: Option<&Path>,
-    args: Vec<String>,
-    context: RequestContext,
+    args: &[String],
+    context: &RequestContext,
     deadline: QueryDeadline,
 ) -> Result<String> {
     // Preserve time spent queued at this router, and cap every forwarded wait.
     let forwarding = deadline.capped(tp_core::daemon_transport::PROXY_REPLY_WAIT);
-    let options = crate::cli::parse(&args)?;
+    let options = crate::cli::parse(args)?;
     let verb = options.words.first().map(String::as_str);
     if verb == Some("system") {
         let mut status = serde_json::json!({
@@ -68,7 +72,7 @@ pub(super) fn route(
         return Ok(serde_json::to_string(&status)?);
     }
     if matches!(verb, Some("board" | "feedback")) {
-        return board.run(&options.board_arguments(), &context, deadline);
+        return board.run(&options.board_arguments(), context, deadline);
     }
     if let Some(config) = crate::workspace::resolve(&options)? {
         let cache = crate::workspace::cache_path(&config, options.cache.as_deref())?;
@@ -78,8 +82,8 @@ pub(super) fn route(
         }
         if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
             &cache,
-            &args,
-            &context,
+            args,
+            context,
             forwarding.clone(),
         )? {
             return Ok(reply);
@@ -109,10 +113,10 @@ pub(super) fn route(
         lifecycle.record_spawn(&cache);
         return forward_spawned(
             &cache,
-            &args,
-            &context,
+            args,
+            context,
             &child,
-            forwarding,
+            &forwarding,
             "workspace daemon",
         );
     }
@@ -127,8 +131,8 @@ pub(super) fn route(
     }
     if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
         &cache,
-        &args,
-        &context,
+        args,
+        context,
         forwarding.clone(),
     )? {
         return Ok(reply);
@@ -173,7 +177,7 @@ pub(super) fn route(
     );
     let child = spawn_background_for(&mut command, &executable, "root daemon", &cache)?;
     lifecycle.record_spawn(&cache);
-    forward_spawned(&cache, &args, &context, &child, forwarding, "root daemon")
+    forward_spawned(&cache, args, context, &child, &forwarding, "root daemon")
 }
 
 /// Best-effort read of the board database's storage schema; absent or
@@ -204,20 +208,16 @@ fn forward_spawned(
     args: &[String],
     context: &RequestContext,
     child: &BackgroundChild,
-    forwarding: QueryDeadline,
+    forwarding: &QueryDeadline,
     role: &str,
 ) -> Result<String> {
     ensure!(
         !forwarding.expired(),
         coded!(TimedOut, "query deadline expired")
     );
-    if let Some(reply) = tp_core::daemon_transport::wait_for_index_owner_by(
-        cache,
-        args,
-        context,
-        child,
-        &forwarding,
-    )? {
+    if let Some(reply) =
+        tp_core::daemon_transport::wait_for_index_owner_by(cache, args, context, child, forwarding)?
+    {
         return Ok(reply);
     }
     ensure!(

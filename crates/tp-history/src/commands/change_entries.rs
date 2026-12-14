@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ByteSpan, FileChange, GitOid, History, Result, ResultEntry, Target, comparison,
+    ensure_diff_capacity, results, selected, staging, symbol_entries,
+};
 
 pub(super) fn entries(
     history: &History,
@@ -62,16 +65,12 @@ pub(super) fn entries(
         if let Some(target) = target.filter(|t| t.symbol.is_some()) {
             entries.extend(symbol_entries(history, entry, target)?);
         } else if target.is_some()
-            && entry.before.is_some()
-            && entry.after.is_some()
+            && let (Some(before_side), Some(after_side)) =
+                (entry.before.as_ref(), entry.after.as_ref())
             && change.status != "renamed_exact_blob"
         {
-            let old = history
-                .repository
-                .blob(&entry.before.as_ref().expect("preimage").blob)?;
-            let new = history
-                .repository
-                .blob(&entry.after.as_ref().expect("postimage").blob)?;
+            let old = history.repository.blob(&before_side.blob)?;
+            let new = history.repository.blob(&after_side.blob)?;
             ensure_diff_capacity(&old, &new)?;
             let changes = tp_core::line_diff::diff_sources(&old, &new);
             truncated |= changes.changes.len()

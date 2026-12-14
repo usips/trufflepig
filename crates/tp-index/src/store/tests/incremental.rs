@@ -2,8 +2,8 @@
 //! publication, and equivalence with a full rebuild of the same tree.
 mod canonical_index;
 
-use super::scan::{TEST_PASS_START_SKEW_NS, TEST_SOURCE_READS};
 use super::*;
+use crate::store::scan::{TEST_PASS_START_SKEW_NS, TEST_SOURCE_READS};
 use canonical_index::assert_same_index;
 use std::time::{Duration, SystemTime};
 

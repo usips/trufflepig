@@ -14,7 +14,7 @@ fn failed_backend_link_keeps_same_tip_scan_retryable() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -44,7 +44,7 @@ fn unknown_plan_advances_stamp_until_plan_set_changes() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -53,7 +53,7 @@ fn unknown_plan_advances_stamp_until_plan_set_changes() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -97,7 +97,7 @@ fn missing_blob_statistics_do_not_block_commit_links_or_stamp() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();

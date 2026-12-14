@@ -37,7 +37,7 @@ impl ChallengeNonce {
             _ => byte - b'A' + 10,
         };
         let mut bytes = [0; NONCE_BYTES];
-        for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             bytes[index] = value(pair[0]) << 4 | value(pair[1]);
         }
         Ok(Self(bytes))

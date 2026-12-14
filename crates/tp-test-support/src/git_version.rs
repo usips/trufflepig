@@ -24,6 +24,10 @@ fn installed() -> Option<GitVersion> {
 
 /// True when the installed Git is at least `major.minor`; otherwise reports
 /// the skipped `test` on stderr.
+#[expect(
+    clippy::print_stderr,
+    reason = "test skip notice emitted by test-only harness"
+)]
 pub fn at_least(major: u32, minor: u32, test: &str) -> bool {
     let found = installed();
     let target = GitVersion { major, minor };

@@ -62,11 +62,9 @@ fn v13_preserves_authority_receipts_and_initializes_open_plans() {
     );
 }
 
-fn evidence(
-    connection: &Connection,
-    table: &str,
-    key: &str,
-) -> Vec<(i64, String, String, Option<String>, Option<i64>)> {
+type EvidenceRow = (i64, String, String, Option<String>, Option<i64>);
+
+fn evidence(connection: &Connection, table: &str, key: &str) -> Vec<EvidenceRow> {
     let text = if table == "entries" {
         "body"
     } else {

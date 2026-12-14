@@ -93,6 +93,10 @@ fn collection_feed_and_revision_history_use_bounded_sequence_windows() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step collection bounds rejection test"
+)]
 fn collection_pages_reject_invalid_bounds_and_unknown_filters() {
     let (_directory, board) = database();
     assert_eq!(

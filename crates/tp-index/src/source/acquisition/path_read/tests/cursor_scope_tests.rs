@@ -112,7 +112,13 @@ fn stateless_continuation_preserves_missing_and_over_limit_source_errors() {
 
 #[test]
 fn stateless_continuation_preserves_permission_refusal_and_io_cause() {
-    if unsafe { libc::geteuid() } == 0 {
+    #[expect(
+        unsafe_code,
+        reason = "skip permission test when running as root (uid 0)"
+    )]
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    if euid == 0 {
         return;
     }
     let directory = test_directory();
@@ -125,7 +131,7 @@ fn stateless_continuation_preserves_permission_refusal_and_io_cause() {
         .as_str()
         .unwrap()
         .to_owned();
-    fs::set_permissions(root.join("src.rs"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(root.join("src.rs"), fs::Permissions::from_mode(0o0)).unwrap();
 
     let error = show(&store, &cursor, &OutputBudget::new(20_000).unwrap()).unwrap_err();
 

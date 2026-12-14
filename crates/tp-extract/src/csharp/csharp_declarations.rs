@@ -9,6 +9,17 @@ use super::csharp_scopes::{
     ancestor, binding_scope, display_name, has_conditional_ancestor, identifier_tokens, join,
 };
 
+#[derive(Clone, Copy)]
+enum SymbolVisibility {
+    NonResolvableHoisted,
+    LexicalResolvable,
+    HoistedResolvable,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single exhaustive AST node kind dispatch for C# declarations"
+)]
 pub(super) fn collect(
     node: Node<'_>,
     source: &[u8],
@@ -57,8 +68,7 @@ pub(super) fn collect(
                 "namespace",
                 container.clone(),
                 2,
-                false,
-                true,
+                SymbolVisibility::NonResolvableHoisted,
                 result,
                 bindings,
                 declarations,
@@ -107,8 +117,7 @@ pub(super) fn collect(
                         "local",
                         container.clone(),
                         1,
-                        true,
-                        false,
+                        SymbolVisibility::LexicalResolvable,
                         result,
                         bindings,
                         declarations,
@@ -135,7 +144,13 @@ pub(super) fn collect(
                 | "namespace"
         );
         let local = matches!(kind, "local" | "parameter");
-        let hoisted = !local;
+        let visibility = if local {
+            SymbolVisibility::LexicalResolvable
+        } else if matches!(kind, "type_parameter" | "function") {
+            SymbolVisibility::HoistedResolvable
+        } else {
+            SymbolVisibility::NonResolvableHoisted
+        };
         add_symbol(
             node,
             name,
@@ -143,8 +158,7 @@ pub(super) fn collect(
             kind,
             container.clone(),
             if type_symbol { 2 } else { 1 },
-            kind == "type_parameter" || local || kind == "function",
-            hoisted,
+            visibility,
             result,
             bindings,
             declarations,
@@ -198,7 +212,10 @@ pub(super) fn collect(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal C# declaration builder passes borrowed AST and extraction state"
+)]
 fn add_symbol(
     node: Node<'_>,
     name: Node<'_>,
@@ -206,8 +223,7 @@ fn add_symbol(
     kind: &str,
     container: Option<String>,
     namespaces: u8,
-    resolvable: bool,
-    hoisted: bool,
+    visibility: SymbolVisibility,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
     declarations: &mut Vec<Range<usize>>,
@@ -220,6 +236,8 @@ fn add_symbol(
     let scope = binding_scope(node, kind);
     let token = name.byte_range();
     let conditional = has_conditional_ancestor(node);
+    let hoisted = !matches!(visibility, SymbolVisibility::LexicalResolvable);
+    let resolvable = !matches!(visibility, SymbolVisibility::NonResolvableHoisted);
     bindings.push(Binding {
         definition,
         token: token.clone(),

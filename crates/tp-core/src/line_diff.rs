@@ -59,8 +59,8 @@ pub fn diff_interned<T>(
     before_offsets: &[usize],
     after_offsets: &[usize],
 ) -> SourceDiff {
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_no_heuristic(&input);
+    let mut diff = Diff::compute(Algorithm::Histogram, input);
+    diff.postprocess_no_heuristic(input);
     let hunk_count = diff.hunks().count();
     let mut result = SourceDiff {
         changes: Vec::with_capacity(hunk_count),

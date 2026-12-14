@@ -149,6 +149,10 @@ fn lexical_search_page() -> String {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end semantic saturation fallback scenario drives synchronized router/root gates"
+)]
 fn saturated_semantic_root_serves_annotated_lexical_search_without_extra_semantic_admission() {
     let semantic_gate = Gate::new();
     let lexical_gate = Gate::new();
@@ -258,7 +262,7 @@ fn saturated_semantic_root_serves_annotated_lexical_search_without_extra_semanti
     tp_core::daemon_transport::daemon_wire_protocol::write_request(
         &mut client,
         &tp_core::daemon_transport::daemon_wire_protocol::DaemonRequest::Arguments {
-            context: RequestContext::new(None, None),
+            context: Box::new(RequestContext::new(None, None)),
             args: workspace_args(&config, &router_root),
         },
     )

@@ -99,6 +99,10 @@ fn reader(actor: BoardActor, now: i64) -> WriteContext {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step task transfer provenance scenario test"
+)]
 fn transfer_preserves_source_and_destination_provenance_and_routes_open_questions() {
     let mut database = TransferDatabase::new();
     let owner = actor("josh", "human", "owner");
@@ -237,7 +241,7 @@ fn transfer_preserves_source_and_destination_provenance_and_routes_open_question
         None,
         None,
         10,
-        TaskSelection {
+        &TaskSelection {
             column: Some(TaskColumn::Transferred),
             order: TaskOrder::Ordinal,
             before: None,

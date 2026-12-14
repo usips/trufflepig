@@ -5,7 +5,7 @@ use crate::{
     results::{self, Hit, ResultEntry},
     store::Store,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::{
     path::Path,

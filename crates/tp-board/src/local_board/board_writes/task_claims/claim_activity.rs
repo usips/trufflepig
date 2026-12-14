@@ -1,6 +1,9 @@
 //! Lease activity updates from board and matching commit evidence.
 
-use super::*;
+use super::{
+    BoardError, CommitCoauthor, PlanId, TaskId, Transaction, active_claim, params, sql_error,
+    sql_number,
+};
 use crate::commit_trailers::coauthors_match_claim;
 
 pub(in crate::local_board) fn refresh_plan_claims(

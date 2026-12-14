@@ -52,6 +52,10 @@ pub(super) fn encode(vector: &Embedding) -> Result<[u8; DIMENSIONS * 4]> {
     Ok(bytes)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal cache decoder validates all SQLite embedding provenance columns"
+)]
 pub(super) fn decode(
     bytes: &[u8],
     model_revision: Option<&str>,

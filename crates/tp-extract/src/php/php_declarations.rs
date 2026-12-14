@@ -370,7 +370,10 @@ fn add_global_names(node: Node<'_>, source: &[u8], catalog: &mut Catalog) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal PHP declaration builder passes borrowed AST and extraction state"
+)]
 fn add_definition(
     node: Node<'_>,
     token: Node<'_>,

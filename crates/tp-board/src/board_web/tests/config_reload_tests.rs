@@ -1,6 +1,10 @@
 use super::*;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step web config reload scenario test"
+)]
 fn config_reload_reaches_reader_ttl_and_attention_without_events() {
     let directory = tp_test_support::scratch("web-config-");
     let config_path = directory.path().join("board.toml");

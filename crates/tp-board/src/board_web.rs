@@ -116,7 +116,7 @@ impl WebStore {
         let deadline = tp_core::query_deadline::QueryDeadline::after(
             expires.saturating_duration_since(Instant::now()),
         );
-        projects.resolve(&config, host, deadline)
+        projects.resolve(&config, host, &deadline)
     }
 
     fn with_writer<T>(
@@ -226,8 +226,12 @@ fn bootstrap_line(guard: &WebGuard, is_tty: bool) -> String {
 }
 
 /// Return the live listener's bootstrap URL, optionally opening a plan or entry.
+#[expect(
+    clippy::large_types_passed_by_value,
+    reason = "debt: P98.9 public board_web::link takes Option<BoardRef> by value"
+)]
 pub fn link(target: Option<super::board_ids::BoardRef>) -> Result<String> {
-    web_endpoint::link(target)
+    web_endpoint::link(target.as_ref())
 }
 
 pub(crate) fn deadline_error() -> BoardError {

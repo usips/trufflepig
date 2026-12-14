@@ -188,7 +188,10 @@ pub(super) fn lookup_parent_method(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal BFS helper updates pending queue, visited set, and lookup result"
+)]
 fn enqueue_parents(
     index: &PhpHierarchyIndex,
     class_id: i64,
@@ -214,8 +217,7 @@ fn enqueue_parents(
     }
 
     let mut candidate_count = 0_usize;
-    let mut expanded_edges = 0_usize;
-    for parent in parents {
+    for (expanded_edges, parent) in parents.iter().enumerate() {
         if expanded_edges == MAX_PARENT_LOOKUP_CANDIDATES {
             result.truncated = true;
             add_issue(
@@ -225,7 +227,6 @@ fn enqueue_parents(
             );
             break;
         }
-        expanded_edges += 1;
         if parent.conditional {
             parent_issue(result, class_id, ParentLookupIssueKind::ConditionalParent);
             continue;

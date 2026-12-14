@@ -97,7 +97,7 @@ fn readonly_cantopen_and_permission_errors_report_local_storage_paths() {
             &error
         ));
         let message =
-            super::super::local_access::storage_access_advice(error, &config, Some(&runtime))
+            super::super::local_access::storage_access_advice(&error, &config, Some(&runtime))
                 .to_string();
         assert!(
             message.contains(&database.display().to_string()),

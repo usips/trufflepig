@@ -1,6 +1,6 @@
 //! Owner-created grant and revocation evidence.
 
-use super::*;
+use super::{invalid, require_plan, sql_error, sql_number, validate_grantee};
 use crate::board_actor::BoardRecipient;
 use crate::board_ids::{EntryId, PlanId};
 use crate::board_protocol::BoardErrorCode;
@@ -10,6 +10,10 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::super::{EntryDraft, WriteContext, insert_entry, insert_event};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split write_grant validation and persistence helpers"
+)]
 pub(crate) fn write_grant(
     tx: &Transaction<'_>,
     ctx: &WriteContext,

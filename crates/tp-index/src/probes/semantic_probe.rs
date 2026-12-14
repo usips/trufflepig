@@ -38,9 +38,8 @@ fn sample(cache: &Path, report: &mut ProbeResult) -> Result<()> {
         let revision: Option<String> = row.get(2)?;
         let input: Option<String> = row.get(3)?;
         report.checked += 1;
-        let values = bytes
-            .chunks_exact(4)
-            .map(|part| f32::from_le_bytes(part.try_into().expect("four bytes")));
+        let (chunks, _) = bytes.as_chunks::<4>();
+        let values = chunks.iter().map(|part| f32::from_le_bytes(*part));
         let norm: f64 = values.clone().map(|value| f64::from(value).powi(2)).sum();
         if length != (DIMENSIONS * 4) as i64
             || values.clone().any(|value| !value.is_finite())

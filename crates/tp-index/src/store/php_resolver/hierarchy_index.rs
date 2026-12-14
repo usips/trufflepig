@@ -25,6 +25,10 @@ pub(super) enum PhpVisibility {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "debt: P98.9 replace PhpClassFact booleans with typed fact flags"
+)]
 pub(super) struct PhpClassFact {
     pub(super) definition_id: i64,
     pub(super) file_id: i64,

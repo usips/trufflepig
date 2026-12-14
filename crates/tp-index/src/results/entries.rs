@@ -37,6 +37,10 @@ pub struct ChangeEntry {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "debt: P98.9 shrink Hit and box ResultEntry variants"
+)]
 pub enum ResultEntry {
     LiveSource(Hit),
     Commit(CommitEntry),

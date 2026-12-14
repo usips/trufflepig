@@ -14,7 +14,7 @@ const SHORT_REPLY_WAIT: Duration = Duration::from_millis(200);
 
 fn arguments(words: &[&str]) -> DaemonRequest {
     DaemonRequest::Arguments {
-        context: crate::request_context::RequestContext::new(None, None),
+        context: Box::new(crate::request_context::RequestContext::new(None, None)),
         args: words.iter().map(|word| (*word).to_owned()).collect(),
     }
 }
@@ -55,7 +55,7 @@ fn socket_exchange(
         }
     });
     let cache = scratch.path().to_owned();
-    let client = std::thread::spawn(move || exchange(&cache, &request, deadline, connect));
+    let client = std::thread::spawn(move || exchange(&cache, &request, &deadline, connect));
     let observed = observed_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("daemon should observe the request");
@@ -66,10 +66,10 @@ fn socket_exchange(
 }
 
 fn socket_exchange_fragmented(
-    request: DaemonRequest,
+    request: &DaemonRequest,
     response: Vec<u8>,
     delay: Duration,
-    deadline: QueryDeadline,
+    deadline: &QueryDeadline,
 ) -> anyhow::Result<Option<String>> {
     let scratch = scratch();
     let listener = UnixListener::bind(scratch.path().join(SOCKET_NAME)).unwrap();
@@ -80,7 +80,7 @@ fn socket_exchange_fragmented(
         std::thread::sleep(delay);
         stream.write_all(&response[2..]).unwrap();
     });
-    let result = exchange(scratch.path(), &request, deadline, connect);
+    let result = exchange(scratch.path(), request, deadline, connect);
     peer.join().unwrap();
     result
 }
@@ -104,7 +104,7 @@ fn exchange_cancelled(deadline: QueryDeadline, cancel: impl FnOnce()) -> anyhow:
     let (result_tx, result_rx) = mpsc::channel();
     let client = std::thread::spawn(move || {
         result_tx
-            .send(exchange(&cache, &request, deadline, connect))
+            .send(exchange(&cache, &request, &deadline, connect))
             .unwrap();
     });
     accepted_rx
@@ -200,7 +200,7 @@ fn daemon_reply_timeout_zero_initial_budget_never_connects() {
     let error = exchange(
         scratch.path(),
         &arguments(&["board", "post"]),
-        QueryDeadline::after(Duration::ZERO),
+        &QueryDeadline::after(Duration::ZERO),
         connect,
     )
     .unwrap_err();
@@ -389,10 +389,10 @@ fn daemon_reply_timeout_slices_keep_fragmented_frame_progress() {
         output: "fragmented response".to_owned(),
     };
     let result = socket_exchange_fragmented(
-        arguments(&["show", "status"]),
+        &arguments(&["show", "status"]),
         encoded_reply(&reply),
         Duration::from_millis(150),
-        QueryDeadline::after(Duration::from_secs(2)),
+        &QueryDeadline::after(Duration::from_secs(2)),
     );
     assert_eq!(result.unwrap().as_deref(), Some("fragmented response"));
 }

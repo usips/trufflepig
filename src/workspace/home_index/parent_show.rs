@@ -61,7 +61,7 @@ pub(in crate::workspace) fn acquire_home_read(
 ) -> Result<(Store, AcquiredSource, Option<ParentRead>)> {
     let (target, side, origin) = request;
     let policy = HomeIndexPolicy::AwaitDaemon(std::time::Duration::ZERO);
-    let mut resolved = resolve_home_index(member, cache, explicit_cache, policy, deadline.clone());
+    let mut resolved = resolve_home_index(member, cache, explicit_cache, policy, deadline);
     if no_daemon && target.starts_with("sym:") {
         resolved = match resolved {
             HomeIndexSource::Own(store) => HomeIndexSource::Own(store),
@@ -73,7 +73,7 @@ pub(in crate::workspace) fn acquire_home_read(
             HomeIndexSource::Warming { .. } => {
                 let _ =
                     maintain_worktree_index(member, cache, deadline, maintenance_deadline, true)?;
-                resolve_home_index(member, cache, explicit_cache, policy, deadline.clone())
+                resolve_home_index(member, cache, explicit_cache, policy, deadline)
             }
             unavailable @ HomeIndexSource::Unavailable { .. } => unavailable,
         };

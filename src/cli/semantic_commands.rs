@@ -259,7 +259,7 @@ pub(crate) fn workspace(
         let output = crate::cli::run_direct(
             &crate::cli::normalized_args(&local, &local.root),
             context,
-            deadline.clone(),
+            deadline,
         )?;
         let mut value: Value = serde_json::from_str(&output)?;
         value["member"] = member.name().into();

@@ -218,7 +218,7 @@ fn file_extraction(
 }
 
 fn insert_file(tx: &Transaction<'_>, file: &ObservedFile, extraction: &Extraction) -> Result<i64> {
-    let [size, mtime, ctime, inode, device] = FileStat::columns(file.stat);
+    let [size, mtime, ctime, inode, device] = FileStat::columns(file.stat.as_ref());
     tx.prepare_cached(
         "INSERT INTO files(path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",

@@ -24,6 +24,45 @@ fn linked_worktree_workspace_handle_reads_member_relative_source() {
     );
 }
 
+fn assert_verified_show_contains(shown: &Value, needle: &str) {
+    assert_eq!(shown["verified"], true, "{shown}");
+    assert!(
+        shown["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(needle))),
+        "{shown}"
+    );
+}
+
+fn standalone_local_json(
+    worktree: &std::path::Path,
+    cache: &std::path::Path,
+    tail: &[&str],
+) -> anyhow::Result<Value> {
+    let root = worktree.display().to_string();
+    let cache_arg = cache.display().to_string();
+    let mut args = vec![
+        "--no-workspace",
+        "--root",
+        &root,
+        "--cache",
+        &cache_arg,
+        "--diagnostics",
+        "off",
+    ];
+    args.extend_from_slice(tail);
+    let owned = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let options = cli::parse(&owned)?;
+    assert!(!options.no_daemon);
+    Ok(serde_json::from_str(&cli::local(
+        worktree, cache, &options, true,
+    )?)?)
+}
+
 #[test]
 fn published_worktree_map_reextracts_committed_replacements() -> anyhow::Result<()> {
     let seeded = SeededWorktree::new();
@@ -56,43 +95,15 @@ fn published_worktree_map_reextracts_committed_replacements() -> anyhow::Result<
         .as_str()
         .expect("re-extracted workspace map hit has a handle");
     let workspace_shown: Value = serde_json::from_str(&seeded.show(&["show", workspace_handle])?)?;
-    assert_eq!(workspace_shown["verified"], true, "{workspace_shown}");
-    assert!(
-        workspace_shown["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|line| {
-                line["text"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("replacement_after_pass"))
-            }),
-        "{workspace_shown}"
-    );
+    assert_verified_show_contains(&workspace_shown, "replacement_after_pass");
 
-    let args = [
-        "--no-workspace".to_owned(),
-        "--root".to_owned(),
-        seeded.worktree.display().to_string(),
-        "--cache".to_owned(),
-        cache.display().to_string(),
-        "--diagnostics".to_owned(),
-        "off".to_owned(),
-        "--format".to_owned(),
-        "json".to_owned(),
-        "map".to_owned(),
-        "lib.rs".to_owned(),
-    ];
-    let standalone_options = cli::parse(&args)?;
-    assert!(!standalone_options.no_daemon);
     // With daemon_running set, local dispatch serves this published index
     // without reconciling it inline before retrieve_read.
-    let standalone_page: Value = serde_json::from_str(&cli::local(
+    let standalone_page = standalone_local_json(
         &seeded.worktree,
         &cache,
-        &standalone_options,
-        true,
-    )?)?;
+        &["--format", "json", "map", "lib.rs"],
+    )?;
     let standalone_map = standalone_page.to_string();
     assert!(
         standalone_map.contains("replacement_after_pass"),
@@ -105,33 +116,9 @@ fn published_worktree_map_reextracts_committed_replacements() -> anyhow::Result<
     let standalone_handle = standalone_page["hits"][0]["handle"]
         .as_str()
         .expect("re-extracted standalone map hit has a handle");
-    let show_args = [
-        "--no-workspace".to_owned(),
-        "--root".to_owned(),
-        seeded.worktree.display().to_string(),
-        "--cache".to_owned(),
-        cache.display().to_string(),
-        "--diagnostics".to_owned(),
-        "off".to_owned(),
-        "show".to_owned(),
-        standalone_handle.to_owned(),
-    ];
-    let show_options = cli::parse(&show_args)?;
-    let standalone_shown: Value =
-        serde_json::from_str(&cli::local(&seeded.worktree, &cache, &show_options, true)?)?;
-    assert_eq!(standalone_shown["verified"], true, "{standalone_shown}");
-    assert!(
-        standalone_shown["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|line| {
-                line["text"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("replacement_after_pass"))
-            }),
-        "{standalone_shown}"
-    );
+    let standalone_shown =
+        standalone_local_json(&seeded.worktree, &cache, &["show", standalone_handle])?;
+    assert_verified_show_contains(&standalone_shown, "replacement_after_pass");
     assert_eq!(
         Store::open(&seeded.worktree, &cache)?.generation()?,
         published_generation,

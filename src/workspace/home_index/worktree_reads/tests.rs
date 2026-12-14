@@ -91,7 +91,7 @@ impl ParentAnswer {
         let changed = fallback
             .complete_answer(
                 &self.store,
-                ("search", &words, &query, &InvocationDirectory::root()),
+                &("search", &words, &query, &InvocationDirectory::root()),
                 &mut found,
                 &mut WorktreeHashes::default(),
                 rerank,

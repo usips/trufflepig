@@ -50,7 +50,7 @@ fn requested_exit_stops_admission_then_drains_in_flight_work_and_returns_the_err
             spool: None,
             idle_timeout: None,
         };
-        serve(&serve_root, &serve_cache, profile, handler)
+        serve(&serve_root, &serve_cache, &profile, handler)
     });
     let started = Instant::now();
     while !cache.join(SOCKET_NAME).exists() {

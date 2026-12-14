@@ -162,18 +162,17 @@ fn match_expression(query: &str) -> Result<String, BoardError> {
 }
 
 fn match_error(error: rusqlite::Error) -> BoardError {
-    if let rusqlite::Error::SqliteFailure(code, Some(message)) = &error {
-        if code.extended_code == rusqlite::ffi::SQLITE_ERROR
-            && (message.starts_with("fts5:")
-                || message.starts_with("unterminated string")
-                || message.starts_with("no such column:")
-                || message.starts_with("unknown special query:"))
-        {
-            return invalid(
-                BoardErrorCode::InvalidOptions,
-                format!("invalid search query: {message}"),
-            );
-        }
+    if let rusqlite::Error::SqliteFailure(code, Some(message)) = &error
+        && code.extended_code == rusqlite::ffi::SQLITE_ERROR
+        && (message.starts_with("fts5:")
+            || message.starts_with("unterminated string")
+            || message.starts_with("no such column:")
+            || message.starts_with("unknown special query:"))
+    {
+        return invalid(
+            BoardErrorCode::InvalidOptions,
+            format!("invalid search query: {message}"),
+        );
     }
     sql_error(error)
 }

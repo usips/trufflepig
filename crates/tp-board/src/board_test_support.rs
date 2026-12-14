@@ -22,6 +22,10 @@ pub(crate) fn read_ignoring_interrupts(
 /// The board slice of the global command line, for tests that start from argv.
 #[derive(clap::Parser)]
 #[command(no_binary_name = true)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap::Parser test harness mirrors CLI boolean flags"
+)]
 struct BoardCommandLine {
     #[arg(long, default_value = ".")]
     root: PathBuf,

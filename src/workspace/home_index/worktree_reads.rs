@@ -39,10 +39,7 @@ fn rechecks_search_query(query: &Query) -> bool {
 /// Whether a command invokes `refs` (either `refs ...` or `search refs:...`).
 fn is_refs_request(verb: &str, words: &[String]) -> bool {
     verb == "refs"
-        || (verb == "search"
-            && words
-                .get(1)
-                .is_some_and(|word| word.starts_with("refs:")))
+        || (verb == "search" && words.get(1).is_some_and(|word| word.starts_with("refs:")))
 }
 
 /// Tracks unsearched worktree paths without double-counting and keeps a bounded sample.
@@ -182,14 +179,14 @@ impl ParentFallback {
     pub(crate) fn complete_answer(
         &mut self,
         store: &Store,
-        request: (&str, &[String], &Query, &InvocationDirectory),
+        request: &(&str, &[String], &Query, &InvocationDirectory),
         found: &mut ResultSet,
         hashes: &mut WorktreeHashes,
         rerank: Option<ParentRerank<'_>>,
         deadline: &QueryDeadline,
     ) -> Result<HashSet<String>> {
         check_deadline(deadline)?;
-        let (verb, words, query, origin) = request;
+        let &(verb, words, query, origin) = request;
         if verb == "map" {
             let Some(target) = words.get(1) else {
                 return Ok(HashSet::new());
@@ -374,6 +371,10 @@ impl ParentFallback {
     /// Replaces `parent` hits in changed files with candidates those files hold
     /// now. At most [`MAX_RECHECKED_FILES`] files are rechecked, divergent files first,
     /// then parent-hit files in rank order while the hash budget lasts.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single worktree symbol recheck and candidate replacement pass"
+    )]
     pub(super) fn worktree_symbols(
         &mut self,
         store: &Store,
@@ -627,7 +628,8 @@ fn current_file_hits(
         .iter()
         .any(|hit| hit.path == path && hit.provenance.as_deref() == Some("semantic"));
     if semantic
-        && let Some(hit) = tp_index::search::semantic_representative(query, path, bytes, &extraction)
+        && let Some(hit) =
+            tp_index::search::semantic_representative(query, path, bytes, &extraction)
     {
         hits.push(hit);
     }

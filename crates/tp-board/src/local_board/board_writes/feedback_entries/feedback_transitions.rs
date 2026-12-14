@@ -1,6 +1,10 @@
 //! Feedback authority and terminal triage decisions.
 
-use super::*;
+use super::{
+    BoardError, BoardOp, BoardRecipient, BoardReply, EntryDraft, EntryKind, FeedbackState,
+    Transaction, WriteContext, feedback_authority, insert_entry, insert_event, invalid, params,
+    read_entry, sql_error, sqlite_id, truncate_entry_summary,
+};
 use crate::board_protocol::BoardErrorCode;
 
 pub(in crate::local_board) fn close_feedback(

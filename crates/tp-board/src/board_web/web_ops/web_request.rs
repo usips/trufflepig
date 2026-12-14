@@ -66,15 +66,15 @@ impl WebRequest {
         if !allowed {
             return Err(invalid("op not available over web"));
         }
-        if let BoardOp::Post { kind, .. } = &self.op {
-            if !matches!(
+        if let BoardOp::Post { kind, .. } = &self.op
+            && !matches!(
                 kind,
                 EntryKind::Note | EntryKind::Answer | EntryKind::Decision | EntryKind::Question
-            ) {
-                return Err(invalid(
-                    "the web board accepts note, answer, decision, and question posts",
-                ));
-            }
+            )
+        {
+            return Err(invalid(
+                "the web board accepts note, answer, decision, and question posts",
+            ));
         }
         let actor = config
             .actor(Some("human"), Some("web"))

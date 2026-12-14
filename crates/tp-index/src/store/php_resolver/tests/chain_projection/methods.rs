@@ -5,29 +5,9 @@ use super::fixture::{
 
 #[test]
 fn parent_method_lookup_skips_layers_and_follows_ordinary_ancestors() {
-    let root = r#"<?php
-namespace Fixture;
-class Root {
-    public function run(): void {}
-    public function ancestorOnly(): void {}
-}
-"#;
-    let base = r#"<?php
-namespace Fixture;
-abstract class Base extends Root {
-    public function run(): void {}
-    private function privateStop(): void {}
-    abstract public function abstractStop(): void;
-}
-"#;
-    let unrelated = r#"<?php
-namespace Unrelated;
-class Methods {
-    public function privateStop(): void {}
-    public function abstractStop(): void {}
-    public function traitStop(): void {}
-}
-"#;
+    let root = "<?php\nnamespace Fixture;\nclass Root {\n    public function run(): void {}\n    public function ancestorOnly(): void {}\n}\n";
+    let base = "<?php\nnamespace Fixture;\nabstract class Base extends Root {\n    public function run(): void {}\n    private function privateStop(): void {}\n    abstract public function abstractStop(): void;\n}\n";
+    let unrelated = "<?php\nnamespace Unrelated;\nclass Methods {\n    public function privateStop(): void {}\n    public function abstractStop(): void {}\n    public function traitStop(): void {}\n}\n";
     let layer_a = r#"<?php namespace AddonA\Fixture; class Widget extends XFCP_Widget {}"#;
     let layer_b = r#"<?php
 namespace AddonB\Fixture;

@@ -14,7 +14,7 @@ fn malformed_coauthor_keeps_plan_link_and_raw_warning() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();
@@ -69,7 +69,7 @@ fn coauthor_overflow_keeps_bounded_prefix_and_warns() {
         .ingest(
             &mut backend,
             &actor(),
-            &[target.clone()],
+            std::slice::from_ref(&target),
             Duration::from_secs(5),
         )
         .unwrap();

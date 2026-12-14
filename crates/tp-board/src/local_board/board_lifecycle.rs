@@ -1,6 +1,9 @@
 //! Connection lifecycle and claim lease configuration.
 
-use super::*;
+use super::{
+    BoardConfig, BoardError, BoardErrorCode, Duration, LocalBoard, Path, board_database,
+    board_writes, invalid, sql_error, unix_now,
+};
 
 impl LocalBoard {
     pub fn open(config: &BoardConfig) -> Result<Self, BoardError> {

@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod replaced_executable;
+
 use super::*;
 
 #[test]

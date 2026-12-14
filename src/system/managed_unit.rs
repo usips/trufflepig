@@ -35,10 +35,12 @@ pub(super) struct UnitState {
     pub(super) restarts: u64,
 }
 
+type SystemctlRunner<'run> = Box<dyn FnMut(&[&str]) -> Result<String, String> + 'run>;
+
 /// Watches a started unit: `NRestarts` at start is the baseline that a later
 /// increase, a crash loop between `activating` states, is measured against.
 pub(super) struct UnitWatch<'run> {
-    systemctl: Box<dyn FnMut(&[&str]) -> Result<String, String> + 'run>,
+    systemctl: SystemctlRunner<'run>,
     restarts: Option<u64>,
     checked: Instant,
 }

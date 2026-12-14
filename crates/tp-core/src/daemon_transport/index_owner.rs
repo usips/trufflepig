@@ -170,6 +170,7 @@ fn is_index_owner_command(command_line: &[u8]) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "read SO_PEERCRED and geteuid via libc on Linux")]
 fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {
     // SAFETY: ucred contains only integer fields, so zero is a valid value.
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };

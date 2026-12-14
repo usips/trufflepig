@@ -53,8 +53,12 @@ pub(crate) fn apply_config(config: &WorkspaceConfig, options: &Arguments) -> Res
 }
 
 /// Runs a workspace command with the caller's absolute request budget.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single workspace-mode CLI verb dispatch and coordinator routing"
+)]
 pub(crate) fn run_with_deadline(
-    config: WorkspaceConfig,
+    config: &WorkspaceConfig,
     options: &Arguments,
     context: &RequestContext,
     deadline: QueryDeadline,
@@ -69,27 +73,27 @@ pub(crate) fn run_with_deadline(
             coded!(TimedOut, "query deadline expired")
         );
     }
-    let options = apply_config(&config, options)?;
+    let options = apply_config(config, options)?;
     let path_deadline = super::local_execution_deadline(&options, &deadline);
-    if let Some(rendered) = super::current_path_show(&config, &options, &path_deadline)? {
+    if let Some(rendered) = super::current_path_show(config, &options, &path_deadline)? {
         return Ok(rendered);
     }
     if let Some(rendered) =
-        super::stateless_symbol::read_if_cache_free(&config, &options, &path_deadline)?
+        super::stateless_symbol::read_if_cache_free(config, &options, &path_deadline)?
     {
         return Ok(rendered);
     }
     if options.no_cache && super::stateless_queries::eligible(&options) {
-        return super::stateless_queries::run(&config, &options, &path_deadline, None);
+        return super::stateless_queries::run(config, &options, &path_deadline, None);
     }
     if options.no_daemon
         && super::stateless_queries::eligible(&options)
         && let Some(refusal) =
-            super::stateless_queries::cache_refused(&config, &options, &path_deadline)?
+            super::stateless_queries::cache_refused(config, &options, &path_deadline)?
     {
-        return super::stateless_queries::run(&config, &options, &path_deadline, Some(refusal));
+        return super::stateless_queries::run(config, &options, &path_deadline, Some(refusal));
     }
-    let cache = cache_path(&config, options.cache.as_deref())?;
+    let cache = cache_path(config, options.cache.as_deref())?;
     let verb = options
         .words
         .first()
@@ -97,7 +101,7 @@ pub(crate) fn run_with_deadline(
         .unwrap_or("status");
     if verb == "workspace-serve" {
         crate::system::daemon_scope::enter_from_environment();
-        return serve(&config, &cache).map(|()| String::new());
+        return serve(config, &cache).map(|()| String::new());
     }
     if verb == "stop" {
         return tp_core::output::OutputBudget::new(options.budget)?.render(
@@ -111,26 +115,26 @@ pub(crate) fn run_with_deadline(
             .is_some_and(|command| command == "status");
     // Indexing is long foreground work; it never occupies a coordinator worker.
     if options.no_daemon || matches!(verb, "ws" | "index" | "init") || metadata_only {
-        if !(verb == "ws" || metadata_only) {
-            if let Err(error) = WorkspaceResults::create(&cache, &deadline) {
-                let error = deadline.classify(error);
-                if options.no_daemon
-                    && super::stateless_queries::eligible(&options)
-                    && tp_index::store::is_index_cache_unavailable(&error)
-                {
-                    let refusal = super::stateless_queries::cache_failure(&cache, &error);
-                    return super::stateless_queries::run(
-                        &config,
-                        &options,
-                        &path_deadline,
-                        Some(refusal),
-                    );
-                }
-                return Err(error);
+        if !(verb == "ws" || metadata_only)
+            && let Err(error) = WorkspaceResults::create(&cache, &deadline)
+        {
+            let error = deadline.classify(error);
+            if options.no_daemon
+                && super::stateless_queries::eligible(&options)
+                && tp_index::store::is_index_cache_unavailable(&error)
+            {
+                let refusal = super::stateless_queries::cache_failure(&cache, &error);
+                return super::stateless_queries::run(
+                    config,
+                    &options,
+                    &path_deadline,
+                    Some(refusal),
+                );
             }
+            return Err(error);
         }
         return local(
-            &config,
+            config,
             &cache,
             &options,
             context,
@@ -155,7 +159,7 @@ pub(crate) fn run_with_deadline(
     if let Some(reply) =
         tp_core::daemon_transport::request_index_owner_by(&cache, &args, context, deadline.clone())?
     {
-        return wait_if_semantic_prepare(&config, &options, reply);
+        return wait_if_semantic_prepare(config, &options, reply);
     }
     ensure!(
         !deadline.expired(),
@@ -189,7 +193,7 @@ pub(crate) fn run_with_deadline(
     if let Some(reply) = tp_core::daemon_transport::wait_for_index_owner_by(
         &cache, &args, context, &child, &deadline,
     )? {
-        return wait_if_semantic_prepare(&config, &options, reply);
+        return wait_if_semantic_prepare(config, &options, reply);
     }
     ensure!(
         !deadline.expired(),

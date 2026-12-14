@@ -124,6 +124,10 @@ fn worker_end_state(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step bye provenance scenario test"
+)]
 fn bye_links_each_claim_end_to_its_start_and_is_visible_in_each_affected_plan_feed() {
     let fixture = ByeFixture::new();
     let config = BoardConfig::for_database(&fixture.database);

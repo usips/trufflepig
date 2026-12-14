@@ -224,14 +224,14 @@ impl MemberSearch<'_> {
         coordinator::ensure_member(member, options, deadline)?;
         let source = match inline_deadline {
             Some(slice) => {
-                inline_member_index(member, &member_cache, explicit_cache, deadline, slice)?
+                inline_member_index(member, &member_cache, explicit_cache, deadline, &slice)?
             }
             None => resolve_home_index(
                 member,
                 &member_cache,
                 explicit_cache,
                 request.policy,
-                deadline.clone(),
+                deadline,
             ),
         };
         let (store, fallback) = match source {
@@ -260,7 +260,7 @@ impl MemberSearch<'_> {
                 let call = (command.verb, command.words, &command.query, &origin);
                 let changed = fallback.complete_answer(
                     &store,
-                    call,
+                    &call,
                     &mut found,
                     &mut hashes,
                     None,
@@ -314,7 +314,7 @@ impl MemberSearch<'_> {
             store,
             &command.query,
             store.index_cache(),
-            command.prepared.clone(),
+            command.prepared.as_ref(),
             None,
             trace,
             &self.request.deadline,

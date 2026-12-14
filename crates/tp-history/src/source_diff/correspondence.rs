@@ -101,6 +101,10 @@ pub fn correspond_declarations(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.10 multi-pass declaration correspondence matcher"
+)]
 pub(super) fn match_facts<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
     before: &[MatchFact<'_, K, C>],
     after: &[MatchFact<'_, K, C>],
@@ -138,36 +142,37 @@ pub(super) fn match_facts<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
         let Some(candidates) = after_positions.get(&(definition.key, (mapped, column))) else {
             continue;
         };
-        if let [candidate] = candidates.as_slice() {
-            if !used_after[*candidate] {
-                let equal = definition
-                    .content
-                    .zip(after[*candidate].content)
-                    .is_some_and(|(left, right)| left == right);
-                matches[index] = Some((
-                    *candidate,
-                    if equal {
-                        DeclarationRelation::Unchanged
-                    } else {
-                        DeclarationRelation::Modified
-                    },
-                ));
-                used_after[*candidate] = true;
-            }
+        if let [candidate] = candidates.as_slice()
+            && !used_after[*candidate]
+        {
+            let equal = definition
+                .content
+                .zip(after[*candidate].content)
+                .is_some_and(|(left, right)| left == right);
+            matches[index] = Some((
+                *candidate,
+                if equal {
+                    DeclarationRelation::Unchanged
+                } else {
+                    DeclarationRelation::Modified
+                },
+            ));
+            used_after[*candidate] = true;
         }
     }
     for (declaration_key, before_indexes) in &before_groups {
         let Some(after_indexes) = after_groups.get(declaration_key) else {
             continue;
         };
-        if let ([left], [right]) = (before_indexes.as_slice(), after_indexes.as_slice()) {
-            if matches[*left].is_none() && !used_after[*right] {
-                let before_line = position(before_offsets, before[*left].start).0;
-                let after_line = position(after_offsets, after[*right].start).0;
-                if diff.shares_change(before_line, after_line) {
-                    matches[*left] = Some((*right, DeclarationRelation::Modified));
-                    used_after[*right] = true;
-                }
+        if let ([left], [right]) = (before_indexes.as_slice(), after_indexes.as_slice())
+            && matches[*left].is_none()
+            && !used_after[*right]
+        {
+            let before_line = position(before_offsets, before[*left].start).0;
+            let after_line = position(after_offsets, after[*right].start).0;
+            if diff.shares_change(before_line, after_line) {
+                matches[*left] = Some((*right, DeclarationRelation::Modified));
+                used_after[*right] = true;
             }
         }
         // A move requires exact content unique on both sides, even among matched rows.
@@ -193,11 +198,12 @@ pub(super) fn match_facts<K: Copy + Eq + Hash, C: ?Sized + Eq + Hash>(
             let Some(rights) = after_content.get(bytes) else {
                 continue;
             };
-            if let ([left], [right]) = (lefts.as_slice(), rights.as_slice()) {
-                if matches[*left].is_none() && !used_after[*right] {
-                    matches[*left] = Some((*right, DeclarationRelation::Moved));
-                    used_after[*right] = true;
-                }
+            if let ([left], [right]) = (lefts.as_slice(), rights.as_slice())
+                && matches[*left].is_none()
+                && !used_after[*right]
+            {
+                matches[*left] = Some((*right, DeclarationRelation::Moved));
+                used_after[*right] = true;
             }
         }
     }

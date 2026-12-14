@@ -1,5 +1,6 @@
 use super::*;
 use crate::results;
+use crate::source;
 use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
 
 pub(super) fn fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, tempfile::TempDir, Store) {

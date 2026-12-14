@@ -1,3 +1,8 @@
+mod incremental;
+mod inheritance_cache;
+mod publication;
+mod seed;
+
 use super::*;
 use std::os::unix::ffi::OsStringExt;
 use tp_core::path_codec::{decode_path, encode_path};
@@ -103,6 +108,20 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
     store.index().unwrap();
     assert_eq!(store.generation().unwrap(), old_generation + 1);
 
+    assert_extraction_contract_restored(&store);
+    let reextracted_generation = store.generation().unwrap();
+    store.index().unwrap();
+    assert_eq!(
+        store.generation().unwrap(),
+        reextracted_generation,
+        "a second index of unchanged PHP sources should not publish a generation"
+    );
+}
+
+fn assert_extraction_contract_restored(store: &Store) {
+    let exists = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> bool {
+        store.conn.query_row(sql, params, |row| row.get(0)).unwrap()
+    };
     for (path, expected_name) in [
         ("wallet.js", "refreshWallet"),
         ("Wallet.cs", "Wallet"),
@@ -113,41 +132,32 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
         ("account.phtml", "AccountPanel"),
         ("account.phtml", "render"),
     ] {
-        let has_definition: bool = store
-            .conn
-            .query_row(
+        assert!(
+            exists(
                 "SELECT EXISTS(SELECT 1 FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.name=?2)",
-                rusqlite::params![path, expected_name],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(has_definition, "{path} did not reextract {expected_name}");
+                &[&path, &expected_name],
+            ),
+            "{path} did not reextract {expected_name}"
+        );
     }
     for path in ["ForumBridge.php", "account.phtml"] {
-        let is_php: bool = store
-            .conn
-            .query_row(
+        assert!(
+            exists(
                 "SELECT EXISTS(SELECT 1 FROM files WHERE path=?1 AND language='php')",
-                [path],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(is_php, "{path} was not indexed as PHP");
+                &[&path],
+            ),
+            "{path} was not indexed as PHP"
+        );
     }
     for (path, namespace) in [
         ("ForumBridge.php", "XenForo\\AddOn\\Fixture"),
         ("account.phtml", "XenForo\\Template"),
     ] {
-        let is_namespace: bool = store
-            .conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.name=?2 AND d.kind='namespace')",
-                rusqlite::params![path, namespace],
-                |row| row.get(0),
-            )
-            .unwrap();
         assert!(
-            is_namespace,
+            exists(
+                "SELECT EXISTS(SELECT 1 FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.name=?2 AND d.kind='namespace')",
+                &[&path, &namespace],
+            ),
             "{path} did not reextract namespace {namespace}"
         );
     }
@@ -161,16 +171,11 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
         ("account.phtml", "AccountPanel", "XenForo\\Template"),
         ("account.phtml", "render", "XenForo\\Template\\AccountPanel"),
     ] {
-        let has_container: bool = store
-            .conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.name=?2 AND d.container=?3)",
-                rusqlite::params![path, name, container],
-                |row| row.get(0),
-            )
-            .unwrap();
         assert!(
-            has_container,
+            exists(
+                "SELECT EXISTS(SELECT 1 FROM definitions d JOIN files f ON f.id=d.file_id WHERE f.path=?1 AND d.name=?2 AND d.container=?3)",
+                &[&path, &name, &container],
+            ),
             "{path} did not restore {name} under {container}"
         );
     }
@@ -183,14 +188,6 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
         )
         .unwrap();
     assert_eq!(stale_count, 0);
-
-    let reextracted_generation = store.generation().unwrap();
-    store.index().unwrap();
-    assert_eq!(
-        store.generation().unwrap(),
-        reextracted_generation,
-        "a second index of unchanged PHP sources should not publish a generation"
-    );
 }
 
 #[test]

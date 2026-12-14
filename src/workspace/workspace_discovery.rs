@@ -11,6 +11,10 @@ use tp_core::workspace_config::{
 
 /// The workspace selected by `--workspace`, the nearest ancestor configuration,
 /// or the registry; `None` outside every workspace or with `--no-workspace`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "debt: P98.9 replace workspace discover bool flags with WorkspaceDiscoveryMode enum"
+)]
 pub fn discover(
     start: &Path,
     explicit: Option<&Path>,

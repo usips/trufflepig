@@ -87,12 +87,13 @@ fn normal_dependencies(manifest: &str) -> Vec<String> {
             in_deps = line == "[dependencies]";
             continue;
         }
-        if in_deps && !line.is_empty() {
-            if let Some((lhs, _)) = line.split_once('=') {
-                let dep = lhs.trim().trim_end_matches(".workspace").trim();
-                if !dep.is_empty() {
-                    deps.push(dep.to_owned());
-                }
+        if in_deps
+            && !line.is_empty()
+            && let Some((lhs, _)) = line.split_once('=')
+        {
+            let dep = lhs.trim().trim_end_matches(".workspace").trim();
+            if !dep.is_empty() {
+                deps.push(dep.to_owned());
             }
         }
     }

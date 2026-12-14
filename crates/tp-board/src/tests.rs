@@ -71,18 +71,18 @@ impl EdgeFixture {
     }
 
     fn run(&self, words: &[&str], harness: &str, session: &str) -> Value {
-        self.run_options(self.options(words), harness, session, None)
+        self.run_options(&self.options(words), harness, session, None)
             .unwrap()
     }
 
     fn run_options(
         &self,
-        options: BoardArguments,
+        options: &BoardArguments,
         harness: &str,
         session: &str,
         body: Option<&str>,
     ) -> Result<Value> {
-        let forwarded = board_grammar::normalize_args(&options, body)?;
+        let forwarded = board_grammar::normalize_args(options, body)?;
         let parsed = crate::board_test_support::round_trip(&forwarded);
         let output = self
             .host

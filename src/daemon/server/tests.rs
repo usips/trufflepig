@@ -76,7 +76,7 @@ impl Served {
                 spool: None,
                 idle_timeout: None,
             };
-            serve(&serve_root, &serve_cache, profile, handler)
+            serve(&serve_root, &serve_cache, &profile, handler)
         });
         let started = Instant::now();
         while !cache.join(SOCKET_NAME).exists() {
@@ -263,7 +263,7 @@ fn router_answers_spooled_requests_on_its_workers() {
             reply: echo(),
             reconcile: quiet(),
         };
-        serve(Path::new("/"), &serve_dir, profile, handler)
+        serve(Path::new("/"), &serve_dir, &profile, handler)
     });
     let started = Instant::now();
     while !spool.join("heartbeat").exists() {
@@ -336,7 +336,7 @@ fn idle_root_daemon_exits_after_timeout_and_releases_socket() {
             reply: echo(),
             reconcile: quiet(),
         };
-        serve(&serve_root, &serve_cache, profile, handler)
+        serve(&serve_root, &serve_cache, &profile, handler)
     });
     let started = Instant::now();
     while !cache.join(SOCKET_NAME).exists() {
@@ -382,7 +382,7 @@ fn idle_root_daemon_waits_while_handler_reports_busy() {
         serve(
             &serve_root,
             &serve_cache,
-            profile,
+            &profile,
             BusyDaemon { busy: serve_busy },
         )
     });

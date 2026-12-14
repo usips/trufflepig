@@ -4,6 +4,12 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
 };
 
+#[expect(unsafe_code, reason = "query effective uid via POSIX geteuid")]
+fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 #[test]
 fn read_only_token_discovery_never_creates_or_repairs_a_file() {
     let directory = tp_test_support::scratch("web-token-");
@@ -78,8 +84,7 @@ fn token_is_private_random_and_stable_across_reads() {
     assert!(first.expose().bytes().all(|byte| byte.is_ascii_hexdigit()));
     let metadata = fs::metadata(&path).unwrap();
     assert_eq!(metadata.mode() & 0o7777, 0o600);
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    assert_eq!(metadata.uid(), unsafe { libc::geteuid() });
+    assert_eq!(metadata.uid(), current_euid());
 }
 
 #[test]
@@ -140,8 +145,11 @@ fn reads_reject_malformed_regular_files_and_non_regular_files() {
     assert!(BoardWebToken::read_at(directory.path()).is_err());
     let fifo = directory.path().join("fifo");
     let fifo_name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: fifo_name is a valid nul-terminated path and mode is a permission mask.
-    assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
+    #[expect(unsafe_code, reason = "create FIFO fixture via POSIX mkfifo")]
+    let created =
+        // SAFETY: fifo_name is a valid nul-terminated path and mode is a permission mask.
+        unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) };
+    assert_eq!(created, 0);
     assert!(BoardWebToken::read_at(&fifo).is_err());
 }
 
@@ -158,8 +166,7 @@ fn every_rotation_publishes_a_fresh_0600_token() {
     );
     let metadata = fs::metadata(&path).unwrap();
     assert_eq!(metadata.mode() & 0o7777, 0o600);
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    assert_eq!(metadata.uid(), unsafe { libc::geteuid() });
+    assert_eq!(metadata.uid(), current_euid());
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 

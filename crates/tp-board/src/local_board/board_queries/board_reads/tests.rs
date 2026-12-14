@@ -16,6 +16,7 @@ use super::*;
 use crate::board_actor::BoardActor;
 use crate::board_backend::BoardBackend;
 use crate::board_ids::{RevisionSpan, TaskId};
+use crate::board_protocol::{BoardOp, BoardRequest, ClaimResume, CommitCoauthor, CommitPlanLink};
 use crate::board_vocabulary::{FeedbackKind, TaskColumn};
 use crate::local_board::LocalBoard;
 use std::time::Duration;

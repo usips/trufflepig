@@ -292,6 +292,10 @@ impl PreparationCache {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal SQLite update writes all preparation_runs columns in one row"
+    )]
     pub(super) fn finish(
         &mut self,
         generation: i64,
@@ -424,12 +428,14 @@ impl PreparationCache {
     pub(super) fn snapshot(&self) -> Result<CachedSnapshot> {
         #[cfg(feature = "semantic")]
         {
-            return Ok(CachedSnapshot::Semantic(
+            Ok(CachedSnapshot::Semantic(
                 self.embedding_cache.begin_snapshot()?,
-            ));
+            ))
         }
         #[cfg(not(feature = "semantic"))]
-        Ok(CachedSnapshot::Completions)
+        {
+            Ok(CachedSnapshot::Completions)
+        }
     }
 
     /// A successful preparation is cached only while its verified vector exists.
@@ -437,12 +443,13 @@ impl PreparationCache {
         #[cfg(feature = "semantic")]
         {
             let CachedSnapshot::Semantic(snapshot) = snapshot;
-            return snapshot.get(key).map(|vector| vector.is_some());
+            snapshot.get(key).map(|vector| vector.is_some())
         }
         #[cfg(not(feature = "semantic"))]
-        let _ = snapshot;
-        #[cfg(not(feature = "semantic"))]
-        Ok(self.completion(key)?.is_some_and(|success| success))
+        {
+            let _ = snapshot;
+            Ok(self.completion(key)?.is_some_and(|success| success))
+        }
     }
 
     pub(super) fn counts_for_status(

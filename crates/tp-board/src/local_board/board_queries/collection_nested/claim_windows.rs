@@ -17,7 +17,10 @@ use crate::local_board::{
     row_number, sql_error, sql_number,
 };
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "query parameters mirror BoardOp::Claims filter and keyset window"
+)]
 pub(in crate::local_board) fn claims_page(
     conn: &Connection,
     ctx: &WriteContext,
@@ -36,7 +39,14 @@ pub(in crate::local_board) fn claims_page(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "query parameters mirror BoardOp::Claims filter and keyset window"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split claim_window SQL query and hydration"
+)]
 pub(in crate::local_board) fn claim_window(
     conn: &Connection,
     ctx: &WriteContext,

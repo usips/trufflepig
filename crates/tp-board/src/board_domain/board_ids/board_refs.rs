@@ -87,10 +87,10 @@ pub fn extract_refs(text: &str) -> Vec<BoardRef> {
     }) {
         let parsed =
             BoardRef::parse(token).or_else(|_| BoardRef::parse(token.trim_end_matches('.')));
-        if let Ok(reference) = parsed {
-            if !references.contains(&reference) {
-                references.push(reference);
-            }
+        if let Ok(reference) = parsed
+            && !references.contains(&reference)
+        {
+            references.push(reference);
         }
     }
     references

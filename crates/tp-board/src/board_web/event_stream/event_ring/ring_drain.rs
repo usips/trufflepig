@@ -76,7 +76,7 @@ impl EventRing {
             .frames
             .iter()
             .filter(|frame| frame.seq > cursor)
-            .filter(|frame| plan.map_or(true, |plan| frame.plans.contains(&plan)))
+            .filter(|frame| plan.is_none_or(|plan| frame.plans.contains(&plan)))
             .map(|frame| Arc::clone(&frame.bytes))
             .collect();
         Drain::Frames {

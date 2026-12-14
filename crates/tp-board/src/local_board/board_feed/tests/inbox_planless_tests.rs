@@ -2,6 +2,10 @@ use super::*;
 use crate::board_protocol::ReadScope;
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "debt: P98.7 split multi-step planless inbox scenario test"
+)]
 fn planless_events_stay_out_of_scoped_inboxes_but_own_feedback_outcomes_arrive() {
     use crate::board_protocol::FeedbackMetadata;
     use crate::board_vocabulary::{FeedbackKind, FeedbackState};

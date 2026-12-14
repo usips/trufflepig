@@ -58,7 +58,7 @@ pub(super) fn map_current_path(
         )
     );
     match source::read_contained(&root, &relative, source::MAX_READ_BYTES) {
-        Ok(bytes) => map_current_file(&root, &relative, bytes),
+        Ok(bytes) => map_current_file(&root, &relative, &bytes),
         Err(error) if CodeDetail::NotRegularFile.is_anywhere_in(&error) => {
             map_current_directory(&root, cache_exclusion, &relative, deadline, cutoff)
         }
@@ -66,15 +66,15 @@ pub(super) fn map_current_path(
     }
 }
 
-fn map_current_file(root: &Path, relative: &Path, bytes: Vec<u8>) -> Result<ResultSet> {
+fn map_current_file(root: &Path, relative: &Path, bytes: &[u8]) -> Result<ResultSet> {
     let encoded_path = tp_core::path_codec::encode_path(relative);
     ensure!(
         !bytes.contains(&0),
         coded!(SourceExcluded, "current map path is binary")
     );
     let extraction =
-        source::usable_extraction(&encoded_path, tp_extract::extract(&encoded_path, &bytes))?;
-    let revision = tp_core::identity::ContentRevision::of(&bytes).to_string();
+        source::usable_extraction(&encoded_path, tp_extract::extract(&encoded_path, bytes))?;
+    let revision = tp_core::identity::ContentRevision::of(bytes).to_string();
     let facts_indexed = source_reads::extraction_fact_count(&extraction);
     let mut definitions = extraction.definitions;
     search::outline_extracted(&mut definitions);
@@ -82,11 +82,11 @@ fn map_current_file(root: &Path, relative: &Path, bytes: Vec<u8>) -> Result<Resu
     definitions.truncate(MAX_HITS);
     let mut hits = Vec::with_capacity(definitions.len());
     for definition in definitions {
-        let (start_line, end_line) = source::line_span(&bytes, definition.start, definition.end);
+        let (start_line, end_line) = source::line_span(bytes, definition.start, definition.end);
         let handle = crate::source::acquisition::stateless_hit_handle(
             root,
             relative,
-            &bytes,
+            bytes,
             definition.start,
             definition.end,
         )?;

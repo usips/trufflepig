@@ -43,6 +43,10 @@ impl BoardHost {
     }
 
     /// Dispatches concrete reads and writes, holding the writer only for backend work.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "debt: P98.7 split BoardHost::run registration, dispatch, and rendering stages"
+    )]
     pub fn run(
         &self,
         options: &BoardArguments,
@@ -158,21 +162,21 @@ impl BoardHost {
                             target.registration.common_dir == proposed.common_dir
                                 && target.registration.host == proposed.host
                         }) {
-                            if let Some(configured) = &proposed.origin_override {
-                                if configured != &target.registration.repo_key {
-                                    return Err(BoardError::new(
-                                        crate::board_protocol::BoardErrorCode::InvalidOptions,
-                                        format!(
-                                            concat!(
-                                                "origin override {configured} conflicts with ",
-                                                "registered repository identity {}"
-                                            ),
-                                            target.registration.repo_key,
-                                            configured = configured
+                            if let Some(configured) = &proposed.origin_override
+                                && configured != &target.registration.repo_key
+                            {
+                                return Err(BoardError::new(
+                                    crate::board_protocol::BoardErrorCode::InvalidOptions,
+                                    format!(
+                                        concat!(
+                                            "origin override {configured} conflicts with ",
+                                            "registered repository identity {}"
                                         ),
-                                    )
-                                    .into());
-                                }
+                                        target.registration.repo_key,
+                                        configured = configured
+                                    ),
+                                )
+                                .into());
                             }
                             if let Some(current) = &mut registration {
                                 current.repo_key = target.registration.repo_key.clone();
@@ -193,15 +197,15 @@ impl BoardHost {
                 deadline.cap(Duration::from_secs(2)),
             );
         }
-        if let Some(selector) = options.board.project.as_deref() {
-            if !self.validate_done_project(&op, selector, &actor.host, &deadline)? {
-                if selector == "unscoped" {
-                    *op.read_scope_mut().with_coded_context(|| {
-                        coded!(InvalidOptions, "--project requires a scoped read")
-                    })? = ReadScope::Unscoped;
-                } else {
-                    self.select_project_scope(&mut op, selector, &actor.host, &deadline)?;
-                }
+        if let Some(selector) = options.board.project.as_deref()
+            && !self.validate_done_project(&op, selector, &actor.host, &deadline)?
+        {
+            if selector == "unscoped" {
+                *op.read_scope_mut().with_coded_context(|| {
+                    coded!(InvalidOptions, "--project requires a scoped read")
+                })? = ReadScope::Unscoped;
+            } else {
+                self.select_project_scope(&mut op, selector, &actor.host, &deadline)?;
             }
         }
         scope_read_repo_key(&mut op, registration.as_ref(), options.board.all);
@@ -214,7 +218,14 @@ impl BoardHost {
         }
         request.validate()?;
         if let BoardOp::Review { base, agent } = &request.op {
-            return self.run_review(&request, base, agent.as_ref(), &budget, &deadline, warnings);
+            return self.run_review(
+                &request,
+                *base,
+                agent.as_ref(),
+                &budget,
+                &deadline,
+                warnings,
+            );
         }
         let mut reply = if options.wait && matches!(&request.op, BoardOp::Inbox { .. }) {
             self.wait_inbox(&request, &deadline)?
@@ -223,10 +234,10 @@ impl BoardHost {
         };
         if let Some(mut registration) = registration.filter(|_| register_write) {
             // New/proposal decisions reveal their plan only after the transaction.
-            if registration.plan_id.is_none() {
-                if let BoardResult::Change(change) = &reply.result {
-                    registration.plan_id = change.plan;
-                }
+            if registration.plan_id.is_none()
+                && let BoardResult::Change(change) = &reply.result
+            {
+                registration.plan_id = change.plan;
             }
             if let Err(error) = self.handle_by(
                 &origin_request(
@@ -241,21 +252,19 @@ impl BoardHost {
         }
         reply.warnings.extend(warnings);
         let rendered = render_cli_reply(&reply, &budget, options.board.project.as_deref())?;
-        if matches!(&request.op, BoardOp::Inbox { after: None, .. }) {
-            if let Some(rendered_through) = rendered.acknowledge_seq {
-                if let Err(error) = self.handle_by(
-                    &origin_request(
-                        context,
-                        actor,
-                        BoardOp::AcknowledgeInbox { rendered_through },
-                    ),
-                    &deadline,
-                ) {
-                    if !(options.wait && !inbox_has_events(&reply) && waiter_transient(&error)) {
-                        return Err(error);
-                    }
-                }
-            }
+        if matches!(&request.op, BoardOp::Inbox { after: None, .. })
+            && let Some(rendered_through) = rendered.acknowledge_seq
+            && let Err(error) = self.handle_by(
+                &origin_request(
+                    context,
+                    actor,
+                    BoardOp::AcknowledgeInbox { rendered_through },
+                ),
+                &deadline,
+            )
+            && !(options.wait && !inbox_has_events(&reply) && waiter_transient(&error))
+        {
+            return Err(error);
         }
         Ok(rendered.text)
     }

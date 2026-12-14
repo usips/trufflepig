@@ -116,7 +116,7 @@ fn tasks(
         ceiling,
         through,
         limit,
-        TaskSelection::default(),
+        &TaskSelection::default(),
     )
     .unwrap()
     .result

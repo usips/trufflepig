@@ -1,14 +1,17 @@
-use std::{env, io, path::PathBuf};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn node_temporary_directory() -> io::Result<PathBuf> {
     let directory = env::var_os("TMPDIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(tp_test_support::scratch_parent);
-    disk_directory(directory)
+    disk_directory(&directory)
 }
 
-fn disk_directory(directory: PathBuf) -> io::Result<PathBuf> {
+fn disk_directory(directory: &Path) -> io::Result<PathBuf> {
     let ancestor = directory
         .ancestors()
         .find(|path| path.exists())
@@ -18,13 +21,13 @@ fn disk_directory(directory: PathBuf) -> io::Result<PathBuf> {
             "Node scratch files cannot use RAM-backed /tmp",
         ));
     }
-    std::fs::create_dir_all(&directory)?;
+    std::fs::create_dir_all(directory)?;
     directory.canonicalize()
 }
 
 #[test]
 fn node_scratch_refuses_ram_backed_tmp() {
-    if std::path::Path::new("/tmp").is_dir() {
-        assert!(disk_directory(PathBuf::from("/tmp")).is_err());
+    if Path::new("/tmp").is_dir() {
+        assert!(disk_directory(Path::new("/tmp")).is_err());
     }
 }

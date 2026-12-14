@@ -1,5 +1,5 @@
 //! Attention predicate over joined entries and actors.
-use super::*;
+use super::{ScopeSql, open_question};
 use crate::board_protocol::AuthorityRole;
 use crate::local_board::board_queries::board_reads::recipient_predicates::{
     addressed_to_actor_sql, task_entry_sql, task_owner_human_question_sql,

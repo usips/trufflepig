@@ -5,10 +5,14 @@ use tp_core::background_process::spawn_background;
 #[test]
 fn ensure_does_not_spawn_when_its_deadline_is_already_expired() {
     let spawn_called = std::cell::Cell::new(false);
-    let error = super::ensure_until(QueryDeadline::after(Duration::ZERO), Duration::ZERO, |_| {
-        spawn_called.set(true);
-        Err(anyhow::anyhow!("unexpected router spawn"))
-    })
+    let error = super::ensure_until(
+        &QueryDeadline::after(Duration::ZERO),
+        Duration::ZERO,
+        |_| {
+            spawn_called.set(true);
+            Err(anyhow::anyhow!("unexpected router spawn"))
+        },
+    )
     .unwrap_err();
 
     assert!(
@@ -28,7 +32,7 @@ fn ensure_does_not_spawn_after_the_request_peer_disconnects() {
     drop(client_peer);
 
     let spawn_called = std::cell::Cell::new(false);
-    let error = super::ensure_until(deadline, Duration::from_secs(30), |_| {
+    let error = super::ensure_until(&deadline, Duration::from_secs(30), |_| {
         spawn_called.set(true);
         Err(anyhow::anyhow!("unexpected router spawn"))
     })
@@ -234,9 +238,13 @@ fn ensure_waits_for_a_slow_spawned_router() {
 struct SlowRouterProcess(std::cell::Cell<Option<u32>>);
 
 impl Drop for SlowRouterProcess {
+    #[expect(
+        unsafe_code,
+        reason = "terminate leaked slow-router test child via libc::kill"
+    )]
     fn drop(&mut self) {
         if let Some(pid) = self.0.get() {
-            // The background spawner's waiter reaps this one test-owned child.
+            // SAFETY: pid belongs to this test's spawned child and is reaped by the spawner waiter.
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
     }

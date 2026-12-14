@@ -132,6 +132,10 @@ struct PrunedWatcher {
 }
 
 impl PrunedWatcher {
+    #[expect(
+        clippy::print_stderr,
+        reason = "daemon filesystem watcher diagnostics on stderr"
+    )]
     fn open(root: &Path, cache: &Path, dirty: Arc<AtomicBool>) -> Option<Self> {
         let Some(dirs) = collect_watch_dirs(root, root, cache, MAX_WATCHED_DIRS) else {
             eprintln!(
@@ -249,6 +253,10 @@ pub(super) struct Maintenance {
 
 /// Runs until the server stops. A failed initial reconcile, a vanished root, or
 /// sustained idleness stops the server; later reconcile failures keep periodic retry active.
+#[expect(
+    clippy::print_stderr,
+    reason = "daemon maintenance lifecycle diagnostics on stderr"
+)]
 pub(super) fn run<H: DaemonHandler>(
     mut maintenance: Maintenance,
     handler: &Arc<H>,
@@ -341,6 +349,10 @@ pub(super) fn run<H: DaemonHandler>(
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[expect(
+    unsafe_code,
+    reason = "glibc malloc_trim(0) hint after repository reconciliation"
+)]
 fn trim_allocator() {
     // SAFETY: malloc_trim(0) is a thread-safe glibc hint with no pointer arguments.
     unsafe {
