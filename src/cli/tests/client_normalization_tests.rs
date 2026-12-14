@@ -127,12 +127,12 @@ fn client_normalization_forwards_format() {
     assert_eq!(forwarded.format, "lines");
     assert_eq!(
         forwarded.output_format(),
-        tp_core::output::OutputFormat::Lines
+        tp_kernel::output_format::OutputFormat::Lines
     );
     let implicit = parse(&["search".into(), "q".into()]).unwrap();
     assert_eq!(
         implicit.output_format(),
-        tp_core::output::OutputFormat::Json
+        tp_kernel::output_format::OutputFormat::Json
     );
 }
 

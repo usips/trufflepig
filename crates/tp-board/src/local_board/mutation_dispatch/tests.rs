@@ -9,7 +9,7 @@ use crate::board_protocol::{
 };
 use crate::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle};
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn actor(harness: &str, session: &str) -> BoardActor {
     BoardActor::new(

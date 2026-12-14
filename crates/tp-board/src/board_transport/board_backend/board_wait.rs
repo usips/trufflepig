@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Inbox waiters one host parks at once. Each holds its router worker, so the
 /// router board lane keeps at least as many workers again for other requests.
@@ -162,7 +162,7 @@ fn set_wait(reply: &mut BoardReply, wait: InboxWait) {
 }
 
 pub(super) fn waiter_transient(error: &anyhow::Error) -> bool {
-    tp_core::coded_error::ErrorCode::TimedOut.is_code_of(error)
+    tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error)
         || crate::board_protocol::BoardErrorCode::from_error(error)
             == Some(crate::board_protocol::BoardErrorCode::DatabaseLocked)
 }

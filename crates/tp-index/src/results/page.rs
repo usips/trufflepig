@@ -13,10 +13,8 @@ use crate::store::Store;
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::path::Path;
-use tp_core::{
-    identity::ResultCursor,
-    output::{OutputBudget, OutputFormat},
-};
+use tp_kernel::{identity::ResultCursor, output_format::OutputFormat};
+use tp_runtime::output::OutputBudget;
 
 /// Pages keep snippets only while at least this many hits (or all available
 /// hits) still fit; otherwise more locators beat fewer previews.

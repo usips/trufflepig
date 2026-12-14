@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace::test_fixture::Fixture;
 use serde_json::Value;
 use std::{fs, time::Duration};
-use tp_core::coded_error::ErrorCode;
+use tp_kernel::coded_error::ErrorCode;
 
 #[test]
 fn cache_free_symbol_show_retains_the_selected_member_and_creates_no_cache() {

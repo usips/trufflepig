@@ -98,7 +98,7 @@ impl WorktreeFixture {
         tp_index::store::Store::open_read(
             &self.main,
             &self.main_cache,
-            tp_core::query_deadline::QueryDeadline::start(),
+            tp_runtime::query_deadline::QueryDeadline::start(),
         )?
         .generation()
     }
@@ -167,7 +167,7 @@ pub(super) fn path_cursor_span(root: &Path, start: &Value, end: &Value) -> Resul
 }
 
 pub(super) fn saved_generation(root: &Path, cache: &Path, handle: &str) -> Result<i64> {
-    let parsed: tp_core::identity::ResultHandle = handle.parse()?;
+    let parsed: tp_kernel::identity::ResultHandle = handle.parse()?;
     let store = tp_index::store::Store::unpublished(root, cache)?;
     Ok(tp_index::results::load_entries(&store, &parsed.set.to_string())?.generation)
 }
@@ -200,7 +200,7 @@ pub(super) fn assert_unpublished_index(root: &Path, cache: &Path) -> Result<()> 
     let error = match tp_index::store::Store::open_read(
         root,
         cache,
-        tp_core::query_deadline::QueryDeadline::start(),
+        tp_runtime::query_deadline::QueryDeadline::start(),
     ) {
         Ok(_) => anyhow::bail!("generation-zero index must be warming"),
         Err(error) => error,

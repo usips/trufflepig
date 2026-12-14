@@ -9,8 +9,8 @@ use super::{
 };
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
-use tp_core::path_codec::encode_path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// The staged build is discarded on failure, so it keeps no journal and never syncs.
 const STAGED_PRAGMAS: &str =

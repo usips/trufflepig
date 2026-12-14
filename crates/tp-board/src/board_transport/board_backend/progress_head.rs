@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use std::time::Duration;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 impl BoardHost {
     pub(super) fn verify_progress_head(
@@ -34,7 +34,7 @@ impl BoardHost {
         let spec = format!("{head}^{{commit}}");
         for target in targets {
             check_deadline(deadline)?;
-            if let Ok(output) = tp_core::git_runner::run_bounded(
+            if let Ok(output) = tp_runtime::git_runner::run_bounded(
                 &target.registration.common_dir,
                 &["rev-parse", "--verify", "--end-of-options", &spec],
                 deadline.cap(Duration::from_secs(2)),

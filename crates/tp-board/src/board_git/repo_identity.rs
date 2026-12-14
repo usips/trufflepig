@@ -7,11 +7,11 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tp_core::coded_error::CodedContext;
-use tp_core::git_runner::{
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::GitOid;
+use tp_runtime::git_runner::{
     GitCommandFailed, common_dir_bounded, run_bounded_strict as run_bounded,
 };
-use tp_core::identity::GitOid;
 
 mod registration_cache;
 pub use registration_cache::{RegistrationProbe, RepoIdentityCache};

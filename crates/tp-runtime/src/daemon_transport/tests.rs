@@ -20,7 +20,7 @@ fn daemon_protocol_rejects_oversized_and_truncated_frames() {
     let bytes = [0, 0, 0, 8, b'{'];
     assert!(daemon_wire_protocol::read_request(&mut Cursor::new(bytes)).is_err());
     let request = DaemonRequest::Arguments {
-        context: Box::new(crate::request_context::RequestContext::new(None, None)),
+        context: Box::new(tp_kernel::request_context::RequestContext::new(None, None)),
         args: vec![String::new(); 257],
     };
     assert!(daemon_wire_protocol::write_request(&mut Vec::new(), &request).is_err());
@@ -52,7 +52,7 @@ fn daemon_connect_unreachability_includes_sandbox_permission_denial() {
 
 #[test]
 fn encoded_request_limit_counts_json_escaping() {
-    let context = crate::request_context::RequestContext::new(None, None);
+    let context = tp_kernel::request_context::RequestContext::new(None, None);
     let args = vec![
         "board".to_owned(),
         "\"".repeat(MAX_DAEMON_REQUEST_BYTES / 2),

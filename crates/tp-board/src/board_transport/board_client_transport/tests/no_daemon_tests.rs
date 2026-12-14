@@ -24,7 +24,7 @@ fn no_daemon_refuses_to_migrate_beside_a_live_router() {
     let runtime = directory.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(
-        runtime.join(tp_core::daemon_transport::SOCKET_NAME),
+        runtime.join(tp_runtime::daemon_transport::SOCKET_NAME),
     )
     .unwrap();
     let database = directory.path().join("board.sqlite3");
@@ -49,7 +49,7 @@ fn no_daemon_feedback_beside_live_router_is_queued() {
     let runtime = directory.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(
-        runtime.join(tp_core::daemon_transport::SOCKET_NAME),
+        runtime.join(tp_runtime::daemon_transport::SOCKET_NAME),
     )
     .unwrap();
     let database = directory.path().join("board.sqlite3");
@@ -84,7 +84,7 @@ fn no_daemon_show_beside_live_router_succeeds_on_current_schema() {
     let runtime = directory.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(
-        runtime.join(tp_core::daemon_transport::SOCKET_NAME),
+        runtime.join(tp_runtime::daemon_transport::SOCKET_NAME),
     )
     .unwrap();
     let reply = invoke(

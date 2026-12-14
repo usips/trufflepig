@@ -218,9 +218,9 @@ impl WorkspaceConfig {
                 let budget = document.output.and_then(|output| output.budget);
                 if let Some(budget) = budget {
                     ensure!(
-                        (1..=crate::output::MAX_BUDGET).contains(&budget),
+                        (1..=tp_kernel::output_format::MAX_BUDGET).contains(&budget),
                         "invalid workspace output budget: expected 1..{}",
-                        crate::output::MAX_BUDGET
+                        tp_kernel::output_format::MAX_BUDGET
                     );
                 }
                 OutputConfig { budget }

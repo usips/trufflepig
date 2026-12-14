@@ -2,7 +2,7 @@ use super::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tp_core::workspace_config::WorkspaceConfig;
+use tp_runtime::workspace_config::WorkspaceConfig;
 use tp_test_support::GitFixture;
 
 mod project_cli_read_tests;

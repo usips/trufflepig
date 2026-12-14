@@ -22,7 +22,8 @@ use crate::{
 use anyhow::{Result, bail, ensure};
 use serde_json::json;
 use std::{collections::HashMap, path::Path};
-use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
+use tp_kernel::coded_error::ErrorCode;
+use tp_runtime::query_deadline::QueryDeadline;
 
 const MAX_SOURCE_BYTES_FOR_FILENAME_HITS: usize = 32 * 1024 * 1024;
 
@@ -252,7 +253,7 @@ fn attach_filename_handles(
             current.stop_with_paths(LIMIT_DEADLINE, remaining.len(), &remaining);
             break;
         }
-        let relative = tp_core::path_codec::decode_path(&hit.path)?;
+        let relative = tp_kernel::path_codec::decode_path(&hit.path)?;
         let bytes = match source::read_contained(root, &relative, MAX_CURRENT_FILE_BYTES) {
             Ok(bytes) if !bytes.contains(&0) => bytes,
             Ok(_) => {
@@ -287,7 +288,7 @@ fn attach_filename_handles(
             current.stop_with_paths(LIMIT_BYTES, remaining.len(), &remaining);
             break;
         }
-        let revision = tp_core::identity::ContentRevision::of(&bytes).to_string();
+        let revision = tp_kernel::identity::ContentRevision::of(&bytes).to_string();
         if let Some(expected) = &hit.revision
             && expected != &revision
         {
@@ -384,7 +385,7 @@ pub(super) fn empty_set(
 pub(super) fn current_relative_path(path: &str) -> Result<std::path::PathBuf> {
     let path = path.strip_prefix("./").unwrap_or(path);
     let path = path.trim_end_matches('/');
-    let relative = tp_core::path_codec::decode_path(path)?;
+    let relative = tp_kernel::path_codec::decode_path(path)?;
     ensure!(
         !relative.as_os_str().is_empty()
             && relative
@@ -422,7 +423,7 @@ mod filename_handle_tests {
     use super::*;
     use crate::search::telemetry::RetrievalTrace;
     use std::{fs, time::Duration};
-    use tp_core::output::OutputBudget;
+    use tp_runtime::output::OutputBudget;
 
     #[test]
     fn unparsed_filename_hit_verifies_current_bytes_without_proving_body_coverage() -> Result<()> {

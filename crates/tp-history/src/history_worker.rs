@@ -4,7 +4,7 @@ mod heartbeat;
 #[cfg(test)]
 mod tests;
 pub use heartbeat::Heartbeat;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 use super::History;
 use anyhow::{Context, Result, bail};
@@ -18,10 +18,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tp_core::background_process::{
+use tp_runtime::background_process::{
     BackgroundChild, BackgroundOwner, current_background_executable, spawn_background_for,
 };
-use tp_core::git_runner::GitRepository;
+use tp_runtime::git_runner::GitRepository;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const REGISTRATION_TTL: Duration = Duration::from_secs(15);
@@ -268,7 +268,7 @@ pub fn serve(cache: &Path) -> Result<()> {
         Err(error) => return Err(error).context("acquire history worker lock"),
     }
     // Git ingestion is background work; interactive daemons keep priority.
-    tp_core::background_priority::lower_current_thread();
+    tp_runtime::background_priority::lower_current_thread();
     let mut hints = None;
     loop {
         let roots = active_roots(cache, clock_ms()?)?;

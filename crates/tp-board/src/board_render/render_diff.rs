@@ -5,7 +5,8 @@ use crate::board_protocol::{BoardReply, RevisionDiff};
 use crate::review_packet::{SsotDiff, build_ssot_diff};
 use anyhow::Result;
 use std::fmt::Write;
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 pub(super) fn render_diff(
     reply: &BoardReply,

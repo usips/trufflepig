@@ -1,5 +1,5 @@
 use super::*;
-use tp_core::coded_error::ErrorCode;
+use tp_kernel::coded_error::ErrorCode;
 
 #[test]
 fn cache_free_symbol_show_follows_filtered_import_and_keeps_a_current_cursor() -> Result<()> {

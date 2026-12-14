@@ -251,9 +251,10 @@ impl RouterLifecycle {
             let cache = cache.clone();
             let done = done.clone();
             std::thread::spawn(move || {
-                if tp_core::daemon_transport::running(&cache) {
-                    let _ = tp_core::daemon_transport::stop(&cache);
-                    while tp_core::daemon_transport::running(&cache) && Instant::now() < deadline {
+                if tp_runtime::daemon_transport::running(&cache) {
+                    let _ = tp_runtime::daemon_transport::stop(&cache);
+                    while tp_runtime::daemon_transport::running(&cache) && Instant::now() < deadline
+                    {
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 }

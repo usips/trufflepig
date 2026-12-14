@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, ensure};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tp_core::request_pool::{PoolSize, RequestClass, RequestLane, RequestPool};
+use tp_runtime::request_pool::{PoolSize, RequestClass, RequestLane, RequestPool};
 
 const FRAME_INGRESS_WORKERS: usize = 2;
 const ROUTER_BOARD_LANE: PoolSize = PoolSize {

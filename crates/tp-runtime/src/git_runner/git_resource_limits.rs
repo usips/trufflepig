@@ -1,7 +1,7 @@
 //! Typed history resource-limit refusals. Their text renders unchanged, and
 //! callers recognize them by type instead of by wording.
-use crate::coded_error::{CodedError, ErrorCode};
 use std::{error::Error, fmt};
+use tp_kernel::coded_error::{CodedError, ErrorCode};
 
 /// A Git input, output, or object that exceeds a history resource limit.
 #[derive(Debug)]

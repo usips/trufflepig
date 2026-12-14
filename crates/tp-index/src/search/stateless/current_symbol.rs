@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) fn show_symbol_root(
     root: &Path,

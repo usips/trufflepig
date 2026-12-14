@@ -2,7 +2,7 @@
 
 use crate::board_ids::PlanRevision;
 use serde::{Deserialize, Serialize};
-use tp_core::line_diff::diff_sources;
+use tp_runtime::line_diff::diff_sources;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SsotDiff {

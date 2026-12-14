@@ -10,10 +10,11 @@ use std::sync::OnceLock;
 pub const CODE_CRATES: &[&str] = &[
     ".",
     "crates/tp-board",
-    "crates/tp-core",
     "crates/tp-extract",
     "crates/tp-history",
     "crates/tp-index",
+    "crates/tp-kernel",
+    "crates/tp-runtime",
     "crates/tp-semantic",
     "crates/tp-standards",
     "crates/tp-test-support",

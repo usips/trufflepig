@@ -4,7 +4,7 @@ use crate::board_ids::{EventSeq, PlanId};
 use crate::board_protocol::BoardResult;
 use crate::board_vocabulary::EntryText;
 use rusqlite::{Connection, Transaction};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 struct LifecycleDatabase {
     _directory: tempfile::TempDir,

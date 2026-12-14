@@ -57,8 +57,8 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
     );
     assert_eq!(result.coverage["complete"], false);
     assert!(result.truncated);
-    let lines_budget = tp_core::output::OutputBudget::new(4_000)?
-        .with_format(tp_core::output::OutputFormat::Lines);
+    let lines_budget = tp_runtime::output::OutputBudget::new(4_000)?
+        .with_format(tp_kernel::output_format::OutputFormat::Lines);
     let lines = render_with_metadata(
         &root,
         None,
@@ -370,8 +370,8 @@ fn binary_excluded_stays_complete_while_oversized_text_is_partial_and_named() ->
         serde_json::json!(["huge.rs (oversized)"])
     );
     assert!(partial.truncated);
-    let lines_budget = tp_core::output::OutputBudget::new(4_000)?
-        .with_format(tp_core::output::OutputFormat::Lines);
+    let lines_budget = tp_runtime::output::OutputBudget::new(4_000)?
+        .with_format(tp_kernel::output_format::OutputFormat::Lines);
     let lines = render_with_metadata(
         &root,
         None,

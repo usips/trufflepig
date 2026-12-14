@@ -11,9 +11,9 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use tp_core::coded_error::CodedContext;
-use tp_core::process_capture::{self, CaptureError};
-use tp_core::{background_process::BackgroundChild, query_deadline::QueryDeadline};
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::process_capture::{self, CaptureError};
+use tp_runtime::{background_process::BackgroundChild, query_deadline::QueryDeadline};
 
 /// The user unit that `install.sh --systemd` renders.
 pub(super) const UNIT_NAME: &str = "trufflepig-system.service";

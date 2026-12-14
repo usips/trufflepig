@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 #[test]
 fn expired_result_save_deadline_propagates_instead_of_falling_back() {
@@ -21,7 +21,7 @@ fn expired_result_save_deadline_propagates_instead_of_falling_back() {
     let error = show(&store, "path:src.rs", &OutputBudget::new(20_000).unwrap()).unwrap_err();
 
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
 }
@@ -42,7 +42,7 @@ fn dropped_result_save_peer_propagates_cancellation_instead_of_falling_back() {
     let error = show(&store, "path:src.rs", &OutputBudget::new(20_000).unwrap()).unwrap_err();
 
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
 }

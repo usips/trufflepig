@@ -1,7 +1,7 @@
 use super::delivery::DeliveryFailure;
 use super::*;
 use std::io::{self, Write};
-use tp_core::request_context::RequestContext;
+use tp_kernel::request_context::RequestContext;
 
 struct PartialWriter {
     limit: usize,
@@ -47,10 +47,7 @@ fn delivery_counts_partial_utf8_bytes_and_flush_failure() {
     assert_eq!(receipt.prepared_bytes, response.len());
     assert_eq!(
         receipt.prepared_tokens,
-        tiktoken_rs::o200k_base()
-            .unwrap()
-            .encode_ordinary(response)
-            .len()
+        tp_runtime::output::count_tokens(response)
     );
     assert_eq!(receipt.accepted_bytes, 3);
     assert!(!receipt.complete);
@@ -90,8 +87,8 @@ fn metadata_excludes_raw_queries_and_audit_joins_request_stages() {
 fn native_actor_session_records_without_a_diagnostic_baseline() {
     let temp = tp_test_support::scratch_dir();
     let log = DiagnosticStore::open(temp.path(), DiagnosticsMode::Metadata).unwrap();
-    let origin = tp_core::request_context::ActorOrigin {
-        harness: tp_core::request_context::HarnessLabel::parse("codex").unwrap(),
+    let origin = tp_kernel::request_context::ActorOrigin {
+        harness: tp_kernel::request_context::HarnessLabel::parse("codex").unwrap(),
         session: "native-thread-9".into(),
         peer_ip: None,
     };
@@ -304,7 +301,10 @@ fn default_budget_audit_keeps_counts_and_discloses_omitted_session_details() {
     let report = serde_json::json!({"changes":[],"details":"long retained detail ".repeat(1000)});
     log.conn.execute("INSERT INTO diagnostic_sessions(id,started,ended,status,report) VALUES('s',?1,?1,'ended',?2)", rusqlite::params![super::records::now() as i64, report.to_string()]).unwrap();
     let rendered = log
-        .render_audit(&tp_core::output::OutputBudget::new(600).unwrap(), Some("s"))
+        .render_audit(
+            &tp_runtime::output::OutputBudget::new(600).unwrap(),
+            Some("s"),
+        )
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
     assert_eq!(value["output_truncated"], true);

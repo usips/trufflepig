@@ -8,7 +8,7 @@ use crate::board_render::RenderedBoard;
 use crate::board_render::render_scope_hints::cli_scope_flag;
 use crate::board_vocabulary::TaskColumn;
 use anyhow::{Result, bail};
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 pub(in crate::board_render) fn render_collections(
     reply: &BoardReply,

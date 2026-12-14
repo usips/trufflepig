@@ -13,7 +13,7 @@ use std::{
     thread,
     time::Instant,
 };
-use tp_core::coded_error::error_code;
+use tp_kernel::coded_error::error_code;
 
 struct FakeRun {
     result: Result<String>,
@@ -573,7 +573,7 @@ fn current_path_fallback_under_held_router(budget: Duration) -> Vec<Vec<String>>
     let cache = std::path::PathBuf::from(std::env::var_os("TRUFFLEPIG_RETRY_TEST_CACHE").unwrap());
     let system_dir = std::path::PathBuf::from(std::env::var_os("TRUFFLEPIG_SYSTEM_DIR").unwrap());
     let listener =
-        UnixListener::bind(system_dir.join(tp_core::daemon_transport::SOCKET_NAME)).unwrap();
+        UnixListener::bind(system_dir.join(tp_runtime::daemon_transport::SOCKET_NAME)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let requests = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
     let stopping = Arc::new(AtomicBool::new(false));

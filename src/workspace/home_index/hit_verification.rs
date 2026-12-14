@@ -7,11 +7,11 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
-use tp_core::{identity::ContentRevision, path_codec::decode_path};
 use tp_index::{
     results::Hit,
     source::{self, MAX_READ_BYTES},
 };
+use tp_kernel::{identity::ContentRevision, path_codec::decode_path};
 
 /// Most distinct files hashed for one answer; later files fall back to the
 /// Git divergence (and count as differing when it is incomplete).

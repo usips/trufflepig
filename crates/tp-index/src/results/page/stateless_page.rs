@@ -6,10 +6,11 @@ use anyhow::Result;
 use coverage_digest::CoverageDetail;
 use serde_json::{Value, json};
 use std::path::Path;
-use tp_core::output::{
-    OutputBudget, OutputFormat,
+use tp_kernel::output_format::{
+    OutputFormat,
     lines_format::{HINT_KEY, NextCommand},
 };
+use tp_runtime::output::OutputBudget;
 
 /// Renders a current-source result without creating a persisted result set.
 pub(crate) fn stateless_page(
@@ -95,7 +96,7 @@ pub(crate) fn stateless_page_members(
                 if let Some(member) = member {
                     members.insert(
                         (*member).to_owned(),
-                        tp_core::path_codec::encode_path(root).into(),
+                        tp_kernel::path_codec::encode_path(root).into(),
                     );
                 }
             }

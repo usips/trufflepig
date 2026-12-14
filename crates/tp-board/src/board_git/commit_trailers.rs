@@ -7,8 +7,8 @@ use crate::board_actor::AgentVendor;
 use crate::board_ids::RepoKey;
 use crate::board_protocol::{CommitCoauthor, LinkedCommit};
 use anyhow::{Result, ensure};
-use tp_core::coded_error::CodedContext;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::HarnessLabel;
 use trailer_records::parse_record;
 pub(crate) use trailer_records::shortstat;
 

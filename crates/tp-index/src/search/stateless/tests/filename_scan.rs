@@ -7,7 +7,7 @@ use crate::{
 use anyhow::Result;
 use serde_json::Value;
 use std::fs;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 #[test]
 fn filter_only_file_lookup_reaches_past_catalog_cap_without_parsing_sources() -> Result<()> {

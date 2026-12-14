@@ -2,8 +2,8 @@
 use crate::workspace::member_root::MemberRoot;
 use anyhow::Result;
 use serde_json::{Value, json};
-use tp_core::path_codec::encode_path;
 use tp_index::store::Store;
+use tp_kernel::path_codec::encode_path;
 
 /// Counters of files a search could not examine, with the kind each reports.
 /// Excluded (binary, oversized) files, parse failures (still lexically

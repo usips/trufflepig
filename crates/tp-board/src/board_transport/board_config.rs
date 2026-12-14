@@ -4,8 +4,8 @@ use crate::board_ids::RepoKey;
 use anyhow::{Result, bail};
 use serde::Deserialize;
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
-use tp_core::coded_error::CodedContext;
-use tp_core::request_context::{HarnessLabel, validate_actor_component};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
 pub const DEFAULT_CLAIM_TTL_MINUTES: u64 = 120;
 

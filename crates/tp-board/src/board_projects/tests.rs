@@ -1,6 +1,6 @@
 use super::*;
 use crate::repo_identity::tests::FixtureRegistration;
-use tp_core::workspace_config::WorkspaceConfig;
+use tp_runtime::workspace_config::WorkspaceConfig;
 use tp_test_support::GitFixture;
 
 mod project_fixture;

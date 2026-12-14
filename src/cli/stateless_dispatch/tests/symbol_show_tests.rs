@@ -1,5 +1,6 @@
 use super::{Value, args, cli, fs};
-use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
+use tp_kernel::coded_error::ErrorCode;
+use tp_runtime::query_deadline::QueryDeadline;
 
 #[test]
 fn cache_free_symbol_emission_continues_without_cache_and_rejects_source_edits() {
@@ -60,7 +61,7 @@ fn symbol_cache_refusal_falls_back_before_daemon_startup() {
         let options = cli::parse(&args(&root, &cache, &extra)).unwrap();
         let response = cli::direct_with_deadline(
             &options,
-            &tp_core::request_context::RequestContext::new(None, None),
+            &tp_kernel::request_context::RequestContext::new(None, None),
             &QueryDeadline::start(),
         )
         .unwrap();

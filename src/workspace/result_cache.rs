@@ -14,18 +14,18 @@ use std::{
     thread,
     time::Duration,
 };
-use tp_core::coded_error::CodedContext;
-use tp_core::workspace_config::WorkspaceConfig;
-use tp_core::{
-    identity::{ResultCursor, ResultHandle, ResultSetId},
-    output::{OutputBudget, OutputFormat},
-    path_codec::{decode_path, encode_path},
-    query_deadline::QueryDeadline,
-};
 use tp_index::{
     results::{self, HitDetail, ResultEntry},
     store::Store,
 };
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::{
+    identity::{ResultCursor, ResultHandle, ResultSetId},
+    output_format::OutputFormat,
+    path_codec::{decode_path, encode_path},
+};
+use tp_runtime::workspace_config::WorkspaceConfig;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 const WORKSPACE_SQL_BUSY_SLICE: Duration = Duration::from_millis(25);
 const WORKSPACE_BUSY_RETRY_PAUSE: Duration = Duration::from_millis(3);
@@ -578,7 +578,7 @@ fn install_deadline(connection: &Connection, deadline: &QueryDeadline) -> Result
 
 fn classify_db_error(deadline: &QueryDeadline, error: anyhow::Error) -> anyhow::Error {
     let error = deadline.classify(error);
-    if deadline.expired() && !tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
+    if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
         error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
     } else {
         error

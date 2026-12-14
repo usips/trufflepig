@@ -14,7 +14,7 @@ use std::{
     },
     time::Instant,
 };
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn event(seq: u64, summary: &str) -> EventRecord {
     EventRecord {

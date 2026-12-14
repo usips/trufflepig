@@ -8,7 +8,7 @@ use crate::board_protocol::{
 };
 use crate::board_vocabulary::PlanText;
 use anyhow::Result;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 #[derive(Clone, Copy)]
 struct PlanTrim {

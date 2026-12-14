@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, hash::Hash};
-use tp_core::line_diff::{SourceDiff, line_offsets};
 use tp_extract::{Definition, Extraction};
+use tp_runtime::line_diff::{SourceDiff, line_offsets};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

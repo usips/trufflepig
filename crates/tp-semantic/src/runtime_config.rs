@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 #[cfg(feature = "semantic")]
 mod cuda_identity;

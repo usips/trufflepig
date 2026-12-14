@@ -6,9 +6,10 @@ use super::{
 use crate::{results::Hit, source, store::Store};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
-use tp_core::coded_error::{CodedContext, ErrorCode};
-use tp_core::{identity::ContentRevision, path_codec::decode_path, query_deadline::QueryDeadline};
 use tp_extract::Extraction;
+use tp_kernel::coded_error::{CodedContext, ErrorCode};
+use tp_kernel::{identity::ContentRevision, path_codec::decode_path};
+use tp_runtime::query_deadline::QueryDeadline;
 
 const MAX_CHECKED_FILES: usize = 128;
 const MAX_REEXTRACTED_FILES: usize = 64;
@@ -254,7 +255,7 @@ fn check_recheck_deadline(deadline: &QueryDeadline) -> Result<()> {
     if deadline.expired() {
         anyhow::bail!(
             coded!(TimedOut, "current-source recheck deadline expired")
-                .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
+                .with_detail(tp_kernel::coded_error::CodeDetail::CurrentSourceRecheck)
         );
     }
     Ok(())
@@ -317,7 +318,7 @@ fn record_reextract_outcome(
         }
         Err(error) if current_search_timed_out(&error) => Err(error.with_coded_context(|| {
             coded!(TimedOut, "current-source recheck interrupted")
-                .with_detail(tp_core::coded_error::CodeDetail::CurrentSourceRecheck)
+                .with_detail(tp_kernel::coded_error::CodeDetail::CurrentSourceRecheck)
         })),
         Err(_) => {
             unverified.record(path, "unextractable");
@@ -347,7 +348,7 @@ fn apply_hit_replacements(
 
 /// A `timed_out` code in any layer: context may wrap the interrupted search.
 fn current_search_timed_out(error: &anyhow::Error) -> bool {
-    tp_core::coded_error::ErrorCode::TimedOut.is_anywhere_in(error)
+    tp_kernel::coded_error::ErrorCode::TimedOut.is_anywhere_in(error)
 }
 
 fn missing(error: &anyhow::Error) -> bool {

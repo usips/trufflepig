@@ -7,11 +7,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
-use tp_core::coded_error::CodedContext;
-use tp_core::{
+use tp_index::semantic_preparation;
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::{
     output::OutputBudget, query_deadline::QueryDeadline, workspace_config::WorkspaceConfig,
 };
-use tp_index::semantic_preparation;
 use tp_semantic::worker;
 
 pub(crate) fn open_preparation(root: &Path) -> semantic_preparation::PreparationManager {
@@ -205,7 +205,7 @@ pub(super) fn wait_until_terminal(
         if waited.status.error.as_deref() != Some("preparation_wait_timeout") {
             return Ok(waited);
         }
-        if !tp_core::daemon_transport::running(cache)
+        if !tp_runtime::daemon_transport::running(cache)
             || started.elapsed() >= Duration::from_secs(3600)
         {
             waited.state = semantic_preparation::PreparationState::Failed;
@@ -227,7 +227,7 @@ pub(super) fn wait_until_terminal(
 pub(crate) fn workspace(
     config: &WorkspaceConfig,
     options: &Arguments,
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     deadline: &QueryDeadline,
 ) -> Result<String> {
     let command = options

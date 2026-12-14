@@ -45,14 +45,15 @@ Library crates live under `crates/`; each depends only on crates listed before i
 | Crate | Owns | Workspace dependencies |
 | --- | --- | --- |
 | `tp-extract` | tree-sitter and DreamMaker extraction | none |
-| `tp-core` | error codes, identities, output, deadlines, request context, process, Git and spool transport, build identity | none |
-| `tp-semantic` | embeddings, rerank, the inference worker; `semantic` and `semantic-cuda` features | `tp-core` |
-| `tp-index` | store, publication, sources, search, results, probes, optional semantic preparation (`semantic` feature) | `tp-core`, `tp-extract`, optional `tp-semantic` |
-| `tp-history` | Git history, blame, and source diffs | `tp-core`, `tp-extract`, `tp-index` |
-| `tp-board` | plan board, feedback, board web UI and its assets | `tp-core` |
+| `tp-kernel` | pure zero-I/O error codes, identities, spans, output format types, path codec, request context | none |
+| `tp-runtime` | OS/process/Git runners, SQLite query deadlines, tokenizer output budgets, line diffs, workspace config, daemon socket/spool transport, build identity | `tp-kernel` |
+| `tp-semantic` | embeddings, rerank, the inference worker; `semantic` and `semantic-cuda` features | `tp-kernel`, `tp-runtime` |
+| `tp-index` | store, publication, sources, search, results, probes, optional semantic preparation (`semantic` feature) | `tp-extract`, `tp-kernel`, `tp-runtime`, optional `tp-semantic` |
+| `tp-history` | Git history, blame, and source diffs | `tp-extract`, `tp-index`, `tp-kernel`, `tp-runtime` |
+| `tp-board` | plan board, feedback, board web UI and its assets | `tp-kernel`, `tp-runtime` |
 | `tp-standards` | standalone standards gate crate (lines, docs, tree, names, layout, orphans, tuples, crate edges, build cache, debt ratchets) | none |
-| `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/t` scratch, Git & socket fixtures) | `tp-core` |
-| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | `tp-board`, `tp-core`, `tp-extract`, `tp-history`, `tp-index`, optional `tp-semantic` |
+| `tp-test-support` | dev-only test harness (runtime `repo_root`, `target/t` scratch, Git & socket fixtures) | `tp-kernel` |
+| `trufflepig` (root) | `cli`, `daemon`, `system`, `workspace`, `diagnostics`, `main.rs` | `tp-board`, `tp-extract`, `tp-history`, `tp-index`, `tp-kernel`, `tp-runtime`, optional `tp-semantic` |
 
 The root package pins `[[bin]] name = "trufflepig"`, keeps `default = []` so
 default installs stay minimal and CPU-only (zero `tp-semantic`, ONNX Runtime,
@@ -60,7 +61,7 @@ embedding, reranker, or CUDA dependencies), and enables optional `tp-semantic`
 only when `--features semantic` or `--features semantic-cuda` is requested. Shared test fixtures
 live in the dev-only `tp-test-support` crate rather than Cargo features on
 production crates. `src/cli/emission.rs:execute` installs
-`crates/tp-core/src/build_identity.rs:BuildIdentity` once at startup by hashing
+`crates/tp-runtime/src/build_identity.rs:BuildIdentity` once at startup by hashing
 the running executable with BLAKE3, so workspace edits never require a root
 `build.rs` or invalidate cross-worktree compilation caches.
 `crates/tp-index/build.rs` derives the extraction-cache grammar versions from

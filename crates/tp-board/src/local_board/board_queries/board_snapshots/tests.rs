@@ -8,7 +8,7 @@ use crate::{
     local_board::{BOARD_WRITE_RECEIPT_RETENTION_SECS, sql_number},
 };
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn actor(harness: &str, session: &str) -> BoardActor {
     BoardActor::new(

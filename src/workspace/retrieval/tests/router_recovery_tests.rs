@@ -15,15 +15,16 @@ use crate::{
 use serde_json::Value;
 use std::fs;
 use std::time::Duration;
-use tp_core::{identity::ContentRevision, query_deadline::QueryDeadline};
 use tp_index::semantic_runtime::SemanticSession;
+use tp_kernel::identity::ContentRevision;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) struct PreparedWorkspace {
     config: WorkspaceConfig,
     cache: std::path::PathBuf,
     results: WorkspaceResults,
     options: cli::Arguments,
-    context: tp_core::request_context::RequestContext,
+    context: tp_kernel::request_context::RequestContext,
 }
 
 impl PreparedWorkspace {

@@ -5,7 +5,7 @@ use super::member_root::{self, MemberRoot};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeSet;
 use std::path::Path;
-use tp_core::workspace_config::{
+use tp_runtime::workspace_config::{
     CONFIG_NAME, RegistryDocument, WorkspaceConfig, read_document, registry_path, resolve_path,
 };
 

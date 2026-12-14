@@ -11,13 +11,14 @@ use crate::workspace::home_index::{
 };
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
-use tp_core::{coded_error::ErrorCode, path_codec::decode_path, query_deadline::QueryDeadline};
 use tp_index::{
     results::Hit,
     search::{self, Query},
     source,
     store::Store,
 };
+use tp_kernel::{coded_error::ErrorCode, path_codec::decode_path};
+use tp_runtime::query_deadline::QueryDeadline;
 
 impl ParentFallback {
     /// Updates `parent` reference sites against worktree bytes and discovers

@@ -3,7 +3,7 @@ mod board_api_probe;
 mod board_request_bridge;
 mod client_command;
 use client_command::ClientCommand;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 mod client_identity;
 pub use client_identity::request_context;
 mod dispatch;
@@ -19,13 +19,13 @@ pub(crate) mod semantic_commands;
 use anyhow::{Context, Result};
 pub use dispatch::local;
 use dispatch::local_with_session;
-use tp_core::{
+use tp_index::store::Store;
+use tp_runtime::{
     background_process::spawn_background,
     daemon_transport::CLIENT_REPLY_WAIT,
     output::OutputBudget,
     query_deadline::{QUERY_DEADLINE, QueryDeadline},
 };
-use tp_index::store::Store;
 mod arguments;
 pub(crate) use arguments::normalized_args;
 use arguments::validate;
@@ -55,7 +55,7 @@ pub fn run(args: &[String]) -> Result<String> {
 #[cfg(test)]
 pub fn run_with_context(
     args: &[String],
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
 ) -> Result<String> {
     if let Some(answer) = board_api_probe::probe_board_api(args) {
         return answer;
@@ -70,7 +70,7 @@ pub fn run_with_context(
 /// deadline, including peer cancellation, bounds those waits and sub-requests.
 pub(crate) fn run_direct(
     args: &[String],
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     deadline: &QueryDeadline,
 ) -> Result<String> {
     let options = parse(args)?;
@@ -84,7 +84,7 @@ pub(crate) fn run_direct(
 )]
 fn direct_with_deadline(
     options: &Arguments,
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     deadline: &QueryDeadline,
 ) -> Result<String> {
     let verb = options
@@ -162,7 +162,7 @@ fn direct_with_deadline(
         return OutputBudget::new(options.budget)?.render(&serde_json::from_str::<
             serde_json::Value,
         >(
-            &tp_core::daemon_transport::stop(&cache)?,
+            &tp_runtime::daemon_transport::stop(&cache)?,
         )?);
     }
     let metadata_only = verb == "semantic"
@@ -176,7 +176,7 @@ fn direct_with_deadline(
         && !matches!(verb, "index" | "init" | "semantic-check")
     {
         let args = normalized_args(options, &root);
-        if let Some(response) = tp_core::daemon_transport::request_index_owner_by(
+        if let Some(response) = tp_runtime::daemon_transport::request_index_owner_by(
             &cache,
             &args,
             context,
@@ -185,7 +185,7 @@ fn direct_with_deadline(
             return root_reply(&root, &cache, options, response);
         }
         if !deadline.expired() {
-            let spawn: Result<tp_core::background_process::BackgroundChild> = (|| {
+            let spawn: Result<tp_runtime::background_process::BackgroundChild> = (|| {
                 if deadline.expired() {
                     anyhow::bail!(coded!(TimedOut, "query deadline expired"));
                 }
@@ -200,9 +200,9 @@ fn direct_with_deadline(
                     )
                     .ok()
                 });
-                let executable = tp_core::background_process::current_background_executable(
+                let executable = tp_runtime::background_process::current_background_executable(
                     &cache,
-                    tp_core::background_process::BackgroundOwner::Command,
+                    tp_runtime::background_process::BackgroundOwner::Command,
                 )?;
                 let mut command = Command::new(&executable);
                 if let Some(history_cache) = history_cache {
@@ -233,7 +233,7 @@ fn direct_with_deadline(
             })();
             match spawn {
                 Ok(child) => {
-                    if let Some(response) = tp_core::daemon_transport::wait_for_index_owner_by(
+                    if let Some(response) = tp_runtime::daemon_transport::wait_for_index_owner_by(
                         &cache, &args, context, &child, deadline,
                     )? {
                         return root_reply(&root, &cache, options, response);
@@ -344,7 +344,7 @@ fn wait_for_history(root: &Path, options: &Arguments, response: String) -> Resul
         })?;
     let mut history = tp_history::History::open(root, &cache)?;
     if let Some(tip) = initial["tip"].as_str() {
-        history.tip = tp_core::identity::GitOid::parse(tip)?;
+        history.tip = tp_kernel::identity::GitOid::parse(tip)?;
     }
     let mut status = history.status()?;
     while status["complete"] == false && status["failure"].is_null() {

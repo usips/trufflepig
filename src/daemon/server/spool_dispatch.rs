@@ -5,8 +5,8 @@ use super::{
     normalize_owned_query_timeout, refusal_for_snapshot,
 };
 use std::sync::{Arc, Mutex};
-use tp_core::daemon_transport::spool::{ClaimedSpoolRequest, SpoolServer};
-use tp_core::request_pool::PooledJob;
+use tp_runtime::daemon_transport::spool::{ClaimedSpoolRequest, SpoolServer};
+use tp_runtime::request_pool::PooledJob;
 
 /// Claims each pending spooled request, classifies it before admission, and
 /// checks client withdrawal before a queued request reaches the handler.

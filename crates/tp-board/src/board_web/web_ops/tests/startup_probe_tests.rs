@@ -353,7 +353,7 @@ fn startup_keeps_other_router_failures_fatal_on_the_first_probe() {
 
 fn router_reply_timeout() -> BoardError {
     BoardError::from(anyhow::Error::new(
-        tp_core::daemon_transport::DaemonReplyTimeout::new(
+        tp_runtime::daemon_transport::DaemonReplyTimeout::new(
             Duration::from_millis(500),
             Duration::from_millis(500),
         ),

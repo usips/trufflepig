@@ -9,8 +9,8 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use tp_core::identity::GitOid;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::HarnessLabel;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlanRecord {

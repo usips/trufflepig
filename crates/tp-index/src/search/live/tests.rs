@@ -2,7 +2,7 @@ use super::{LiveRegexCheckpoint, check_live_deadline, live_regex, live_regex_wit
 use crate::{search::Query, store::Store};
 use anyhow::Result;
 use std::{os::unix::net::UnixStream, path::Path, sync::Arc, time::Duration};
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 #[test]
 fn binary_files_are_excluded_not_unsearched() {

@@ -8,7 +8,7 @@ use crate::{
 };
 
 fn reply_timeout() -> anyhow::Error {
-    tp_core::daemon_transport::DaemonReplyTimeout::new(
+    tp_runtime::daemon_transport::DaemonReplyTimeout::new(
         Duration::from_secs(30),
         Duration::from_secs(30),
     )
@@ -215,7 +215,7 @@ fn client_post_key_matches_the_actual_host_receipt_with_claims_and_origin() {
     let other_actor = BoardActor::new(
         "test",
         "localhost",
-        tp_core::request_context::HarnessLabel::parse("codex").unwrap(),
+        tp_kernel::request_context::HarnessLabel::parse("codex").unwrap(),
         "other-session",
     )
     .unwrap();

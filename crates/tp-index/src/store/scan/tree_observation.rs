@@ -10,8 +10,8 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tp_core::path_codec::encode_path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Bytes a pass may hold from files read before staging; later files are read while staging.
 const OBSERVATION_READ_BUDGET: usize = 16 * 1024 * 1024;

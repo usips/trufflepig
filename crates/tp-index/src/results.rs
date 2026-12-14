@@ -1,7 +1,7 @@
 //! Immutable, persisted query snapshots. Missing IDs never resolve through newer sets.
 use crate::store::Store;
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::ResultHandle;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::ResultHandle;
 mod entries;
 mod page;
 pub mod result_lines;
@@ -194,7 +194,7 @@ pub(crate) fn concise_name(name: &str) -> bool {
 
 /// Return an absolute `file:` URI while preserving raw Unix path bytes.
 pub(crate) fn file_uri(root: &Path, relative: &str) -> Result<String> {
-    let relative = tp_core::path_codec::decode_path(relative)?;
+    let relative = tp_kernel::path_codec::decode_path(relative)?;
     ensure!(
         relative.is_relative(),
         coded!(ResultUnavailable, "stored path is absolute")
@@ -205,7 +205,7 @@ pub(crate) fn file_uri(root: &Path, relative: &str) -> Result<String> {
             .all(|part| matches!(part, Component::Normal(_))),
         coded!(ResultUnavailable, "stored path escapes repository root")
     );
-    let encoded = tp_core::path_codec::encode_path(&root.join(relative));
+    let encoded = tp_kernel::path_codec::encode_path(&root.join(relative));
     // `?` and `#` delimit URI query/fragment components, so escape them even
     // though they are safe in the root-relative CLI path encoding.
     let encoded = encoded.replace('?', "%3F").replace('#', "%23");

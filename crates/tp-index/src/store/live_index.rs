@@ -10,8 +10,8 @@ use rusqlite::{
 };
 use std::path::Path;
 use std::time::Duration;
-use tp_core::path_codec::encode_path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.

@@ -16,7 +16,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use tp_core::{coded_error::CodeDetail, query_deadline::QueryDeadline};
+use tp_kernel::coded_error::CodeDetail;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Most files a directory outline walks and reads.
 const MAX_DIRECTORY_MAP_FILES: usize = 256;
@@ -67,14 +68,14 @@ pub(super) fn map_current_path(
 }
 
 fn map_current_file(root: &Path, relative: &Path, bytes: &[u8]) -> Result<ResultSet> {
-    let encoded_path = tp_core::path_codec::encode_path(relative);
+    let encoded_path = tp_kernel::path_codec::encode_path(relative);
     ensure!(
         !bytes.contains(&0),
         coded!(SourceExcluded, "current map path is binary")
     );
     let extraction =
         source::usable_extraction(&encoded_path, tp_extract::extract(&encoded_path, bytes))?;
-    let revision = tp_core::identity::ContentRevision::of(bytes).to_string();
+    let revision = tp_kernel::identity::ContentRevision::of(bytes).to_string();
     let facts_indexed = source_reads::extraction_fact_count(&extraction);
     let mut definitions = extraction.definitions;
     search::outline_extracted(&mut definitions);
@@ -168,7 +169,7 @@ fn map_current_directory(
         !deadline.cancelled(),
         coded!(TimedOut, "stateless current-source map was cancelled")
     );
-    let encoded = tp_core::path_codec::encode_path(relative);
+    let encoded = tp_kernel::path_codec::encode_path(relative);
     let mut set = search::map(&store, &format!("{encoded}/"))?;
     if let Some(object) = set.coverage.as_object_mut() {
         object.remove("no_indexed_path");

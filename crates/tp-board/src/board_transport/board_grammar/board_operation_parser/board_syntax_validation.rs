@@ -4,7 +4,7 @@ use crate::{
     {board_actor::BoardRecipient, board_vocabulary::EntryText},
 };
 use anyhow::{Result, bail};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn check_flags(options: &BoardArguments, allowed: &[&str]) -> Result<()> {
     let board = &options.board;

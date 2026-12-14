@@ -3,7 +3,7 @@
 //! its own arguments; board never parses the global command line.
 use super::BoardOptions;
 use std::path::PathBuf;
-use tp_core::output::OutputFormat;
+use tp_kernel::output_format::OutputFormat;
 
 /// Board request fields, independent of the CLI's global argument type.
 #[derive(Clone, Debug)]

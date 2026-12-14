@@ -12,7 +12,7 @@ use crate::board_ids::{EntryId, PlanId};
 use crate::board_protocol::BoardErrorCode;
 use crate::board_protocol::{AuthorityRole, AuthoritySource, BoardError, GrantRecord, GrantSource};
 use rusqlite::{Connection, OptionalExtension, params};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 /// Returns the grant or owner authority that covers a plan at `now`.
 pub(crate) fn authority_for(

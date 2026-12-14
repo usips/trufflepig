@@ -26,8 +26,8 @@ fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
 fn preparation_wait_checks_for_a_listening_daemon() -> Result<()> {
     let cache = tp_test_support::try_scratch_dir()?;
     let listener = std::os::unix::net::UnixListener::bind(cache.path().join("daemon.sock"))?;
-    assert!(tp_core::daemon_transport::running(cache.path()));
+    assert!(tp_runtime::daemon_transport::running(cache.path()));
     drop(listener);
-    assert!(!tp_core::daemon_transport::running(cache.path()));
+    assert!(!tp_runtime::daemon_transport::running(cache.path()));
     Ok(())
 }

@@ -6,8 +6,9 @@ use crate::{
     store::{Store, current_source},
 };
 use anyhow::Result;
-use tp_core::{identity::ContentRevision, query_deadline::QueryDeadline};
 use tp_extract::Extraction;
+use tp_kernel::identity::ContentRevision;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Runs the normal exact, occurrence, lexical, and filename lanes on one current file.
 pub fn search_file(

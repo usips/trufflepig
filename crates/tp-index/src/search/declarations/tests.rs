@@ -1,6 +1,7 @@
 use super::*;
 use crate::search::{PathFilter, search, tests::fixture};
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 fn show(store: &Store, target: &str) -> Result<String> {
     let budget = OutputBudget::new(4000)

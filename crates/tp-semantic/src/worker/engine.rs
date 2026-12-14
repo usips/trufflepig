@@ -8,7 +8,7 @@ use anyhow::Result;
 use anyhow::{Context, bail};
 use std::path::Path;
 #[cfg(feature = "semantic")]
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 pub trait Engine: Send {
     fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Embedding>>;

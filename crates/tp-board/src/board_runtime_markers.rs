@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

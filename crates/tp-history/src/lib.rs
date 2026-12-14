@@ -1,7 +1,7 @@
 //! First-parent history uses captured tips and immutable local Git objects.
 
 #[macro_use]
-extern crate tp_core;
+extern crate tp_kernel;
 
 mod blame;
 mod commands;
@@ -19,9 +19,10 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use tp_core::git_runner::GitRepository;
-use tp_core::{identity::GitOid, output::OutputBudget};
 use tp_index::store::Store;
+use tp_kernel::identity::GitOid;
+use tp_runtime::git_runner::GitRepository;
+use tp_runtime::output::OutputBudget;
 
 pub const MAX_COMMITS: usize = 20_000;
 pub const MAX_BLOB_BYTES: usize = 2 * 1024 * 1024;

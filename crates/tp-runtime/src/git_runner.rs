@@ -4,7 +4,6 @@ mod git_command_failure;
 mod git_resource_limits;
 
 use crate::{
-    identity::GitOid,
     process_capture::{self, CaptureError},
     query_deadline::QueryDeadline,
 };
@@ -17,6 +16,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use tp_kernel::identity::GitOid;
 
 pub const MAX_BLOB_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;

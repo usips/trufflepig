@@ -9,9 +9,9 @@ mod tests;
 use super::Arguments;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
-use tp_core::{
-    coded_error::CodedContext, output::OutputBudget, query_deadline::QueryDeadline,
-    request_context::RequestContext, workspace_config::WorkspaceConfig,
+use tp_kernel::{coded_error::CodedContext, request_context::RequestContext};
+use tp_runtime::{
+    output::OutputBudget, query_deadline::QueryDeadline, workspace_config::WorkspaceConfig,
 };
 
 #[cfg(feature = "semantic")]

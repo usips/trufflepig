@@ -3,7 +3,7 @@
 use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fits};
 use crate::board_protocol::{BoardReply, BoardResult, PendingReply};
 use anyhow::Result;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 pub(super) fn render_pending(
     reply: &BoardReply,

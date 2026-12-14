@@ -9,7 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use tp_core::path_codec::decode_path;
+use tp_kernel::path_codec::decode_path;
 
 const SAMPLE_BYTES: usize = 64 * 1024;
 const SAMPLE_FILES: usize = 4;

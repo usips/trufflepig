@@ -10,10 +10,12 @@ use std::{
     process::{Child, Command},
     time::{Duration, Instant},
 };
-use tp_core::{
-    daemon_transport::{SOCKET_NAME, running, stop},
+use tp_kernel::{
     identity::{ContentRevision, ResultCursor, ResultHandle},
     path_codec::encode_path,
+};
+use tp_runtime::{
+    daemon_transport::{SOCKET_NAME, running, stop},
     workspace_config::WorkspaceConfig,
 };
 use tp_test_support::GitFixture;

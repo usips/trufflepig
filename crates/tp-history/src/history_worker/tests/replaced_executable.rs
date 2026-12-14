@@ -1,5 +1,5 @@
 //! History start refuses a running executable that was replaced on disk.
-use tp_core::background_process::{BackgroundOwner, ReplacedExecutable};
+use tp_runtime::background_process::{BackgroundOwner, ReplacedExecutable};
 
 #[test]
 fn history_start_rejects_a_deleted_running_executable() {

@@ -4,15 +4,15 @@ use crate::cli::normalized_args;
 use anyhow::{Result, bail, ensure};
 use std::{fs, path::Path, process::Command};
 use tp_board::board_runtime_markers::record_board_database;
-use tp_core::coded_error::CodedContext;
-use tp_core::runtime_paths::system_dir;
-use tp_core::{
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::runtime_paths::system_dir;
+use tp_runtime::{
     background_process::{
         BackgroundChild, BackgroundOwner, background_executable_replaced,
         current_background_executable, spawn_background_for,
     },
     query_deadline::QueryDeadline,
-    request_context::RequestContext,
 };
 
 #[expect(
@@ -28,7 +28,7 @@ pub(super) fn route(
     deadline: QueryDeadline,
 ) -> Result<String> {
     // Preserve time spent queued at this router, and cap every forwarded wait.
-    let forwarding = deadline.capped(tp_core::daemon_transport::PROXY_REPLY_WAIT);
+    let forwarding = deadline.capped(tp_runtime::daemon_transport::PROXY_REPLY_WAIT);
     let options = crate::cli::parse(args)?;
     let verb = options.words.first().map(String::as_str);
     if verb == Some("system") {
@@ -78,9 +78,9 @@ pub(super) fn route(
         let cache = crate::workspace::cache_path(&config, options.cache.as_deref())?;
         if verb == Some("stop") {
             refuse_router_stop(&cache)?;
-            return tp_core::daemon_transport::stop(&cache);
+            return tp_runtime::daemon_transport::stop(&cache);
         }
-        if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
+        if let Some(reply) = tp_runtime::daemon_transport::request_index_owner_by(
             &cache,
             args,
             context,
@@ -127,9 +127,9 @@ pub(super) fn route(
     let cache = crate::cli::cache_path(&root, options.cache.as_deref())?;
     if verb == Some("stop") {
         refuse_router_stop(&cache)?;
-        return tp_core::daemon_transport::stop(&cache);
+        return tp_runtime::daemon_transport::stop(&cache);
     }
-    if let Some(reply) = tp_core::daemon_transport::request_index_owner_by(
+    if let Some(reply) = tp_runtime::daemon_transport::request_index_owner_by(
         &cache,
         args,
         context,
@@ -215,9 +215,9 @@ fn forward_spawned(
         !forwarding.expired(),
         coded!(TimedOut, "query deadline expired")
     );
-    if let Some(reply) =
-        tp_core::daemon_transport::wait_for_index_owner_by(cache, args, context, child, forwarding)?
-    {
+    if let Some(reply) = tp_runtime::daemon_transport::wait_for_index_owner_by(
+        cache, args, context, child, forwarding,
+    )? {
         return Ok(reply);
     }
     ensure!(

@@ -3,7 +3,7 @@ use crate::board_actor::BoardActor;
 use crate::board_ids::EntryId;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use tp_core::request_context::{HarnessLabel, validate_actor_component};
+use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
 /// Delegated holder named by `--for HARNESS/SESSION`; the lease holder
 /// resolves under the delegator's own user and host.

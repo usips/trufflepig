@@ -12,8 +12,8 @@ use crate::board_vocabulary::{EntryText, FeedbackKind};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use tp_core::identity::GitOid;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::HarnessLabel;
 
 fn scratch() -> tempfile::TempDir {
     tp_test_support::scratch("feedback-outbox-")

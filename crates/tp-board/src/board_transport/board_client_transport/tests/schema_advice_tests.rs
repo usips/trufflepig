@@ -18,7 +18,7 @@ fn router_with_newer_storage(database: &Path) -> FakeGateway {
         replies: VecDeque::from([
             Ok(Some(status)),
             Err(
-                tp_core::coded_error::CodedError::from_relayed(format!("daemon: {error}"))
+                tp_kernel::coded_error::CodedError::from_relayed(format!("daemon: {error}"))
                     .expect("the router relays a coded refusal")
                     .into(),
             ),

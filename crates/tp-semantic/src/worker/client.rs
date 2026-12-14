@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(feature = "semantic")]
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 const IO_SLICE: Duration = Duration::from_millis(25);
 
@@ -143,7 +143,7 @@ pub(super) fn request_status(
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         protocol::WorkerReply::Status(status) => Ok(*status),
         protocol::WorkerReply::Error { message } => {
-            Err(tp_core::coded_error::relayed_error(message))
+            Err(tp_kernel::coded_error::relayed_error(message))
         }
         protocol::WorkerReply::Embeddings { .. } | protocol::WorkerReply::Scores { .. } => {
             bail!(coded!(SemanticWorker, "invalid status response"))

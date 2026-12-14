@@ -19,14 +19,14 @@ use member_fusion::MemberFusion;
 use member_scope::{Scope, scope};
 use member_search::{MemberCommand, SearchedMember, search_member};
 use std::path::Path;
-use tp_core::{
-    background_process::ReplacedExecutable,
+use tp_index::semantic_runtime::SemanticSession;
+use tp_kernel::{
     coded_error::{CodedError, ErrorCode},
-    output::OutputBudget,
-    query_deadline::QueryDeadline,
     request_context::RequestContext,
 };
-use tp_index::semantic_runtime::SemanticSession;
+use tp_runtime::{
+    background_process::ReplacedExecutable, output::OutputBudget, query_deadline::QueryDeadline,
+};
 
 /// One workspace retrieval command (`search`, `refs`, or `map`) and where it
 /// reads and persists results.

@@ -5,7 +5,7 @@ use super::{BoardOmitted, RenderedBoard, fit_items, render_complete, require_fit
 use crate::board_protocol::{BoardReply, BoardResult, InboxReply};
 use crate::board_vocabulary::EntryKind;
 use anyhow::{Result, bail};
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 pub(super) fn render_inbox(
     reply: &BoardReply,

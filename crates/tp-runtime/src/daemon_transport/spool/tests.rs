@@ -21,7 +21,7 @@ fn request_publication_does_not_rename_after_temp_write_expires_deadline() {
 
     assert!(wrote_temporary, "test did not reach the temporary write");
     assert!(
-        crate::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(!request_path.exists(), "expired request was published");
@@ -34,7 +34,7 @@ fn request_publication_does_not_rename_after_temp_write_expires_deadline() {
 #[test]
 fn claimed_spool_age_is_subtracted_from_each_tier_budget() {
     let request_bytes = serde_json::to_vec(&DaemonRequest::Arguments {
-        context: Box::new(crate::request_context::RequestContext::new(None, None)),
+        context: Box::new(tp_kernel::request_context::RequestContext::new(None, None)),
         args: vec!["status".to_owned()],
     })
     .unwrap();

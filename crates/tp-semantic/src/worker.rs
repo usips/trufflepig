@@ -15,7 +15,7 @@ pub use admission::{AdmissionController, AdmissionTicket};
 pub use protocol::Handshake;
 pub use scheduler::{FairScheduler, RequestClass};
 pub use status::{WorkerState, WorkerStatus};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 use super::Embedding;
 use crate::{VerifiedAssetDigests, runtime_config::InferenceConfig};
@@ -34,7 +34,7 @@ use std::{
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tp_core::background_process::{
+use tp_runtime::background_process::{
     BackgroundOwner, current_background_executable, spawn_background_for,
 };
 use worker_runtime::WorkerRuntime;

@@ -17,8 +17,8 @@ use crate::board_protocol::{
 use crate::commit_trailers::coauthors_match_claim;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use tp_core::identity::GitOid;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::HarnessLabel;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewPacket {
@@ -59,7 +59,7 @@ pub struct ReviewCommit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CrossedCommit {
     pub repo_key: crate::board_ids::RepoKey,
-    pub oid: tp_core::identity::GitOid,
+    pub oid: tp_kernel::identity::GitOid,
     pub task: crate::board_ids::TaskId,
     pub claimant: crate::board_actor::BoardActor,
     pub claim_entry: crate::board_ids::EntryId,

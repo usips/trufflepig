@@ -104,7 +104,7 @@ impl RootDaemon {
             .iter()
             .any(|p| matches!(p.outcome, tp_index::probes::ProbeOutcome::Failed));
         let mut event = crate::diagnostics::RequestEvent::new(
-            tp_core::request_context::RequestContext::new(None, None),
+            tp_kernel::request_context::RequestContext::new(None, None),
             crate::diagnostics::Operation::Doctor,
             if failed {
                 crate::diagnostics::Outcome::Failure

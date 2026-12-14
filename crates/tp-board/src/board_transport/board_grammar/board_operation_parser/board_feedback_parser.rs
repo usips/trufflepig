@@ -12,8 +12,8 @@ use crate::{
     },
 };
 use anyhow::Result;
-use tp_core::build_identity::BuildIdentity;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::build_identity::BuildIdentity;
 
 pub(super) fn parse_feedback(
     options: &BoardArguments,

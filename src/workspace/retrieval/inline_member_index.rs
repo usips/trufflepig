@@ -5,8 +5,9 @@ use crate::workspace::{
     member_root::MemberRoot,
 };
 use anyhow::{Result, bail};
-use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
 use tp_index::store::{Store, is_index_cache_unavailable, is_index_warming};
+use tp_kernel::coded_error::ErrorCode;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) fn inline_member_index(
     member: &MemberRoot,

@@ -4,7 +4,7 @@ use crate::board_ids::TaskId;
 use crate::board_protocol::{BoardOp, BoardRequest, CommitPlanLink};
 use crate::board_vocabulary::{PlanText, PlanTitle};
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn manual_link_actor(user: &str, harness: &str) -> BoardActor {
     BoardActor::new(
@@ -59,7 +59,7 @@ fn manual_link_plan(board: &mut LocalBoard) -> (BoardActor, TaskId) {
 }
 
 fn manual_link_resolution() -> LinkedCommit {
-    let oid = tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap();
+    let oid = tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap();
     LinkedCommit {
         repo_key: RepoKey::from_roots([oid]).unwrap(),
         oid,

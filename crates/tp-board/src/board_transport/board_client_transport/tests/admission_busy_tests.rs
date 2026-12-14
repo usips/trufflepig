@@ -1,5 +1,5 @@
 use super::*;
-use tp_core::coded_error::{CodedError, ErrorCode};
+use tp_kernel::coded_error::{CodedError, ErrorCode};
 
 fn capability_status(database: &Path) -> String {
     serde_json::json!({
@@ -170,7 +170,7 @@ fn incomplete_or_other_busy_details_do_not_claim_a_safe_direct_retry() {
 fn ambiguous_write_timeout_keeps_receipt_lookup_without_direct_retry_advice() {
     let directory = scratch();
     let database = directory.path().join("board.sqlite3");
-    let timeout = tp_core::daemon_transport::DaemonReplyTimeout::new(
+    let timeout = tp_runtime::daemon_transport::DaemonReplyTimeout::new(
         Duration::from_secs(30),
         Duration::from_secs(30),
     );

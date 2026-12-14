@@ -25,7 +25,7 @@ impl ScopeFixture {
         });
         let keys = ['1', '2', '3'].map(|digit| {
             RepoKey::from_roots([
-                tp_core::identity::GitOid::parse(&digit.to_string().repeat(40)).unwrap(),
+                tp_kernel::identity::GitOid::parse(&digit.to_string().repeat(40)).unwrap(),
             ])
             .unwrap()
         });

@@ -12,7 +12,8 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tp_core::{git_runner, path_codec::encode_path};
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::git_runner;
 
 /// Longest one Git probe may run before the divergence is reported incomplete.
 const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);

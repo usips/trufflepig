@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

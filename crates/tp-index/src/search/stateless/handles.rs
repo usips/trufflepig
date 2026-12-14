@@ -5,7 +5,8 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use std::{collections::HashMap, path::Path};
-use tp_core::{identity::ContentRevision, query_deadline::QueryDeadline};
+use tp_kernel::identity::ContentRevision;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Attaches root-bound current-path cursors in rank order. A path-lane `file`
 /// hit on a file the scan did not extract gets its revision from these bytes;
@@ -40,7 +41,7 @@ pub(super) fn attach_current_handles(
         let extracted = indices
             .iter()
             .any(|&index| set.hits[index].revision.is_some());
-        let relative = tp_core::path_codec::decode_path(encoded_path)?;
+        let relative = tp_kernel::path_codec::decode_path(encoded_path)?;
         let bytes = match source::read_contained(root, &relative, source::MAX_READ_BYTES) {
             Ok(bytes) => bytes,
             Err(error) if extracted => return Err(error),

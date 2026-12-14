@@ -1,10 +1,10 @@
 //! Histogram changes over original-byte lines. All byte and line ranges are
 //! end-exclusive; line indexes are zero based.
 
-use crate::identity::ByteSpan;
 use imara_diff::{Algorithm, Diff, InternedInput};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
+use tp_kernel::identity::ByteSpan;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceChange {

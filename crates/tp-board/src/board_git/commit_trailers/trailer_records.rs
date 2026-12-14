@@ -9,8 +9,8 @@ use anyhow::{Result, ensure};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::GitOid;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::GitOid;
 
 pub(super) struct ParsedLogRecord {
     pub(super) commit: ParsedCommit,

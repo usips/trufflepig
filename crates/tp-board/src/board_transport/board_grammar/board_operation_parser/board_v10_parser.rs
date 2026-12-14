@@ -15,8 +15,8 @@ use crate::{
     },
 };
 use anyhow::{Result, bail, ensure};
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::GitOid;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::GitOid;
 
 pub(super) fn parse_v10(
     options: &BoardArguments,

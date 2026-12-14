@@ -163,9 +163,9 @@ fn imported_feedback_provenance_reaches_normal_inbox_and_shared_event_feed() {
     let reply = BoardReply::new("test", BoardResult::Inbox(inbox));
     let lines = crate::board_render::render_reply(
         &reply,
-        &tp_core::output::OutputBudget::new(4000)
+        &tp_runtime::output::OutputBudget::new(4000)
             .unwrap()
-            .with_format(tp_core::output::OutputFormat::Lines),
+            .with_format(tp_kernel::output_format::OutputFormat::Lines),
     )
     .unwrap()
     .text;

@@ -127,7 +127,7 @@ pub struct ClaimedSpoolRequest {
 
 impl ClaimedSpoolRequest {
     /// Reads and validates the arguments before assigning the request to a lane.
-    pub fn arguments(&self) -> Result<(crate::request_context::RequestContext, Vec<String>)> {
+    pub fn arguments(&self) -> Result<(tp_kernel::request_context::RequestContext, Vec<String>)> {
         let request = fs::read(&self.claim)
             .context("read spooled daemon request")
             .and_then(|bytes| {
@@ -186,7 +186,7 @@ impl ClaimedSpoolRequest {
     #[doc(hidden)]
     pub fn answer(
         self,
-        handler: impl FnOnce(crate::request_context::RequestContext, Vec<String>) -> Result<String>,
+        handler: impl FnOnce(tp_kernel::request_context::RequestContext, Vec<String>) -> Result<String>,
     ) {
         let result = self
             .arguments()

@@ -4,7 +4,7 @@
 
 use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 #[cfg(test)]
 mod tests;

@@ -15,9 +15,9 @@ use crate::{
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize, de};
 use std::{fmt, path::PathBuf, str::FromStr};
-use tp_core::identity::GitOid;
-use tp_core::request_context::ActorOrigin;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::ActorOrigin;
+use tp_kernel::request_context::HarnessLabel;
 
 mod board_op_addresses;
 mod board_op_validation;
@@ -528,14 +528,14 @@ pub enum BoardOp {
     /// Manual repair link; the board host fills `resolution` from the plan's
     /// registered repositories before dispatch, so the wire carries no metadata.
     LinkCommit {
-        oid: tp_core::identity::GitOid,
+        oid: tp_kernel::identity::GitOid,
         task: TaskId,
         #[serde(skip)]
         resolution: Option<Box<LinkedCommit>>,
     },
     /// Removes a stored task association without resolving Git or registering a repository.
     UnlinkCommit {
-        oid: tp_core::identity::GitOid,
+        oid: tp_kernel::identity::GitOid,
         task: TaskId,
     },
     Repositories {

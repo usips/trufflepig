@@ -10,8 +10,9 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Component, Path},
 };
-use tp_core::coded_error::CodedContext;
-use tp_core::{coded_error::CodeDetail, output::OutputBudget};
+use tp_kernel::coded_error::CodeDetail;
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::output::OutputBudget;
 
 pub const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 
@@ -230,8 +231,8 @@ pub fn render_owned(
         );
         object.extend(metadata.clone());
         let text = match budget.format {
-            tp_core::output::OutputFormat::Json => budget.encode(&value)?,
-            tp_core::output::OutputFormat::Lines => show_lines::show_text(&value),
+            tp_kernel::output_format::OutputFormat::Json => budget.encode(&value)?,
+            tp_kernel::output_format::OutputFormat::Lines => show_lines::show_text(&value),
         };
         if budget.fits(&text) && (!rows.is_empty() || start == end) {
             return Ok(text);

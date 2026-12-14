@@ -10,7 +10,7 @@ use crate::{
     local_board::LocalBoard,
 };
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 #[test]
 fn v12_adds_nullable_receipt_actor_without_rewriting_evidence() {

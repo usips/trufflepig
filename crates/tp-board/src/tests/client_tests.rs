@@ -3,7 +3,7 @@ use crate::{
     board_protocol::{self, BoardOp},
     domain_answer, domain_error, prepare_client,
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 #[test]
 fn captured_body_survives_file_changes_between_retries() {
@@ -139,7 +139,7 @@ fn newer_schema_refusal_advises_upgrade() {
     let args: Vec<String> = ["board", "inbox"].map(str::to_owned).into();
     let options = crate::board_test_support::parse_board_arguments(&args).unwrap();
     let command = board_grammar::parse(&options, None).unwrap();
-    let context = tp_core::request_context::RequestContext::new(None, None);
+    let context = tp_kernel::request_context::RequestContext::new(None, None);
     let error = anyhow::Error::new(board_protocol::BoardError::new(
         board_protocol::BoardErrorCode::SchemaNewer,
         format!(
@@ -153,7 +153,7 @@ fn newer_schema_refusal_advises_upgrade() {
         &context,
         &config,
         directory.path(),
-        &tp_core::query_deadline::QueryDeadline::start(),
+        &tp_runtime::query_deadline::QueryDeadline::start(),
         error,
     )
     .unwrap_err();
@@ -180,10 +180,10 @@ fn schema_words_in_transport_prose_do_not_advise_upgrade() {
     let refusal = crate::unavailable_or_queue(
         &command,
         &options,
-        &tp_core::request_context::RequestContext::new(None, None),
+        &tp_kernel::request_context::RequestContext::new(None, None),
         &config,
         directory.path(),
-        &tp_core::query_deadline::QueryDeadline::start(),
+        &tp_runtime::query_deadline::QueryDeadline::start(),
         error,
     )
     .unwrap_err();

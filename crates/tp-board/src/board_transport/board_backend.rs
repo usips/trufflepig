@@ -30,8 +30,8 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use tp_core::identity::GitOid;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::identity::GitOid;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Typed operations return domain evidence; edge rendering and git stay outside it.
 pub trait BoardBackend: Send {

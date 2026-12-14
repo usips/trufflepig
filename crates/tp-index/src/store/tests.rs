@@ -5,7 +5,7 @@ mod seed;
 
 use super::*;
 use std::os::unix::ffi::OsStringExt;
-use tp_core::path_codec::{decode_path, encode_path};
+use tp_kernel::path_codec::{decode_path, encode_path};
 
 fn fixture() -> (tempfile::TempDir, Store) {
     let directory = tp_test_support::scratch_dir();

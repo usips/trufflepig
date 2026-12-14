@@ -10,7 +10,8 @@ use crate::board_protocol::{BoardReply, BoardResult};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::fmt::Write;
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub(super) struct BoardOmitted {

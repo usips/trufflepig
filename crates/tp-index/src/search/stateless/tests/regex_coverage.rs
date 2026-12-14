@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::{Value, json};
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 #[test]
 fn live_regex_exclusions_preserve_complete_zero_and_positive_coverage() -> Result<()> {

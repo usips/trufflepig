@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::{Builder, TempDir};
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 mod cursor_scope_tests;
 mod save_failure_tests;
@@ -232,7 +232,7 @@ fn stateless_identity_encodes_delimiters_and_non_utf8_filenames() {
     for name in names {
         let relative = PathBuf::from(OsStr::from_bytes(name));
         fs::write(root.join(&relative), &bytes).unwrap();
-        let encoded = tp_core::path_codec::encode_path(&relative);
+        let encoded = tp_kernel::path_codec::encode_path(&relative);
         assert!(!encoded.contains(':'));
         assert!(!encoded.contains('@'));
         if name == b"special:@%.txt" {

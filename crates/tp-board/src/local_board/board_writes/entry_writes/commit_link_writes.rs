@@ -324,7 +324,7 @@ fn ensure_scan_plan_link(
 fn task_link_suppressed(
     tx: &Transaction<'_>,
     repo: &RepoKey,
-    oid: &tp_core::identity::GitOid,
+    oid: &tp_kernel::identity::GitOid,
     task: TaskId,
 ) -> Result<bool, BoardError> {
     tx.query_row(
@@ -411,7 +411,7 @@ fn actor_from_columns(row: &rusqlite::Row<'_>, start: usize) -> Result<BoardActo
     BoardActor::new(
         &user,
         &host,
-        tp_core::request_context::HarnessLabel::parse(&harness).map_err(BoardError::from)?,
+        tp_kernel::request_context::HarnessLabel::parse(&harness).map_err(BoardError::from)?,
         &session,
     )
     .map_err(BoardError::from)
@@ -579,7 +579,7 @@ fn parse_backfill_commit_row(
 
     let repo_key = RepoKey::parse(&repo).map_err(BoardError::from)?;
     let oid = oid
-        .parse::<tp_core::identity::GitOid>()
+        .parse::<tp_kernel::identity::GitOid>()
         .map_err(BoardError::from)?;
     let coauthors: Vec<crate::board_protocol::CommitCoauthor> = serde_json::from_str(&coauthors)
         .map_err(|error| invalid(BoardErrorCode::BoardUnavailable, error.to_string()))?;

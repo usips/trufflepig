@@ -238,7 +238,7 @@ fn router_does_not_reset_an_expired_accepted_deadline() {
         })
         .unwrap_err();
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(!cache.exists(), "expired request spawned an owner daemon");

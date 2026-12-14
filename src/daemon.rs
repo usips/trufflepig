@@ -1,6 +1,6 @@
 //! Per-root, coordinator, and router Unix daemons: concurrent request workers
 //! beside one maintenance thread that reconciles filesystem updates.
-//! Clients reach them through `tp_core::daemon_transport`.
+//! Clients reach them through `tp_runtime::daemon_transport`.
 
 mod reconciler;
 mod server;
@@ -16,10 +16,10 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tp_core::daemon_transport::{
+use tp_runtime::daemon_transport::{
     RUNNING_PROBE_WAIT, SOCKET_NAME, socket_connect, startup_index_owner_running_by,
 };
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub use server::{AcceptedRequest, DaemonHandler};
 
@@ -47,7 +47,7 @@ pub fn serve(root: &Path, cache: &Path, handler: impl DaemonHandler) -> Result<(
     let profile = server::ServeProfile {
         name: "root",
         watching: true,
-        pool: tp_core::request_pool::ROOT_POOL,
+        pool: tp_runtime::request_pool::ROOT_POOL,
         tier: AdmissionTier::Root,
         spool: None,
         idle_timeout: configured_idle_timeout("TRUFFLEPIG_ROOT_IDLE_SECS", DEFAULT_ROOT_IDLE_SECS),
@@ -60,7 +60,7 @@ pub fn serve_coordinator(root: &Path, cache: &Path, handler: impl DaemonHandler)
     let profile = server::ServeProfile {
         name: "coordinator",
         watching: false,
-        pool: tp_core::request_pool::COORDINATOR_POOL,
+        pool: tp_runtime::request_pool::COORDINATOR_POOL,
         tier: AdmissionTier::Coordinator,
         spool: None,
         idle_timeout: configured_idle_timeout(
@@ -76,7 +76,7 @@ pub fn serve_router(dir: &Path, spool: &Path, handler: impl DaemonHandler) -> Re
     let profile = server::ServeProfile {
         name: "router",
         watching: false,
-        pool: tp_core::request_pool::ROUTER_POOL,
+        pool: tp_runtime::request_pool::ROUTER_POOL,
         tier: AdmissionTier::Router,
         spool: Some(spool),
         idle_timeout: None,

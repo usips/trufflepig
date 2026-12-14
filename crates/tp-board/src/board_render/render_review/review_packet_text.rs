@@ -5,7 +5,8 @@ use super::ReviewRenderOmitted;
 use crate::{board_protocol::BOARD_API, review_packet::ReviewPacket};
 use anyhow::Result;
 use std::fmt::Write;
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 #[expect(
     clippy::too_many_lines,

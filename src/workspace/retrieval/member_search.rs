@@ -20,13 +20,13 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use tp_core::coded_error::{CodedContext, CodedError, ErrorCode};
 use tp_index::{
     results::ResultSet,
     search::{self, Query, telemetry::RetrievalTrace},
     semantic_runtime::{Embedding, SemanticSession},
     store::Store,
 };
+use tp_kernel::coded_error::{CodedContext, CodedError, ErrorCode};
 
 /// The parsed command every member runs, with its query vector prepared once.
 pub(super) struct MemberCommand<'w> {

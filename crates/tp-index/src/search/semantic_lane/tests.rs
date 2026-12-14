@@ -4,7 +4,7 @@ use crate::{
     store::Store,
 };
 #[cfg(feature = "semantic")]
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 #[cfg(feature = "semantic")]
 use tp_semantic::{
     DIMENSIONS, Embedding, SemanticSession, content_key, embedding_cache::EmbeddingCache,

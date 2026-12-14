@@ -27,8 +27,9 @@ tempfile.workspace = true
 tree-sitter.workspace = true
 tree-sitter-php.workspace = true
 uuid.workspace = true
-tp-core.workspace = true
 tp-extract.workspace = true
+tp-kernel.workspace = true
+tp-runtime.workspace = true
 tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -2,12 +2,12 @@
 use super::{Arguments, emission, request_context, validate};
 use anyhow::{Result, bail};
 use std::path::Path;
-use tp_core::coded_error::CodedContext;
-use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
 use tp_index::store::{
     IndexProgressPhase, Store, index_cache_unavailable, is_index_cache_unavailable,
     is_index_cannot_open, is_index_warming, preflight_results_cache,
 };
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 mod standalone_worktree_reads;
 #[cfg(test)]
@@ -43,7 +43,7 @@ pub(super) fn local_with_session(
     options: &Arguments,
     daemon_running: bool,
     session: &mut tp_index::semantic_runtime::SemanticSession,
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
     preparation_manager: Option<&super::semantic_commands::PreparationHandle>,
     deadline: &QueryDeadline,
@@ -64,7 +64,7 @@ pub(super) fn local_with_session(
     let result = match result {
         Err(error) if options.is_symbol_show() => {
             let error = deadline.classify(error);
-            if !tp_core::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
+            if !tp_kernel::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
                 && is_index_cache_unavailable(&error)
             {
                 super::stateless_dispatch::run_fallback(root, cache, options, deadline, &error)
@@ -125,7 +125,7 @@ fn local_dispatch(
     options: &Arguments,
     daemon_running: bool,
     session: &mut tp_index::semantic_runtime::SemanticSession,
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     log_queue: Option<&crate::diagnostics::DiagnosticQueue>,
     preparation_manager: Option<&super::semantic_commands::PreparationHandle>,
     deadline: &QueryDeadline,
@@ -433,7 +433,7 @@ fn read_store(
     } else if options.no_daemon {
         true
     } else {
-        !tp_core::daemon_transport::running_by(cache, deadline)?
+        !tp_runtime::daemon_transport::running_by(cache, deadline)?
     };
     if reconciles {
         let preserve_parent_response = verb == "show"
@@ -465,7 +465,7 @@ fn read_store(
 
 fn classify_query_error(deadline: &QueryDeadline, error: anyhow::Error) -> anyhow::Error {
     let error = deadline.classify(error);
-    if deadline.expired() && !tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
+    if deadline.expired() && !tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) {
         error.with_coded_context(|| coded!(TimedOut, "query deadline expired"))
     } else {
         error
@@ -583,7 +583,7 @@ fn maintenance_slice_ended(
     original: &QueryDeadline,
     error: &anyhow::Error,
 ) -> bool {
-    tp_core::coded_error::ErrorCode::TimedOut.is_code_of(error)
+    tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error)
         && !original.expired()
         && maintenance.expired()
 }

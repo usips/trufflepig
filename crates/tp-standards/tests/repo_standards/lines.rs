@@ -15,10 +15,10 @@ const SOURCE_EXTENSIONS: &[&str] = &["rs", "py", "sh", "js", "ts", "mjs"];
 const OVER_300_DEBT: &[(&str, usize)] = &[
     (".", 50),
     ("crates/tp-board", 38),
-    ("crates/tp-core", 5),
     ("crates/tp-extract", 4),
     ("crates/tp-history", 1),
     ("crates/tp-index", 47),
+    ("crates/tp-runtime", 5),
     ("crates/tp-semantic", 6),
 ];
 

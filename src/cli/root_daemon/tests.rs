@@ -1,10 +1,10 @@
 use super::*;
-use tp_core::{
+use tp_index::store::Store;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::{
     query_deadline::QueryDeadline,
-    request_context::RequestContext,
     request_pool::{RequestClass, RequestLane},
 };
-use tp_index::store::Store;
 
 fn ask(daemon: &RootDaemon, root: &Path, cache: &Path, words: &[&str]) -> Result<String> {
     ask_by(daemon, root, cache, words, QueryDeadline::start())
@@ -92,7 +92,7 @@ fn root_daemon_honors_an_expired_accept_time_deadline() {
         )
         .unwrap_err();
         assert!(
-            tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+            tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
             "{words:?}: {error:#}"
         );
     }

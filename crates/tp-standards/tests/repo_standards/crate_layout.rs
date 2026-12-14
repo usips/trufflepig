@@ -7,26 +7,32 @@ use tp_standards::repo_files::{Found, all_files, ratchet, read, report};
 const WORKSPACE_MANIFEST: &str = "Cargo.toml";
 const FORBIDDEN_SUFFIXES: &[&str] = &["-common", "-core", "-shared", "-util"];
 
-/// Forbidden-suffix crate debt; retired when `tp-core` splits into `tp-kernel` + `tp-runtime` (P98.6).
-const GRANDFATHERED_SUFFIXES: &[&str] = &["crates/tp-core/Cargo.toml"];
+/// Zero grandfathered forbidden-suffix crates (retired when `tp-core` split into `tp-kernel` + `tp-runtime`).
+const GRANDFATHERED_SUFFIXES: &[&str] = &[];
 
 /// Explicit intra-workspace `[dependencies]` allow-list (`(from_package, to_package)`).
 /// Every new workspace dependency edge must be intentionally added here.
 const ALLOWED_EDGES: &[(&str, &str)] = &[
-    ("tp-board", "tp-core"),
-    ("tp-history", "tp-core"),
+    ("tp-board", "tp-kernel"),
+    ("tp-board", "tp-runtime"),
     ("tp-history", "tp-extract"),
     ("tp-history", "tp-index"),
-    ("tp-index", "tp-core"),
+    ("tp-history", "tp-kernel"),
+    ("tp-history", "tp-runtime"),
     ("tp-index", "tp-extract"),
+    ("tp-index", "tp-kernel"),
+    ("tp-index", "tp-runtime"),
     ("tp-index", "tp-semantic"),
-    ("tp-semantic", "tp-core"),
-    ("tp-test-support", "tp-core"),
+    ("tp-runtime", "tp-kernel"),
+    ("tp-semantic", "tp-kernel"),
+    ("tp-semantic", "tp-runtime"),
+    ("tp-test-support", "tp-kernel"),
     ("trufflepig", "tp-board"),
-    ("trufflepig", "tp-core"),
     ("trufflepig", "tp-extract"),
     ("trufflepig", "tp-history"),
     ("trufflepig", "tp-index"),
+    ("trufflepig", "tp-kernel"),
+    ("trufflepig", "tp-runtime"),
     ("trufflepig", "tp-semantic"),
 ];
 
@@ -252,4 +258,38 @@ fn optional_semantic_crate_stays_off_default_dependencies() {
         }
     }
     report("crate_layout::optional_semantic", &failures);
+}
+
+#[test]
+fn pure_kernel_has_no_io_deps_and_tiktoken_is_isolated() {
+    let kernel_deps = normal_dependencies(&read("crates/tp-kernel/Cargo.toml"));
+    let forbidden_kernel = [
+        "rusqlite",
+        "libc",
+        "imara-diff",
+        "tiktoken-rs",
+        "toml",
+        "fs2",
+        "notify",
+    ];
+    let mut failures: Vec<String> = kernel_deps
+        .iter()
+        .filter(|dep| forbidden_kernel.contains(&dep.as_str()))
+        .map(|dep| format!("crates/tp-kernel/Cargo.toml: forbidden I/O or runtime dep `{dep}`"))
+        .collect();
+    let members = workspace_members(&read(WORKSPACE_MANIFEST));
+    for path in std::iter::once(WORKSPACE_MANIFEST.to_owned())
+        .chain(members.iter().map(|m| format!("{m}/Cargo.toml")))
+    {
+        if path != "crates/tp-runtime/Cargo.toml"
+            && normal_dependencies(&read(&path))
+                .iter()
+                .any(|d| d == "tiktoken-rs")
+        {
+            failures.push(format!(
+                "{path}: `tiktoken-rs` must stay isolated to crates/tp-runtime"
+            ));
+        }
+    }
+    report("crate_layout::kernel_and_tiktoken_isolation", &failures);
 }

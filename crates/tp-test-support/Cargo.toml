@@ -11,4 +11,4 @@ workspace = true
 [dependencies]
 libc.workspace = true
 tempfile.workspace = true
-tp-core.workspace = true
+tp-kernel.workspace = true

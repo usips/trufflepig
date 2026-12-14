@@ -11,8 +11,8 @@ use crate::{
     },
     board_vocabulary::{EntryText, PlanTitle, TaskColumn},
 };
-use tp_core::identity::GitOid;
-use tp_core::request_context::ActorOrigin;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::ActorOrigin;
 
 #[expect(
     clippy::too_many_lines,

@@ -3,7 +3,7 @@ use super::{EntryId, PlanId, PlanRevision, RevisionSpan, TaskId};
 use anyhow::Result;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum BoardRef {

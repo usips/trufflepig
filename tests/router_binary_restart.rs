@@ -16,9 +16,10 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
-use tp_core::daemon_transport::daemon_wire_protocol::{self, DaemonReply};
-use tp_core::daemon_transport::{request_by, running, stop};
-use tp_core::{query_deadline::QueryDeadline, request_context::RequestContext};
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::daemon_transport::daemon_wire_protocol::{self, DaemonReply};
+use tp_runtime::daemon_transport::{request_by, running, stop};
+use tp_runtime::query_deadline::QueryDeadline;
 
 const RESTART_EXIT_STATUS: i32 = 75;
 

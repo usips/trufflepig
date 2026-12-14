@@ -5,7 +5,7 @@ use crate::{
     board_vocabulary::{PlanText, PlanTitle},
 };
 use std::path::Path;
-use tp_core::workspace_config::WorkspaceConfig;
+use tp_runtime::workspace_config::WorkspaceConfig;
 
 pub(super) struct HostProjectFixture {
     pub(super) host: BoardHost,

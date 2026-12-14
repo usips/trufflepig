@@ -4,7 +4,7 @@ use crate::{
     search::{self, Query},
     store::Store,
 };
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 fn observed(query: &str) -> (crate::results::ResultSet, RetrievalTrace) {
     let root = tp_test_support::scratch_dir();

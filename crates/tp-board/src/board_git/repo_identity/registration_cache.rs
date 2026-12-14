@@ -5,7 +5,7 @@ use super::{
 };
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 const REGISTRATION_TTL: Duration = Duration::from_secs(300);
 

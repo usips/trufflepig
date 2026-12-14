@@ -54,7 +54,7 @@ fn is_test_only_file(path: &str) -> bool {
         || path.ends_with("/test_fixture.rs")
         || path.ends_with("/board_test_support.rs")
         || path.ends_with("/history_drills.rs")
-        || path == "crates/tp-core/src/coded_error/text_match_guard.rs"
+        || path == "crates/tp-kernel/src/coded_error/text_match_guard.rs"
 }
 
 fn opens_cfg_test(trimmed: &str) -> bool {

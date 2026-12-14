@@ -25,13 +25,11 @@ use member_root::MemberRoot;
 use result_cache::WorkspaceResults;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tp_core::coded_error::CodedContext;
-use tp_core::workspace_config::{self, WorkspaceConfig};
-use tp_core::{
-    output::OutputBudget, path_codec::encode_path, query_deadline::QueryDeadline,
-    request_context::RequestContext,
-};
 use tp_index::{search::InvocationDirectory, store::Store};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::{path_codec::encode_path, request_context::RequestContext};
+use tp_runtime::workspace_config::{self, WorkspaceConfig};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 use workspace_discovery::WorkspaceMembers;
 pub(crate) use workspace_list::list;
 
@@ -172,7 +170,7 @@ fn is_local_query(options: &Arguments) -> bool {
 
 fn local_execution_deadline(options: &Arguments, incoming: &QueryDeadline) -> QueryDeadline {
     if is_local_query(options) {
-        incoming.capped(tp_core::query_deadline::QUERY_DEADLINE)
+        incoming.capped(tp_runtime::query_deadline::QUERY_DEADLINE)
     } else {
         incoming.clone()
     }
@@ -312,7 +310,7 @@ pub(crate) fn local(
     options: &Arguments,
     context: &RequestContext,
     session: &mut tp_index::semantic_runtime::SemanticSession,
-    deadline: tp_core::query_deadline::QueryDeadline,
+    deadline: tp_runtime::query_deadline::QueryDeadline,
 ) -> Result<String> {
     let incoming_deadline = deadline;
     let local_deadline = local_execution_deadline(options, &incoming_deadline);

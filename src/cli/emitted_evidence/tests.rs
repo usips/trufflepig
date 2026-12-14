@@ -1,15 +1,15 @@
 use super::*;
 use crate::diagnostics::Operation;
 use serde_json::json;
-use tp_core::request_context::RequestContext;
+use tp_kernel::request_context::RequestContext;
 
 #[test]
 fn diff_and_later_pages_preserve_preimage_identity() {
     let root = tp_test_support::scratch_dir();
     let cache = tp_test_support::scratch_dir();
     let store = tp_index::store::Store::open(root.path(), cache.path()).unwrap();
-    let oid = tp_core::identity::GitOid::parse(&"a".repeat(40)).unwrap();
-    let revision = tp_core::identity::ContentRevision::of(b"historical source");
+    let oid = tp_kernel::identity::GitOid::parse(&"a".repeat(40)).unwrap();
+    let revision = tp_kernel::identity::ContentRevision::of(b"historical source");
     let id = results::save_entries(
         &store,
         1,
@@ -24,7 +24,7 @@ fn diff_and_later_pages_preserve_preimage_identity() {
                 blob: oid,
                 revision,
                 path: "a.rs".into(),
-                span: tp_core::identity::ByteSpan::new(10, 40).unwrap(),
+                span: tp_kernel::identity::ByteSpan::new(10, 40).unwrap(),
             }),
             after: None,
             correspondence: "exact".into(),
@@ -91,7 +91,7 @@ fn saved_handles_preserve_identity_and_report_unresolved_handles() {
     std::fs::write(root.path().join("lib.rs"), "fn alpha() {}\n").unwrap();
     let mut store = tp_index::store::Store::open(root.path(), cache.path()).unwrap();
     store.index().unwrap();
-    let revision = tp_core::identity::ContentRevision::of(b"fn alpha() {}\n").to_string();
+    let revision = tp_kernel::identity::ContentRevision::of(b"fn alpha() {}\n").to_string();
     let id = results::save_entries(
         &store,
         1,
@@ -299,7 +299,7 @@ fn commit_handles_and_malformed_values_have_no_source_loss() {
     });
     let mut event = event();
     let mut calls = 0;
-    let oid = tp_core::identity::GitOid::parse(&"a".repeat(40)).unwrap();
+    let oid = tp_kernel::identity::GitOid::parse(&"a".repeat(40)).unwrap();
     let mut resolve = |_handle: &ResultHandle| {
         calls += 1;
         Ok(ResolvedEntry {

@@ -8,15 +8,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tp_core::{
-    output::{OutputBudget, OutputFormat},
-    path_codec::encode_path,
-    query_deadline::QueryDeadline,
-};
 use tp_index::{
     results::{ChangeEntry, ResultEntry},
     store::{Store, read_index_progress},
 };
+use tp_kernel::{output_format::OutputFormat, path_codec::encode_path};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 fn create_sources(root: &Path) -> Result<()> {
     fs::create_dir_all(root)?;
@@ -60,7 +57,7 @@ fn retain_real_progress(
         .index_available_until(QueryDeadline::after(Duration::from_secs(5)).with_claim_path(claim));
     assert!(watcher.join().expect("progress watcher did not panic"));
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut
+        tp_kernel::coded_error::ErrorCode::TimedOut
             .is_code_of(&result.expect_err("claim cancellation interrupts the pass"))
     );
     assert!(read_index_progress(root, cache).is_some_and(|progress| progress.completed_files > 0));

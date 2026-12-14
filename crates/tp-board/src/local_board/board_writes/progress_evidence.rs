@@ -10,7 +10,7 @@ use crate::board_vocabulary::EntryKind;
 use authorization::{
     current_claim, require_progress_author, require_verdict_author, task_entry_worker,
 };
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 use validation::validate_progress;
 
 mod authorization;

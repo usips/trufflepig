@@ -9,8 +9,8 @@ use crate::board_vocabulary::{EntryText, PlanText, PlanTitle};
 use crate::local_board::LocalBoard;
 use rusqlite::params;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tp_core::identity::GitOid;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::HarnessLabel;
 
 fn owner() -> BoardActor {
     BoardActor::new(

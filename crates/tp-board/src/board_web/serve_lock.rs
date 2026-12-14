@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 const LOCK_FILE: &str = "board-web.lock";
 

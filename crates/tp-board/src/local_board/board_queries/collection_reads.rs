@@ -29,7 +29,7 @@ use crate::board_vocabulary::{EntryKind, FeedbackKind};
 #[cfg(test)]
 use rusqlite::params;
 #[cfg(test)]
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 const COLLECTION_LIMIT: usize = 200;
 pub(super) const ACTIVE_TASKS: &str = concat!(

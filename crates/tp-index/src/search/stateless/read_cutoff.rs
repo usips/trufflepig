@@ -2,7 +2,7 @@
 //! that keeps a reserve of the query deadline for page assembly and handle
 //! verification, so an expiring deadline limits coverage instead of failing.
 use std::time::Duration;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// The reserve is this fraction (1/N) of the deadline remaining when reading starts.
 const ASSEMBLY_RESERVE_DIVISOR: u32 = 4;

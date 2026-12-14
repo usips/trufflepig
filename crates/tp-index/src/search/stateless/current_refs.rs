@@ -19,7 +19,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde_json::json;
 use std::path::Path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) fn refs_root(
     root: &Path,

@@ -13,7 +13,7 @@ fn manual_request(actor: BoardActor, task: TaskId) -> BoardRequest {
     BoardRequest::new(
         actor,
         BoardOp::LinkCommit {
-            oid: tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
+            oid: tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
             task,
             resolution: Some(Box::new(manual_link_resolution())),
         },

@@ -6,7 +6,7 @@ fn silent_fallback_refuses_to_migrate_beside_a_live_router() {
     let runtime = directory.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(
-        runtime.join(tp_core::daemon_transport::SOCKET_NAME),
+        runtime.join(tp_runtime::daemon_transport::SOCKET_NAME),
     )
     .unwrap();
     let database = directory.path().join("board.sqlite3");
@@ -195,7 +195,7 @@ fn live_router_refuses_stale_schema_without_migrating() {
     let runtime = directory.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(
-        runtime.join(tp_core::daemon_transport::SOCKET_NAME),
+        runtime.join(tp_runtime::daemon_transport::SOCKET_NAME),
     )
     .unwrap();
     let error = invoke(

@@ -22,7 +22,7 @@ fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
         .err()
         .expect("the slow reconcile must expire");
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(started.elapsed() < Duration::from_secs(2), "{error:#}");
@@ -164,7 +164,7 @@ fn expired_read_does_not_create_a_cache_or_start_reconciliation() -> Result<()> 
         .err()
         .expect("an expired read must not reconcile");
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(!cache.exists());

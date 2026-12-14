@@ -1,5 +1,5 @@
 //! Per-user system daemon routing CLI requests to owning workspace or root daemons.
-//! Each request is proxied on its own worker, bounded by `tp_core::daemon_transport::PROXY_REPLY_WAIT`.
+//! Each request is proxied on its own worker, bounded by `tp_runtime::daemon_transport::PROXY_REPLY_WAIT`.
 
 pub(crate) mod daemon_scope;
 mod managed_unit;
@@ -7,8 +7,8 @@ mod route;
 pub(crate) mod router_lifecycle;
 pub mod sweep;
 
-use tp_core::coded_error::CodedContext;
-use tp_core::runtime_paths::{spool_dir, system_dir};
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::runtime_paths::{spool_dir, system_dir};
 #[cfg(test)]
 mod tests;
 
@@ -26,17 +26,17 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use sweep::{SWEEP_GRACE, SWEEP_INTERVAL, sweep};
-use tp_core::{
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::{
     background_process::{
         BackgroundChild, BackgroundOwner, current_background_executable, spawn_background_for,
     },
     query_deadline::QueryDeadline,
-    request_context::RequestContext,
 };
 
 /// Stops a listening system daemon through its socket.
 pub fn stop() -> Result<String> {
-    tp_core::daemon_transport::stop(
+    tp_runtime::daemon_transport::stop(
         &system_dir().with_coded_context(|| coded!(SystemUnavailable, "no runtime dir"))?,
     )
 }
@@ -100,7 +100,7 @@ fn ensure_until<'run>(
     }
     ensure_router_starting(deadline, start_wait)?;
     let dir = system_dir().with_coded_context(|| coded!(SystemUnavailable, "no runtime dir"))?;
-    let started = if tp_core::daemon_transport::running_by(&dir, deadline)? {
+    let started = if tp_runtime::daemon_transport::running_by(&dir, deadline)? {
         None
     } else {
         ensure_router_starting(deadline, start_wait)?;
@@ -128,7 +128,7 @@ fn ensure_until<'run>(
         // A racing spawn exits on the socket bind while its winner serves; a
         // spawn that is gone with no listener fails before the cap.
         if child.as_ref().is_some_and(BackgroundChild::exited)
-            && !tp_core::daemon_transport::running_by(&dir, deadline)?
+            && !tp_runtime::daemon_transport::running_by(&dir, deadline)?
         {
             bail!(coded!(
                 SystemUnavailable,
@@ -139,7 +139,7 @@ fn ensure_until<'run>(
         // A unit that failed or crash-loops has no child to exit, so its state
         // decides the start; a router that already answers is left to the poll.
         if let Some(state) = unit.as_mut().and_then(|unit| unit.failure(Instant::now()))
-            && !tp_core::daemon_transport::running_by(&dir, deadline)?
+            && !tp_runtime::daemon_transport::running_by(&dir, deadline)?
         {
             return Err(managed_unit::did_not_start(&state));
         }
@@ -192,7 +192,7 @@ fn poll_at(
     }
     if let Some(dir) = runtime {
         let reply =
-            match tp_core::daemon_transport::request_by(dir, ping, context, deadline.clone()) {
+            match tp_runtime::daemon_transport::request_by(dir, ping, context, deadline.clone()) {
                 Ok(reply) => reply,
                 Err(error) if poll_budget_spent(&error) => None,
                 Err(error) => return Err(error),
@@ -204,7 +204,7 @@ fn poll_at(
     if deadline.expired() {
         return Ok(None);
     }
-    match tp_core::daemon_transport::spool::request(spool, ping, context, deadline.clone()) {
+    match tp_runtime::daemon_transport::spool::request(spool, ping, context, deadline.clone()) {
         Ok(_) if deadline.expired() => Ok(None),
         Ok(reply) => Ok(reply),
         Err(error) if poll_budget_spent(&error) => Ok(None),
@@ -214,8 +214,8 @@ fn poll_at(
 
 /// Whether a bounded poll error only reports its own expired budget.
 fn poll_budget_spent(error: &anyhow::Error) -> bool {
-    tp_core::daemon_transport::spool::is_spool_or_coded_timeout(error)
-        || tp_core::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
+    tp_runtime::daemon_transport::spool::is_spool_or_coded_timeout(error)
+        || tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
         || error.chain().any(|cause| {
             matches!(
                 cause.downcast_ref::<std::io::Error>(),

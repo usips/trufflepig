@@ -4,7 +4,8 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tp_core::{git_runner::run_bounded_strict, identity::GitOid};
+use tp_kernel::identity::GitOid;
+use tp_runtime::git_runner::run_bounded_strict;
 
 pub(super) struct HistoryDrillGate {
     deadline: Instant,

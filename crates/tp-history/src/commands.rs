@@ -1,6 +1,6 @@
 mod change_entries;
 use change_entries::entries;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 mod historical_render;
 mod historical_symbols;
 use historical_symbols::{symbol_correspondence, symbol_entries};
@@ -14,8 +14,8 @@ use super::{
 };
 use anyhow::Context;
 use serde_json::json;
-use tp_core::identity::ByteSpan;
 use tp_index::results::{self, ResultEntry};
+use tp_kernel::identity::ByteSpan;
 
 pub(super) fn select(
     store: &mut Store,

@@ -6,15 +6,15 @@ use anyhow::{Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::json;
 use std::collections::BTreeMap;
-use tp_core::{
-    identity::{ByteSpan, ContentRevision, GitOid},
-    output::OutputBudget,
-    path_codec::encode_path,
-};
 use tp_index::{
     results::{self, ChangeEntry, HistoricalSource, Hit, ResultEntry},
     store::{PublicationChange, Store},
 };
+use tp_kernel::{
+    identity::{ByteSpan, ContentRevision, GitOid},
+    path_codec::encode_path,
+};
+use tp_runtime::output::OutputBudget;
 
 const MAX_PATH_VECTOR_BYTES: usize = 1024 * 1024;
 const MAX_DIFF_LINES: usize = 100_000;
@@ -186,7 +186,7 @@ fn changed_spans(
     target: Option<&Target>,
 ) -> Result<(Vec<ChangedSpans>, bool)> {
     let differences =
-        tp_core::line_diff::diff_sources(old.unwrap_or_default(), new.unwrap_or_default());
+        tp_runtime::line_diff::diff_sources(old.unwrap_or_default(), new.unwrap_or_default());
     if let Some(target) = target.filter(|target| target.symbol.is_some()) {
         let before = tp_extract::extract(path, old.unwrap_or_default());
         let after = tp_extract::extract(path, new.unwrap_or_default());

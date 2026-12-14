@@ -13,7 +13,7 @@ fn manual_commit_link_records_manual_source_and_names_the_linker() {
         .handle(&BoardRequest::new(
             owner.clone(),
             BoardOp::LinkCommit {
-                oid: tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
+                oid: tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
                 task,
                 resolution: Some(Box::new(manual_link_resolution())),
             },
@@ -72,7 +72,7 @@ fn manual_commit_link_is_idempotent_and_returns_the_original_receipt() {
     )
     .unwrap();
     let (owner, task) = manual_link_plan(&mut board);
-    let oid = tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap();
+    let oid = tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap();
     let request = || {
         BoardRequest::new(
             owner.clone(),
@@ -122,7 +122,7 @@ fn manual_link_attempt(
     board.handle(&BoardRequest::new(
         actor,
         BoardOp::LinkCommit {
-            oid: tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
+            oid: tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
             task,
             resolution: Some(Box::new(manual_link_resolution())),
         },
@@ -271,7 +271,7 @@ fn manual_commit_link_requires_a_host_resolved_commit() {
         .handle(&BoardRequest::new(
             owner,
             BoardOp::LinkCommit {
-                oid: tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
+                oid: tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
                 task,
                 resolution: None,
             },
@@ -293,7 +293,7 @@ fn manual_commit_link_rejects_unknown_plans_and_tasks() {
     )
     .unwrap();
     let (owner, task) = manual_link_plan(&mut board);
-    let oid = tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap();
+    let oid = tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap();
     for target in [
         TaskId::new(PlanId::new(99).unwrap(), 1).unwrap(),
         TaskId::new(task.plan, 99).unwrap(),
@@ -325,7 +325,7 @@ fn scan_links_keep_scan_source_beside_manual_links() {
     )
     .unwrap();
     let (owner, task) = manual_link_plan(&mut board);
-    let scanned_oid = tp_core::identity::GitOid::parse(&"c".repeat(40)).unwrap();
+    let scanned_oid = tp_kernel::identity::GitOid::parse(&"c".repeat(40)).unwrap();
     let mut scanned = manual_link_resolution();
     scanned.oid = scanned_oid;
     scanned.repo_key = RepoKey::from_roots([scanned_oid]).unwrap();
@@ -359,7 +359,7 @@ fn scan_links_keep_scan_source_beside_manual_links() {
         .handle(&BoardRequest::new(
             owner,
             BoardOp::LinkCommit {
-                oid: tp_core::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
+                oid: tp_kernel::identity::GitOid::parse(&"b".repeat(40)).unwrap(),
                 task,
                 resolution: Some(Box::new(manual_link_resolution())),
             },

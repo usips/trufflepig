@@ -7,8 +7,8 @@ use crate::board_ids::EntryId;
 use crate::board_protocol::AuthoritySource;
 use crate::local_board::{BoardError, invalid, sql_error, sqlite_u64};
 use std::net::IpAddr;
-use tp_core::request_context::ActorOrigin;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::ActorOrigin;
+use tp_kernel::request_context::HarnessLabel;
 
 pub(in crate::local_board) fn actor_origin_from_row(
     row: &Row<'_>,

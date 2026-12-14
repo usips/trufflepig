@@ -30,7 +30,8 @@ use super::board_ids::EventSeq;
 use super::board_protocol::{BOARD_API, BoardReply, BoardResult};
 use super::review_packet::assemble_review;
 use anyhow::{Result, bail};
-use tp_core::output::{OutputBudget, OutputFormat};
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::output::OutputBudget;
 
 #[derive(Debug)]
 pub struct RenderedBoard {

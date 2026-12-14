@@ -1,5 +1,5 @@
 use super::*;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 #[test]
 fn owned_read_survives_member_result_eviction_and_keeps_provenance() {
@@ -17,7 +17,7 @@ fn owned_read_survives_member_result_eviction_and_keeps_provenance() {
         .execute("DELETE FROM result_sets", [])
         .unwrap();
 
-    let handle = format!("{}:1", tp_core::identity::ResultSetId::generate());
+    let handle = format!("{}:1", tp_kernel::identity::ResultSetId::generate());
     let source = acquire_entry(&store, &handle, entry.clone(), None).unwrap();
     let metadata =
         serde_json::json!({"member":"engine","members":[{"name":"engine","root":root.path()}]});

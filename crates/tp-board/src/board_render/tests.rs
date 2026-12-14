@@ -5,7 +5,7 @@ use crate::board_protocol::ReadScope;
 use crate::board_protocol::*;
 use crate::board_vocabulary::{EntryKind, EntryText, ProposalState};
 use crate::review_packet::{ReviewPacket, SsotDiff};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 mod budget_render_tests;
 mod collection_boundary_tests;
@@ -131,7 +131,7 @@ fn review_packet() -> ReviewPacket {
 
 fn review_commit(number: u64) -> super::super::review_packet::ReviewCommit {
     use crate::board_ids::RepoKey;
-    use tp_core::identity::GitOid;
+    use tp_kernel::identity::GitOid;
     super::super::review_packet::ReviewCommit {
         commit: LinkedCommit {
             repo_key: RepoKey::from_roots([GitOid::parse(&"a".repeat(40)).unwrap()]).unwrap(),

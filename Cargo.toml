@@ -14,10 +14,11 @@ path = "src/main.rs"
 [workspace]
 members = [
     "crates/tp-board",
-    "crates/tp-core",
     "crates/tp-extract",
     "crates/tp-history",
     "crates/tp-index",
+    "crates/tp-kernel",
+    "crates/tp-runtime",
     "crates/tp-semantic",
     "crates/tp-standards",
     "crates/tp-test-support",
@@ -99,10 +100,11 @@ uuid = { version = "1", features = ["v4"] }
 fastembed = { version = "=6.1.0", default-features = false, features = ["ort-load-dynamic"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }
 tp-board = { path = "crates/tp-board" }
-tp-core = { path = "crates/tp-core" }
 tp-extract = { path = "crates/tp-extract" }
 tp-history = { path = "crates/tp-history" }
 tp-index = { path = "crates/tp-index" }
+tp-kernel = { path = "crates/tp-kernel" }
+tp-runtime = { path = "crates/tp-runtime" }
 tp-semantic = { path = "crates/tp-semantic" }
 tp-test-support = { path = "crates/tp-test-support" }
 
@@ -117,14 +119,14 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-tiktoken-rs.workspace = true
 toml.workspace = true
 uuid.workspace = true
 tp-board.workspace = true
-tp-core.workspace = true
 tp-extract.workspace = true
 tp-history.workspace = true
 tp-index.workspace = true
+tp-kernel.workspace = true
+tp-runtime.workspace = true
 tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]

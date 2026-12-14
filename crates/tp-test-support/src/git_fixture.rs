@@ -2,7 +2,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 pub struct GitFixture {
     pub directory: tempfile::TempDir,

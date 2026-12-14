@@ -1,6 +1,6 @@
 use super::*;
-use tp_core::line_diff::diff_sources;
 use tp_extract::{Definition, Extraction};
+use tp_runtime::line_diff::diff_sources;
 
 fn declarations(before: &[u8], after: &[u8]) -> Vec<DeclarationCorrespondence> {
     correspond_declarations(

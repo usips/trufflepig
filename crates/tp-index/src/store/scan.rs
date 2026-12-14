@@ -22,8 +22,8 @@ use file_stat::FileStat;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use scan_tally::ScanTally;
 use std::path::Path;
-use tp_core::query_deadline::QueryDeadline;
 use tp_extract::Extraction;
+use tp_runtime::query_deadline::QueryDeadline;
 use tree_observation::{FileSource, ObservedFile};
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -287,7 +287,7 @@ fn read_source(
         Err(error) => {
             return (
                 None,
-                if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) {
+                if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) {
                     "resource_excluded"
                 } else {
                     "read_error"

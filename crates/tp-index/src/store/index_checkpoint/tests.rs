@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, crate::store::Store) {
     let directory = tp_test_support::scratch_dir();
@@ -51,7 +51,7 @@ fn retain_fixture_sources(
         let path = entry.unwrap().path();
         let bytes = fs::read(&path).unwrap();
         let relative = path.strip_prefix(root).unwrap();
-        let path = tp_core::path_codec::encode_path(relative);
+        let path = tp_kernel::path_codec::encode_path(relative);
         let revision = blake3::hash(&bytes).to_hex().to_string();
         let extraction = tp_extract::extract(&path, &bytes);
         checkpoint
@@ -134,7 +134,7 @@ fn bounded_slices_with_a_save_budget_reuse_retained_extractions_until_publish() 
         if slice < slices {
             let error = result.expect_err("a slice stops once its save budget is spent");
             assert!(
-                tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+                tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
                 "{error:#}"
             );
             assert_eq!(retained_file_count(&cache), slice * SAVES_PER_SLICE);
@@ -158,7 +158,7 @@ fn one_stalled_slice_does_not_require_maintenance_when_the_next_slice_progresses
     let (_directory, root, cache, store) = fixture();
     fs::write(root.join("sample.rs"), "pub fn progressing() {}\n").unwrap();
     let source = fs::read(root.join("sample.rs")).unwrap();
-    let path = tp_core::path_codec::encode_path(Path::new("sample.rs"));
+    let path = tp_kernel::path_codec::encode_path(Path::new("sample.rs"));
     let revision = blake3::hash(&source).to_hex().to_string();
     let extraction = tp_extract::extract(&path, &source);
     let budget = QueryDeadline::start();
@@ -279,7 +279,7 @@ fn resumed_scan_invalidates_changed_and_deleted_completed_sources() {
     TEST_SAVE_BUDGET.set(None);
     match bounded_pass {
         Err(error) => assert!(
-            tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+            tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
             "{error:#}"
         ),
         Ok(None) => {}
@@ -363,7 +363,7 @@ fn expired_resolver_records_maintenance_and_explicit_index_finishes_retained_wor
         );
         let error = result.unwrap_err();
         assert!(
-            tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+            tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
             "{error:#}"
         );
         assert_eq!(retained_file_count(&cache), FILES);
@@ -409,7 +409,7 @@ fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     );
     let error = result.unwrap_err();
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     let progress = crate::store::read_index_progress(&root, &cache).unwrap();
@@ -530,7 +530,7 @@ fn committed_extraction_survives_mark_seen_failure_and_bounded_retry() {
     let (_directory, root, cache, store) = fixture();
     let source = b"pub fn retry_after_mark_seen() {}\n";
     fs::write(root.join("sample.rs"), source).unwrap();
-    let path = tp_core::path_codec::encode_path(Path::new("sample.rs"));
+    let path = tp_kernel::path_codec::encode_path(Path::new("sample.rs"));
     let revision = blake3::hash(source).to_hex().to_string();
     let mut extraction = tp_extract::extract(&path, source);
     extraction.status = "recovered".to_owned();

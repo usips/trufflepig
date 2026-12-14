@@ -1,7 +1,7 @@
 use super::*;
 use std::process::Command;
-use tp_core::identity::ByteSpan;
 use tp_index::results::{self, ChangeEntry, HistoricalSource, Hit, ResultEntry};
+use tp_kernel::identity::ByteSpan;
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -151,10 +151,10 @@ fn blame_historical_target_uses_its_own_commit_and_span() {
         status: "modified".into(),
         before: None,
         after: Some(HistoricalSource {
-            repository: tp_core::path_codec::encode_path(&history.repository.common_dir),
+            repository: tp_kernel::path_codec::encode_path(&history.repository.common_dir),
             commit,
             blob,
-            revision: tp_core::identity::ContentRevision::of(
+            revision: tp_kernel::identity::ContentRevision::of(
                 &history.repository.blob(&blob).unwrap(),
             ),
             path: "a.rs".into(),

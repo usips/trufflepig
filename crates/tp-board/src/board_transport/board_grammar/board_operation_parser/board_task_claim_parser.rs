@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use anyhow::{Result, bail};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn parse_task(options: &BoardArguments, payload: &BoardTextPayload) -> Result<BoardOp> {
     let target = word(options, 2, "board task P7 TITLE | P7.3 COLUMN")?.parse::<BoardRef>()?;

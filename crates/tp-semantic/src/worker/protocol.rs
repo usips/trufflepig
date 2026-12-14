@@ -7,7 +7,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     time::Instant,
 };
-use tp_core::build_identity::BuildIdentity;
+use tp_runtime::build_identity::BuildIdentity;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const FRAME_LIMIT: usize = 1024 * 1024;

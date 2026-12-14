@@ -13,8 +13,8 @@ use crate::board_protocol::{
 };
 use crate::repo_identity::tests::FixtureRegistration;
 use std::collections::BTreeSet;
-use tp_core::identity::GitOid;
-use tp_core::request_context::ActorOrigin;
+use tp_kernel::identity::GitOid;
+use tp_kernel::request_context::ActorOrigin;
 use tp_test_support::GitFixture;
 
 #[derive(Default)]

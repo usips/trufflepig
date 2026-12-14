@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
 use super::DaemonReplyTimeout;
-use crate::coded_error::{CodedError, ErrorCode, UncodedRelayedText};
+use tp_kernel::coded_error::{CodedError, ErrorCode, UncodedRelayedText};
 
 pub const REQUEST_LIMIT: usize = 256 * 1024;
 const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
@@ -13,7 +13,7 @@ const ARGUMENT_LIMIT: usize = 256;
 #[serde(tag = "command", content = "arguments", deny_unknown_fields)]
 pub enum DaemonRequest {
     Arguments {
-        context: Box<crate::request_context::RequestContext>,
+        context: Box<tp_kernel::request_context::RequestContext>,
         args: Vec<String>,
     },
     Stop,
@@ -146,7 +146,7 @@ mod escaped_frame_tests {
     fn escaped_text_round_trips_through_a_raised_request_frame() {
         let text = "\u{1}".repeat(ESCAPED_TEXT_CHARS);
         let request = DaemonRequest::Arguments {
-            context: Box::new(crate::request_context::RequestContext {
+            context: Box::new(tp_kernel::request_context::RequestContext {
                 request_id: "00000000-0000-4000-8000-000000000000".to_owned(),
                 created_unix_micros: 1,
                 session: None,

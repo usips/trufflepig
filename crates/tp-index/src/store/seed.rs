@@ -17,8 +17,8 @@ use std::{
     path::Path,
     time::Duration,
 };
-use tp_core::path_codec::encode_path;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Source indexes above this size are not worth copying at request time.
 pub const MAX_SEED_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;

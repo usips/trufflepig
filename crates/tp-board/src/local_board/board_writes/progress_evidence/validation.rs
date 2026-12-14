@@ -3,7 +3,7 @@ use std::convert::TryFrom;
 
 use super::super::super::{BoardError, WriteContext, invalid};
 use crate::board_protocol::ProgressInput;
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 pub(super) struct StoredProgressFields {
     pub head_oid: Option<String>,

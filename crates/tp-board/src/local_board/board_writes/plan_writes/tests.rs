@@ -7,7 +7,7 @@ use crate::board_protocol::{
 };
 use crate::local_board::{LocalBoard, read_entry};
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 mod approval_guidance;
 mod decision_events;
@@ -88,7 +88,7 @@ fn snapshot(board: &LocalBoard, plan: PlanId) -> (u64, Vec<i64>) {
 #[test]
 fn new_plan_links_a_chosen_repository_and_rejects_unknown_keys() {
     let (_directory, mut board) = database();
-    let repo = RepoKey::from_roots([tp_core::identity::GitOid::parse(
+    let repo = RepoKey::from_roots([tp_kernel::identity::GitOid::parse(
         "4444444444444444444444444444444444444444",
     )
     .unwrap()])
@@ -120,7 +120,7 @@ fn new_plan_links_a_chosen_repository_and_rejects_unknown_keys() {
         .conn
         .query_row("SELECT COUNT(*) FROM plans", [], |row| row.get(0))
         .unwrap();
-    let unknown = RepoKey::from_roots([tp_core::identity::GitOid::parse(
+    let unknown = RepoKey::from_roots([tp_kernel::identity::GitOid::parse(
         "5555555555555555555555555555555555555555",
     )
     .unwrap()])

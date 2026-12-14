@@ -8,7 +8,7 @@ use std::{
     process::Command,
     time::{Duration, UNIX_EPOCH},
 };
-use tp_core::path_codec::encode_path;
+use tp_kernel::path_codec::encode_path;
 
 struct TwoWorktrees {
     _fixture: Fixture,

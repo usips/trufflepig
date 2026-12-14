@@ -32,7 +32,7 @@ mod serialized_entry_transport_tests {
         board_protocol::{BoardOp, BoardRequest},
         board_vocabulary::{ENTRY_TEXT_LIMIT, EntryKind, EntryText},
     };
-    use tp_core::request_context::HarnessLabel;
+    use tp_kernel::request_context::HarnessLabel;
 
     #[test]
     fn maximum_escaped_entry_fits_http_request_body_limit() {

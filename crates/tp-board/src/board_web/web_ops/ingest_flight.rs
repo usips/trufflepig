@@ -51,7 +51,7 @@ impl Default for IngestFlight {
                 next: String::new(),
             }),
             #[cfg(test)]
-            scan_budget: tp_core::daemon_transport::CLIENT_REPLY_WAIT,
+            scan_budget: tp_runtime::daemon_transport::CLIENT_REPLY_WAIT,
         }
     }
 }

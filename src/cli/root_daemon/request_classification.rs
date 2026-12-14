@@ -5,12 +5,12 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
-use tp_core::coded_error::CodedContext;
-use tp_core::{
+use tp_index::search::Query;
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::{
     request_pool::{RequestClass, RequestLane},
     workspace_config::WorkspaceConfig,
 };
-use tp_index::search::Query;
 
 pub(crate) struct ClassifiedDaemonRequest {
     pub class: RequestClass,

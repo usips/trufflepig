@@ -1,7 +1,7 @@
 use super::*;
 use crate::board_ids::PlanId;
 use crate::board_protocol::{CommitPlanLink, WORKER_REF_LIMIT, WorkerAddress};
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 #[test]
 fn vendor_attribution_uses_email_domain_and_retains_model_claim() {

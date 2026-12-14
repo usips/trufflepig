@@ -4,7 +4,7 @@ use super::{
 };
 use anyhow::{Context, ensure};
 use serde_json::json;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 #[expect(
     clippy::too_many_lines,
@@ -22,7 +22,7 @@ pub(super) fn blame(
         Ok(target) => target.context("missing target")?,
         Err(response) => return Ok(response),
     };
-    let decoded = tp_core::path_codec::decode_path(&target.path)?;
+    let decoded = tp_kernel::path_codec::decode_path(&target.path)?;
     let path = history
         .repository
         .repository_path(decoded.to_str().context("blame path is not UTF-8")?)?;
@@ -63,7 +63,7 @@ pub(super) fn blame(
     };
     let span = target
         .span
-        .unwrap_or(tp_core::identity::ByteSpan::new(0, bytes.len())?)
+        .unwrap_or(tp_kernel::identity::ByteSpan::new(0, bytes.len())?)
         .validate(bytes.len())?;
     let (first, last) = tp_index::source::line_span(&bytes, span.start, span.end);
     let range = format!("{first},{last}");
@@ -236,8 +236,8 @@ fn published_source(
             |row| row.get(0),
         )?;
         ensure!(
-            tp_core::identity::ContentRevision::of(&bytes)
-                == tp_core::identity::ContentRevision::parse(&revision)?,
+            tp_kernel::identity::ContentRevision::of(&bytes)
+                == tp_kernel::identity::ContentRevision::parse(&revision)?,
             coded!(HistoryUnavailable, "published source identity mismatch")
         );
         Ok((bytes, revision, publication.clone()))

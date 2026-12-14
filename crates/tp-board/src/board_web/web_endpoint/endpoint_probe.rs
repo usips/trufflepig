@@ -13,7 +13,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     time::{Duration, Instant},
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 /// Verify the listener holds our token without ever sending it: POST a random
 /// nonce to the unauthenticated challenge route and check the HMAC proof.

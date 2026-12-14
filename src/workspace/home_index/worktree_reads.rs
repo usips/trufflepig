@@ -6,7 +6,6 @@ use super::{ParentFallback, WorktreeDivergence, hit_verification::WorktreeHashes
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use std::collections::HashSet;
-use tp_core::{identity::ContentRevision, path_codec::decode_path, query_deadline::QueryDeadline};
 use tp_extract::Definition;
 use tp_index::{
     results::{Hit, ResultSet},
@@ -17,6 +16,8 @@ use tp_index::{
     source,
     store::Store,
 };
+use tp_kernel::{identity::ContentRevision, path_codec::decode_path};
+use tp_runtime::query_deadline::QueryDeadline;
 
 #[cfg(test)]
 mod tests;
@@ -110,7 +111,7 @@ pub(super) fn read_worktree_bytes(
         Ok(bytes) if bytes.contains(&0) => WorktreeBytes::Binary,
         Ok(bytes) => WorktreeBytes::Text(bytes),
         Err(error) if path_missing(&error) => WorktreeBytes::Missing,
-        Err(error) if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) => {
+        Err(error) if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) => {
             WorktreeBytes::Oversized
         }
         Err(_) => WorktreeBytes::ReadError,
@@ -164,7 +165,7 @@ impl ParentRerank<'_> {
 
 /// Worktree bytes exist but their definitions cannot be known.
 pub(super) fn unextractable(error: &anyhow::Error) -> bool {
-    use tp_core::coded_error::{ErrorCode, error_code};
+    use tp_kernel::coded_error::{ErrorCode, error_code};
     matches!(
         error_code(error),
         Some(ErrorCode::SourceExcluded | ErrorCode::ExtractionUnavailable)
@@ -444,7 +445,7 @@ impl ParentFallback {
                         continue;
                     }
                     Err(error)
-                        if tp_core::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) =>
+                        if tp_kernel::coded_error::ErrorCode::SourceExcluded.is_code_of(&error) =>
                     {
                         unextractable_paths.insert(path.to_owned());
                         unsearched.record(path, "oversized");

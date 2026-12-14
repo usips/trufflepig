@@ -10,9 +10,7 @@ pub mod spool;
 mod tests;
 mod transport_failure;
 
-use crate::coded_error::CodedContext;
 use crate::query_deadline::QueryDeadline;
-use crate::request_context::RequestContext;
 use crate::runtime_paths::{spool_dir, system_dir};
 use anyhow::{Context, Result, ensure};
 use daemon_wire_protocol::DaemonRequest;
@@ -21,6 +19,8 @@ use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::RequestContext;
 
 pub use index_owner::{
     index_owner_running_by, startup_index_owner_running_by, wait_for_index_owner_by,

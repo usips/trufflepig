@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tp_core::{identity::GitOid, request_context::HarnessLabel};
+use tp_kernel::{identity::GitOid, request_context::HarnessLabel};
 
 /// Maximum co-authors per linked commit; the scanner and wire agree.
 pub const COAUTHOR_LIMIT: usize = 64;

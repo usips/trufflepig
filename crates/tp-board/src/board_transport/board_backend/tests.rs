@@ -3,7 +3,7 @@ use super::board_writer::lock_before;
 use super::*;
 use crate::board_protocol::{BoardOp, BoardResult, InboxWait};
 use std::sync::atomic::Ordering;
-use tp_core::request_context::RequestContext;
+use tp_kernel::request_context::RequestContext;
 
 mod board_bye_tests;
 mod board_configuration_tests;

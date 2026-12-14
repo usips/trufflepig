@@ -5,7 +5,7 @@
 use super::{HitDetail, ResultEntry, concise_name};
 use serde_json::Value;
 use std::fmt::Write;
-use tp_core::output::lines_format::{
+use tp_kernel::output_format::lines_format::{
     COVERAGE_KEY, NextCommand, PAGE_BUDGET_HINT, PAGE_SIZE_HINT, footer,
 };
 

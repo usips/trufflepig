@@ -10,4 +10,4 @@ use crate::{
     board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision, TaskId},
     board_vocabulary::{EntryKind, EntryText, FeedbackState},
 };
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;

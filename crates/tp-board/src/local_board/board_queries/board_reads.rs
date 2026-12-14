@@ -21,7 +21,7 @@ use crate::board_protocol::{
 };
 use crate::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, ProposalState};
 use crate::local_board::board_writes::task_claims;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 mod entry_reference_reads;
 mod plan_history_reads;

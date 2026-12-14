@@ -9,7 +9,7 @@ use crate::board_protocol::{BoardRequest, RecentCall};
 use crate::board_vocabulary::{EntryText, FeedbackImportKey};
 use crate::local_board::LocalBoard;
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn board() -> (tempfile::TempDir, LocalBoard) {
     let dir = tp_test_support::scratch("board-test-");

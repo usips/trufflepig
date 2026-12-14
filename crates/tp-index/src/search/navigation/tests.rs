@@ -11,7 +11,7 @@ fn owned_context_preserves_provenance_and_rejects_generation_drift() {
     store.index().unwrap();
     let mut set = map(&store, "").unwrap();
     let mut hit = set.hits.pop().unwrap();
-    hit.handle = format!("{}:1", tp_core::identity::ResultSetId::generate());
+    hit.handle = format!("{}:1", tp_kernel::identity::ResultSetId::generate());
     let metadata = serde_json::json!({"member":"engine"});
     let budget = OutputBudget::new(600).unwrap();
     let output = context_entry(&store, set.generation, &hit, &budget, &metadata).unwrap();

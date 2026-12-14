@@ -1,5 +1,5 @@
 use super::*;
-use tp_core::coded_error::CodedError;
+use tp_kernel::coded_error::CodedError;
 
 /// Types relayed text as the daemon client boundary does.
 fn relayed(text: &str) -> anyhow::Error {
@@ -143,7 +143,7 @@ fn typed_errors_preserve_domain_prefixes_and_database_lock_classification() {
 
 #[test]
 fn coded_context_keeps_its_source_chain_in_the_board_message() {
-    use tp_core::coded_error::CodedContext;
+    use tp_kernel::coded_error::CodedContext;
     let inner: anyhow::Result<()> =
         Err(anyhow::anyhow!("permission denied").context("open marker"));
     let error = BoardError::from(
@@ -196,7 +196,7 @@ fn unregistered_invalid_prefixes_are_domain_options() {
 #[test]
 fn daemon_reply_timeout_is_not_a_board_error() {
     let wait = std::time::Duration::from_millis(200);
-    let error = anyhow::Error::new(tp_core::daemon_transport::DaemonReplyTimeout::new(
+    let error = anyhow::Error::new(tp_runtime::daemon_transport::DaemonReplyTimeout::new(
         wait, wait,
     ));
     assert_eq!(BoardErrorCode::from_error(&error), None);

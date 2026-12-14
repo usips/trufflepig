@@ -15,7 +15,7 @@ use crate::{
 };
 use anyhow::Result;
 use std::collections::HashSet;
-use tp_core::coded_error::ErrorCode;
+use tp_kernel::coded_error::ErrorCode;
 
 /// Most files extracted by one scan.
 pub(super) const MAX_CURRENT_FILES: usize = 4_096;
@@ -130,7 +130,7 @@ fn read_source_bytes(
     cutoff: &mut ReadCutoff,
     current: &mut CurrentCoverage,
 ) -> Result<Option<Vec<u8>>> {
-    let relative = tp_core::path_codec::decode_path(encoded_path)?;
+    let relative = tp_kernel::path_codec::decode_path(encoded_path)?;
     cutoff.record_read();
     // The prefilter can rule out files too large to extract.
     let read_limit = if has_prefilter {

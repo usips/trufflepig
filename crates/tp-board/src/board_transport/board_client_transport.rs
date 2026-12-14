@@ -12,8 +12,9 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use tp_core::coded_error::{CodedContext, CodedError, ErrorCode};
-use tp_core::{query_deadline::QueryDeadline, request_context::RequestContext};
+use tp_kernel::coded_error::{CodedContext, CodedError, ErrorCode};
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::query_deadline::QueryDeadline;
 
 mod local_access;
 
@@ -50,7 +51,7 @@ impl BoardGateway for SystemGateway {
         context: &RequestContext,
         deadline: &QueryDeadline,
     ) -> Result<Option<String>> {
-        tp_core::daemon_transport::router_request_by(args, context, deadline.clone())
+        tp_runtime::daemon_transport::router_request_by(args, context, deadline.clone())
     }
     fn ensure(&mut self, deadline: &QueryDeadline) -> Result<()> {
         (self.ensure_router)(deadline)
@@ -69,13 +70,13 @@ impl BoardClientTransport {
         deadline: &QueryDeadline,
     ) -> Result<String> {
         let command = board_grammar::parse(options, None)?;
-        let encoded = tp_core::daemon_transport::request_encoded_size(forwarded, context)?;
+        let encoded = tp_runtime::daemon_transport::request_encoded_size(forwarded, context)?;
         ensure!(
-            encoded <= tp_core::daemon_transport::MAX_DAEMON_REQUEST_BYTES,
+            encoded <= tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES,
             coded!(
                 InvalidBody,
                 "encoded board request is {encoded} bytes; maximum is {} bytes; split the plan",
-                tp_core::daemon_transport::MAX_DAEMON_REQUEST_BYTES
+                tp_runtime::daemon_transport::MAX_DAEMON_REQUEST_BYTES
             )
         );
         self.run_prepared(
@@ -85,8 +86,8 @@ impl BoardClientTransport {
             context,
             &mut SystemGateway { ensure_router },
             &mut BoardConfig::load,
-            tp_core::runtime_paths::system_dir().as_deref(),
-            &tp_core::runtime_paths::spool_dir(),
+            tp_runtime::runtime_paths::system_dir().as_deref(),
+            &tp_runtime::runtime_paths::spool_dir(),
             deadline,
         )
     }
@@ -291,7 +292,7 @@ fn failed_request(
     board_request_attempted: bool,
     error: anyhow::Error,
 ) -> Result<String> {
-    if let Some(timeout) = tp_core::daemon_transport::DaemonReplyTimeout::from_error(&error)
+    if let Some(timeout) = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(&error)
         && matches!(command, BoardCommand::Op(op) if !op.is_read_only() && !matches!(op, BoardOp::Feedback { .. }))
     {
         if !board_request_attempted {
@@ -407,7 +408,7 @@ const PREFLIGHT_RETRY_AFTER_MS: u32 = 2000;
 
 #[derive(Debug)]
 struct BoardPreflightTimeout {
-    timeout: tp_core::daemon_transport::DaemonReplyTimeout,
+    timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
 }
 
 impl fmt::Display for BoardPreflightTimeout {
@@ -435,7 +436,7 @@ impl StdError for BoardPreflightTimeout {
 
 #[derive(Debug)]
 struct AmbiguousBoardWriteTimeout {
-    timeout: tp_core::daemon_transport::DaemonReplyTimeout,
+    timeout: tp_runtime::daemon_transport::DaemonReplyTimeout,
     receipt_key: Option<BoardRequestKey>,
 }
 
@@ -534,7 +535,7 @@ fn local_reply(
     check_deadline(deadline)?;
     // A live router owns migration: feedback queues for it to import while
     // other operations run without migrating and refuse stale storage only.
-    if runtime.is_some_and(tp_core::daemon_transport::running) {
+    if runtime.is_some_and(tp_runtime::daemon_transport::running) {
         if matches!(command, BoardCommand::Op(crate::BoardOp::Feedback { .. })) {
             check_deadline(deadline)?;
             let config = load()?;

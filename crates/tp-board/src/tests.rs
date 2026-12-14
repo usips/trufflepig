@@ -23,9 +23,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
-use tp_core::query_deadline::QueryDeadline;
-use tp_core::request_context::HarnessLabel;
-use tp_core::request_context::RequestContext;
+use tp_kernel::request_context::HarnessLabel;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::query_deadline::QueryDeadline;
 
 struct EdgeFixture {
     scratch: TempDir,

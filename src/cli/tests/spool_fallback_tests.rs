@@ -1,7 +1,8 @@
 use super::spool_fallback_fixture::{DIRECT_REPLY, StubDaemon, args, fixture_dir, in_child};
 use crate::cli::run_with_context;
 use anyhow::Result;
-use tp_core::{daemon_transport::spool, request_context::RequestContext};
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::daemon_transport::spool;
 
 #[test]
 fn spool_timeout_falls_back_to_direct() -> Result<()> {

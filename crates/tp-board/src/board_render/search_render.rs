@@ -3,7 +3,7 @@ use super::render_budget::{BoardOmitted, render_complete, require_fits};
 use super::{RenderedBoard, fit_items};
 use crate::board_protocol::{BoardReply, BoardResult, BoardSearchReply};
 use anyhow::{Result, bail};
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 #[cfg(test)]
 mod tests;
 

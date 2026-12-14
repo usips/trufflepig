@@ -6,13 +6,14 @@ use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tp_core::coded_error::CodedContext;
-use tp_core::{output::OutputBudget, path_codec::encode_path, query_deadline::QueryDeadline};
 use tp_index::{
     results::ResultSet,
     search::{InvocationDirectory, Query, stateless},
     store::{is_index_cache_unavailable, preflight_results_cache},
 };
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 const ROUTER_REPLACEMENT_SOURCE_BUDGET: Duration = Duration::from_secs(4);
 
@@ -230,7 +231,7 @@ fn run_query(
             }
             Err(error) => {
                 source_coverage_complete = false;
-                if tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error)
+                if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error)
                     && answers.is_empty()
                 {
                     return Err(error);

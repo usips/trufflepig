@@ -5,7 +5,7 @@ use crate::{
     board_protocol::{BOARD_API, BoardError, BoardErrorCode},
 };
 use std::{path::Path, time::Duration};
-use tp_core::{daemon_transport::DaemonReplyTimeout, query_deadline::QueryDeadline};
+use tp_runtime::{daemon_transport::DaemonReplyTimeout, query_deadline::QueryDeadline};
 
 type RouterExchange<'a> =
     dyn FnMut(&[String], QueryDeadline) -> Result<Option<String>, BoardError> + 'a;

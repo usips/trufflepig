@@ -6,7 +6,7 @@ use crate::board_ids::EntryId;
 use crate::board_protocol::{
     GateStatus, ProgressFact, ProgressGateFact, ProgressHead, ProgressStep, ProgressTests,
 };
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 pub(super) fn latest_head(
     conn: &Connection,

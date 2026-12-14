@@ -2,7 +2,7 @@
 use crate::board_grammar::{BoardArguments, BoardOptions};
 use std::io::Read;
 use std::path::PathBuf;
-use tp_core::output::OutputFormat;
+use tp_kernel::output_format::OutputFormat;
 
 /// Reads into `buffer`, retrying interrupted syscalls: signal tests run
 /// beside blocking test reads under the full suite, so a raw `read` can

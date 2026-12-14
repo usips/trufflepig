@@ -14,8 +14,8 @@ use checkpoint_storage::CheckpointStorage;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tp_core::query_deadline::QueryDeadline;
 use tp_extract::Extraction;
+use tp_runtime::query_deadline::QueryDeadline;
 
 const CHECKPOINT_DIRECTORY: &str = "stage-index-checkpoint";
 const CHECKPOINT_DATABASE: &str = "prepared.sqlite3";
@@ -63,7 +63,7 @@ impl IndexCheckpoint {
         if let Some(deadline) = deadline {
             index_deadline::check(deadline)?;
         }
-        let root = tp_core::path_codec::encode_path(root);
+        let root = tp_kernel::path_codec::encode_path(root);
         let contract = contract_revision();
         let base_epoch: String = conn.query_row(
             "SELECT value FROM meta WHERE key='index_epoch'",

@@ -20,7 +20,7 @@ every daemon it spawns. Any other router is detached. `system status` reports
 
 On Linux a background process cannot spawn children from a replaced executable
 inode. Spawns then fail with `router_binary_replaced`, naming the owner,
-executable, and cache (`crates/tp-core/src/background_process.rs`).
+executable, and cache (`crates/tp-runtime/src/background_process.rs`).
 
 A supervised router samples its startup executable path once a second from its
 maintenance thread. The path is replaced when its device and inode differ from
@@ -125,7 +125,7 @@ user manager delegates the `io` controller.
 Inside a daemon, request workers keep the process priority while the
 maintenance thread (after its initial reconcile), the semantic preparation
 thread, and the history worker lower themselves to nice 10 and idle I/O
-(`crates/tp-core/src/background_priority.rs`), so searches served by a root
+(`crates/tp-runtime/src/background_priority.rs`), so searches served by a root
 daemon run ahead of its indexing.
 
 ### Mechanism choice

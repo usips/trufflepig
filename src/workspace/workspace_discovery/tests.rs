@@ -2,7 +2,7 @@ use super::*;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use tp_core::workspace_config::registered_workspaces_from;
+use tp_runtime::workspace_config::registered_workspaces_from;
 
 fn fixture() -> tempfile::TempDir {
     tp_test_support::scratch_dir()

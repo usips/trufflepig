@@ -1,33 +1,18 @@
 //! Complete-response accounting against the named o200k_base tokenizer.
-pub mod lines_format;
-
 use anyhow::{Result, bail};
 use serde::Serialize;
-
-/// Largest serialized response budget in `o200k_base` tokens.
-pub const MAX_BUDGET: usize = 1_000_000;
-
-/// Serialization a page verb renders and budgets: JSON objects or tab lines.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OutputFormat {
-    #[default]
-    Json,
-    Lines,
-}
-
-impl OutputFormat {
-    pub fn parse(value: &str) -> Result<Self> {
-        match value {
-            "json" => Ok(Self::Json),
-            "lines" => Ok(Self::Lines),
-            other => bail!(coded!(InvalidOptions, "unknown output format {other}")),
-        }
-    }
-}
+use tp_kernel::output_format::OutputFormat;
 
 /// Builds the shared o200k_base tokenizer ahead of its first budget.
 pub fn prewarm_tokenizer() {
     let _ = tiktoken_rs::o200k_base_singleton();
+}
+
+/// Counts exact `o200k_base` ordinary tokens for a rendered UTF-8 response.
+pub fn count_tokens(text: &str) -> usize {
+    tiktoken_rs::o200k_base_singleton()
+        .encode_ordinary(text)
+        .len()
 }
 
 pub struct OutputBudget {
@@ -80,6 +65,7 @@ impl OutputBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn counts_complete_serialization() {
         let budget = OutputBudget::new(8).unwrap();
@@ -95,13 +81,6 @@ mod tests {
                 .render(&serde_json::json!({}))
                 .is_err()
         );
-    }
-
-    #[test]
-    fn format_parses_known_names_only() {
-        assert_eq!(OutputFormat::parse("json").unwrap(), OutputFormat::Json);
-        assert_eq!(OutputFormat::parse("lines").unwrap(), OutputFormat::Lines);
-        assert!(OutputFormat::parse("yaml").is_err());
         assert_eq!(
             OutputBudget::new(1)
                 .unwrap()

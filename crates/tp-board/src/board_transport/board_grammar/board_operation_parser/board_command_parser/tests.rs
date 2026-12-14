@@ -1,6 +1,6 @@
 use crate::board_grammar::{BoardCommand, normalize_args, parse as board_parse};
 use crate::board_protocol::BoardOp;
-use tp_core::coded_error::{ErrorCode, coded_error};
+use tp_kernel::coded_error::{ErrorCode, coded_error};
 
 #[test]
 fn transfer_and_lifecycle_notes_survive_cli_forwarding() {

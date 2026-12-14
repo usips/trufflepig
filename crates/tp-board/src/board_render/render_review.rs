@@ -7,7 +7,7 @@ use crate::review_packet::ReviewPacket;
 use anyhow::{Result, bail};
 use review_packet_text::review_text;
 use serde::Serialize;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 #[expect(
     clippy::too_many_lines,

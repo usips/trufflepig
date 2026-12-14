@@ -1,5 +1,5 @@
 use super::{BTreeMap, FileChange, HashMap, Result, StagingBudget, TreeFile, ensure, staging};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 pub(super) fn compare_trees(
     old: BTreeMap<String, TreeFile>,

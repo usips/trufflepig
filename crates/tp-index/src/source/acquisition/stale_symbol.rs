@@ -12,7 +12,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tp_core::{coded_error::coded_error, query_deadline::QueryDeadline};
+use tp_kernel::coded_error::coded_error;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Longest a stale `sym:` read waits for a serving daemon to republish.
 const REPUBLISH_WAIT: Duration = Duration::from_secs(3);
@@ -68,7 +69,7 @@ fn published_revision(store: &Store, path: &str) -> Result<Option<String>> {
 }
 
 fn is_stale_source(error: &anyhow::Error) -> bool {
-    tp_core::coded_error::ErrorCode::StaleSource.is_code_of(error)
+    tp_kernel::coded_error::ErrorCode::StaleSource.is_code_of(error)
 }
 
 /// Waits while a daemon serves this index for a generation after `seen`. A
@@ -79,7 +80,7 @@ fn await_republish(store: &Store, seen: i64) -> Result<bool> {
     }
     let serving = match store.query_deadline() {
         Some(deadline) => running_for_republish(store.index_cache(), deadline)?,
-        None => tp_core::daemon_transport::running(store.index_cache()),
+        None => tp_runtime::daemon_transport::running(store.index_cache()),
     };
     if !serving {
         return Ok(false);
@@ -115,9 +116,9 @@ fn await_republish(store: &Store, seen: i64) -> Result<bool> {
 /// `running`'s conservative treatment of a busy serving socket.
 fn running_for_republish(cache: &Path, deadline: &QueryDeadline) -> Result<bool> {
     check_query_deadline(deadline)?;
-    let probe_deadline = deadline.capped(tp_core::daemon_transport::RUNNING_PROBE_WAIT);
+    let probe_deadline = deadline.capped(tp_runtime::daemon_transport::RUNNING_PROBE_WAIT);
     liveness_probe_result(
-        tp_core::daemon_transport::running_by(cache, &probe_deadline),
+        tp_runtime::daemon_transport::running_by(cache, &probe_deadline),
         deadline,
     )
 }
@@ -129,12 +130,12 @@ fn liveness_probe_result(result: Result<bool>, deadline: &QueryDeadline) -> Resu
             Ok(serving)
         }
         Err(error)
-            if tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error)
+            if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error)
                 && !deadline.expired() =>
         {
             Ok(true)
         }
-        Err(error) if tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error) => Err(error),
+        Err(error) if tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error) => Err(error),
         Err(_) if deadline.expired() => Err(query_timeout_error()),
         Err(_) => Ok(false),
     }

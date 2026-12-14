@@ -39,7 +39,7 @@ pub use board_database::SCHEMA_VERSION;
 pub use board_database::seed_storage_schema;
 pub(super) use board_evidence::{can_accept, insert_entry, insert_event, require_plan};
 use board_writes::board_receipts::{is_dedupable, receipt_current, request_dedupe_key};
-use tp_core::request_context::{ActorOrigin, HarnessLabel};
+use tp_kernel::request_context::{ActorOrigin, HarnessLabel};
 
 pub struct LocalBoard {
     conn: Connection,
@@ -64,8 +64,8 @@ impl BoardBackend for LocalBoard {
     fn linked_commit_oids(
         &self,
         repo_key: &RepoKey,
-        oids: &[tp_core::identity::GitOid],
-    ) -> Result<std::collections::BTreeSet<tp_core::identity::GitOid>, BoardError> {
+        oids: &[tp_kernel::identity::GitOid],
+    ) -> Result<std::collections::BTreeSet<tp_kernel::identity::GitOid>, BoardError> {
         board_queries::linked_oid_reads::linked_commit_oids(
             self.reader.as_ref().unwrap_or(&self.conn),
             repo_key,

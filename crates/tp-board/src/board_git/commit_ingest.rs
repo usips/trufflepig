@@ -11,7 +11,7 @@ use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 mod commit_scanner;
 mod commit_warnings;
@@ -352,7 +352,7 @@ pub fn find_unlinked(
 /// Reads one commit's metadata exactly as a scan does, without trailer links.
 pub fn read_commit(
     registration: &RepoRegistration,
-    oid: &tp_core::identity::GitOid,
+    oid: &tp_kernel::identity::GitOid,
     timeout: Duration,
 ) -> Result<LinkedCommit> {
     commit_scanner::read_commit(registration, oid, Instant::now() + timeout)

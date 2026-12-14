@@ -3,9 +3,9 @@
 use super::Arguments;
 use anyhow::{Result, ensure};
 use std::path::Path;
-use tp_core::coded_error::CodedContext;
-use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
 use tp_index::search::{InvocationDirectory, Query, stateless};
+use tp_kernel::coded_error::CodedContext;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 pub(super) fn eligible(options: &Arguments) -> bool {
     matches!(

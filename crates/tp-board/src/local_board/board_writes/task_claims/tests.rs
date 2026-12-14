@@ -22,7 +22,7 @@ use crate::board_backend::BoardBackend;
 use crate::board_protocol::{BoardOp, BoardRequest, BoardResult};
 use crate::board_vocabulary::TaskColumn;
 use crate::local_board::LocalBoard;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 struct ClaimDatabase {
     _directory: tempfile::TempDir,

@@ -4,8 +4,8 @@ use super::{line_span, read_contained};
 use crate::results::Hit;
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
-use tp_core::identity::{ByteSpan, ContentRevision};
 use tp_extract::Extraction;
+use tp_kernel::identity::{ByteSpan, ContentRevision};
 
 /// One definition located in a file's current bytes; unpublished, so unverified
 /// against any index generation.
@@ -54,7 +54,7 @@ impl ReextractedDefinition {
 pub fn reextract_definition(root: &Path, hit: &Hit) -> Result<Option<ReextractedDefinition>> {
     let bytes = read_contained(
         root,
-        &tp_core::path_codec::decode_path(&hit.path)?,
+        &tp_kernel::path_codec::decode_path(&hit.path)?,
         crate::store::MAX_SOURCE_BYTES as usize,
     )?;
     ensure!(

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use tp_core::daemon_transport::spool::SpoolServer;
+use tp_runtime::daemon_transport::spool::SpoolServer;
 
 /// Periodic recovery reconcile without a watcher (polling mode).
 pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
@@ -281,7 +281,7 @@ pub(super) fn run<H: DaemonHandler>(
     trim_allocator();
     state.touch();
     if maintenance.watching {
-        tp_core::background_priority::lower_current_thread();
+        tp_runtime::background_priority::lower_current_thread();
     }
     let interval = if watcher.is_some() {
         WATCHED_RECONCILE_INTERVAL

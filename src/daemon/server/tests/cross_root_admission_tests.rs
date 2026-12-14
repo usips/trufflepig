@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tp_core::{
+use tp_runtime::{
     daemon_transport::request_by,
     query_deadline::QueryDeadline,
     request_pool::{PooledJob, RequestPool},
@@ -331,11 +331,11 @@ fn disconnect_forwarded_request(
     let query = "re:disconnect".to_owned();
     let args = workspace_args(config, root, &["search", "ws:all", &query]);
     let mut client =
-        UnixStream::connect(cache.join(tp_core::daemon_transport::SOCKET_NAME)).unwrap();
-    tp_core::daemon_transport::daemon_wire_protocol::write_request(
+        UnixStream::connect(cache.join(tp_runtime::daemon_transport::SOCKET_NAME)).unwrap();
+    tp_runtime::daemon_transport::daemon_wire_protocol::write_request(
         &mut client,
-        &tp_core::daemon_transport::daemon_wire_protocol::DaemonRequest::Arguments {
-            context: Box::new(tp_core::request_context::RequestContext::new(None, None)),
+        &tp_runtime::daemon_transport::daemon_wire_protocol::DaemonRequest::Arguments {
+            context: Box::new(tp_kernel::request_context::RequestContext::new(None, None)),
             args,
         },
     )
@@ -345,7 +345,7 @@ fn disconnect_forwarded_request(
     reader.set_read_timeout(Some(TEST_WAIT)).unwrap();
     let (events_tx, query_for_reader) = (events_tx.clone(), query.clone());
     let reply_reader = std::thread::spawn(move || {
-        let _ = tp_core::daemon_transport::daemon_wire_protocol::read_reply(&mut reader);
+        let _ = tp_runtime::daemon_transport::daemon_wire_protocol::read_reply(&mut reader);
         let _ = events_tx.send(DisconnectEvent::ClientReply(query_for_reader));
     });
 

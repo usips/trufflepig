@@ -1,6 +1,6 @@
 use super::*;
 use crate::source_diff::{DeclarationRelation, correspond_declarations};
-use tp_core::line_diff::diff_sources;
+use tp_runtime::line_diff::diff_sources;
 
 fn facts(bytes: &[u8], extraction: &tp_extract::Extraction) -> Vec<FingerprintFact> {
     extraction

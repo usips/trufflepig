@@ -15,7 +15,7 @@ use std::{
     sync::{Mutex, MutexGuard, TryLockError},
     time::Duration,
 };
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 impl BoardHost {
     /// Opens the writer, creating and migrating the database when needed. The
@@ -218,8 +218,8 @@ impl BoardBackend for BoardHostBackendAccess<'_> {
     fn linked_commit_oids(
         &self,
         repo_key: &crate::board_ids::RepoKey,
-        oids: &[tp_core::identity::GitOid],
-    ) -> std::result::Result<std::collections::BTreeSet<tp_core::identity::GitOid>, BoardError>
+        oids: &[tp_kernel::identity::GitOid],
+    ) -> std::result::Result<std::collections::BTreeSet<tp_kernel::identity::GitOid>, BoardError>
     {
         self.0
             .linked_commit_oids_by(repo_key, oids, &self.1)

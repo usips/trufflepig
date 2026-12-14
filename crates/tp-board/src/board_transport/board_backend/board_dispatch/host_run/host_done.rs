@@ -66,7 +66,7 @@ mod tests {
         board_protocol::BoardRequest,
         board_vocabulary::{PlanText, PlanTitle},
     };
-    use tp_core::request_context::RequestContext;
+    use tp_kernel::request_context::RequestContext;
     use tp_test_support::GitFixture;
 
     struct DoneFixture {

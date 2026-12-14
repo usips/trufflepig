@@ -36,9 +36,9 @@ pub use seed::{ensure_seeded, ensure_seeded_until, ensure_seeded_within, read_se
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::ContentRevision;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::ContentRevision;
+use tp_runtime::query_deadline::QueryDeadline;
 pub use worktree_seed_source::linked_worktree_main_checkout;
 
 pub use index_deadline::inline_maintenance_deadline;

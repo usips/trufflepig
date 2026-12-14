@@ -12,12 +12,12 @@ use crate::workspace::{
     result_cache::{OwnedEntry, WorkspaceSet},
 };
 use anyhow::{Result, ensure};
-use tp_core::coded_error::{CodeDetail, CodedError, ErrorCode};
 use tp_index::{
     results::ResultEntry,
     search,
     store::{Store, is_index_warming},
 };
+use tp_kernel::coded_error::{CodeDetail, CodedError, ErrorCode};
 
 /// Workspace results as members answer, before interleaving.
 pub(super) struct MemberFusion {

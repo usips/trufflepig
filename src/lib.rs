@@ -3,7 +3,7 @@
 //! Crate map: `docs/DESIGN.md#workspace-crates`.
 
 #[macro_use]
-extern crate tp_core;
+extern crate tp_kernel;
 
 pub(crate) mod cli;
 pub(crate) mod daemon;

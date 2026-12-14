@@ -25,7 +25,7 @@ use anyhow::Result;
 use read_cutoff::ReadCutoff;
 use serde_json::Value;
 use std::path::Path;
-use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 /// A symbol read acquired from current source without a persistent cache.
 pub struct StatelessSymbolRead {

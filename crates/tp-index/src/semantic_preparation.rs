@@ -414,7 +414,7 @@ fn worker_loop(
     active: &Arc<AtomicBool>,
 ) {
     // Background preparation yields to the daemon's request workers.
-    tp_core::background_priority::lower_current_thread();
+    tp_runtime::background_priority::lower_current_thread();
     let mut context: Option<WorkerContext> = None;
     while let Ok(command) = receiver.recv() {
         match command {

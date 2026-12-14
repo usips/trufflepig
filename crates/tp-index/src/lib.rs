@@ -4,7 +4,7 @@
 //! Contracts: `docs/index-contract.md`, `docs/retrieval-contract.md`.
 
 #[macro_use]
-extern crate tp_core;
+extern crate tp_kernel;
 
 pub mod probes;
 pub mod results;

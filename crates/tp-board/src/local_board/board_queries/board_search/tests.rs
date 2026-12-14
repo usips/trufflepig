@@ -7,7 +7,7 @@ use crate::board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle};
 use crate::local_board::LocalBoard;
 use serde_json::{Value, json};
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 mod legacy_search_fixture;
 mod search_migration;

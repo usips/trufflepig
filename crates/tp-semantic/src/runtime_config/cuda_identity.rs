@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use std::{ffi::CString, ptr::NonNull};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 const CUDA_UUID_BYTES: usize = 16;
 const MAX_CUDA_DEVICES: usize = 64;

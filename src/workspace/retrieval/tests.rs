@@ -122,7 +122,7 @@ fn expired_workspace_search_identifies_the_unanswered_home() {
             WorkspaceConfig, cache_path, result_cache::WorkspaceResults, test_fixture::Fixture,
         },
     };
-    use tp_core::query_deadline::QueryDeadline;
+    use tp_runtime::query_deadline::QueryDeadline;
     let fixture = Fixture::new();
     let arguments = [
         "--workspace",

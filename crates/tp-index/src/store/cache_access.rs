@@ -9,8 +9,8 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tp_core::coded_error::{CodeDetail, CodedContext, ErrorCode};
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::coded_error::{CodeDetail, CodedContext, ErrorCode};
+use tp_runtime::query_deadline::QueryDeadline;
 
 #[derive(Debug)]
 struct SelectedCacheRefusal;

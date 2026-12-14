@@ -3,7 +3,7 @@ use crate::board_ids::PlanId;
 use crate::repo_identity::tests::FixtureRegistration;
 use serde_json::{Value, json};
 use std::fs;
-use tp_core::workspace_config::WorkspaceConfig;
+use tp_runtime::workspace_config::WorkspaceConfig;
 use tp_test_support::GitFixture;
 
 struct WebProjectFixture {

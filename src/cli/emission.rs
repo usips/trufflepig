@@ -9,8 +9,8 @@ use crate::diagnostics::{DiagnosticsMode, Operation, Outcome, RequestEvent};
 use clap::{CommandFactory, Parser};
 use serde_json::{Value, json};
 use std::{io::Write, time::Instant};
-use tp_core::build_identity::BuildIdentity;
-use tp_core::output::OutputBudget;
+use tp_runtime::build_identity::BuildIdentity;
+use tp_runtime::output::OutputBudget;
 
 #[expect(
     clippy::too_many_lines,
@@ -51,7 +51,7 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
     let (context, context_error) = match request_context(options) {
         Ok(context) => (context, None),
         Err(error) => (
-            tp_core::request_context::RequestContext::new(
+            tp_kernel::request_context::RequestContext::new(
                 options.session.clone(),
                 options.client.clone(),
             ),
@@ -252,7 +252,7 @@ fn paging_flag(arg: &str) -> bool {
 }
 
 fn retry_budget(current: usize) -> Option<usize> {
-    let maximum = tp_core::output::MAX_BUDGET;
+    let maximum = tp_kernel::output_format::MAX_BUDGET;
     (current < maximum).then(|| current.saturating_mul(2).max(2_000).min(maximum))
 }
 
@@ -261,7 +261,7 @@ pub(super) fn retry_hint(current: usize) -> String {
         Some(suggestion) => format!("retry with -b {suggestion}"),
         None => format!(
             "maximum budget is {}; narrow the request",
-            tp_core::output::MAX_BUDGET
+            tp_kernel::output_format::MAX_BUDGET
         ),
     }
 }
@@ -274,7 +274,7 @@ pub(super) fn warming_read_hint(
     let verb = options.words.first().map(String::as_str);
     (!options.no_cache
         && matches!(verb, Some("search" | "refs" | "map" | "show"))
-        && tp_core::coded_error::ErrorCode::IndexWarming.is_anywhere_in(error))
+        && tp_kernel::coded_error::ErrorCode::IndexWarming.is_anywhere_in(error))
     .then_some(
         "while the index warms, read current bytes with `show path:FILE[:START-END]`, or add `--no-cache` to `search`, `refs NAME`, `map PATH`, or `show sym:NAME`",
     )

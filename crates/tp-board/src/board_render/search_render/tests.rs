@@ -2,7 +2,7 @@ use super::*;
 use crate::board_ids::{BoardRef, EntryId, EventSeq, PlanId, PlanRevision};
 use crate::board_protocol::{BoardSearchHit, BoardSearchSource};
 use crate::board_render::render_reply;
-use tp_core::output::OutputFormat;
+use tp_kernel::output_format::OutputFormat;
 
 fn search_reply(count: u64, truncated: bool) -> BoardReply {
     let plan = PlanId::new(7).unwrap();

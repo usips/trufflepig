@@ -1,4 +1,3 @@
-use crate::coded_error::CodedContext;
 use anyhow::Result;
 use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +10,7 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
 };
+use tp_kernel::coded_error::CodedContext;
 
 #[cfg(test)]
 mod tests;

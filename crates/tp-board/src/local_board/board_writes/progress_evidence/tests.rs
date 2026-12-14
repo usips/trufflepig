@@ -2,7 +2,7 @@ use super::*;
 use crate::board_actor::BoardActor;
 use crate::board_ids::EventSeq;
 use crate::board_protocol::{ProgressStep, ProgressTests};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn write_context(now: i64) -> WriteContext {
     WriteContext {

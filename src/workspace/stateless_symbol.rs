@@ -4,12 +4,13 @@ use super::{WorkspaceConfig, cache_path, hashed_member_cache, selected_member, s
 use crate::cli::Arguments;
 use anyhow::{Result, ensure};
 use serde_json::json;
-use tp_core::{output::OutputBudget, path_codec::encode_path, query_deadline::QueryDeadline};
 use tp_index::{
     search::{InvocationDirectory, stateless},
     source,
     store::{is_index_cache_unavailable, preflight_results_cache},
 };
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 pub(super) fn read_if_cache_free(
     config: &WorkspaceConfig,
@@ -27,7 +28,7 @@ pub(super) fn read_after_refusal(
 ) -> Result<String> {
     let error = deadline.classify(error);
     if !options.is_symbol_show()
-        || tp_core::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
+        || tp_kernel::coded_error::ErrorCode::TimedOut.is_anywhere_in(&error)
         || !is_index_cache_unavailable(&error)
     {
         return Err(error);

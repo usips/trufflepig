@@ -10,7 +10,7 @@ use super::BoardWebToken;
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 pub(crate) const NONCE_BYTES: usize = 32;
 

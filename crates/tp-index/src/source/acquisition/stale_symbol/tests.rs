@@ -9,8 +9,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tp_core::output::OutputBudget;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::output::OutputBudget;
+use tp_runtime::query_deadline::QueryDeadline;
 
 struct ServingDaemonFixture {
     _root: tempfile::TempDir,
@@ -28,7 +28,7 @@ fn serving_daemon_fixture() -> ServingDaemonFixture {
     store.index().unwrap();
     let generation = store.generation().unwrap();
     let listener =
-        UnixListener::bind(cache.path().join(tp_core::daemon_transport::SOCKET_NAME)).unwrap();
+        UnixListener::bind(cache.path().join(tp_runtime::daemon_transport::SOCKET_NAME)).unwrap();
     ServingDaemonFixture {
         _root: root,
         _cache: cache,
@@ -94,7 +94,7 @@ fn sym_read_falls_back_to_current_bytes() {
     assert!(message.contains("source_excluded"), "{message}");
     // Typed, not just text, so parent-index callers can re-read current bytes.
     assert!(
-        tp_core::coded_error::ErrorCode::StaleSource.is_code_of(&binary),
+        tp_kernel::coded_error::ErrorCode::StaleSource.is_code_of(&binary),
         "{message}"
     );
 
@@ -157,7 +157,7 @@ fn stale_republish_wait_obeys_query_deadline() {
     let error = await_republish(&store, fixture.generation).unwrap_err();
 
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(started.elapsed() < Duration::from_millis(250));
@@ -176,7 +176,7 @@ fn stale_republish_probe_preserves_daemon_liveness_semantics() {
     let caller_timeout = anyhow::anyhow!(coded!(TimedOut, "phase=connecting"));
     let error = liveness_probe_result(Err(caller_timeout), &expired_deadline).unwrap_err();
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
 
@@ -201,7 +201,7 @@ fn stale_republish_wait_observes_cancellation_promptly() {
 
     cancel.join().unwrap();
     assert!(
-        tp_core::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
     assert!(started.elapsed() < Duration::from_millis(250));

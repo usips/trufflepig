@@ -4,8 +4,8 @@
 use crate::store::{Publication, PublicationChange, PublicationObservations};
 use anyhow::Result;
 use rusqlite::{Connection, params};
-use tp_core::identity::ContentRevision;
-use tp_core::path_codec::decode_path;
+use tp_kernel::identity::ContentRevision;
+use tp_kernel::path_codec::decode_path;
 
 const MAX_OBSERVATIONS: usize = 4096;
 const MAX_JOURNAL_BYTES: usize = 4 * 1024 * 1024;

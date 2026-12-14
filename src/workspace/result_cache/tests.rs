@@ -2,7 +2,7 @@ mod deadline;
 mod progress_refresh;
 
 use super::*;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 fn open_results(cache: &std::path::Path) -> Result<WorkspaceResults> {
     let deadline = QueryDeadline::start();

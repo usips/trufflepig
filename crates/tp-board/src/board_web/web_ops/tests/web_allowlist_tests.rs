@@ -93,7 +93,7 @@ fn link_commit_is_refused_over_the_web_allowlist() {
         api: BOARD_API,
         project: None,
         op: BoardOp::LinkCommit {
-            oid: tp_core::identity::GitOid::parse(&"a".repeat(40)).unwrap(),
+            oid: tp_kernel::identity::GitOid::parse(&"a".repeat(40)).unwrap(),
             task: crate::board_ids::TaskId::new(crate::board_ids::PlanId::new(1).unwrap(), 1)
                 .unwrap(),
             resolution: None,

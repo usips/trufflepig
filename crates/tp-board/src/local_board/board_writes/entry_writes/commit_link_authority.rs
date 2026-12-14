@@ -89,7 +89,7 @@ pub(in crate::local_board) fn plan_commit_entry(
 pub(in crate::local_board) fn task_link_receipt(
     tx: &Transaction<'_>,
     repo: &RepoKey,
-    oid: &tp_core::identity::GitOid,
+    oid: &tp_kernel::identity::GitOid,
     task: TaskId,
 ) -> Result<Option<TaskLinkReceipt>, BoardError> {
     let row: Option<(String, Option<i64>)> = tx

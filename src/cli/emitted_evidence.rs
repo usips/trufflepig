@@ -4,8 +4,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tp_core::{identity::ResultHandle, path_codec::encode_path, query_deadline::QueryDeadline};
 use tp_index::results::{self, HistoricalSource, RESULTS_DATABASE, ResultEntry, ResultSetStore};
+use tp_kernel::{identity::ResultHandle, path_codec::encode_path};
+use tp_runtime::query_deadline::QueryDeadline;
 
 const AUDIT_DEADLINE: Duration = Duration::from_millis(50);
 const AUDIT_BUSY_SLICE: Duration = Duration::from_millis(25);
@@ -183,7 +184,7 @@ fn capture_emitted_with_resolver(
 ) {
     let Ok(value) = serde_json::from_str::<Value>(response) else {
         // A lines page names its handles in the first column; coverage is not captured.
-        for (rank, handle) in tp_core::output::lines_format::emitted_handles(response)
+        for (rank, handle) in tp_kernel::output_format::lines_format::emitted_handles(response)
             .enumerate()
             .take(129)
         {

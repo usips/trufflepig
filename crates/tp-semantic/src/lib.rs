@@ -2,7 +2,7 @@
 //! Inputs contain source text only; callers join cached vectors to their read snapshot.
 
 #[macro_use]
-extern crate tp_core;
+extern crate tp_kernel;
 
 use anyhow::{Result, bail};
 #[cfg(feature = "semantic")]

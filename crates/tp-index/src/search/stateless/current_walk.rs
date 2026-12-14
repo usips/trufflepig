@@ -72,7 +72,7 @@ pub(super) fn current_paths(
             continue;
         }
         current.walked_files += 1;
-        let relative = tp_core::path_codec::encode_path(entry.path().strip_prefix(&store.root)?);
+        let relative = tp_kernel::path_codec::encode_path(entry.path().strip_prefix(&store.root)?);
         if paths.len() == max_paths {
             truncate_catalog(current, Some(&relative));
             break;
@@ -121,5 +121,5 @@ pub(crate) fn walk_error_path(error: &ignore::Error, root: &Path) -> Option<Stri
 
 fn encode_error_path(path: &Path, root: &Path) -> String {
     let display = path.strip_prefix(root).unwrap_or(path);
-    tp_core::path_codec::encode_path(display)
+    tp_kernel::path_codec::encode_path(display)
 }

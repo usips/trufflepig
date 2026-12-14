@@ -2,9 +2,9 @@
 use super::{Store, regions, scan};
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::ContentRevision;
 use tp_extract::Extraction;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::ContentRevision;
 
 /// Registers all paths in one in-memory transaction before the shared path filter binds.
 pub(crate) fn register_paths<'a>(

@@ -4,9 +4,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Barrier;
 use std::time::Instant;
-use tp_core::daemon_transport::{SOCKET_NAME, request, stop};
-use tp_core::query_deadline::QueryDeadline;
-use tp_core::request_context::RequestContext;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::daemon_transport::{SOCKET_NAME, request, stop};
+use tp_runtime::query_deadline::QueryDeadline;
 
 mod admission_refusal_tests;
 mod board_lane_tests;
@@ -278,11 +278,11 @@ fn router_answers_spooled_requests_on_its_workers() {
             let spool = spool.clone();
             std::thread::spawn(move || {
                 let args = vec!["search".to_owned(), client.to_string()];
-                tp_core::daemon_transport::spool::request(
+                tp_runtime::daemon_transport::spool::request(
                     &spool,
                     &args,
                     &RequestContext::new(None, None),
-                    QueryDeadline::after(tp_core::daemon_transport::CLIENT_REPLY_WAIT),
+                    QueryDeadline::after(tp_runtime::daemon_transport::CLIENT_REPLY_WAIT),
                 )
             })
         })
@@ -308,12 +308,12 @@ fn connect_probe_sees_a_serving_daemon_without_disturbing_it() {
         },
     );
     for _ in 0..8 {
-        assert!(tp_core::daemon_transport::running(&served.cache));
+        assert!(tp_runtime::daemon_transport::running(&served.cache));
     }
     assert_eq!(served.ask(&["status"]).unwrap().as_deref(), Some("status"));
     let cache = served.cache.clone();
     served.stop().unwrap();
-    assert!(!tp_core::daemon_transport::running(&cache));
+    assert!(!tp_runtime::daemon_transport::running(&cache));
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn idle_root_daemon_waits_while_handler_reports_busy() {
         std::thread::sleep(Duration::from_millis(2));
     }
     std::thread::sleep(Duration::from_millis(140));
-    assert!(tp_core::daemon_transport::running(&cache));
+    assert!(tp_runtime::daemon_transport::running(&cache));
     busy.store(false, Ordering::Release);
     let result = thread.join().unwrap();
     assert!(result.is_ok(), "{result:?}");

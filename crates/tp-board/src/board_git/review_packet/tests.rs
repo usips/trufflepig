@@ -14,10 +14,8 @@ use crate::{
     board_render::render_review,
     board_vocabulary::{EntryKind, EntryText, PlanText, PlanTitle, TaskColumn},
 };
-use tp_core::{
-    identity::GitOid,
-    output::{OutputBudget, OutputFormat},
-};
+use tp_kernel::{identity::GitOid, output_format::OutputFormat};
+use tp_runtime::output::OutputBudget;
 
 fn actor(harness: &str) -> BoardActor {
     actor_with_session(harness, "c1")

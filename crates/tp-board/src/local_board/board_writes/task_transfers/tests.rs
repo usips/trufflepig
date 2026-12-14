@@ -8,7 +8,7 @@ use crate::local_board::board_queries::collection_nested::{
     TaskSelection, overview_task_window, tasks_page,
 };
 use rusqlite::{Connection, Transaction};
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 struct TransferDatabase {
     _directory: tempfile::TempDir,

@@ -4,9 +4,9 @@ use super::{MAX_BYTES, MAX_HITS, StoredResultSet, now};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, thread, time::Duration};
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::ResultSetId;
-use tp_core::query_deadline::QueryDeadline;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::ResultSetId;
+use tp_runtime::query_deadline::QueryDeadline;
 
 mod result_set_schema;
 

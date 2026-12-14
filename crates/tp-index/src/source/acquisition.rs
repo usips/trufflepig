@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use std::path::Component;
-use tp_core::coded_error::CodedContext;
-use tp_core::identity::{ByteSpan, ContentRevision, ResultHandle, ResultSetId};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::{ByteSpan, ContentRevision, ResultHandle, ResultSetId};
 
 mod path_read;
 pub use path_read::{cursor_matches_root, stateless_hit_handle};
@@ -180,7 +180,7 @@ pub fn acquire_entry(
                 })?)?;
             let bytes = read_contained(
                 &store.root,
-                &tp_core::path_codec::decode_path(&hit.path)?,
+                &tp_kernel::path_codec::decode_path(&hit.path)?,
                 MAX_READ_BYTES,
             )?;
             let revision = ContentRevision::of(&bytes);
@@ -241,15 +241,15 @@ fn acquire_historical(
     side: SourceSide,
     identity: HistoricalSource,
 ) -> Result<AcquiredSource> {
-    let repository = tp_core::git_runner::GitRepository::discover(&store.root)?;
+    let repository = tp_runtime::git_runner::GitRepository::discover(&store.root)?;
     ensure!(
-        repository.common_dir == tp_core::path_codec::decode_path(&identity.repository)?,
+        repository.common_dir == tp_kernel::path_codec::decode_path(&identity.repository)?,
         coded!(
             ScopeBoundary,
             "historical source belongs to another repository"
         )
     );
-    let decoded = tp_core::path_codec::decode_path(&identity.path)?;
+    let decoded = tp_kernel::path_codec::decode_path(&identity.path)?;
     ensure!(
         !decoded.as_os_str().is_empty()
             && decoded

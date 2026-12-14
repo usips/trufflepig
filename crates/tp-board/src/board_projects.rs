@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
-use tp_core::{
+use tp_runtime::{
     git_runner::common_dir_bounded,
     query_deadline::QueryDeadline,
     workspace_config::{
@@ -89,7 +89,7 @@ impl ProjectResolver {
         let registry = self
             .registry
             .clone()
-            .or_else(tp_core::workspace_config::registry_path);
+            .or_else(tp_runtime::workspace_config::registry_path);
         let registry_stamp = registry
             .as_ref()
             .map(|path| (path.clone(), file_stamp(path)));

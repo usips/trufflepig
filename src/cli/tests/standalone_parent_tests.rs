@@ -41,7 +41,7 @@ fn cold_parent_fallback_reads_current_worktree_without_child_publication() -> Re
     );
     assert_eq!(
         search["coverage"]["parent_index"]["root"],
-        tp_core::path_codec::encode_path(&fixture.main)
+        tp_kernel::path_codec::encode_path(&fixture.main)
     );
     assert_eq!(search["hits"].as_array().unwrap().len(), 2, "{search}");
     let handle = search["hits"][0]["handle"]
@@ -385,7 +385,7 @@ fn saved_parent_handle_and_more_keep_parent_origin_after_child_publication() -> 
     let error = tp_index::store::Store::open_read(
         &fixture.worktree,
         &fixture.child_cache,
-        tp_core::query_deadline::QueryDeadline::start(),
+        tp_runtime::query_deadline::QueryDeadline::start(),
     )
     .err()
     .context("fixture must deny opening the index")?;
@@ -503,7 +503,7 @@ fn no_daemon_read_serves_parent_hit_promptly_while_child_writer_is_held() -> Res
         "sym:WorktreeOnlySymbol".into(),
     ])?;
 
-    let _budget = tp_core::output::OutputBudget::new(options.budget)?;
+    let _budget = tp_runtime::output::OutputBudget::new(options.budget)?;
     let started = Instant::now();
     let output = crate::cli::local(&fixture.worktree, &fixture.child_cache, &options, false)?;
     let elapsed = started.elapsed();

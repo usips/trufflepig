@@ -7,8 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tp_board::{BOARD_API, SCHEMA_VERSION};
-use tp_core::daemon_transport::{PROXY_REPLY_WAIT, request_by, stop};
-use tp_core::{query_deadline::QueryDeadline, request_context::RequestContext};
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::daemon_transport::{PROXY_REPLY_WAIT, request_by, stop};
+use tp_runtime::query_deadline::QueryDeadline;
 
 struct EnsureProcess(Option<Child>);
 

@@ -20,9 +20,10 @@ pub(crate) use parent_show::{ParentRead, acquire_through_parent, reextracted_ent
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{os::unix::fs::MetadataExt, path::Path, time::Duration};
-use tp_core::coded_error::CodedContext;
-use tp_core::{coded_error::ErrorCode, query_deadline::QueryDeadline};
 use tp_index::store::{Store, is_index_cache_unavailable, is_index_cannot_open, is_index_warming};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::ErrorCode;
+use tp_runtime::query_deadline::QueryDeadline;
 pub(super) use worktree_divergence::WorktreeDivergence;
 pub(crate) use worktree_reads::ParentRerank;
 
@@ -108,11 +109,11 @@ impl ParentIndexIdentity {
             .with_coded_context(|| coded!(StaleResult, "parent index has no published identity"))?;
         let worktree = store.root.metadata()?;
         Ok(Self {
-            root: tp_core::path_codec::encode_path(store.index_root()),
+            root: tp_kernel::path_codec::encode_path(store.index_root()),
             index_epoch: publication.index_epoch,
             generation: publication.generation,
             served_from: fallback.served_from.clone(),
-            worktree_root: tp_core::path_codec::encode_path(&store.root),
+            worktree_root: tp_kernel::path_codec::encode_path(&store.root),
             worktree_device: worktree.dev(),
             worktree_inode: worktree.ino(),
         })

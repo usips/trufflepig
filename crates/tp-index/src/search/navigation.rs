@@ -8,7 +8,7 @@ pub use reference_sites::{
     update_reference_counts,
 };
 pub use structure_map::{map, map_miss, outline_extracted};
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 use crate::{
     results::{self, DefinitionTarget, Hit},
@@ -17,7 +17,7 @@ use crate::{
 use anyhow::{Result, bail, ensure};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 pub fn context(store: &Store, handle: &str, budget: &OutputBudget) -> Result<String> {
     let (generation, hit) = results::handle(store, handle)?;

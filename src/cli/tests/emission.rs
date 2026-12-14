@@ -144,7 +144,7 @@ fn budget_retry_hint_uses_effective_budget_and_respects_maximum() {
         "retry with -b 2000"
     );
 
-    let maximum = tp_core::output::MAX_BUDGET;
+    let maximum = tp_kernel::output_format::MAX_BUDGET;
     assert_eq!(
         crate::cli::emission::retry_hint(maximum - 1),
         format!("retry with -b {maximum}")

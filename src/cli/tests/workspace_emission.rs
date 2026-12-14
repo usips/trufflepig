@@ -10,8 +10,9 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tp_core::{path_codec::encode_path, workspace_config::WorkspaceConfig};
 use tp_index::store::Store;
+use tp_kernel::path_codec::encode_path;
+use tp_runtime::workspace_config::WorkspaceConfig;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -185,12 +186,9 @@ fn workspace_page_emission_records_foreign_identity_and_one_final_receipt() {
     assert!(receipt.complete);
     assert_eq!(receipt.accepted_bytes, stdout.len());
     assert_eq!(receipt.prepared_bytes, stdout.len());
-    let tokenizer = tiktoken_rs::o200k_base().unwrap();
     assert_eq!(
         receipt.prepared_tokens,
-        tokenizer
-            .encode_ordinary(std::str::from_utf8(&stdout).unwrap())
-            .len()
+        tp_runtime::output::count_tokens(std::str::from_utf8(&stdout).unwrap())
     );
     assert!(receipt.prepared_tokens <= 600);
     assert!(
@@ -360,7 +358,7 @@ fn lines_format_records_emitted_handles_and_token_receipt() {
     assert!(stderr.is_empty());
     let text = std::str::from_utf8(&stdout).unwrap();
     assert!(serde_json::from_str::<Value>(text).is_err());
-    let handles: Vec<_> = tp_core::output::lines_format::emitted_handles(text).collect();
+    let handles: Vec<_> = tp_kernel::output_format::lines_format::emitted_handles(text).collect();
     assert_eq!(handles.len(), 2, "{text}");
     let cache = fixture.member_cache("engine");
     let events = deliveries(&cache, 1);

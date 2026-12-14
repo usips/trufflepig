@@ -5,15 +5,15 @@ use super::{
     system_command, system_reply, system_routes, validate,
 };
 use tp_board::board_transport::board_client_transport::BoardClientTransport;
-use tp_core::coded_error::CodedContext;
-use tp_core::coded_error::ErrorCode;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::coded_error::ErrorCode;
 
 pub(super) fn request_pending(
     args: &[String],
-    context: &tp_core::request_context::RequestContext,
+    context: &tp_kernel::request_context::RequestContext,
     no_daemon: bool,
     system_dir: impl FnOnce() -> Option<PathBuf>,
-    deadline: tp_core::query_deadline::QueryDeadline,
+    deadline: tp_runtime::query_deadline::QueryDeadline,
 ) -> Result<String> {
     if no_daemon {
         anyhow::bail!(coded!(
@@ -27,7 +27,7 @@ pub(super) fn request_pending(
         !deadline.expired(),
         coded!(TimedOut, "board pending request deadline expired")
     );
-    tp_core::daemon_transport::request_by(&directory, args, context, deadline)?
+    tp_runtime::daemon_transport::request_by(&directory, args, context, deadline)?
         .with_coded_context(|| coded!(BoardUnavailable, "no running router for pending notices"))
 }
 
@@ -44,8 +44,8 @@ impl ClientCommand {
     pub(super) fn run(
         &mut self,
         args: &[String],
-        context: &tp_core::request_context::RequestContext,
-        deadline: tp_core::query_deadline::QueryDeadline,
+        context: &tp_kernel::request_context::RequestContext,
+        deadline: tp_runtime::query_deadline::QueryDeadline,
     ) -> Result<String> {
         if let Some(answer) = board_api_probe::probe_board_api(args) {
             return answer;
@@ -97,7 +97,7 @@ impl ClientCommand {
                 args,
                 context,
                 options.no_daemon,
-                tp_core::runtime_paths::system_dir,
+                tp_runtime::runtime_paths::system_dir,
                 deadline,
             );
         }
@@ -130,20 +130,23 @@ impl ClientCommand {
             {
                 forwarded.push("--wait".into());
             }
-            let routed =
-                tp_core::daemon_transport::router_request_by(&forwarded, context, deadline.clone())
-                    .and_then(|reply| match reply {
-                        Some(reply) => Ok(Some(reply)),
-                        None if !deadline.expired() => {
-                            let _ = crate::system::ensure_by(&deadline);
-                            tp_core::daemon_transport::router_request_by(
-                                &forwarded,
-                                context,
-                                deadline.clone(),
-                            )
-                        }
-                        None => Ok(None),
-                    });
+            let routed = tp_runtime::daemon_transport::router_request_by(
+                &forwarded,
+                context,
+                deadline.clone(),
+            )
+            .and_then(|reply| match reply {
+                Some(reply) => Ok(Some(reply)),
+                None if !deadline.expired() => {
+                    let _ = crate::system::ensure_by(&deadline);
+                    tp_runtime::daemon_transport::router_request_by(
+                        &forwarded,
+                        context,
+                        deadline.clone(),
+                    )
+                }
+                None => Ok(None),
+            });
             match routed {
                 Ok(Some(reply)) => {
                     return system_reply(&applied, &root, verb, config.as_ref(), reply);
@@ -168,8 +171,8 @@ impl ClientCommand {
     pub(super) fn run_after_busy_exhaustion(
         &mut self,
         args: &[String],
-        context: &tp_core::request_context::RequestContext,
-        deadline: &tp_core::query_deadline::QueryDeadline,
+        context: &tp_kernel::request_context::RequestContext,
+        deadline: &tp_runtime::query_deadline::QueryDeadline,
     ) -> Option<Result<String>> {
         let options = local_path_show_fallback_options(args)?;
         Some(super::direct_with_deadline(&options, context, deadline))
@@ -200,7 +203,7 @@ fn local_path_show_fallback_options(args: &[String]) -> Option<Arguments> {
 /// expired spool wait leaves the router for direct execution; other router
 /// errors remain answers.
 fn leaves_router_for_direct_execution(error: &anyhow::Error) -> bool {
-    tp_core::daemon_transport::spool::is_local_spool_timeout(error)
+    tp_runtime::daemon_transport::spool::is_local_spool_timeout(error)
         || ErrorCode::DaemonUnavailable.is_named_in(error)
 }
 
@@ -228,7 +231,7 @@ fn replaced_binary_read_options(options: &Arguments, error: &anyhow::Error) -> O
 /// A cache refusal admits current-path reads or cache-free symbol lookup, unless
 /// any layer reports a timeout.
 fn index_cache_fallback_options(args: &[String], error: &anyhow::Error) -> Option<Arguments> {
-    let timed_out = tp_core::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
+    let timed_out = tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
         || ErrorCode::TimedOut.is_anywhere_in(error)
         || ErrorCode::DaemonReplyTimeout.is_anywhere_in(error);
     if timed_out || !ErrorCode::IndexCacheUnavailable.is_anywhere_in(error) {

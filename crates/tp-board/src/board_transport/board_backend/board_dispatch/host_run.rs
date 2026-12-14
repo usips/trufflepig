@@ -22,11 +22,11 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
-use tp_core::coded_error::CodedContext;
-use tp_core::{
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::{
     output::OutputBudget,
     query_deadline::{QUERY_DEADLINE, QueryDeadline},
-    request_context::RequestContext,
 };
 
 impl BoardHost {

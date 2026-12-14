@@ -22,7 +22,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
-tp-core.workspace = true
+tp-kernel.workspace = true
+tp-runtime.workspace = true
 fastembed = { workspace = true, optional = true }
 ort = { workspace = true, optional = true }
 

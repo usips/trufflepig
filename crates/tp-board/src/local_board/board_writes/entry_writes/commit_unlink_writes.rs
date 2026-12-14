@@ -5,7 +5,7 @@ use super::{
     insert_entry, insert_event, invalid, params, sql_error, sql_number, sqlite_u64,
 };
 use commit_link_authority::{TaskLinkReceipt, require_link_authority, task_link_receipt};
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 pub(in crate::local_board) fn unlink_commit(
     tx: &Transaction<'_>,

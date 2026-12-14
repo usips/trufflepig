@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use anyhow::{Result, bail};
-use tp_core::request_context::{HarnessLabel, validate_actor_component};
+use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
 impl BoardOp {
     #[expect(clippy::too_many_lines, reason = "exhaustive BoardOp validation match")]

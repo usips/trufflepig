@@ -6,7 +6,7 @@ mod tests;
 use super::{BoardBackend, LocalBoard, sql_error};
 use crate::board_protocol::{BoardError, BoardErrorCode, BoardReply, BoardRequest};
 use rusqlite::Connection;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 const SQLITE_PROGRESS_OPS: i32 = 1_000;
 

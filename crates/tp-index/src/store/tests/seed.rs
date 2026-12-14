@@ -3,8 +3,8 @@ use crate::store::seed::{SeedOutcome, ensure_seeded, ensure_seeded_with_limit, r
 use rusqlite::{Connection, params};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tp_core::path_codec::encode_path;
 use tp_extract::{Definition, Extraction};
+use tp_kernel::path_codec::encode_path;
 
 struct SeedFixture {
     _directory: tempfile::TempDir,

@@ -15,13 +15,13 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use tp_core::coded_error::CodedContext;
-use tp_core::{
+use tp_index::semantic_runtime::SemanticSession;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::{
     background_process::{BackgroundOwner, current_background_executable, spawn_background_for},
     query_deadline::QueryDeadline,
-    request_context::RequestContext,
 };
-use tp_index::semantic_runtime::SemanticSession;
 
 /// Applies workspace config defaults and absolutizes path options for routing.
 pub(crate) fn apply_config(config: &WorkspaceConfig, options: &Arguments) -> Result<Arguments> {
@@ -104,8 +104,10 @@ pub(crate) fn run_with_deadline(
         return serve(config, &cache).map(|()| String::new());
     }
     if verb == "stop" {
-        return tp_core::output::OutputBudget::new(options.budget)?.render(
-            &serde_json::from_str::<serde_json::Value>(&tp_core::daemon_transport::stop(&cache)?)?,
+        return tp_runtime::output::OutputBudget::new(options.budget)?.render(
+            &serde_json::from_str::<serde_json::Value>(&tp_runtime::daemon_transport::stop(
+                &cache,
+            )?)?,
         );
     }
     let metadata_only = verb == "semantic"
@@ -156,9 +158,12 @@ pub(crate) fn run_with_deadline(
         !deadline.expired(),
         coded!(TimedOut, "query deadline expired")
     );
-    if let Some(reply) =
-        tp_core::daemon_transport::request_index_owner_by(&cache, &args, context, deadline.clone())?
-    {
+    if let Some(reply) = tp_runtime::daemon_transport::request_index_owner_by(
+        &cache,
+        &args,
+        context,
+        deadline.clone(),
+    )? {
         return wait_if_semantic_prepare(config, &options, reply);
     }
     ensure!(
@@ -190,7 +195,7 @@ pub(crate) fn run_with_deadline(
         coded!(TimedOut, "query deadline expired")
     );
     let child = spawn_background_for(&mut command, &executable, "workspace coordinator", &cache)?;
-    if let Some(reply) = tp_core::daemon_transport::wait_for_index_owner_by(
+    if let Some(reply) = tp_runtime::daemon_transport::wait_for_index_owner_by(
         &cache, &args, context, &child, &deadline,
     )? {
         return wait_if_semantic_prepare(config, &options, reply);
@@ -229,7 +234,7 @@ fn wait_if_semantic_prepare(
 fn serve(config: &WorkspaceConfig, cache: &Path) -> Result<()> {
     WorkspaceResults::create(
         cache,
-        &QueryDeadline::after(tp_core::daemon_transport::CLIENT_REPLY_WAIT),
+        &QueryDeadline::after(tp_runtime::daemon_transport::CLIENT_REPLY_WAIT),
     )
     .with_coded_context(|| {
         coded!(
@@ -308,7 +313,7 @@ pub(super) fn ensure_member(
         coded!(TimedOut, "query deadline expired")
     );
     // Probing the startup lock instead could make a starting daemon exit.
-    if tp_core::daemon_transport::index_owner_running_by(&cache, deadline)? {
+    if tp_runtime::daemon_transport::index_owner_running_by(&cache, deadline)? {
         return Ok(());
     }
     let mut local = super::member_options(options, member, deadline)?;

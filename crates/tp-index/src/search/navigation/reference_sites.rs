@@ -111,7 +111,7 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         let deadline = store
             .query_deadline()
             .cloned()
-            .unwrap_or_else(tp_core::query_deadline::QueryDeadline::start);
+            .unwrap_or_else(tp_runtime::query_deadline::QueryDeadline::start);
         crate::search::current_candidate_reads::recheck_references(
             store,
             query,

@@ -5,7 +5,7 @@ use std::{
     fs,
     os::unix::{fs::PermissionsExt, fs::symlink},
 };
-use tp_core::output::OutputBudget;
+use tp_runtime::output::OutputBudget;
 
 #[test]
 fn stateless_cursor_accepts_canonical_root_alias_and_rejects_another_root() {

@@ -1,11 +1,11 @@
 //! One wall-clock budget per read request, shared by every stage that can wait:
 //! SQLite progress handlers, busy timeouts, publication waits, and member loops.
-use crate::coded_error::CodedContext;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tp_kernel::coded_error::CodedContext;
 
 /// Local execution budget for a bounded query.
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(20);
@@ -131,7 +131,7 @@ mod tests {
     mod sqlite_vfs_lock_tests;
 
     use super::*;
-    use crate::coded_error::ErrorCode;
+    use tp_kernel::coded_error::ErrorCode;
 
     #[test]
     fn expired_deadline_caps_waits_to_zero() {

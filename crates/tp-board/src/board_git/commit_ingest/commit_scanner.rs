@@ -11,9 +11,9 @@ use anyhow::{Result, ensure};
 use passes::{GREP_FORMAT, MISPLACED_PATTERN, STATS_FORMAT, log_args, parse_grep_log, parse_stats};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-use tp_core::coded_error::CodedContext;
-use tp_core::git_runner::{run_bounded, run_bounded_strict};
-use tp_core::identity::GitOid;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::identity::GitOid;
+use tp_runtime::git_runner::{run_bounded, run_bounded_strict};
 
 const TIP_LIMIT: usize = 4096;
 const AUXILIARY_BUDGET: Duration = Duration::from_secs(1);

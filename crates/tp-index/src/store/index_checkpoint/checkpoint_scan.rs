@@ -2,7 +2,7 @@ use super::IndexCheckpoint;
 use crate::store::{Coverage, index_deadline, scan};
 use anyhow::Result;
 use rusqlite::Connection;
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 pub(super) fn stage(
     checkpoint: &mut IndexCheckpoint,

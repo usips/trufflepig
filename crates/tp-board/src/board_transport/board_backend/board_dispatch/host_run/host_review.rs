@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{board_ids::PlanRevision, commit_ingest::IngestReport};
 use std::time::Instant;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 impl BoardHost {
     pub(super) fn run_review(

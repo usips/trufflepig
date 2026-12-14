@@ -1,6 +1,6 @@
 //! Provenance for a locally expired file-spool transport deadline.
 
-use crate::coded_error::{CodeDetail, CodedError, ErrorCode};
+use tp_kernel::coded_error::{CodeDetail, CodedError, ErrorCode};
 
 /// The `timed_out` answer for a spool wait whose deadline expired locally.
 pub(super) fn local_spool_timeout() -> CodedError {
@@ -23,7 +23,7 @@ mod tests {
     #[test]
     fn local_spool_timeout_preserves_wire_text_and_provenance() {
         let directory = tp_test_support::scratch("st-");
-        let context = crate::request_context::RequestContext::new(None, None);
+        let context = tp_kernel::request_context::RequestContext::new(None, None);
         let error = super::super::request(
             directory.path(),
             &["status".into()],

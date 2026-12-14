@@ -6,7 +6,7 @@ use crate::board_protocol::ReadScope;
 use crate::board_vocabulary::EntryKind;
 use crate::local_board::{LocalBoard, board_queries::collection_reads};
 use std::time::Duration;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::request_context::HarnessLabel;
 
 fn database() -> (tempfile::TempDir, LocalBoard) {
     let directory = tp_test_support::scratch("trufflepig-nested-");

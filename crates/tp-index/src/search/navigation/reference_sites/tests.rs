@@ -192,7 +192,7 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
         .map(|hit| hit.start_line)
         .collect();
     assert_eq!(keep_lines, [3, 2], "{:?}", fresh.hits);
-    let keep_rev = tp_core::identity::ContentRevision::of(updated_keep).to_string();
+    let keep_rev = tp_kernel::identity::ContentRevision::of(updated_keep).to_string();
     assert!(
         fresh
             .hits
@@ -204,7 +204,7 @@ fn own_index_refs_drops_removed_and_deleted_sites_and_updates_counts() {
     let shown = crate::source::show(
         &store,
         &format!("{id}:2"),
-        &tp_core::output::OutputBudget::new(4_000).unwrap(),
+        &tp_runtime::output::OutputBudget::new(4_000).unwrap(),
     )
     .unwrap();
     let page: serde_json::Value = serde_json::from_str(&shown).unwrap();

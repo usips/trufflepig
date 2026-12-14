@@ -3,7 +3,7 @@ use super::super::{BoardError, sql_error};
 use crate::board_ids::RepoKey;
 use rusqlite::{Connection, params};
 use std::collections::BTreeSet;
-use tp_core::identity::GitOid;
+use tp_kernel::identity::GitOid;
 
 #[cfg(test)]
 mod tests;

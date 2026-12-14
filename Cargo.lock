@@ -1558,25 +1558,8 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
- "tp-core",
- "tp-test-support",
- "uuid",
-]
-
-[[package]]
-name = "tp-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "imara-diff",
- "libc",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "tiktoken-rs",
- "toml",
+ "tp-kernel",
+ "tp-runtime",
  "tp-test-support",
  "uuid",
 ]
@@ -1609,9 +1592,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tp-core",
  "tp-extract",
  "tp-index",
+ "tp-kernel",
+ "tp-runtime",
  "tp-test-support",
 ]
 
@@ -1631,12 +1615,44 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tp-core",
  "tp-extract",
+ "tp-kernel",
+ "tp-runtime",
  "tp-semantic",
  "tp-test-support",
  "tree-sitter",
  "tree-sitter-php",
+ "uuid",
+]
+
+[[package]]
+name = "tp-kernel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "serde",
+ "serde_json",
+ "tp-test-support",
+ "uuid",
+]
+
+[[package]]
+name = "tp-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "imara-diff",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tiktoken-rs",
+ "toml",
+ "tp-kernel",
+ "tp-test-support",
  "uuid",
 ]
 
@@ -1656,7 +1672,8 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
- "tp-core",
+ "tp-kernel",
+ "tp-runtime",
  "tp-test-support",
 ]
 
@@ -1673,7 +1690,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tempfile",
- "tp-core",
+ "tp-kernel",
 ]
 
 [[package]]
@@ -1789,13 +1806,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tiktoken-rs",
  "toml",
  "tp-board",
- "tp-core",
  "tp-extract",
  "tp-history",
  "tp-index",
+ "tp-kernel",
+ "tp-runtime",
  "tp-semantic",
  "tp-test-support",
  "uuid",

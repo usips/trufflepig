@@ -114,7 +114,7 @@ pub fn search(
     cache: &std::path::Path,
 ) -> Result<ResultSet> {
     // Query inference precedes the snapshot. Candidate vectors use source bodies from that snapshot.
-    let deadline = tp_core::query_deadline::QueryDeadline::start();
+    let deadline = tp_runtime::query_deadline::QueryDeadline::start();
     let mut session = crate::semantic_runtime::SemanticSession::default();
     search_with_session(
         store,
@@ -144,7 +144,7 @@ pub fn search_with_session(
     cache: &std::path::Path,
     session: &mut crate::semantic_runtime::SemanticSession,
     trace: &mut telemetry::RetrievalTrace,
-    deadline: &tp_core::query_deadline::QueryDeadline,
+    deadline: &tp_runtime::query_deadline::QueryDeadline,
 ) -> Result<ResultSet> {
     use std::time::Instant;
     use telemetry::{Lane, LaneOutcome};
@@ -154,7 +154,7 @@ pub fn search_with_session(
     let (prepared, semantic_status) = match session.prepare(semantic_enabled, cache, &query.text) {
         Ok(prepared) => (prepared, None),
         Err(error) => {
-            let locked = tp_core::coded_error::ErrorCode::SemanticCacheLocked.is_code_of(&error);
+            let locked = tp_kernel::coded_error::ErrorCode::SemanticCacheLocked.is_code_of(&error);
             (None, Some((format!("{error:#}"), locked)))
         }
     };
@@ -198,7 +198,7 @@ pub fn search_prepared(
     semantic_query: Option<&crate::semantic_runtime::Embedding>,
     reranker: Option<&dyn RerankScorer>,
     trace: &mut telemetry::RetrievalTrace,
-    deadline: &tp_core::query_deadline::QueryDeadline,
+    deadline: &tp_runtime::query_deadline::QueryDeadline,
 ) -> Result<ResultSet> {
     trace.begin(&store.root);
     let snapshot = store.conn.unchecked_transaction()?;
@@ -312,7 +312,7 @@ fn run_primary_lanes(
     generation: i64,
     coverage: &mut serde_json::Value,
     trace: &mut telemetry::RetrievalTrace,
-    deadline: &tp_core::query_deadline::QueryDeadline,
+    deadline: &tp_runtime::query_deadline::QueryDeadline,
 ) -> Result<(Vec<Hit>, bool)> {
     use std::time::Instant;
     use telemetry::{Lane, LaneOutcome};

@@ -17,8 +17,8 @@ use crate::{
     },
 };
 use anyhow::{Result, bail};
-use tp_core::coded_error::CodedContext;
-use tp_core::request_context::HarnessLabel;
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::HarnessLabel;
 
 #[expect(
     clippy::too_many_lines,
@@ -169,7 +169,7 @@ pub(super) fn parse_board(
                 "board unlink OID P7.3"
             };
             fixed_words(options, 4, 4, syntax)?;
-            let oid = tp_core::identity::GitOid::parse(word(options, 2, syntax)?)?;
+            let oid = tp_kernel::identity::GitOid::parse(word(options, 2, syntax)?)?;
             let task = word(options, 3, syntax)?.parse()?;
             if verb == "link" {
                 BoardOp::LinkCommit {

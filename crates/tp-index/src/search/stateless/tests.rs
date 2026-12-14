@@ -15,7 +15,7 @@ use crate::{
 use anyhow::Result;
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
-use tp_core::{output::OutputBudget, query_deadline::QueryDeadline};
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 /// Generous, so only injected cutoffs make a scan partial on a loaded machine.
 fn deadline() -> QueryDeadline {

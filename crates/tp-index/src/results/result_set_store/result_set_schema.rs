@@ -6,7 +6,7 @@
 use super::{commit, execute_sql};
 use anyhow::Result;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use tp_core::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Bump on any change to the `result_sets` layout or identifier format.
 pub(super) const RESULT_SCHEMA_VERSION: i64 = 2;

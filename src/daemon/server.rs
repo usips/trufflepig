@@ -19,12 +19,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
-use tp_core::coded_error::CodedContext;
-use tp_core::daemon_transport::daemon_wire_protocol::{self, DaemonReply, DaemonRequest};
-use tp_core::daemon_transport::spool::SpoolServer;
-use tp_core::query_deadline::QueryDeadline;
-use tp_core::request_context::RequestContext;
-use tp_core::request_pool::{PoolSize, PoolSubmitCause, PooledJob, RequestClass, RequestLane};
+use tp_kernel::coded_error::CodedContext;
+use tp_kernel::request_context::RequestContext;
+use tp_runtime::daemon_transport::daemon_wire_protocol::{self, DaemonReply, DaemonRequest};
+use tp_runtime::daemon_transport::spool::SpoolServer;
+use tp_runtime::query_deadline::QueryDeadline;
+use tp_runtime::request_pool::{PoolSize, PoolSubmitCause, PooledJob, RequestClass, RequestLane};
 
 mod admission_refusal;
 mod ingress_frames;
@@ -51,7 +51,7 @@ pub(super) const LISTENER_DRAIN_WAIT: Duration =
     FRAME_TIMEOUT.saturating_add(MAINTENANCE_STOP_WAIT);
 /// How long a stopping server lets accepted requests finish; their clients wait
 /// no longer than this for a forwarded reply anyway.
-const STOP_DRAIN: Duration = tp_core::daemon_transport::PROXY_REPLY_WAIT;
+const STOP_DRAIN: Duration = tp_runtime::daemon_transport::PROXY_REPLY_WAIT;
 /// One accepted request; `deadline` starts when the connection is accepted.
 pub struct AcceptedRequest {
     pub context: RequestContext,
@@ -154,7 +154,7 @@ impl AdmissionTier {
         match self {
             Self::Router => Duration::from_secs(28),
             Self::Coordinator => Duration::from_secs(24),
-            Self::Root => tp_core::query_deadline::QUERY_DEADLINE,
+            Self::Root => tp_runtime::query_deadline::QUERY_DEADLINE,
         }
     }
 
@@ -502,7 +502,7 @@ fn write_result(stream: &UnixStream, result: Result<String>) {
     let budget = result
         .as_ref()
         .err()
-        .filter(|error| tp_core::coded_error::ErrorCode::TimedOut.is_code_of(error))
+        .filter(|error| tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(error))
         .map_or(FRAME_TIMEOUT, |_| EXPIRED_REPLY_GRACE);
     let reply = DaemonReply::from_result(result);
     log_reply_failure(
@@ -521,7 +521,7 @@ fn normalize_owned_query_timeout(
     let expired_own_budget = bounded_query_class(class)
         && deadline.time_expired()
         && result.as_ref().err().is_some_and(|error| {
-            tp_core::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
+            tp_runtime::daemon_transport::DaemonReplyTimeout::from_error(error).is_some()
         });
     if expired_own_budget {
         result.map_err(|error| {
@@ -561,7 +561,7 @@ fn peer_disconnected(error: &anyhow::Error) -> bool {
 
 fn refusal_for_snapshot<'a>(
     pool: &'a str,
-    snapshot: tp_core::request_pool::PoolSnapshot,
+    snapshot: tp_runtime::request_pool::PoolSnapshot,
     cause: PoolSubmitCause,
 ) -> AdmissionRefusal<'a> {
     let cause = match cause {

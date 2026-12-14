@@ -7,7 +7,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
 };
-use tp_core::coded_error::CodedContext;
+use tp_kernel::coded_error::CodedContext;
 
 const PROC_NET_TCP: &str = "/proc/net/tcp";
 const PROC_NET_TCP6: &str = "/proc/net/tcp6";
