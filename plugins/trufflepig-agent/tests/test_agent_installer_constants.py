@@ -10,7 +10,7 @@ class AgentInstallerConstantsTests(AgentRealRouterCase):
     def test_installer_constants_match_rust(self):
         module = self.load_installer("install_actual_constants")
         self.assertEqual(module.BOARD_API, 16)
-        self.assertEqual(module.BOARD_SCHEMA, 13)
+        self.assertEqual(module.BOARD_SCHEMA, 14)
         binary = self.real_trufflepig_binary()
         probe = subprocess.run([binary, "--board-api-version"], env=self.env, text=True,
                                capture_output=True, timeout=5)

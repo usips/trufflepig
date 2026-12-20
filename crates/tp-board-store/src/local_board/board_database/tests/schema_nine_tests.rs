@@ -43,7 +43,7 @@ fn v10_drops_backfill_index_and_preserves_manual_link_history() {
 }
 
 #[test]
-fn fresh_schema_thirteen_keeps_durable_indexes_and_integrity() {
+fn fresh_schema_fourteen_keeps_durable_indexes_and_integrity() {
     let directory = directory();
     let path = directory.path().join("board.sqlite3");
     let (connection, _) = open(&path).unwrap();
@@ -52,7 +52,7 @@ fn fresh_schema_thirteen_keeps_durable_indexes_and_integrity() {
         "fresh databases must not retain the manual-link backfill index"
     );
     assert_eq!(schema_version(&connection), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     let indexes = connection
         .prepare("SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='events'")
         .unwrap()

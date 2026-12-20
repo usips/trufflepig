@@ -10,6 +10,7 @@ mod repository_evidence_tests;
 mod review_manual_link_tests;
 mod review_window_tests;
 mod shared_section_tests;
+mod task_view_index_tests;
 mod task_view_tests;
 
 use super::*;

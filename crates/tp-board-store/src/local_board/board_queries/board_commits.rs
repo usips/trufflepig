@@ -64,40 +64,40 @@ pub(in crate::local_board) fn linked_commits_all(
     read_plan_window(conn, plan, start, end, -1, usize::MAX)
 }
 
+struct TaskCommitStats {
+    total: i64,
+    latest_at: Option<i64>,
+}
+
 /// Reads only task-level links, newest first internally and chronological in the reply.
 pub(in crate::local_board) fn linked_commits_for_task(
     conn: &Connection,
     task: TaskId,
     limit: usize,
 ) -> Result<(Vec<LinkedCommit>, usize, Option<i64>), BoardError> {
-    let total: i64 = conn
+    let stats = conn
         .query_row(
             concat!(
-                "SELECT COUNT(*) FROM commit_tasks t JOIN commits c ",
+                "SELECT COUNT(*),MAX(c.committed_at) FROM commit_tasks t JOIN commits c ",
                 "ON c.repo_key=t.repo_key AND c.oid=t.oid ",
                 "WHERE t.plan_id=?1 AND t.task_ordinal=?2"
             ),
             params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
-            |row| row.get(0),
+            |row| {
+                Ok(TaskCommitStats {
+                    total: row.get(0)?,
+                    latest_at: row.get(1)?,
+                })
+            },
         )
         .map_err(sql_error)?;
-    let total = usize::try_from(total).map_err(|_| {
+    let total = usize::try_from(stats.total).map_err(|_| {
         invalid(
             BoardErrorCode::BoardUnavailable,
             "commit count exceeds platform range",
         )
     })?;
-    let latest_at: Option<i64> = conn
-        .query_row(
-            concat!(
-                "SELECT MAX(c.committed_at) FROM commit_tasks t JOIN commits c ",
-                "ON c.repo_key=t.repo_key AND c.oid=t.oid ",
-                "WHERE t.plan_id=?1 AND t.task_ordinal=?2"
-            ),
-            params![sql_number(task.plan.get()), sql_number(task.ordinal.get())],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
+    let latest_at = stats.latest_at;
     let bound = i64::try_from(
         limit
             .checked_add(1)

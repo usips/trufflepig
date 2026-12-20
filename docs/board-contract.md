@@ -178,7 +178,7 @@ Storage defaults to `$XDG_DATA_HOME/trufflepig/board.sqlite3`, else the passwd h
 0700 applies only to board-created directories (a fresh account's missing `~/.local` and
 `~/.local/share` ancestors), and a pre-existing group/world-accessible parent is refused — open
 paths never chmod, read paths never modify the filesystem. The DB records its resolved path and uses
-forward `user_version` migrations; shipped steps 1–13 are immutable and byte-pinned. Schema 13 adds plan lifecycle state and immutable task succession; see the [lifecycle contract](board-lifecycle.md).
+forward `user_version` migrations; shipped steps 1–14 are immutable and byte-pinned. Schema 14 adds task/worker/claim/commit/progress read indexes; 13 adds plan lifecycle state and immutable task succession ([lifecycle](board-lifecycle.md)).
 This ladder (`board_database.rs`, `board_schema_v10.rs` legacy rewrites) is the deliberate exception to "no compatibility layers":
 board data is durable user history, while index and result caches are rebuildable and rebuild on mismatch.
 Schema 12 adds nullable request-actor attribution to retained operation receipts; pre-v12 rows have unknown ownership and are not returned by receipt readback. Dedupe replay and permanent feedback imports remain available.

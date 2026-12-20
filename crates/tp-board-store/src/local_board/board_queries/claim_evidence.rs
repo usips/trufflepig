@@ -1,4 +1,5 @@
 //! Bounded claim evidence shared by task and collection reads.
+use super::board_reads::task_lineage::OpenQuestionSummary;
 use super::{progress_reads, worker_reads};
 use crate::local_board::{
     BoardError, WriteContext, actor_from_row, delegated_actor_from_row, row_number, sql_error,
@@ -12,33 +13,54 @@ use tp_board_domain::{
     board_protocol::{ClaimEndReason, ClaimRecord},
 };
 
+struct QuestionRow {
+    id: i64,
+    created_at: i64,
+    count: i64,
+}
+
 pub(in crate::local_board) fn question_summary(
     conn: &Connection,
     task: TaskId,
     through: EventSeq,
-) -> Result<(usize, Option<EntryId>, Option<i64>), BoardError> {
-    let predicate = concat!(
-        "e.kind='question' AND e.seq<=?2 AND (e.to_whom=?1 OR EXISTS(",
-        "SELECT 1 FROM entry_refs r WHERE r.entry_id=e.id AND r.target=?1)) ",
-        "AND NOT EXISTS(SELECT 1 FROM entries answer JOIN entry_refs r ON r.entry_id=answer.id ",
-        "WHERE answer.kind='answer' AND answer.seq<=?2 AND r.target='E'||e.id) ",
-        "AND NOT EXISTS(SELECT 1 FROM entries replacement WHERE replacement.supersedes=e.id AND replacement.seq<=?2)"
-    );
-    let count: i64 = conn
+) -> Result<OpenQuestionSummary, BoardError> {
+    let oldest = conn
         .query_row(
-            &format!("SELECT count(*) FROM entries e WHERE {predicate}"),
+            concat!(
+                "WITH direct_entries(id) AS MATERIALIZED (",
+                "SELECT r.entry_id FROM entry_refs r WHERE r.target=?1 ",
+                "UNION ",
+                "SELECT e.id FROM entries e WHERE e.to_whom=?1 AND e.to_whom IS NOT NULL) ",
+                "SELECT e.id,e.created_at,COUNT(*) OVER() FROM direct_entries m ",
+                "CROSS JOIN entries e ON e.id=m.id ",
+                "WHERE e.kind='question' AND e.seq<=?2 ",
+                "AND NOT EXISTS(SELECT 1 FROM entry_refs r ",
+                "CROSS JOIN entries answer ON answer.id=r.entry_id ",
+                "WHERE r.target='E'||e.id AND answer.kind='answer' AND answer.seq<=?2) ",
+                "AND NOT EXISTS(SELECT 1 FROM entries replacement ",
+                "WHERE replacement.supersedes=e.id AND replacement.seq<=?2) ",
+                "ORDER BY e.created_at,e.id LIMIT 1"
+            ),
             params![task.to_string(), sql_number(through.get())],
-            |r| r.get(0),
+            |row| {
+                Ok(QuestionRow {
+                    id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    count: row.get(2)?,
+                })
+            },
         )
+        .optional()
         .map_err(sql_error)?;
-    let oldest: Option<(i64, i64)> = conn.query_row(&format!(
-        "SELECT e.id,e.created_at FROM entries e WHERE {predicate} ORDER BY e.created_at,e.id LIMIT 1"),
-        params![task.to_string(), sql_number(through.get())], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional().map_err(sql_error)?;
-    let entry = oldest
-        .map(|(id, _)| EntryId::new(id as u64).map_err(BoardError::from))
-        .transpose()?;
-    Ok((count.max(0) as usize, entry, oldest.map(|(_, at)| at)))
+    let Some(oldest) = oldest else {
+        return Ok(OpenQuestionSummary::default());
+    };
+    let entry = EntryId::new(oldest.id as u64).map_err(BoardError::from)?;
+    Ok(OpenQuestionSummary {
+        count: oldest.count.max(0) as usize,
+        oldest: Some(entry),
+        oldest_at: Some(oldest.created_at),
+    })
 }
 
 pub(in crate::local_board) fn hydrate_claim(
@@ -46,6 +68,16 @@ pub(in crate::local_board) fn hydrate_claim(
     ctx: &WriteContext,
     claim: &mut ClaimRecord,
     through: EventSeq,
+) -> Result<(), BoardError> {
+    let questions = question_summary(conn, claim.task, through)?;
+    hydrate_claim_with_questions(conn, ctx, claim, questions)
+}
+
+pub(in crate::local_board) fn hydrate_claim_with_questions(
+    conn: &Connection,
+    ctx: &WriteContext,
+    claim: &mut ClaimRecord,
+    questions: OpenQuestionSummary,
 ) -> Result<(), BoardError> {
     (claim.workers, claim.workers_omitted) = worker_reads::workers_for_claim(
         conn,
@@ -55,11 +87,9 @@ pub(in crate::local_board) fn hydrate_claim(
         ctx.claim_ttl_secs,
     )?;
     claim.progress = progress_reads::progress_for_claim(conn, claim.entry, None)?;
-    (
-        claim.open_questions,
-        claim.oldest_open_question,
-        claim.oldest_open_question_at,
-    ) = question_summary(conn, claim.task, through)?;
+    claim.open_questions = questions.count;
+    claim.oldest_open_question = questions.oldest;
+    claim.oldest_open_question_at = questions.oldest_at;
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM commit_tasks WHERE plan_id=?1 AND task_ordinal=?2 AND claim_entry=?3",
         params![sql_number(claim.task.plan.get()), sql_number(claim.task.ordinal.get()), sql_number(claim.entry.get())],

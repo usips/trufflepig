@@ -5,40 +5,86 @@ use super::{
     sql_error, sql_number, sqlite_u64,
 };
 use rusqlite::OptionalExtension;
+use std::mem::size_of;
 use tp_board_domain::board_ids::{EventSeq, TaskId};
 
-pub(super) const TASK_LINEAGE_CTE: &str = concat!(
-    "WITH RECURSIVE task_lineage(plan_id,ordinal) AS (",
-    "SELECT ?1,?2 ",
+macro_rules! task_lineage_cte {
+    () => {
+        concat!(
+            "WITH RECURSIVE task_lineage(plan_id,ordinal) AS (",
+            "SELECT ?1,?2 ",
+            "UNION ",
+            "SELECT transfer.source_plan,transfer.source_ordinal ",
+            "FROM task_transfers transfer JOIN task_lineage current ",
+            "ON transfer.destination_plan=current.plan_id ",
+            "AND transfer.destination_ordinal=current.ordinal ",
+            "UNION ",
+            "SELECT transfer.destination_plan,transfer.destination_ordinal ",
+            "FROM task_transfers transfer JOIN task_lineage current ",
+            "ON transfer.source_plan=current.plan_id ",
+            "AND transfer.source_ordinal=current.ordinal)"
+        )
+    };
+}
+
+pub(super) const TASK_LINEAGE_CTE: &str = concat!(task_lineage_cte!(), " ");
+
+pub(super) const TASK_ENTRIES_QUERY: &str = concat!(
+    task_lineage_cte!(),
+    ", task_targets(target) AS MATERIALIZED (",
+    "SELECT 'P'||plan_id||'.'||ordinal FROM task_lineage), ",
+    "task_entries(id) AS MATERIALIZED (",
+    "SELECT direct_ref.entry_id FROM task_targets t ",
+    "JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
     "UNION ",
-    "SELECT transfer.source_plan,transfer.source_ordinal ",
-    "FROM task_transfers transfer JOIN task_lineage current ",
-    "ON transfer.destination_plan=current.plan_id ",
-    "AND transfer.destination_ordinal=current.ordinal ",
+    "SELECT addressed.id FROM task_targets t ",
+    "JOIN entries addressed ON addressed.to_whom=t.target ",
+    "WHERE addressed.to_whom IS NOT NULL ",
     "UNION ",
-    "SELECT transfer.destination_plan,transfer.destination_ordinal ",
-    "FROM task_transfers transfer JOIN task_lineage current ",
-    "ON transfer.source_plan=current.plan_id ",
-    "AND transfer.source_ordinal=current.ordinal) "
+    "SELECT reply_ref.entry_id FROM task_targets t ",
+    "JOIN entry_refs parent_ref ON parent_ref.target=t.target ",
+    "JOIN entries parent ON parent.id=parent_ref.entry_id ",
+    "JOIN entry_refs reply_ref ON reply_ref.target='E'||parent.id) ",
+    "SELECT e.id,COUNT(*) OVER() FROM task_entries m ",
+    "CROSS JOIN entries e ON e.id=m.id ",
+    "WHERE e.seq<=?3 ORDER BY e.seq DESC,e.id DESC LIMIT ?4"
 );
 
-pub(super) fn entry_predicate(entry_id: &str) -> String {
-    format!(
-        concat!(
-            "EXISTS(SELECT 1 FROM entry_refs direct_ref JOIN task_lineage current ",
-            "ON direct_ref.target='P'||current.plan_id||'.'||current.ordinal ",
-            "WHERE direct_ref.entry_id={entry_id}) OR ",
-            "EXISTS(SELECT 1 FROM entries addressed JOIN task_lineage current ",
-            "ON addressed.to_whom='P'||current.plan_id||'.'||current.ordinal ",
-            "WHERE addressed.id={entry_id}) OR ",
-            "EXISTS(SELECT 1 FROM entry_refs reply_ref JOIN entries parent ",
-            "ON reply_ref.target='E'||parent.id JOIN entry_refs parent_ref ",
-            "ON parent_ref.entry_id=parent.id JOIN task_lineage current ",
-            "ON parent_ref.target='P'||current.plan_id||'.'||current.ordinal ",
-            "WHERE reply_ref.entry_id={entry_id})"
-        ),
-        entry_id = entry_id
-    )
+pub(super) const TASK_OPEN_QUESTION_QUERY: &str = concat!(
+    task_lineage_cte!(),
+    ", task_targets(target) AS MATERIALIZED (",
+    "SELECT 'P'||plan_id||'.'||ordinal FROM task_lineage), ",
+    "direct_entries(id) AS MATERIALIZED (",
+    "SELECT direct_ref.entry_id FROM task_targets t ",
+    "JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
+    "UNION ",
+    "SELECT addressed.id FROM task_targets t ",
+    "JOIN entries addressed ON addressed.to_whom=t.target ",
+    "WHERE addressed.to_whom IS NOT NULL) ",
+    "SELECT e.id,e.created_at,COUNT(*) OVER() FROM direct_entries m ",
+    "CROSS JOIN entries e ON e.id=m.id ",
+    "WHERE e.kind='question' AND e.seq<=?3 ",
+    "AND NOT EXISTS(SELECT 1 FROM entry_refs answer_ref ",
+    "CROSS JOIN entries answer ON answer.id=answer_ref.entry_id ",
+    "WHERE answer_ref.target='E'||e.id AND answer.kind='answer' AND answer.seq<=?3) ",
+    "AND NOT EXISTS(SELECT 1 FROM entries replacement ",
+    "WHERE replacement.supersedes=e.id AND replacement.seq<=?3) ",
+    "ORDER BY e.created_at,e.id LIMIT 1"
+);
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::local_board) struct OpenQuestionSummary {
+    pub(in crate::local_board) count: usize,
+    pub(in crate::local_board) oldest: Option<EntryId>,
+    pub(in crate::local_board) oldest_at: Option<i64>,
+}
+
+const _: () = assert!(size_of::<OpenQuestionSummary>() <= 32);
+
+struct QuestionSummaryRow {
+    id: i64,
+    created_at: i64,
+    count: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -188,47 +234,34 @@ pub(super) fn open_question_summary(
     conn: &Connection,
     task: TaskId,
     through: EventSeq,
-) -> Result<(usize, Option<EntryId>, Option<i64>), BoardError> {
-    let predicate = concat!(
-        "e.kind='question' AND e.seq<=?3 AND EXISTS(SELECT 1 FROM task_lineage current ",
-        "WHERE e.to_whom='P'||current.plan_id||'.'||current.ordinal ",
-        "OR EXISTS(SELECT 1 FROM entry_refs task_ref WHERE task_ref.entry_id=e.id ",
-        "AND task_ref.target='P'||current.plan_id||'.'||current.ordinal)) ",
-        "AND NOT EXISTS(SELECT 1 FROM entries answer JOIN entry_refs answer_ref ON answer_ref.entry_id=answer.id ",
-        "WHERE answer.kind='answer' AND answer.seq<=?3 AND answer_ref.target='E'||e.id) ",
-        "AND NOT EXISTS(SELECT 1 FROM entries replacement WHERE replacement.supersedes=e.id ",
-        "AND replacement.seq<=?3)"
-    );
-    let count: i64 = conn
+) -> Result<OpenQuestionSummary, BoardError> {
+    let oldest = conn
         .query_row(
-            &format!("{TASK_LINEAGE_CTE} SELECT count(*) FROM entries e WHERE {predicate}"),
+            TASK_OPEN_QUESTION_QUERY,
             params![
                 sql_number(task.plan.get()),
                 sql_number(task.ordinal.get()),
                 sql_number(through.get())
             ],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    let oldest: Option<(i64, i64)> = conn
-        .query_row(
-            &format!(
-                "{TASK_LINEAGE_CTE} SELECT e.id,e.created_at FROM entries e WHERE {predicate} \
-                 ORDER BY e.created_at,e.id LIMIT 1"
-            ),
-            params![
-                sql_number(task.plan.get()),
-                sql_number(task.ordinal.get()),
-                sql_number(through.get())
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(QuestionSummaryRow {
+                    id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    count: row.get(2)?,
+                })
+            },
         )
         .optional()
         .map_err(sql_error)?;
-    let entry = oldest
-        .map(|(id, _)| EntryId::new(sqlite_u64(id)?).map_err(BoardError::from))
-        .transpose()?;
-    Ok((count.max(0) as usize, entry, oldest.map(|(_, at)| at)))
+    let Some(oldest) = oldest else {
+        return Ok(OpenQuestionSummary::default());
+    };
+    let entry = EntryId::new(sqlite_u64(oldest.id)?).map_err(BoardError::from)?;
+    Ok(OpenQuestionSummary {
+        count: oldest.count.max(0) as usize,
+        oldest: Some(entry),
+        oldest_at: Some(oldest.created_at),
+    })
 }
 
 pub(in crate::local_board) fn task_id_from_pair(

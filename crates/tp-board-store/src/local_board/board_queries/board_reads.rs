@@ -44,8 +44,9 @@ const PLAN_ENTRY_CAP: u64 = 200;
 const PLAN_SELECT: &str =
     "SELECT id,title,owner_user,head_revision,created_at,lifecycle_state FROM plans";
 const OPEN_QUESTION: &str = concat!(
-    "e.kind='question' AND NOT EXISTS(SELECT 1 FROM entries answer JOIN entry_refs reference ",
-    "ON reference.entry_id=answer.id WHERE answer.kind='answer' AND reference.target='E'||e.id) ",
+    "e.kind='question' AND NOT EXISTS(SELECT 1 FROM entry_refs reference ",
+    "CROSS JOIN entries answer ON answer.id=reference.entry_id ",
+    "WHERE reference.target='E'||e.id AND answer.kind='answer') ",
     "AND NOT EXISTS(SELECT 1 FROM entries correction WHERE correction.supersedes=e.id)"
 );
 

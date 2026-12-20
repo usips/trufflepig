@@ -27,8 +27,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_database/tests/schema_twelve_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/board_commits.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/board_reads/entry_reference_reads/reminder_reads.rs", count: 1 },
-    TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/board_reads/task_lineage.rs", count: 2 },
-    TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/claim_evidence.rs", count: 2 },
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/collection_reads/tests/entry_commit_page_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/collection_reads/tests/entry_page_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-store/src/local_board/board_queries/worker_reads.rs", count: 1 },

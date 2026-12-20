@@ -36,8 +36,8 @@ const WORKER_SELECT: &str = concat!(
     "SELECT w.id,w.claim_id,c.entry_id,w.entry_id,w.plan_id,w.task_ordinal,w.handle,",
     "w.actor_id,a.user,a.host,a.harness,a.session,w.role,w.model,w.effort,w.scope,w.files_json,",
     "w.added_at,w.last_active,w.ended_at,w.end_reason,",
-    "(SELECT ee.body FROM entries ee WHERE ee.worker_id=w.id AND ee.kind='worker_end' ",
-    "ORDER BY ee.seq DESC LIMIT 1) ",
+    "(SELECT ee.body FROM entries ee WHERE ee.worker_id=w.id AND ee.worker_id IS NOT NULL ",
+    "AND ee.kind='worker_end' ORDER BY ee.seq DESC,ee.id DESC LIMIT 1) ",
     "FROM claim_workers w JOIN claims c ON c.id=w.claim_id ",
     "LEFT JOIN actors a ON a.id=w.actor_id"
 );

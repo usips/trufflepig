@@ -1,12 +1,13 @@
 //! Exact-task detail reads with bounded claim, entry, and commit evidence.
 
 use super::{
-    BoardError, BoardErrorCode, Connection, WriteContext, entries, invalid, params, sql_error,
-    sql_number, task_lineage,
+    BoardError, BoardErrorCode, Connection, EntryId, WriteContext, entry, invalid, params,
+    row_number, sql_error, sql_number, task_lineage,
 };
 use crate::local_board::board_queries::collection_nested::{TASK_SELECT, task_row};
 use crate::local_board::board_queries::{board_commits, claim_evidence};
 use rusqlite::OptionalExtension;
+use std::collections::BTreeMap;
 use tp_board_domain::board_ids::{EventSeq, TaskId};
 use tp_board_domain::board_protocol::{ClaimRecord, EntryRecord, LinkedCommit, TaskView};
 
@@ -46,8 +47,7 @@ pub(in crate::local_board) fn task_view(
         lineage.push(canonical);
     }
     let claims = load_task_claims(conn, ctx, &lineage, through)?;
-    let (open_questions, oldest_open_question, oldest_open_question_at) =
-        task_lineage::open_question_summary(conn, task, through)?;
+    let questions = task_lineage::open_question_summary(conn, task, through)?;
     let entry_summary = load_task_entries(conn, task, through)?;
     let commits = load_task_commits(conn, &lineage)?;
 
@@ -57,9 +57,9 @@ pub(in crate::local_board) fn task_view(
         claim_history: claims.history,
         entries: entry_summary.records,
         commits: commits.commits,
-        open_questions,
-        oldest_open_question,
-        oldest_open_question_at,
+        open_questions: questions.count,
+        oldest_open_question: questions.oldest,
+        oldest_open_question_at: questions.oldest_at,
         latest_commit_at: commits.latest_at,
         through,
         server_now: ctx.now,
@@ -97,8 +97,17 @@ fn load_task_claims(
             .then_with(|| right.entry.get().cmp(&left.entry.get()))
     });
     claims.truncate(TASK_CLAIM_LIMIT);
+    let mut question_cache = BTreeMap::new();
     for claim in &mut claims {
-        claim_evidence::hydrate_claim(conn, ctx, claim, through)?;
+        let questions = match question_cache.get(&claim.task).copied() {
+            Some(cached) => cached,
+            None => {
+                let fetched = claim_evidence::question_summary(conn, claim.task, through)?;
+                question_cache.insert(claim.task, fetched);
+                fetched
+            }
+        };
+        claim_evidence::hydrate_claim_with_questions(conn, ctx, claim, questions)?;
     }
     let current_claim_index = claims.iter().position(|claim| claim.ended_at.is_none());
     let current = current_claim_index.map(|index| claims.remove(index));
@@ -118,39 +127,42 @@ struct TaskEntrySummary {
     omitted: usize,
 }
 
+struct TaskEntryRow {
+    id: u64,
+    total: u64,
+}
+
 fn load_task_entries(
     conn: &Connection,
     task: TaskId,
     through: EventSeq,
 ) -> Result<TaskEntrySummary, BoardError> {
-    let task_entry_predicate = task_lineage::entry_predicate("e.id");
-    let task_lineage_cte = task_lineage::TASK_LINEAGE_CTE;
-    let entries_total: i64 = conn
-        .query_row(
-            &format!(
-                "{task_lineage_cte} SELECT count(*) FROM entries e WHERE e.seq<=?3 AND ({task_entry_predicate})"
-            ),
+    let mut statement = conn
+        .prepare(task_lineage::TASK_ENTRIES_QUERY)
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map(
             params![
                 sql_number(task.plan.get()),
                 sql_number(task.ordinal.get()),
-                sql_number(through.get())
+                sql_number(through.get()),
+                TASK_ENTRY_LIMIT as i64
             ],
-            |row| row.get(0),
+            |row| {
+                Ok(TaskEntryRow {
+                    id: row_number(row, 0)?,
+                    total: row_number(row, 1)?,
+                })
+            },
         )
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(sql_error)?;
-    let records = entries(
-        conn,
-        &format!(
-            "{task_lineage_cte} SELECT e.id FROM entries e WHERE e.seq<=?3 AND ({task_entry_predicate}) \
-             ORDER BY e.seq DESC,e.id DESC LIMIT ?4"
-        ),
-        params![
-            sql_number(task.plan.get()),
-            sql_number(task.ordinal.get()),
-            sql_number(through.get()),
-            TASK_ENTRY_LIMIT as i64
-        ],
-    )?;
+    let entries_total = rows.first().map_or(0, |row| row.total);
+    let mut records = Vec::with_capacity(rows.len());
+    for row in rows {
+        records.push(entry(conn, EntryId::new(row.id).map_err(BoardError::from)?)?);
+    }
     let omitted = usize::try_from(entries_total)
         .map_err(|_| {
             invalid(

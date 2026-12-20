@@ -4,14 +4,16 @@ mod board_schema_v10;
 mod board_schema_v11;
 mod board_schema_v12;
 mod board_schema_v13;
+mod board_schema_v14;
 mod board_search_schema;
 pub(super) use board_schema_v10::SCHEMA_V10;
 pub(super) use board_schema_v11::SCHEMA_V11;
 pub(super) use board_schema_v12::SCHEMA_V12;
 pub(super) use board_schema_v13::SCHEMA_V13;
+pub(super) use board_schema_v14::SCHEMA_V14;
 pub(super) use board_search_schema::{SCHEMA_V3, SCHEMA_V6};
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 pub(super) const SCHEMA_V1: &str = r#"
 CREATE TABLE board_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -246,6 +248,7 @@ pub(super) fn migration_step(from: i64) -> Option<&'static str> {
         10 => Some(SCHEMA_V11),
         11 => Some(SCHEMA_V12),
         12 => Some(SCHEMA_V13),
+        13 => Some(SCHEMA_V14),
         _ => None,
     }
 }

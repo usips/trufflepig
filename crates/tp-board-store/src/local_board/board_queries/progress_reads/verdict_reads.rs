@@ -44,8 +44,9 @@ pub(in crate::local_board) fn latest_worker_verdict(
     let row = conn
         .query_row(
             concat!(
-                "SELECT v.verdict,v.count FROM review_verdicts v ",
-                "JOIN entries e ON e.id=v.entry_id WHERE e.worker_id=?1 AND e.kind='review' ",
+                "SELECT v.verdict,v.count FROM entries e ",
+                "CROSS JOIN review_verdicts v ON v.entry_id=e.id ",
+                "WHERE e.worker_id=?1 AND e.worker_id IS NOT NULL AND e.kind='review' ",
                 "ORDER BY e.seq DESC,e.id DESC LIMIT 1"
             ),
             [worker_id],
