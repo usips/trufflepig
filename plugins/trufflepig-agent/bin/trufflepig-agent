@@ -19,8 +19,8 @@ from pathlib import Path
 from trufflepig_runtime import client_environment, fallback_root, steering_mode
 from trufflepig_audit_response import coverage_summary, parse_lines_response
 from trufflepig_board_audit import BOARD_VERBS, FEEDBACK_REPORT_KINDS, PRIVATE_OPTIONS, audit_arguments, audit_options, error_prefix, recent_calls
-from trufflepig_board_notices import (claim_pending_notices, forget_board_session,
-                                     pending_after, pending_metadata,
+from trufflepig_board_notices import (claim_pending_notices, claude_process_owner,
+                                     forget_board_session, pending_after, pending_metadata,
                                      pending_reply_from_json, remember_board_session,
                                      should_poll_pending)
 
@@ -271,17 +271,19 @@ def successful_output(stdout: bytes, stderr: bytes, exit_code: int,
 
 
 def track_board_session(harness: str, session: str | None, verb: str,
-                        words: list[str], exit_code: int) -> None:
+                        words: list[str], exit_code: int, *,
+                        hook_call: bool = False) -> None:
     """Mark sessions that said hello or claimed; a successful bye clears the mark."""
     subverb = words[1] if verb == "board" and len(words) > 1 else None
     if not session or exit_code != 0 or subverb not in SESSION_BOARD_VERBS | {"bye"}:
         return
     actor = f"{harness}/{session}"
     state = board_notice_state_dir(harness)
+    owner = claude_process_owner() if harness == "claude" else None
     if subverb == "bye":
-        forget_board_session(actor=actor, state_dir=state)
+        forget_board_session(actor=actor, state_dir=state, owner=owner if hook_call else None)
     else:
-        remember_board_session(actor=actor, state_dir=state)
+        remember_board_session(actor=actor, state_dir=state, owner=owner)
 
 
 def poll_board_notices(harness: str, session: str,
@@ -387,7 +389,9 @@ def main() -> int:
         stdout = b""
         stderr = f"trufflepig-agent: {TRUFFLEPIG} not found on PATH\n".encode()
     elapsed = time.monotonic() - started
-    track_board_session(harness, session, verb, words, exit_code)
+    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
+                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
+    track_board_session(harness, session, verb, words, exit_code, hook_call=hook_call)
 
     response: dict = {}
     if stdout.lstrip().startswith(b"{"):
@@ -402,8 +406,6 @@ def main() -> int:
 
     visible_stdout = stdout
     is_pending_query = verb == "board" and len(words) > 1 and words[1] == "pending"
-    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
-                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
     audit_verb = f"hook:{words[1]}" if hook_call else verb
     parsed_success = successful_output(stdout, stderr, exit_code, argv, verb, words)
     if (session and parsed_success is not None and not is_pending_query and not hook_call

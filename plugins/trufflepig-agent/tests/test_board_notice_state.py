@@ -27,6 +27,21 @@ class NoticeStateWriteTests(unittest.TestCase):
             self.assertTrue(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1061.0))
             self.assertEqual(write.call_count, 2)
 
+    def test_non_owner_bye_check_does_not_rewrite_state(self):
+        notices.remember_board_session(
+            actor="claude/s", state_dir=self.state, owner="111:1000", now=1000.0
+        )
+        with mock.patch.object(notices, "_write_state", wraps=notices._write_state) as write:
+            self.assertFalse(
+                notices.should_bye_board_session(
+                    actor="claude/s",
+                    state_dir=self.state,
+                    owner="222:2000",
+                    owner_alive=lambda owner: owner == "111:1000",
+                )
+            )
+            self.assertEqual(write.call_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

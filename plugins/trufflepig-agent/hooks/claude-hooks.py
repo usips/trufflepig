@@ -289,7 +289,14 @@ def board_bye(payload: dict[str, object], event: str) -> None:
         session = identity.payload_subagent_session(payload)
     else:
         session = payload_session(payload)
-    if not session or not said_hello(f"claude/{session}"):
+    if not session:
+        return
+    try:
+        from trufflepig_board_notices import claude_process_owner
+        owner = claude_process_owner()
+    except ImportError:
+        owner = None
+    if not should_send_bye(f"claude/{session}", owner=owner):
         return
     executable = wrapper_path()
     if not executable:
@@ -304,19 +311,20 @@ def board_bye(payload: dict[str, object], event: str) -> None:
         pass
     try:
         from trufflepig_board_notices import forget_board_session
-        forget_board_session(actor=f"claude/{session}", state_dir=state_directory())
+        forget_board_session(actor=f"claude/{session}", state_dir=state_directory(), owner=owner)
     except ImportError:
         pass
 
 
-def said_hello(actor: str) -> bool:
-    """Whether the wrapper marked this session after a successful hello or claim.
+def should_send_bye(actor: str, *, owner: str | None = None) -> bool:
+    """Whether this exiting process owns the marked Board session.
 
-    Most subagents never touch the Board, so their bye is skipped. Unreadable marker
-    state fails open: the router answers a bye with nothing to end without writing."""
+    Most subagents never touch the Board, and a second Claude process attaching to
+    a live session must not end that live process's claims. Unreadable marker state
+    fails open: the router answers a bye with nothing to end without writing."""
     try:
-        from trufflepig_board_notices import board_session_known
-        return board_session_known(actor=actor, state_dir=state_directory())
+        from trufflepig_board_notices import should_bye_board_session
+        return should_bye_board_session(actor=actor, state_dir=state_directory(), owner=owner)
     except (ImportError, OSError):
         return True
 

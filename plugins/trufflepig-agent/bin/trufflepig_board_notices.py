@@ -25,6 +25,7 @@ NOTICE_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_SEEN_NOTICES = 128
 MAX_ACTORS = 64
 MAX_BOARD_SESSIONS = 128
+MAX_SESSION_OWNERS = 8
 MAX_STATE_BYTES = 96 * 1024
 MAX_RENDERED_BYTES = 320
 MAX_METADATA_BYTES = 320
@@ -33,6 +34,7 @@ ENTRY_ID = re.compile(r"E[1-9][0-9]*\Z")
 SAFE_KIND = re.compile(r"[a-z][a-z0-9_-]{0,23}\Z")
 SAFE_MODEL = re.compile(r"[A-Za-z0-9._:+/-]{1,32}\Z")
 GENERATION = re.compile(r"[0-9a-f]{16}\Z")
+PROCESS_OWNER = re.compile(r"[1-9][0-9]{0,9}:[0-9]{1,20}\Z")
 
 
 def pending_reply_from_json(value: object) -> dict | None:
@@ -96,7 +98,71 @@ def should_poll_pending(*, actor: str, state_dir: Path,
         return False
 
 
-def remember_board_session(*, actor: str, state_dir: Path,
+def _proc_info(pid: int) -> tuple[str, str, int, str] | None:
+    """Return (comm, state, ppid, starttime) from Linux /proc, or None if unavailable."""
+    try:
+        comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        tail = stat_text.rsplit(")", 1)[1].split()
+        state = tail[0]
+        ppid = int(tail[1])
+        starttime = tail[19]
+    except (OSError, IndexError, ValueError):
+        return None
+    if not starttime.isdecimal():
+        return None
+    return (comm, state, ppid, starttime)
+
+
+def claude_process_owner(start_pid: int | None = None) -> str | None:
+    """Return `pid:starttime` for the nearest ancestor `claude` process, or None."""
+    pid = os.getppid() if start_pid is None else start_pid
+    for _ in range(12):
+        info = _proc_info(pid)
+        if info is None:
+            return None
+        comm, _state, ppid, starttime = info
+        if comm.lower() == "claude":
+            owner = f"{pid}:{starttime}"
+            return owner if PROCESS_OWNER.fullmatch(owner) else None
+        if ppid <= 1:
+            return None
+        pid = ppid
+    return None
+
+
+def process_owner_alive(owner: str) -> bool:
+    """Return True iff the recorded `pid:starttime` process is still running."""
+    if not isinstance(owner, str) or not PROCESS_OWNER.fullmatch(owner):
+        return False
+    pid_text, expected_start = owner.split(":", 1)
+    info = _proc_info(int(pid_text))
+    if info is None:
+        return False
+    _comm, state, _ppid, starttime = info
+    return starttime == expected_start and state not in {"Z", "X"}
+
+
+def _session_record(value: object) -> dict | None:
+    """Normalize a legacy float marker or owner-tracked session dict."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return {"ts": float(value), "owners": {}}
+    if not isinstance(value, dict):
+        return None
+    ts = value.get("ts")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return None
+    raw_owners = value.get("owners")
+    owners: dict[str, float] = {}
+    if isinstance(raw_owners, dict):
+        for owner, seen_at in raw_owners.items():
+            if (isinstance(owner, str) and PROCESS_OWNER.fullmatch(owner)
+                    and isinstance(seen_at, (int, float)) and not isinstance(seen_at, bool)):
+                owners[owner] = float(seen_at)
+    return {"ts": float(ts), "owners": owners}
+
+
+def remember_board_session(*, actor: str, state_dir: Path, owner: str | None = None,
                            now: float | None = None) -> None:
     """Record that this actor said hello or claimed, so lifecycle hooks may send its bye."""
     if not _valid_actor(actor):
@@ -105,8 +171,13 @@ def remember_board_session(*, actor: str, state_dir: Path,
     try:
         with _locked_state(state_dir) as state:
             _prune_state(state, current)
-            state["sessions"].pop(actor, None)
-            state["sessions"][actor] = current
+            previous = _session_record(state["sessions"].pop(actor, None))
+            owners = dict(previous["owners"]) if previous is not None else {}
+            if isinstance(owner, str) and PROCESS_OWNER.fullmatch(owner):
+                owners.pop(owner, None)
+                owners[owner] = current
+                _trim_mapping(owners, MAX_SESSION_OWNERS)
+            state["sessions"][actor] = {"ts": current, "owners": owners}
             _trim_mapping(state["sessions"], MAX_BOARD_SESSIONS)
     except OSError:
         pass
@@ -118,16 +189,55 @@ def board_session_known(*, actor: str, state_dir: Path) -> bool:
     if not _valid_actor(actor):
         return False
     with _locked_state(state_dir) as state:
-        return actor in state["sessions"]
+        return _session_record(state["sessions"].get(actor)) is not None
 
 
-def forget_board_session(*, actor: str, state_dir: Path) -> None:
-    """Drop the session marker once its bye ran."""
+def should_bye_board_session(*, actor: str, state_dir: Path, owner: str | None = None,
+                             owner_alive=None) -> bool:
+    """Whether a lifecycle hook should send `board bye` for this actor and process owner."""
+    if not _valid_actor(actor):
+        return False
+    is_alive = process_owner_alive if owner_alive is None else owner_alive
+    with _locked_state(state_dir) as state:
+        record = _session_record(state["sessions"].get(actor))
+        if record is None:
+            return False
+        owners = record["owners"]
+        if not owners:
+            return True
+        if owner is not None:
+            if owner not in owners:
+                return False
+            other_alive = {other: ts for other, ts in owners.items()
+                           if other != owner and is_alive(other)}
+            if other_alive:
+                state["sessions"][actor] = {"ts": record["ts"], "owners": other_alive}
+                return False
+            return True
+        return not any(is_alive(other) for other in owners)
+
+
+def forget_board_session(*, actor: str, state_dir: Path, owner: str | None = None,
+                         owner_alive=None) -> None:
+    """Drop the session marker (or only the exiting owner when other owners remain alive)."""
     if not _valid_actor(actor):
         return
+    is_alive = process_owner_alive if owner_alive is None else owner_alive
     try:
         with _locked_state(state_dir) as state:
-            state["sessions"].pop(actor, None)
+            if owner is None:
+                state["sessions"].pop(actor, None)
+                return
+            record = _session_record(state["sessions"].get(actor))
+            if record is None:
+                state["sessions"].pop(actor, None)
+                return
+            remaining = {other: ts for other, ts in record["owners"].items()
+                         if other != owner and is_alive(other)}
+            if remaining:
+                state["sessions"][actor] = {"ts": record["ts"], "owners": remaining}
+            else:
+                state["sessions"].pop(actor, None)
     except OSError:
         pass
 
@@ -341,10 +451,21 @@ def _prune_state(state: dict, now: float) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("updated_at"), (int, float)) \
                 or row["updated_at"] < cutoff:
             del state["watermarks"][actor]
-    for key in ("polls", "sessions"):
-        for actor, timestamp in list(state[key].items()):
-            if not isinstance(timestamp, (int, float)) or timestamp < cutoff:
-                del state[key][actor]
+    for actor, timestamp in list(state["polls"].items()):
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool) or timestamp < cutoff:
+            del state["polls"][actor]
+    for actor, raw_value in list(state["sessions"].items()):
+        record = _session_record(raw_value)
+        if record is None or record["ts"] < cutoff:
+            del state["sessions"][actor]
+            continue
+        owners = {owner: seen_at for owner, seen_at in record["owners"].items()
+                  if seen_at >= cutoff}
+        _trim_mapping(owners, MAX_SESSION_OWNERS)
+        if isinstance(raw_value, (int, float)) and not owners:
+            continue
+        if raw_value != {"ts": record["ts"], "owners": owners}:
+            state["sessions"][actor] = {"ts": record["ts"], "owners": owners}
 
 
 def _trim_mapping(mapping: dict, maximum: int) -> None:

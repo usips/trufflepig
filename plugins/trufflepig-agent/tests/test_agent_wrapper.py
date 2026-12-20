@@ -334,6 +334,24 @@ sys.exit(exit_code)
         self.run_wrapper("board", "claim", "P1.2")
         self.assertTrue(marked())
 
+    def test_claude_hello_and_claim_record_process_owner_and_explicit_bye_clears(self):
+        state = self.root / "state/trufflepig/claude-notices"
+        self.env.update(CLAUDECODE="1", TRUFFLEPIG_SESSION="lead-owned")
+        loader = SourceFileLoader("trufflepig_wrapper_owner_test", str(PLUGIN / "bin/trufflepig-agent"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        wrapper_module = importlib.util.module_from_spec(spec)
+        loader.exec_module(wrapper_module)
+        with patch.object(wrapper_module, "board_notice_state_dir", return_value=state), \
+                patch.object(wrapper_module, "claude_process_owner", return_value="111:1000"):
+            wrapper_module.track_board_session("claude", "lead-owned", "board", ["board", "hello", "opus"], 0)
+            stored = json.loads((state / "notices.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(stored["sessions"]["claude/lead-owned"]["owners"]), ["111:1000"])
+            wrapper_module.track_board_session("claude", "lead-owned", "board", ["board", "claim", "P1.2"], 0)
+            stored = json.loads((state / "notices.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(stored["sessions"]["claude/lead-owned"]["owners"]), ["111:1000"])
+            wrapper_module.track_board_session("claude", "lead-owned", "board", ["board", "bye"], 0, hook_call=False)
+            self.assertFalse(board_session_known(actor="claude/lead-owned", state_dir=state))
+
     def test_board_scope_flag_consumes_its_value(self):
         self.run_wrapper("--board", "triage", "feedback", "blocked", "wrong")
         self.assertEqual(self.record("codex")["verb"], "feedback")

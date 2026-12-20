@@ -329,6 +329,128 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
             self.hooks.main()
         run.assert_not_called()
 
+    def run_lifecycle_as_owner(self, payload, owner, alive_owners, env=None):
+        notices, _state = self.notice_state()
+        proc = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(notices, "claude_process_owner", return_value=owner), \
+                mock.patch.object(notices, "process_owner_alive", side_effect=lambda candidate: candidate in alive_owners), \
+                mock.patch.object(self.hooks.subprocess, "run", return_value=proc) as run, \
+                mock.patch.object(self.hooks.sys, "stdin", mock.mock_open(read_data=json.dumps(payload))()), \
+                mock.patch.dict(os.environ, self.env if env is None else dict(self.env, **env), clear=True):
+            self.hooks.main()
+        return run
+
+    def test_non_owner_session_end_does_not_end_live_owner_claims(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        owner_b = "222:2000"
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+
+        run_b = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_b, {owner_a}
+        )
+        run_b.assert_not_called()
+        self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+        run_a = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_a, {owner_a}
+        )
+        self.assertEqual(run_a.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run_a.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], "lead")
+        self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+    def test_multi_owner_session_end_waits_for_last_live_owner(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        owner_b = "222:2000"
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_b)
+
+        run_b = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_b, {owner_a, owner_b}
+        )
+        run_b.assert_not_called()
+        stored = json.loads((state / "notices.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(stored["sessions"]["claude/lead"]["owners"]), [owner_a])
+
+        run_a = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_a, {owner_a}
+        )
+        self.assertEqual(run_a.call_args.args[0][1:], ["board", "bye"])
+        self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+    def test_non_owner_skips_bye_even_when_recorded_owner_is_dead(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        owner_b = "222:2000"
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+
+        run = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_b, set()
+        )
+        run.assert_not_called()
+        self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+    def test_exiting_owner_sends_bye_when_other_owner_is_dead(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        owner_b = "222:2000"
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_b)
+
+        run = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_b, {owner_b}
+        )
+        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+    def test_unowned_session_end_respects_liveness_of_recorded_owner(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+
+        run_live = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, None, {owner_a}
+        )
+        run_live.assert_not_called()
+        self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+        run_dead = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, None, set()
+        )
+        self.assertEqual(run_dead.call_args.args[0][1:], ["board", "bye"])
+        self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
+
+    def test_legacy_float_session_marker_still_sends_bye(self):
+        _notices, state = self.notice_state()
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "notices.json").write_text(
+            json.dumps({"polls": {}, "watermarks": {}, "sessions": {"claude/lead": 1000.0}, "seen": []}),
+            encoding="utf-8",
+        )
+        run = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SessionEnd", "session_id": "lead"}, "222:2000", set()
+        )
+        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        stored = json.loads((state / "notices.json").read_text(encoding="utf-8"))
+        self.assertNotIn("claude/lead", stored["sessions"])
+
+    def test_subagent_stop_only_byes_derived_subagent_and_keeps_lead_owner(self):
+        notices, state = self.notice_state()
+        owner_a = "111:1000"
+        child = self.hooks.identity.subagent_session("lead", "reviewer")
+        notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner_a)
+        notices.remember_board_session(actor=f"claude/{child}", state_dir=state, owner=owner_a)
+
+        run = self.run_lifecycle_as_owner(
+            {"hook_event_name": "SubagentStop", "session_id": "lead", "agent_id": "reviewer"},
+            owner_a, {owner_a},
+        )
+        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], child)
+        self.assertFalse(notices.board_session_known(actor=f"claude/{child}", state_dir=state))
+        self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
+
 
 if __name__ == "__main__":
     unittest.main()

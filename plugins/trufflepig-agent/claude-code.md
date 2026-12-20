@@ -132,7 +132,10 @@ and age; free-form Board text is omitted. Shared atomic state lives under
 for only that subagent's derived identity. Either sends it only when the wrapper
 marked that identity after a successful `board hello` or `board claim` (a
 successful bye clears the mark, kept in the same notice state); sessions that
-never used the Board send nothing. Both calls are bounded to one second and
+never used the Board send nothing. Session markers also record the owning Claude
+process (`pid:starttime` from `/proc`), so a second Claude process attaching to
+and switching away from or exiting a still-live session does not end the live
+process's Board claims. Both calls are bounded to one second and
 return no model context.
 
 ## Execution and sandbox
