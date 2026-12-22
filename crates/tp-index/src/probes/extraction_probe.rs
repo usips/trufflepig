@@ -2,7 +2,7 @@ use super::{ProbeName, ProbeOutcome, ProbeResult};
 use crate::{
     index_error::Result,
     source,
-    store::{Store, extraction_cache_version},
+    store::{Store, extraction_blob::decode_extraction, extraction_cache_version},
 };
 use rusqlite::OptionalExtension;
 use std::{
@@ -56,9 +56,9 @@ fn samples(store: &Store, cache: &Path, report: &mut ProbeResult, started: Insta
             continue;
         }
         let grammar = path.rsplit('.').next().unwrap_or("");
-        let cached: Option<String> = conn.query_row(
+        let cached: Option<Vec<u8>> = conn.query_row(
             "SELECT facts FROM extraction_cache WHERE revision=?1 AND grammar=?2 AND version=?3 AND length(facts)<=1048576",
-            rusqlite::params![revision, grammar, cache_version], |row| row.get(0)
+            rusqlite::params![revision, grammar, cache_version], |row| Ok(row.get_ref(0)?.as_bytes()?.to_vec())
         ).optional()?;
         let Some(cached) = cached else {
             report.unverified += 1;
@@ -69,7 +69,7 @@ fn samples(store: &Store, cache: &Path, report: &mut ProbeResult, started: Insta
             report.unverified += 1;
             continue;
         }
-        let cached: serde_json::Value = match serde_json::from_str(&cached) {
+        let cached = match decode_extraction(&cached) {
             Ok(cached) => cached,
             Err(_) => {
                 report.outcome = ProbeOutcome::Failed;
@@ -77,11 +77,11 @@ fn samples(store: &Store, cache: &Path, report: &mut ProbeResult, started: Insta
             }
         };
         report.checked += 1;
-        if cached["status"] == "fact_limit" || cached["status"] == "cancelled" {
+        if matches!(cached.status.as_str(), "cancelled" | "fact_limit") {
             report.unverified += 1;
             continue;
         }
-        if serde_json::to_value(&extracted)? != cached {
+        if serde_json::to_value(&extracted)? != serde_json::to_value(&cached)? {
             report.outcome = ProbeOutcome::Failed;
         }
         match published_definitions_match(&conn, &path, &extracted)? {

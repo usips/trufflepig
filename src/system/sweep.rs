@@ -1,9 +1,9 @@
-//! Evicts default-base root caches whose recorded root was deleted and removes
-//! stale `stage-*` directories left by killed indexers. Only directories holding
-//! `index.sqlite3` or a [`CACHE_ROOT_MARKER`] are eviction candidates, a grace
-//! period protects caches being created or written, and a root that may sit on an
-//! unmounted volume is kept ([`vanished_root`]). Stage removal runs only while the
-//! cache's writer lease is free (`tp_index::store::sweep_stale_stages`).
+//! Evicts default-base root caches whose recorded root was deleted or that went
+//! unused for [`CACHE_IDLE_LIMIT`]; kept caches lose an index of an older schema
+//! and stale `stage-*` directories. Only directories holding `index.sqlite3` or a
+//! [`CACHE_ROOT_MARKER`] are candidates, a grace period protects caches being
+//! created or written, and a root that may sit on an unmounted volume does not
+//! count as deleted ([`vanished_root`]). Removals respect the daemon and writer leases.
 
 mod vanished_root;
 
@@ -20,6 +20,8 @@ use std::{
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(600);
 /// Caches modified within this window are never evicted.
 pub const SWEEP_GRACE: Duration = Duration::from_secs(60);
+/// Caches no store opened for this long are evicted; the next query rebuilds them.
+pub const CACHE_IDLE_LIMIT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const LOCK_WAIT: Duration = Duration::from_secs(3);
 /// Names the root of a cache that may hold no index yet (a worktree cache whose
 /// queries were answered through its parent's index); holds the encoded root.
@@ -33,18 +35,29 @@ pub fn record_cache_root(cache: &Path, root: &Path) {
     }
 }
 
+/// Why a whole cache was removed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvictionReason {
+    RootDeleted,
+    Idle,
+}
+
 /// One removed cache directory and the root it served.
 #[derive(Clone, Debug, Serialize)]
 pub struct Evicted {
     pub cache: PathBuf,
     pub root: PathBuf,
+    pub reason: EvictionReason,
     pub daemon_stopped: bool,
 }
 
-/// What one sweep removed: whole caches and stale stage directories in kept caches.
+/// What one sweep removed: whole caches, and in kept caches the indexes of older
+/// schema revisions and stale stage directories.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SweepReport {
     pub evicted: Vec<Evicted>,
+    pub removed_indexes: Vec<PathBuf>,
     pub removed_stages: Vec<PathBuf>,
 }
 
@@ -61,7 +74,12 @@ pub fn sweep(base: &Path, home: Option<&Path>, now: SystemTime, grace: Duration)
         }
         match evict_entry(base, home, &cache, now, grace) {
             Some(evicted) => report.evicted.push(evicted),
-            None => report.removed_stages.extend(remove_stale_stages(&cache)),
+            None => {
+                if remove_obsolete_index(&cache, now, grace) {
+                    report.removed_indexes.push(cache.join("index.sqlite3"));
+                }
+                report.removed_stages.extend(remove_stale_stages(&cache));
+            }
         }
     }
     report
@@ -94,24 +112,81 @@ fn evict_entry(
         None => tp_kernel::path_codec::decode_path(fs::read_to_string(&marker_path).ok()?.trim())
             .ok()?,
     };
-    if !vanished_root::root_deleted(&root, base, home) {
+    let reason = if vanished_root::root_deleted(&root, base, home) {
+        EvictionReason::RootDeleted
+    } else if idle(cache, now) {
+        EvictionReason::Idle
+    } else {
         return None;
-    }
+    };
     let daemon_stopped = cache.join("daemon.sock").exists()
         && tp_runtime::daemon_transport::stop(cache)
             .is_ok_and(|reply| reply.contains("\"stopped\""));
-    let _lock = acquire_daemon_lock(cache)?;
+    let _lock = acquire_daemon_lock(cache, LOCK_WAIT)?;
     fs::remove_dir_all(cache).ok()?;
     eprintln!(
-        "trufflepig: evicted cache {} for vanished root {}",
+        "trufflepig: evicted {} cache {} for root {}",
+        match reason {
+            EvictionReason::RootDeleted => "orphaned",
+            EvictionReason::Idle => "idle",
+        },
         cache.display(),
         root.display()
     );
     Some(Evicted {
         cache: cache.to_owned(),
         root,
+        reason,
         daemon_stopped,
     })
+}
+
+/// Whether no store opened `cache` within the idle limit; a cache with no
+/// recorded use, or one in the future, counts as used.
+fn idle(cache: &Path, now: SystemTime) -> bool {
+    tp_index::store::last_cache_use(cache)
+        .and_then(|used| now.duration_since(used).ok())
+        .is_some_and(|unused| unused >= CACHE_IDLE_LIMIT)
+}
+
+/// Removes an index only an older build could read. The root marker keeps the
+/// remaining embeddings and diagnostics evictable; a running daemon defers it.
+#[expect(
+    clippy::print_stderr,
+    reason = "router obsolete index cleanup diagnostics on stderr"
+)]
+fn remove_obsolete_index(cache: &Path, now: SystemTime, grace: Duration) -> bool {
+    let index = cache.join("index.sqlite3");
+    if !fs::metadata(&index).is_ok_and(|metadata| !modified_within(&metadata, now, grace))
+        || !tp_index::store::has_obsolete_index(cache).unwrap_or(false)
+    {
+        return false;
+    }
+    let Some(root) = recorded_root(&index) else {
+        return false;
+    };
+    let Some(_lock) = acquire_daemon_lock(cache, Duration::ZERO) else {
+        return false;
+    };
+    record_cache_root(cache, &root);
+    if !cache.join(CACHE_ROOT_MARKER).is_file() {
+        return false;
+    }
+    match tp_index::store::remove_obsolete_index(cache) {
+        Ok(removed) => {
+            if removed {
+                eprintln!("trufflepig: removed obsolete index {}", index.display());
+            }
+            removed
+        }
+        Err(error) => {
+            eprintln!(
+                "trufflepig: obsolete index cleanup failed in {}: {error:#}",
+                cache.display()
+            );
+            false
+        }
+    }
 }
 
 #[expect(
@@ -159,8 +234,8 @@ fn recorded_root(index: &Path) -> Option<PathBuf> {
     tp_kernel::path_codec::decode_path(&encoded).ok()
 }
 
-/// Waits briefly for a stopping daemon to release its lease; `None` defers eviction.
-fn acquire_daemon_lock(cache: &Path) -> Option<fs::File> {
+/// Waits up to `wait` for a stopping daemon to release its lease; `None` defers removal.
+fn acquire_daemon_lock(cache: &Path, wait: Duration) -> Option<fs::File> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -168,7 +243,7 @@ fn acquire_daemon_lock(cache: &Path) -> Option<fs::File> {
         .write(true)
         .open(cache.join("daemon.lock"))
         .ok()?;
-    let deadline = Instant::now() + LOCK_WAIT;
+    let deadline = Instant::now() + wait;
     loop {
         if lock.try_lock_exclusive().is_ok() {
             return Some(lock);

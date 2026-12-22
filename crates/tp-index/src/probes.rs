@@ -155,7 +155,7 @@ fn fts_probe(cache: &Path) -> ProbeResult {
             conn.query_row(
                 "SELECT NOT EXISTS(
                     SELECT 1 FROM regions r LEFT JOIN documents d ON d.rowid=r.id
-                    WHERE d.rowid IS NULL OR d.name IS NOT r.name OR d.body IS NOT r.body
+                    WHERE d.rowid IS NULL
                     UNION ALL
                     SELECT 1 FROM documents d LEFT JOIN regions r ON r.id=d.rowid
                     WHERE r.id IS NULL LIMIT 1)",

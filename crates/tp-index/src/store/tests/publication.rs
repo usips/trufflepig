@@ -401,7 +401,7 @@ fn assert_permuted_publication_rows(store: &Store) {
     let occurrence: (i64, String, String, String) = store
         .conn
         .query_row(
-            "SELECT file_id,name,candidates,provenance FROM occurrences WHERE id=11",
+            "SELECT file_id,name,candidates,provenance FROM occurrence_facts WHERE id=11",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )

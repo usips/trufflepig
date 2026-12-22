@@ -107,7 +107,7 @@ fn expired_seed_deadline_cleans_staging_without_publishing() {
         &fixture.member_cache,
         &fixture.worktree_root,
         &fixture.worktree_cache,
-        MAX_SEED_SOURCE_BYTES,
+        MAX_SEED_FACT_BYTES,
         &QueryDeadline::after(Duration::ZERO),
         &mut record,
     );
@@ -133,7 +133,7 @@ fn busy_source_aborts_seed_within_the_shared_deadline() {
         &fixture.member_cache,
         &fixture.worktree_root,
         &fixture.worktree_cache,
-        MAX_SEED_SOURCE_BYTES,
+        MAX_SEED_FACT_BYTES,
         &QueryDeadline::after(Duration::from_millis(40)),
     );
 

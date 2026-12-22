@@ -3,6 +3,7 @@
 //! occurrences, or relationships differ from the live index.
 use super::definition_matching::{DefinitionRewrite, map_definitions};
 use super::fact_digest::{RowEncoder, RowSetDigest, StagedIdMap, translate_candidates};
+use super::occurrence_interning::InternedOccurrenceValues;
 use crate::index_error::Result;
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
@@ -60,10 +61,19 @@ pub(super) fn plan(conn: &Connection) -> Result<PublicationDiff> {
     let (definitions, definition_rewrites) = map_definitions(conn, &files)?;
     let mut encoder = RowEncoder::default();
     let mut candidates = String::new();
+    let interned = InternedOccurrenceValues::load(conn)?;
     let live = row_sets(
         conn,
-        "SELECT file_id,name,start,end,role,target,candidates,provenance FROM main.occurrences",
-        |row, encoder| encode_occurrence(row, encoder, row.get(5)?, &row.get::<_, String>(6)?),
+        "SELECT file_id,name,start,end,role,target,candidate_set,provenance_id FROM main.occurrences",
+        |row, encoder| {
+            encode_occurrence(
+                row,
+                encoder,
+                row.get(5)?,
+                interned.candidates(row.get(6)?)?,
+                interned.provenance(row.get(7)?)?,
+            )
+        },
         &mut encoder,
     )?;
     let staged = row_sets(
@@ -76,6 +86,7 @@ pub(super) fn plan(conn: &Connection) -> Result<PublicationDiff> {
                 encoder,
                 definitions.get_optional(row.get(5)?)?,
                 &candidates,
+                &row.get::<_, String>(7)?,
             )
         },
         &mut encoder,
@@ -174,6 +185,7 @@ fn encode_occurrence(
     encoder: &mut RowEncoder,
     target: Option<i64>,
     candidates: &str,
+    provenance: &str,
 ) -> Result<()> {
     encoder
         .begin()
@@ -183,7 +195,7 @@ fn encode_occurrence(
         .text(Some(&row.get::<_, String>(4)?))
         .integer(target)
         .text(Some(candidates))
-        .text(Some(&row.get::<_, String>(7)?));
+        .text(Some(provenance));
     Ok(())
 }
 

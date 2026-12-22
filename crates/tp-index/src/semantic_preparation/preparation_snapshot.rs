@@ -5,6 +5,7 @@ use super::{
     EmbeddingInput, PublishedGeneration, SNAPSHOT_WINDOW, classify_units, preparation_cache,
 };
 use crate::index_error::{IndexContext, Result};
+use crate::store::region_bodies::RegionBodies;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, path::Path, time::Duration};
 use tp_semantic::content_key;
@@ -64,15 +65,14 @@ pub(super) fn snapshot_units(
     let mut units = Vec::with_capacity(SNAPSHOT_WINDOW);
     if observed == expected {
         let mut statement = transaction.prepare(
-            "SELECT r.body FROM regions r JOIN files f ON f.id=r.file_id
+            "SELECT f.revision,r.start,r.end FROM regions r JOIN files f ON f.id=r.file_id
              WHERE f.revision IS NOT NULL ORDER BY f.path,r.start,r.end,r.id
              LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = statement.query_map(params![SNAPSHOT_WINDOW as i64, offset as i64], |row| {
-            row.get::<_, String>(0)
-        })?;
-        for row in rows {
-            let text = row?;
+        let mut bodies = RegionBodies::new(&transaction)?;
+        let mut rows = statement.query(params![SNAPSHOT_WINDOW as i64, offset as i64])?;
+        while let Some(row) = rows.next()? {
+            let text = bodies.read(&row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)?;
             units.push(EmbeddingInput {
                 content_key: content_key(&text),
                 token_count: estimate_tokens(&text),

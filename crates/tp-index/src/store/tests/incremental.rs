@@ -390,3 +390,30 @@ fn lexical_documents_follow_edits_between_optimizations() {
         .execute_batch("INSERT INTO documents(documents) VALUES('integrity-check');")
         .unwrap();
 }
+
+#[test]
+fn candidate_lists_are_shared_and_pruned_when_documents_compact() {
+    let mut tree = Tree::new(true);
+    tree.write("a.rs", "pub fn shared_target() {}\n");
+    tree.write("b.rs", "pub fn shared_target() {}\n");
+    tree.write(
+        "calls.rs",
+        "fn one() { shared_target(); }\nfn two() { shared_target(); }\n",
+    );
+    tree.store.index().unwrap();
+    let count = |tree: &Tree, sql: &str| -> i64 {
+        tree.store
+            .conn
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    const AMBIGUOUS: &str =
+        "SELECT count(*) FROM occurrence_facts WHERE json_array_length(candidates)=2";
+    const LISTS: &str = "SELECT count(*) FROM candidate_sets WHERE json_array_length(ids)=2";
+    assert!(count(&tree, AMBIGUOUS) >= 2);
+    assert_eq!(count(&tree, LISTS), 1);
+    tree.write("calls.rs", "fn one() {}\n");
+    tree.store.index().unwrap();
+    assert_eq!(count(&tree, AMBIGUOUS), 0);
+    assert_eq!(count(&tree, LISTS), 0);
+}

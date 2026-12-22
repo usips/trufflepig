@@ -1,6 +1,7 @@
 //! Durable extraction facts keyed by revision, grammar, and
 //! [`extraction_cache_version`] ([cache identity](../../../docs/index-storage-contract.md#extraction-cache-identity)).
 use crate::index_error::Result;
+use crate::store::extraction_blob::{decode_extraction, encode_extraction};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use tp_extract::Extraction;
 
@@ -33,7 +34,7 @@ pub(in crate::store) fn published_extraction(
     revision: &str,
     cache_version: i64,
 ) -> Result<Option<Extraction>> {
-    let cached: Option<String> = previous
+    let cached: Option<Vec<u8>> = previous
         .prepare_cached(
             "SELECT facts FROM extraction_cache WHERE revision=?1 AND grammar=?2 AND version=?3",
         )?
@@ -44,7 +45,7 @@ pub(in crate::store) fn published_extraction(
     let Some(facts) = cached else {
         return Ok(None);
     };
-    let mut extraction: Extraction = serde_json::from_str(&facts)?;
+    let mut extraction = decode_extraction(&facts)?;
     if extraction.status == "cancelled" {
         return Ok(None);
     }
@@ -94,7 +95,7 @@ pub(in crate::store) fn insert_extraction_cache(
             revision,
             grammar(path),
             cache_version,
-            serde_json::to_string(extraction)?
+            encode_extraction(extraction)?
         ])?;
     Ok(())
 }

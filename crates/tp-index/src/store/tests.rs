@@ -91,7 +91,7 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
                     revision,
                     grammar,
                     old_version,
-                    serde_json::to_string(facts).unwrap()
+                    super::extraction_blob::encode_extraction(facts).unwrap()
                 ],
             )
             .unwrap();
@@ -202,7 +202,9 @@ fn failed_publication_keeps_complete_previous_snapshot() {
     assert_eq!(store.generation().unwrap(), generation);
     let text: String = store
         .conn
-        .query_row("SELECT body FROM regions", [], |row| row.get(0))
+        .query_row("SELECT CAST(bytes AS TEXT) FROM contents", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(text, "original");
     let hits: i64 = store
@@ -260,7 +262,7 @@ fn global_candidates_refresh_for_unchanged_callers() {
     let (resolved, candidates): (Option<i64>, String) = store
         .conn
         .query_row(
-            "SELECT target,candidates FROM occurrences WHERE name='target' AND role='call'",
+            "SELECT target,candidates FROM occurrence_facts WHERE name='target' AND role='call'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -272,7 +274,7 @@ fn global_candidates_refresh_for_unchanged_callers() {
     let candidates: String = store
         .conn
         .query_row(
-            "SELECT candidates FROM occurrences WHERE name='target' AND role='call'",
+            "SELECT candidates FROM occurrence_facts WHERE name='target' AND role='call'",
             [],
             |row| row.get(0),
         )
@@ -346,7 +348,7 @@ fn modules_preserve_require_uncertainty_and_resolve_static_relative_imports() {
     let (require_target, candidates): (Option<i64>, String) = store
         .conn
         .query_row(
-            "SELECT target,candidates FROM occurrences WHERE role='require'",
+            "SELECT target,candidates FROM occurrence_facts WHERE role='require'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -383,7 +385,7 @@ fn configuration_alias_changes_refresh_module_candidates() {
     )
     .unwrap();
     store.index().unwrap();
-    let query = "SELECT files.path FROM occurrences JOIN definitions ON definitions.id=json_extract(occurrences.candidates,'$[0]') JOIN files ON files.id=definitions.file_id WHERE occurrences.role='import_path'";
+    let query = "SELECT files.path FROM occurrence_facts AS occurrences JOIN definitions ON definitions.id=json_extract(occurrences.candidates,'$[0]') JOIN files ON files.id=definitions.file_id WHERE occurrences.role='import_path'";
     let first: String = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
     assert_eq!(first, "first/util.ts");
     std::fs::write(
@@ -428,7 +430,7 @@ fn luau_alias_rojo_and_conditional_dm_include_have_candidate_edges() {
     .unwrap();
     std::fs::write(store.root.join("feature.dm"), "/obj/feature\n").unwrap();
     store.index().unwrap();
-    let count: i64 = store.conn.query_row("SELECT count(*) FROM occurrences WHERE role IN ('require','include') AND target IS NULL AND candidates<>'[]'", [], |row| row.get(0)).unwrap();
+    let count: i64 = store.conn.query_row("SELECT count(*) FROM occurrence_facts WHERE role IN ('require','include') AND target IS NULL AND candidates<>'[]'", [], |row| row.get(0)).unwrap();
     assert_eq!(count, 3);
     let edges: i64 = store
         .conn

@@ -6,6 +6,7 @@ mod definition_matching;
 mod diff_writes;
 mod fact_digest;
 mod observation_journal;
+mod occurrence_interning;
 mod publication_diff;
 
 pub(super) use observation_journal::{create_journal, observations_since};
@@ -94,23 +95,22 @@ fn replace_all(tx: &Connection) -> Result<()> {
              SELECT id,path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device FROM staged.files;
          INSERT INTO definitions(id,file_id,name,kind,start,end,container)
              SELECT id,file_id,name,kind,start,end,container FROM staged.definitions;
-         INSERT INTO occurrences(id,file_id,name,start,end,role,target,candidates,provenance)
-             SELECT id,file_id,name,start,end,role,target,candidates,provenance FROM staged.occurrences;
          INSERT INTO relationships(source,target,kind,file_id,start,end,provenance)
              SELECT source,target,kind,file_id,start,end,provenance FROM staged.relationships;
-         INSERT INTO regions(id,file_id,start,end,name,kind,body)
-             SELECT id,file_id,start,end,name,kind,body FROM staged.regions;
+         INSERT INTO regions(id,file_id,start,end,name,kind)
+             SELECT id,file_id,start,end,name,kind FROM staged.regions;
          INSERT INTO documents(rowid,name,expanded,body,path)
              SELECT rowid,name,expanded,body,path FROM staged.documents;
          INSERT INTO extraction_cache(revision,grammar,version,facts)
              SELECT revision,grammar,version,facts FROM staged.extraction_cache;
          DELETE FROM contents WHERE revision NOT IN (SELECT revision FROM files WHERE revision IS NOT NULL);",
     )?;
+    tx.execute_batch(occurrence_interning::REPLACE_OCCURRENCES)?;
     Ok(())
 }
 
 /// Bounds FTS5 delete markers to a quarter of the documents, amortizing each
-/// `optimize` over the churn that made it necessary.
+/// `optimize` and candidate-list prune over the churn that made it necessary.
 fn compact_documents(tx: &Connection, changed: usize) -> Result<()> {
     if changed == 0 {
         return Ok(());
@@ -127,6 +127,7 @@ fn compact_documents(tx: &Connection, changed: usize) -> Result<()> {
     let total: i64 = tx.query_row("SELECT count(*) FROM main.regions", [], |row| row.get(0))?;
     let churn = if churn.saturating_mul(OPTIMIZE_CHURN_DIVISOR) >= total.max(1) {
         tx.execute_batch("INSERT INTO main.documents(documents) VALUES('optimize');")?;
+        occurrence_interning::prune_candidate_sets(tx)?;
         0
     } else {
         churn

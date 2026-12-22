@@ -64,6 +64,7 @@ impl Store {
         if generation <= 0 {
             return Err(index_warming().into());
         }
+        super::cache_retention::record_cache_use(&cache);
         Ok(Self {
             conn,
             index_root: root.clone(),
@@ -92,7 +93,7 @@ impl Store {
                 .join(cache),
         };
         let conn = Connection::open_in_memory()?;
-        super::schema::create(&conn)?;
+        super::schema::create_in_memory(&conn)?;
         super::publish::create_journal(&conn)?;
         Ok(Self {
             conn,
@@ -117,6 +118,7 @@ impl Store {
         IndexError::ensure(read_root.is_dir(), "read root is not a directory")?;
         self.root = read_root;
         self.results_cache = results_cache.to_path_buf();
+        super::cache_retention::record_cache_use(results_cache);
         self.result_sets = std::cell::OnceCell::new();
         Ok(self)
     }

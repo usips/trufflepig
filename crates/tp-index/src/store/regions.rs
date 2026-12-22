@@ -44,7 +44,7 @@ pub(super) fn insert(
     definitions: &[Definition],
 ) -> Result<()> {
     let mut regions = tx.prepare_cached(
-        "INSERT INTO regions(file_id,start,end,name,kind,body) VALUES(?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO regions(file_id,start,end,name,kind) VALUES(?1,?2,?3,?4,?5)",
     )?;
     let mut documents = tx.prepare_cached(
         "INSERT INTO documents(rowid,name,expanded,body,path) VALUES(?1,?2,?3,?4,?5)",
@@ -63,8 +63,7 @@ pub(super) fn insert(
             region.start as i64,
             region.end as i64,
             name,
-            kind,
-            body.as_ref()
+            kind
         ])?;
         let expanded = expand_identifiers(&format!("{name} {body}"));
         documents.execute(params![region_id, name, expanded, body.as_ref(), path])?;

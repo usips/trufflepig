@@ -46,6 +46,7 @@ fn sweep_evicts_vanished_root_and_keeps_live_root() {
     assert_eq!(evicted.len(), 1, "{evicted:?}");
     assert_eq!(evicted[0].cache, gone);
     assert_eq!(evicted[0].root, gone_root);
+    assert_eq!(evicted[0].reason, EvictionReason::RootDeleted);
     assert!(!evicted[0].daemon_stopped);
     assert!(!gone.exists());
     assert!(live.join("index.sqlite3").is_file());
@@ -192,4 +193,72 @@ fn sweep_removes_orphan_stage_only_when_writer_lease_is_free() {
     assert!(!orphan.exists());
     assert!(checkpoint.is_dir());
     assert!(cache.join("index.sqlite3").is_file());
+}
+
+/// Records `age` as the time since the cache's last use.
+fn unused_for(cache: &Path, by: Duration) {
+    age(&cache.join("last-used"), by);
+    age_cache(cache);
+}
+
+#[test]
+fn sweep_evicts_only_caches_unused_past_the_idle_limit() {
+    let scratch = scratch();
+    let base = scratch.path().join("base");
+    let roots = scratch.path().join("roots");
+    let idle = cache_for(&base, &roots.join("idle"), "idle-cache");
+    let recent = cache_for(&base, &roots.join("recent"), "recent-cache");
+    unused_for(&idle, CACHE_IDLE_LIMIT + SWEEP_GRACE);
+    unused_for(&recent, CACHE_IDLE_LIMIT - SWEEP_GRACE);
+    let evicted = sweep_now(&base).evicted;
+    assert_eq!(evicted.len(), 1, "{evicted:?}");
+    assert_eq!(evicted[0].cache, idle);
+    assert_eq!(evicted[0].reason, EvictionReason::Idle);
+    assert!(!idle.exists());
+    assert!(roots.join("idle/lib.rs").is_file());
+    assert!(recent.join("index.sqlite3").is_file());
+}
+
+#[test]
+fn opening_a_store_renews_an_idle_cache() {
+    let scratch = scratch();
+    let base = scratch.path().join("base");
+    let root = scratch.path().join("roots").join("live");
+    let cache = cache_for(&base, &root, "cache");
+    unused_for(&cache, 2 * CACHE_IDLE_LIMIT);
+    let deadline = tp_runtime::query_deadline::QueryDeadline::after(Duration::from_secs(5));
+    Store::open_read(&root, &cache, deadline).unwrap();
+    age_cache(&cache);
+    assert!(sweep_now(&base).evicted.is_empty());
+    assert!(cache.join("index.sqlite3").is_file());
+}
+
+#[test]
+fn sweep_removes_an_obsolete_index_but_keeps_its_embeddings() {
+    let scratch = scratch();
+    let base = scratch.path().join("base");
+    let root = scratch.path().join("roots").join("live");
+    let cache = cache_for(&base, &root, "cache");
+    fs::write(cache.join("embeddings.sqlite"), b"vectors").unwrap();
+    Connection::open(cache.join("index.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", 1)
+        .unwrap();
+    unused_for(&cache, CACHE_IDLE_LIMIT / 2);
+    let daemon = acquire_daemon_lock(&cache, Duration::ZERO).unwrap();
+    assert!(sweep_now(&base).removed_indexes.is_empty());
+    drop(daemon);
+    age_cache(&cache);
+    let swept = sweep_now(&base);
+    assert_eq!(swept.removed_indexes, vec![cache.join("index.sqlite3")]);
+    assert!(swept.evicted.is_empty());
+    assert!(!cache.join("index.sqlite3").exists());
+    assert!(cache.join("embeddings.sqlite").is_file());
+    // The remaining cache keeps its age, so it still expires on schedule.
+    age(&cache.join(CACHE_ROOT_MARKER), 2 * SWEEP_GRACE);
+    age(&cache, 2 * SWEEP_GRACE);
+    let later = SystemTime::now() + CACHE_IDLE_LIMIT / 2 + SWEEP_GRACE;
+    let expired = sweep(&base, base.parent(), later, SWEEP_GRACE).evicted;
+    assert_eq!(expired.len(), 1, "{expired:?}");
+    assert_eq!(expired[0].reason, EvictionReason::Idle);
 }

@@ -9,13 +9,13 @@ an index (`crates/tp-index/src/store/seed.rs`). Workspace cache selection follow
 [workspace contract](workspace-contract.md#retrieval-and-output). A worktree cache
 records its root in a `cache-root` marker until it holds an index; `ws status`
 reports a workspace worktree's seed outcome. On startup and every ten minutes the router
-sweeps the default base (`src/system/sweep.rs`). After a one-minute grace period it evicts a
-cache whose recorded root was deleted: its parent directory exists, or the root is under `$HOME`
+sweeps the default base (`src/system/sweep.rs`). After a one-minute grace period it evicts a cache no store
+opened for 14 days (its `last-used` marker), and one whose recorded root was deleted: its parent directory exists, or the root is under `$HOME`
 and its nearest existing ancestor is a directory under `$HOME` on the base's device and not a
 mount point. Anything else, such as removable media whose `/media/$USER/<label>` directory
-vanished, may be an unmounted volume, so that cache stays. Kept caches lose `stage-*`
-directories other than `stage-index-checkpoint` while their `index.lock` writer lease is free.
-`system prune` sweeps now and reports `evicted` and `removed_stages`. Explicit `--cache` bases
+vanished, may be an unmounted volume, so that cache stays until idle. While their leases are free, kept caches
+lose an index of an older schema revision, keeping embeddings, and `stage-*` directories other than `stage-index-checkpoint`.
+`system prune` sweeps now and reports `evicted`, `removed_indexes`, and `removed_stages`. Explicit `--cache` bases
 are never swept. History defaults to the normal cache base keyed by canonical Git common
 directory, so linked worktrees share immutable Git facts. An explicit `--cache` isolates
 history; `--history-cache DIRECTORY` selects a shared history-cache base. In workspace mode,

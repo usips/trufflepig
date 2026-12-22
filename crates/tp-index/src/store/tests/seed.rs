@@ -1,9 +1,10 @@
 use crate::store::Store;
+use crate::store::extraction_blob::{decode_extraction, encode_extraction};
 use crate::store::seed::{SeedOutcome, ensure_seeded, ensure_seeded_with_limit, read_seed_outcome};
 use rusqlite::{Connection, params};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tp_extract::{Definition, Extraction};
+use tp_extract::Definition;
 use tp_kernel::path_codec::encode_path;
 
 struct SeedFixture {
@@ -55,14 +56,14 @@ fn count(conn: &Connection, sql: &str) -> i64 {
 /// Adds a definition named `seeded_marker` to the member's cached Rust facts.
 fn plant_marker(member_cache: &Path) {
     let conn = Connection::open(member_cache.join("index.sqlite3")).unwrap();
-    let (revision, version, facts): (String, i64, String) = conn
+    let (revision, version, facts): (String, i64, Vec<u8>) = conn
         .query_row(
             "SELECT revision,version,facts FROM extraction_cache WHERE grammar='rs'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    let mut extraction: Extraction = serde_json::from_str(&facts).unwrap();
+    let mut extraction = decode_extraction(&facts).unwrap();
     extraction.definitions.push(Definition {
         name: "seeded_marker".into(),
         kind: tp_extract::DefinitionKind::Function,
@@ -72,11 +73,7 @@ fn plant_marker(member_cache: &Path) {
     });
     conn.execute(
         "UPDATE extraction_cache SET facts=?1 WHERE revision=?2 AND grammar='rs' AND version=?3",
-        params![
-            serde_json::to_string(&extraction).unwrap(),
-            revision,
-            version
-        ],
+        params![encode_extraction(&extraction).unwrap(), revision, version],
     )
     .unwrap();
 }
@@ -277,7 +274,7 @@ fn seed_succeeds_under_live_source_writer() {
 }
 
 #[test]
-fn seed_skips_oversize_source_and_is_idempotent() {
+fn seed_skips_oversize_facts_and_is_idempotent() {
     let fixture = fixture();
     let outcome = ensure_seeded_with_limit(
         &fixture.member_cache,
@@ -287,7 +284,7 @@ fn seed_skips_oversize_source_and_is_idempotent() {
     );
     assert_eq!(
         outcome,
-        SeedOutcome::Skipped("source index exceeds seed limit")
+        SeedOutcome::Skipped("member facts exceed seed limit")
     );
     assert!(!fixture.worktree_cache.join("index.sqlite3").exists());
     assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
@@ -308,4 +305,41 @@ fn seed_skips_oversize_source_and_is_idempotent() {
         SeedOutcome::Present
     );
     assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
+}
+
+#[test]
+fn seed_skips_a_member_index_of_another_schema() {
+    let fixture = fixture();
+    Connection::open(fixture.member_cache.join("index.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", 2)
+        .unwrap();
+    assert_eq!(
+        ensure_seeded(
+            &fixture.member_cache,
+            &fixture.worktree_root,
+            &fixture.worktree_cache,
+        ),
+        SeedOutcome::Skipped("member index has another schema")
+    );
+    assert!(!fixture.worktree_cache.join("index.sqlite3").exists());
+}
+
+#[test]
+fn seed_limit_ignores_member_bytes_it_does_not_copy() {
+    let fixture = fixture();
+    let index = fixture.member_cache.join("index.sqlite3");
+    let facts = count(
+        &Connection::open(&index).unwrap(),
+        "SELECT sum(length(facts)) FROM extraction_cache",
+    );
+    let limit = u64::try_from(facts).unwrap();
+    assert!(fs::metadata(&index).unwrap().len() > limit);
+    let outcome = ensure_seeded_with_limit(
+        &fixture.member_cache,
+        &fixture.worktree_root,
+        &fixture.worktree_cache,
+        limit,
+    );
+    assert!(matches!(outcome, SeedOutcome::Seeded { .. }), "{outcome:?}");
 }

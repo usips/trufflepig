@@ -119,9 +119,13 @@ impl ClientCommand {
             && let Ok(root) = options.root.canonicalize()
             && let Ok(config) = crate::workspace::resolve(&options)
         {
-            let applied = match config.as_ref() {
-                Some(config) => crate::workspace::apply_config(config, &options)?,
-                None => options.clone(),
+            let (applied, root) = match config.as_ref() {
+                Some(config) => (crate::workspace::apply_config(config, &options)?, root),
+                None => {
+                    let mut applied = options.clone();
+                    let root = super::implicit_root::select(&mut applied, root)?;
+                    (applied, root)
+                }
             };
             let mut forwarded = normalized_args(&applied, &root);
             if config.is_some()

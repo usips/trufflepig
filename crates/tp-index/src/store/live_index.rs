@@ -129,18 +129,18 @@ fn ensure_schema_revision(conn: &Connection, cache: &Path) -> Result<()> {
 
 /// Creates every table and stamps the revision; the caller opens the transaction.
 pub(super) fn create_fresh(conn: &Connection) -> Result<()> {
-    schema::create(conn)?;
+    schema::create_live(conn)?;
     publish::create_journal(conn)?;
     conn.pragma_update(None, "user_version", schema::INDEX_SCHEMA_REVISION)?;
     Ok(())
 }
 
-fn stored_revision(conn: &Connection) -> Result<i64> {
+pub(super) fn stored_revision(conn: &Connection) -> Result<i64> {
     Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
-/// Drops every table of a database whose revision differs. Foreign keys are
-/// off so dropping parent tables skips the implicit per-row delete.
+/// Drops every view and table of a database whose revision differs. Foreign keys
+/// are off so dropping parent tables skips the implicit per-row delete.
 fn discard_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=OFF;")?;
     let discarded = (|| -> Result<()> {
@@ -149,6 +149,7 @@ fn discard_tables(conn: &Connection) -> Result<()> {
             if stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION {
                 return Ok(());
             }
+            conn.execute_batch("DROP VIEW IF EXISTS occurrence_facts;")?;
             // Virtual tables first: dropping one removes its shadow tables.
             for virtual_only in [true, false] {
                 for name in table_names(conn, virtual_only)? {
@@ -215,7 +216,7 @@ fn quarantine_unless_leased(cache: &Path) -> Result<bool> {
 }
 
 /// The writer lease (`index.lock`) when no other writer holds it.
-fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
+pub(super) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -247,7 +248,7 @@ pub(super) fn quarantine(cache: &Path) -> Result<()> {
     remove_if_present(&cache.join(format!("{INDEX_NAME}-shm")))
 }
 
-fn remove_if_present(path: &Path) -> Result<()> {
+pub(super) fn remove_if_present(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

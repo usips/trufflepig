@@ -137,7 +137,7 @@ pub(super) fn occurrences(
         .store
         .conn
         .prepare(
-            "SELECT o.name,o.target,o.candidates,o.start,o.end,o.provenance FROM occurrences o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role=?2 AND o.provenance LIKE ?3 ORDER BY o.start,o.end",
+            "SELECT o.name,o.target,o.candidates,o.start,o.end,o.provenance FROM occurrence_facts o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role=?2 AND o.provenance LIKE ?3 ORDER BY o.start,o.end",
         )
         .unwrap();
     statement
@@ -162,7 +162,7 @@ pub(super) fn placeholder_occurrences(fixture: &IndexedFixture, path: &str) -> V
         .store
         .conn
         .prepare(
-            "SELECT o.name,o.target,o.candidates,o.start,o.end,o.provenance FROM occurrences o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='type' AND instr(o.name,'XFCP_')>0 ORDER BY o.start,o.end",
+            "SELECT o.name,o.target,o.candidates,o.start,o.end,o.provenance FROM occurrence_facts o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='type' AND instr(o.name,'XFCP_')>0 ORDER BY o.start,o.end",
         )
         .unwrap();
     statement
@@ -199,7 +199,7 @@ pub(super) fn no_internal_markers_or_synthetic_definitions(fixture: &IndexedFixt
         .store
         .conn
         .query_row(
-            "SELECT (SELECT count(*) FROM relationships WHERE kind='__trufflepig_php_marker_v1' OR provenance LIKE 'php_fact_v1:%') + (SELECT count(*) FROM occurrences WHERE provenance='__trufflepig_php_marker_v1' OR provenance LIKE 'php_fact_v1:%')",
+            "SELECT (SELECT count(*) FROM relationships WHERE kind='__trufflepig_php_marker_v1' OR provenance LIKE 'php_fact_v1:%') + (SELECT count(*) FROM occurrence_facts WHERE provenance='__trufflepig_php_marker_v1' OR provenance LIKE 'php_fact_v1:%')",
             [],
             |row| row.get(0),
         )

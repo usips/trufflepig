@@ -1,7 +1,9 @@
 //! A per-root WAL index published atomically from an on-disk staging database.
 
 mod cache_access;
+mod cache_retention;
 pub(crate) mod current_source;
+pub(crate) mod extraction_blob;
 mod index_checkpoint;
 mod index_deadline;
 mod index_pass;
@@ -12,6 +14,8 @@ mod module_resolver;
 mod php_resolver;
 mod publish;
 mod read_access;
+#[cfg(feature = "semantic")]
+pub(crate) mod region_bodies;
 mod regions;
 mod resolve;
 mod scan;
@@ -26,6 +30,7 @@ use crate::results::ResultSetStore;
 pub use cache_access::{
     index_cache_unavailable, is_index_cache_unavailable, preflight_results_cache,
 };
+pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_index};
 pub use index_checkpoint::{
     IndexProgress, IndexProgressPhase, read_index_progress, sweep_stale_stages,
 };
@@ -156,6 +161,7 @@ impl Store {
             index_deadline::check(deadline)?;
         }
         let conn = live_index::open(&cache, &root, deadline.as_ref())?;
+        cache_retention::record_cache_use(&cache);
         Ok(Self {
             conn,
             index_root: root.clone(),

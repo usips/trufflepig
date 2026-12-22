@@ -3,8 +3,8 @@
 Default Linux builds are minimal and CPU-only (no ONNX, embeddings, reranker, or GPU):
 install via `cargo install --path . --locked` (or `--git https://github.com/usips/trufflepig --locked`).
 Put `$CARGO_HOME/bin` (default `$HOME/.cargo/bin`) on `PATH`; `command -v trufflepig` checks discovery.
-`--root` defaults to the current directory. Without a workspace, root discovery
-does not walk up to Git metadata; use the same root and cache for follow-up reads; configured workspaces route reads to their recorded member.
+`--root` defaults to the repository holding the current directory, or that directory outside any; one that only collects repositories
+needs an explicit `--root` (`src/cli/implicit_root.rs`). Use the same root and cache for follow-up reads; configured workspaces route reads to their recorded member.
 For `board`/`feedback` grammar, see the [board CLI contract](board-cli-contract.md); for identity, budgets, and errors, the [board contract](board-contract.md).
 
 ```sh

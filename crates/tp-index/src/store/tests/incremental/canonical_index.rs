@@ -27,7 +27,7 @@ pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<S
         ("contents", "SELECT revision||'|'||hex(bytes) FROM contents".into()),
         (
             "extraction_cache",
-            "SELECT revision||'|'||grammar||'|'||version||'|'||facts FROM extraction_cache".into(),
+            "SELECT revision||'|'||grammar||'|'||version||'|'||hex(facts) FROM extraction_cache".into(),
         ),
         (
             "definitions",
@@ -41,7 +41,7 @@ pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<S
                         SELECT {target} AS k FROM json_each(o.candidates) j
                         JOIN definitions t ON t.id=j.value JOIN files tf ON tf.id=t.file_id ORDER BY j.key)),'')
                     ||'|'||o.provenance
-                 FROM occurrences o JOIN files f ON f.id=o.file_id
+                 FROM occurrence_facts o JOIN files f ON f.id=o.file_id
                  LEFT JOIN definitions t ON t.id=o.target LEFT JOIN files tf ON tf.id=t.file_id"
             ),
         ),
@@ -56,13 +56,13 @@ pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<S
         ),
         (
             "regions",
-            "SELECT f.path||'|'||r.start||'|'||r.end||'|'||r.name||'|'||r.kind||'|'||r.body
+            "SELECT f.path||'|'||r.start||'|'||r.end||'|'||r.name||'|'||r.kind
              FROM regions r JOIN files f ON f.id=r.file_id"
                 .into(),
         ),
         (
             "documents",
-            "SELECT coalesce(f.path,'orphan')||'|'||coalesce(r.start,'-')||'|'||d.name||'|'||d.expanded||'|'||d.body||'|'||d.path
+            "SELECT coalesce(f.path,'orphan')||'|'||coalesce(r.start,'-')
              FROM documents d LEFT JOIN regions r ON r.id=d.rowid LEFT JOIN files f ON f.id=r.file_id"
                 .into(),
         ),

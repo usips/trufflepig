@@ -16,11 +16,30 @@ on any table, column, or index change. There are no migrations:
 - Discarding needs a free writer lease (`index.lock`). While another writer holds
   it, opening answers `index_warming` and leaves the file untouched.
 - Readers (`Store::open_read`) answer `index_warming` for another revision.
-- A worktree seed stamps its staged database with the same revision
-  (`crates/tp-index/src/store/seed.rs`).
+- A worktree seed stamps its staged database with the same revision and skips a
+  member index of another one (`crates/tp-index/src/store/seed.rs`).
+- The [router sweep](runtime-contract.md#cache-and-daemon) removes an index of an
+  older revision that no daemon has reopened.
 
 New databases use `auto_vacuum=INCREMENTAL`; a discarded database gets one
 `VACUUM` after its tables are dropped, which also returns its old pages.
+
+## Stored once
+
+Source text lives only in `contents`, and values shared by many rows are interned:
+
+- `regions` holds spans; readers cut the text from `contents`
+  (`crates/tp-index/src/store/region_bodies.rs`). `documents` is a contentless FTS5
+  table, so its columns read back as NULL.
+- `extraction_cache.facts` is a zstd frame of the extraction's JSON
+  (`crates/tp-index/src/store/extraction_blob.rs`).
+- `occurrences` refers to distinct candidate lists in `candidate_sets` and to
+  `provenances`. Queries that need either column read the `occurrence_facts` view.
+  Staged builds and in-memory views keep both inline, because resolvers rewrite them.
+- A publication that runs `optimize` also drops candidate lists no occurrence uses.
+
+A seed copies only extraction facts, up to 512 MiB as stored, and embeddings. The
+embeddings copy stops 250 ms before the seed deadline, so the facts still publish.
 
 ## Corruption recovery
 

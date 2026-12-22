@@ -230,7 +230,7 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     }
 
     let mut stmt = store.conn.prepare(
-        "SELECT o.target,o.candidates FROM occurrences o JOIN files f ON f.id=o.file_id
+        "SELECT o.target,o.candidates FROM occurrence_facts o JOIN files f ON f.id=o.file_id
          WHERE f.path=?1 AND f.revision=?2 AND o.role='xenforo_extension_implementation'
            AND o.start<?4 AND ?3<o.end ORDER BY o.start,o.end,o.id LIMIT ?5",
     )?;

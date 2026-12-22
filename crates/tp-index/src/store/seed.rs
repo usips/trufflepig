@@ -5,9 +5,9 @@
 //! Seeding never writes to stdout or stderr: each attempt that does work is
 //! recorded in `<worktree cache>/seed-outcome.json` ([`read_seed_outcome`]).
 
-use super::live_index;
+use super::{live_index, schema};
 use crate::index_error::{IndexContext, IndexError, Result};
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -20,13 +20,16 @@ use std::{
 use tp_kernel::{coded_error::format_chain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
-/// Source indexes above this size are not worth copying at request time.
-pub const MAX_SEED_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Stored extraction facts above this size are not worth copying at request time.
+/// Only facts are bounded: the rest of a member's index is never copied.
+pub const MAX_SEED_FACT_BYTES: u64 = 512 * 1024 * 1024;
 const INDEX_NAME: &str = "index.sqlite3";
 const EMBEDDINGS_NAME: &str = "embeddings.sqlite";
 const SEED_SUFFIX: &str = ".seed";
 const OUTCOME_NAME: &str = "seed-outcome.json";
 const SEED_DEADLINE: Duration = Duration::from_secs(2);
+/// Time kept back from the embeddings copy so staged facts still publish.
+const SEED_PUBLISH_RESERVE: Duration = Duration::from_millis(250);
 const SKIPPED_SEED_MEMO_TTL: Duration = Duration::from_secs(5);
 const MAX_SEED_OUTCOME_BYTES: u64 = 16 * 1024;
 const SEED_MEMO_VERSION: u8 = 1;
@@ -90,22 +93,22 @@ pub fn ensure_seeded(
         member_cache,
         worktree_root,
         worktree_cache,
-        MAX_SEED_SOURCE_BYTES,
+        MAX_SEED_FACT_BYTES,
     )
 }
 
-/// `ensure_seeded` with an explicit source-size bound, for tests.
+/// `ensure_seeded` with an explicit facts-size bound, for tests.
 pub fn ensure_seeded_with_limit(
     member_cache: &Path,
     worktree_root: &Path,
     worktree_cache: &Path,
-    max_source_bytes: u64,
+    max_fact_bytes: u64,
 ) -> SeedOutcome {
     ensure_seeded_with_deadline(
         member_cache,
         worktree_root,
         worktree_cache,
-        max_source_bytes,
+        max_fact_bytes,
         &QueryDeadline::after(SEED_DEADLINE),
     )
 }
@@ -168,7 +171,7 @@ pub fn ensure_seeded_within(
         member_cache,
         worktree_root,
         worktree_cache,
-        MAX_SEED_SOURCE_BYTES,
+        MAX_SEED_FACT_BYTES,
         &seed_deadline,
         identity.as_ref(),
         Some(caller),
@@ -179,14 +182,14 @@ fn ensure_seeded_with_deadline(
     member_cache: &Path,
     worktree_root: &Path,
     worktree_cache: &Path,
-    max_source_bytes: u64,
+    max_fact_bytes: u64,
     deadline: &QueryDeadline,
 ) -> SeedOutcome {
     ensure_seeded_recorded(
         member_cache,
         worktree_root,
         worktree_cache,
-        max_source_bytes,
+        max_fact_bytes,
         deadline,
         None,
         None,
@@ -197,7 +200,7 @@ fn ensure_seeded_recorded(
     member_cache: &Path,
     worktree_root: &Path,
     worktree_cache: &Path,
-    max_source_bytes: u64,
+    max_fact_bytes: u64,
     deadline: &QueryDeadline,
     memo_identity: Option<&SeedMemoIdentity>,
     caller_deadline: Option<&QueryDeadline>,
@@ -210,7 +213,7 @@ fn ensure_seeded_recorded(
         member_cache,
         worktree_root,
         worktree_cache,
-        max_source_bytes,
+        max_fact_bytes,
         deadline,
         &mut record,
     ) {
@@ -379,7 +382,8 @@ fn skipped_outcome(reason: &str) -> Option<SeedOutcome> {
     Some(SeedOutcome::Skipped(match reason {
         "member cache has no index" => "member cache has no index",
         "index writer lease is held" => "index writer lease is held",
-        "source index exceeds seed limit" => "source index exceeds seed limit",
+        "member facts exceed seed limit" => "member facts exceed seed limit",
+        "member index has another schema" => "member index has another schema",
         "insufficient free space" => "insufficient free space",
         "seed failed" => "seed failed",
         _ => return None,
@@ -403,7 +407,7 @@ fn seed(
     member_cache: &Path,
     worktree_root: &Path,
     worktree_cache: &Path,
-    max_source_bytes: u64,
+    max_fact_bytes: u64,
     deadline: &QueryDeadline,
     record: &mut Value,
 ) -> Result<SeedOutcome> {
@@ -433,12 +437,14 @@ fn seed(
         if destination.exists() {
             return Ok(SeedOutcome::Present);
         }
-        let source_bytes =
-            file_size(&source)? + file_size(&member_cache.join("index.sqlite3-wal"))?;
-        if source_bytes > max_source_bytes {
-            return Ok(SeedOutcome::Skipped("source index exceeds seed limit"));
+        let Some(fact_bytes) = seedable_fact_bytes(&source, deadline)? else {
+            return Ok(SeedOutcome::Skipped("member index has another schema"));
+        };
+        if fact_bytes > max_fact_bytes {
+            return Ok(SeedOutcome::Skipped("member facts exceed seed limit"));
         }
-        if fs2::available_space(worktree_cache)? < source_bytes.saturating_mul(2) {
+        let copied_bytes = fact_bytes + file_size(&member_cache.join(EMBEDDINGS_NAME))?;
+        if fs2::available_space(worktree_cache)? < copied_bytes.saturating_mul(2) {
             return Ok(SeedOutcome::Skipped("insufficient free space"));
         }
         let root = worktree_root
@@ -446,7 +452,10 @@ fn seed(
             .context("canonicalize worktree root")?;
         let extraction_rows = copy_extraction_facts(&source, &root, worktree_cache, deadline)?;
         ensure_seed_deadline(deadline)?;
-        let embeddings = match copy_embeddings(member_cache, worktree_cache, deadline) {
+        // Embeddings can outgrow the budget; without them the facts still save every parse.
+        let embeddings_deadline =
+            deadline.capped(deadline.remaining().saturating_sub(SEED_PUBLISH_RESERVE));
+        let embeddings = match copy_embeddings(member_cache, worktree_cache, &embeddings_deadline) {
             Ok(copied) => copied,
             Err(error) => {
                 if deadline.expired() {
@@ -484,6 +493,31 @@ fn seed(
         remove_partial_files(worktree_cache);
     }
     result
+}
+
+/// Bytes of extraction facts a seed would copy from the member's index, or
+/// `None` when its schema revision, and so its facts encoding, is another one.
+fn seedable_fact_bytes(source: &Path, deadline: &QueryDeadline) -> Result<Option<u64>> {
+    let conn = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    refresh_seed_busy_timeout(&conn, deadline)?;
+    let progress_deadline = deadline.clone();
+    conn.progress_handler(
+        SQLITE_PROGRESS_STEPS,
+        Some(move || progress_deadline.expired()),
+    )?;
+    if live_index::stored_revision(&conn)? != schema::INDEX_SCHEMA_REVISION {
+        return Ok(None);
+    }
+    // `length` of a blob column reads the row header, never the blob.
+    let bytes: i64 = conn.query_row(
+        "SELECT coalesce(sum(length(facts)),0) FROM extraction_cache",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(Some(u64::try_from(bytes)?))
 }
 
 /// Same lease as `Store::index`, so a racing daemon's first scan waits for the seed.

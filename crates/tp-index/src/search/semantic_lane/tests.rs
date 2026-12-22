@@ -185,7 +185,7 @@ fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
     cache_vector(cache.path(), "y", &vector);
     let original_bodies = store
         .conn
-        .prepare("SELECT body FROM regions")?
+        .prepare("SELECT CAST(substr(c.bytes,r.start+1,r.end-r.start) AS TEXT) FROM regions r JOIN files f ON f.id=r.file_id JOIN contents c ON c.revision=f.revision")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for body in &original_bodies {
@@ -201,14 +201,13 @@ fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
     let transaction = store.conn.transaction()?;
     for start in 0..MANY_REGIONS {
         transaction.execute(
-            "INSERT INTO regions(file_id,start,end,name,kind,body) VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO regions(file_id,start,end,name,kind) VALUES(?1,?2,?3,?4,?5)",
             rusqlite::params![
                 many_file_id,
                 start as i64,
                 (start + 1) as i64,
                 "synthetic",
-                "synthetic",
-                "x"
+                "synthetic"
             ],
         )?;
     }
@@ -223,8 +222,8 @@ fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
     )?;
     let other_file_id = transaction.last_insert_rowid();
     transaction.execute(
-        "INSERT INTO regions(file_id,start,end,name,kind,body) VALUES(?1,0,1,?2,?3,?4)",
-        rusqlite::params![other_file_id, "other.txt", "file", "y"],
+        "INSERT INTO regions(file_id,start,end,name,kind) VALUES(?1,0,1,?2,?3)",
+        rusqlite::params![other_file_id, "other.txt", "file"],
     )?;
     transaction.commit()?;
 

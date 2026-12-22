@@ -150,7 +150,7 @@ fn collect_priority_sites(
                        WHERE t.file_id=o.file_id AND t.kind='module' AND t.name IN ('tests','test')
                          AND t.start<=o.start AND t.end>=o.end),
                 (SELECT t.kind FROM definitions t WHERE t.id=o.target)
-         FROM occurrences o
+         FROM occurrence_facts o
          JOIN files f ON f.id=o.file_id
          JOIN contents c ON c.revision=f.revision
          WHERE o.name=?1{}

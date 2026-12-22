@@ -2,6 +2,7 @@
 //! removed files and of each differing (file, table) pair are deleted by
 //! `file_id` and reinserted from the staged index in live id space.
 use super::fact_digest::translate_candidates;
+use super::occurrence_interning::{intern_candidates, intern_provenance};
 use super::publication_diff::PublicationDiff;
 use crate::index_error::Result;
 use crate::store::scan::{extraction_cache_version, grammar};
@@ -123,7 +124,7 @@ fn write_occurrences(tx: &Connection, diff: &PublicationDiff, index: usize) -> R
         "SELECT name,start,end,role,target,candidates,provenance FROM staged.occurrences WHERE file_id=?1 ORDER BY id",
     )?;
     let mut insert = tx.prepare_cached(
-        "INSERT INTO main.occurrences(file_id,name,start,end,role,target,candidates,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO main.occurrences(file_id,name,start,end,role,target,candidate_set,provenance_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
     )?;
     let mut candidates = String::new();
     let mut rows = select.query([file.id])?;
@@ -140,8 +141,8 @@ fn write_occurrences(tx: &Connection, diff: &PublicationDiff, index: usize) -> R
             row.get::<_, i64>(2)?,
             row.get::<_, String>(3)?,
             diff.definitions.get_optional(row.get(4)?)?,
-            candidates,
-            row.get::<_, String>(6)?
+            intern_candidates(tx, &candidates)?,
+            intern_provenance(tx, &row.get::<_, String>(6)?)?
         ])?;
     }
     Ok(())
@@ -174,11 +175,11 @@ fn write_relationships(tx: &Connection, diff: &PublicationDiff, index: usize) ->
 fn write_regions(tx: &Connection, diff: &PublicationDiff, index: usize) -> Result<usize> {
     let file = &diff.files[index];
     let mut select = tx.prepare_cached(
-        "SELECT r.start,r.end,r.name,r.kind,r.body,d.name,d.expanded,d.body,d.path
+        "SELECT r.start,r.end,r.name,r.kind,d.name,d.expanded,d.body,d.path
          FROM staged.regions r JOIN staged.documents d ON d.id=r.id WHERE r.file_id=?1 ORDER BY r.id",
     )?;
     let mut region = tx.prepare_cached(
-        "INSERT INTO main.regions(file_id,start,end,name,kind,body) VALUES(?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO main.regions(file_id,start,end,name,kind) VALUES(?1,?2,?3,?4,?5)",
     )?;
     let mut document = tx.prepare_cached(
         "INSERT INTO main.documents(rowid,name,expanded,body,path) VALUES(?1,?2,?3,?4,?5)",
@@ -191,15 +192,14 @@ fn write_regions(tx: &Connection, diff: &PublicationDiff, index: usize) -> Resul
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?
+            row.get::<_, String>(3)?
         ])?;
         document.execute(params![
             id,
+            row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, String>(8)?
+            row.get::<_, String>(7)?
         ])?;
         inserted += 1;
     }

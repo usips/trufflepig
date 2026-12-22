@@ -9,6 +9,7 @@ pub use client_identity::request_context;
 mod dispatch;
 pub mod emission;
 mod emitted_evidence;
+mod implicit_root;
 mod retry;
 mod root_daemon;
 mod stateless_dispatch;
@@ -113,10 +114,13 @@ fn direct_with_deadline(
             ));
         }
     }
-    let root = options
+    let start = options
         .root
         .canonicalize()
         .with_coded_context(|| coded!(InvalidRoot, "cannot open repository root"))?;
+    let mut selected = options.clone();
+    let root = implicit_root::select(&mut selected, start)?;
+    let options = &selected;
     let cache = cache_path(&root, options.cache.as_deref())?;
     if options.no_cache && stateless_dispatch::eligible(options) {
         return stateless_dispatch::run(&root, &cache, options, &deadline.capped(QUERY_DEADLINE));

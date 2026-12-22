@@ -1,3 +1,4 @@
+use crate::store::extraction_blob::{decode_extraction, encode_extraction};
 use crate::store::{Store, live_index, php_resolver, scan, schema};
 use rusqlite::{Connection, params};
 use tp_extract::{Extraction, Occurrence, php_markers::MARKER_KIND};
@@ -36,15 +37,16 @@ fn inheritance_cache_fixture() -> InheritanceCacheFixture {
     }
 }
 
-fn php_cache_facts(store: &Store, revision: &str, version: i64) -> String {
-    store
+fn php_cache_facts(store: &Store, revision: &str, version: i64) -> Extraction {
+    let facts: Vec<u8> = store
         .conn
         .query_row(
             "SELECT facts FROM extraction_cache WHERE revision=?1 AND grammar='php' AND version=?2",
             params![revision, version],
             |row| row.get(0),
         )
-        .unwrap()
+        .unwrap();
+    decode_extraction(&facts).unwrap()
 }
 
 fn php_marker_count(extraction: &Extraction) -> usize {
@@ -86,19 +88,14 @@ fn extraction_revision_rebuilds_markerless_php_cache_facts() {
         .conn
         .execute(
             "INSERT INTO extraction_cache(revision,grammar,version,facts) VALUES(?1,'php',?2,?3)",
-            params![
-                revision,
-                prior_version,
-                serde_json::to_string(&stale).unwrap()
-            ],
+            params![revision, prior_version, encode_extraction(&stale).unwrap()],
         )
         .unwrap();
 
     fixture.store.index().unwrap();
 
     let current_version = scan::extraction_cache_version();
-    let refreshed: Extraction =
-        serde_json::from_str(&php_cache_facts(&fixture.store, &revision, current_version)).unwrap();
+    let refreshed = php_cache_facts(&fixture.store, &revision, current_version);
     assert!(
         php_marker_count(&refreshed) > 0,
         "the upgraded extraction contract must re-extract missing PHP markers"
@@ -162,8 +159,7 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
     let generation = fixture.store.generation().unwrap();
     let cache_version = scan::extraction_cache_version();
     let revision = blake3::hash(CHILD_SOURCE.as_bytes()).to_hex().to_string();
-    let mut extraction: Extraction =
-        serde_json::from_str(&php_cache_facts(&fixture.store, &revision, cache_version)).unwrap();
+    let mut extraction = php_cache_facts(&fixture.store, &revision, cache_version);
     extraction.occurrences.push(Occurrence {
         name: "resolver_revision_cache_probe".into(),
         start: 0,
@@ -178,7 +174,7 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         .conn
         .execute(
             "UPDATE extraction_cache SET facts=?1 WHERE revision=?2 AND grammar='php' AND version=?3",
-            params![serde_json::to_string(&extraction).unwrap(), revision, cache_version],
+            params![encode_extraction(&extraction).unwrap(), revision, cache_version],
         )
         .unwrap();
 
@@ -215,7 +211,7 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         .store
         .conn
         .query_row(
-            "SELECT count(*) FROM occurrences o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='reference' AND o.provenance='test_fixture' AND o.name='resolver_revision_cache_probe'",
+            "SELECT count(*) FROM occurrence_facts o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='reference' AND o.provenance='test_fixture' AND o.name='resolver_revision_cache_probe'",
             [CHILD_PATH],
             |row| row.get(0),
         )

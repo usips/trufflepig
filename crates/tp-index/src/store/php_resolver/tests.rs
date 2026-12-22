@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 fn fixture() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
-    crate::store::schema::create(&connection).unwrap();
+    crate::store::schema::create_in_memory(&connection).unwrap();
     connection
 }
 

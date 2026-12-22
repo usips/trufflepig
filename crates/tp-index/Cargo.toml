@@ -27,6 +27,7 @@ thiserror.workspace = true
 tree-sitter.workspace = true
 tree-sitter-php.workspace = true
 uuid.workspace = true
+zstd.workspace = true
 tp-extract.workspace = true
 tp-kernel.workspace = true
 tp-runtime.workspace = true
