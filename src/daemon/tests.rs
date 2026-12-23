@@ -1,7 +1,7 @@
 use super::AdmissionTier::Root;
 use super::reconciler::{
-    DEBOUNCE, MAX_DEBOUNCE, RECONCILE_INTERVAL, ReconcileSchedule, WATCHED_RECONCILE_INTERVAL,
-    indexed_path,
+    DEBOUNCE, MAX_DEBOUNCE, MAX_PACING, RECONCILE_INTERVAL, ReconcileSchedule,
+    WATCHED_RECONCILE_INTERVAL, indexed_path,
 };
 use super::*;
 use std::sync::{Arc, Barrier};
@@ -106,6 +106,48 @@ fn daemon_reconciliation_has_debounce_deadline_and_periodic_recovery() {
     let mut watched = ReconcileSchedule::new(start, WATCHED_RECONCILE_INTERVAL);
     assert!(!watched.due(start + RECONCILE_INTERVAL, false));
     assert!(watched.due(start + WATCHED_RECONCILE_INTERVAL, false));
+}
+
+#[test]
+fn steady_edits_are_paced_by_the_last_pass() {
+    let start = Instant::now();
+    let pass = Duration::from_secs(1);
+    let mut schedule = ReconcileSchedule::new(start, WATCHED_RECONCILE_INTERVAL);
+    schedule.completed(start, pass);
+    assert!(!schedule.due(start + DEBOUNCE, true));
+    assert!(!schedule.due(start + pass * 3 - DEBOUNCE, true));
+    assert!(
+        schedule.due(start + pass * 3, false),
+        "one quiet period is enough"
+    );
+
+    schedule.completed(start, Duration::from_secs(60));
+    assert!(!schedule.due(start + MAX_PACING - DEBOUNCE, true));
+    assert!(schedule.due(start + MAX_PACING, false));
+
+    schedule.completed(start, pass);
+    let idle = start + pass * 30;
+    assert!(!schedule.due(idle, true));
+    assert!(
+        schedule.due(idle + DEBOUNCE, false),
+        "an edit after a pause waits only for its debounce"
+    );
+}
+
+#[test]
+fn a_republish_request_lifts_pacing_but_not_the_debounce() {
+    let start = Instant::now();
+    let mut schedule = ReconcileSchedule::new(start, RECONCILE_INTERVAL);
+    schedule.completed(start, Duration::from_secs(60));
+    let asked = start + Duration::from_secs(1);
+    assert!(!schedule.due(asked, true));
+    schedule.republish_requested(asked);
+    assert!(!schedule.due(asked + DEBOUNCE / 2, false));
+    assert!(schedule.due(asked + DEBOUNCE, false));
+
+    let mut unwatched = ReconcileSchedule::new(start, RECONCILE_INTERVAL);
+    unwatched.republish_requested(start);
+    assert!(unwatched.due(start + DEBOUNCE, false));
 }
 
 #[test]

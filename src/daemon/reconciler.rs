@@ -31,6 +31,11 @@ pub(super) const MAX_WATCHED_DIRS: usize = 4_096;
 const CREATED_DIR_QUEUE: usize = 256;
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(75);
 pub(super) const MAX_DEBOUNCE: Duration = Duration::from_secs(1);
+/// The pause after a pass, as a multiple of its duration, before watch events
+/// start another: maintenance under steady edits uses about a quarter of a thread.
+const PACING_FACTOR: u32 = 3;
+/// Longest pause between passes, so freshness wins once passes are slow.
+pub(super) const MAX_PACING: Duration = Duration::from_secs(10);
 /// Pause between maintenance ticks while a change waits out its debounce, or
 /// while the spool cannot be watched.
 const MAINTENANCE_TICK: Duration = Duration::from_millis(20);
@@ -45,6 +50,8 @@ pub(super) struct ReconcileSchedule {
     last_reconcile: Instant,
     first_event: Option<Instant>,
     latest_event: Option<Instant>,
+    /// Watch events wait until this instant; a republish request does not.
+    paced_until: Instant,
 }
 
 impl ReconcileSchedule {
@@ -54,6 +61,7 @@ impl ReconcileSchedule {
             last_reconcile: now,
             first_event: None,
             latest_event: None,
+            paced_until: now,
         }
     }
 
@@ -62,13 +70,14 @@ impl ReconcileSchedule {
             self.first_event.get_or_insert(now);
             self.latest_event = Some(now);
         }
-        now.duration_since(self.last_reconcile) >= self.interval
-            || self
-                .latest_event
-                .is_some_and(|time| now.duration_since(time) >= DEBOUNCE)
-            || self
-                .first_event
-                .is_some_and(|time| now.duration_since(time) >= MAX_DEBOUNCE)
+        if now.duration_since(self.last_reconcile) >= self.interval {
+            return true;
+        }
+        let settled = |event: Option<Instant>, wait| {
+            event.is_some_and(|time| now.duration_since(time) >= wait)
+        };
+        now >= self.paced_until
+            && (settled(self.latest_event, DEBOUNCE) || settled(self.first_event, MAX_DEBOUNCE))
     }
 
     /// Whether a change is waiting for its debounce.
@@ -76,8 +85,17 @@ impl ReconcileSchedule {
         self.first_event.is_some()
     }
 
-    fn completed(&mut self) {
-        self.last_reconcile = Instant::now();
+    /// Lifts pacing for a reader waiting on a republish, which also proves the
+    /// index is behind the tree when no watcher said so.
+    pub(super) fn republish_requested(&mut self, now: Instant) {
+        self.paced_until = now;
+        self.first_event.get_or_insert(now);
+        self.latest_event.get_or_insert(now);
+    }
+
+    pub(super) fn completed(&mut self, now: Instant, pass: Duration) {
+        self.last_reconcile = now;
+        self.paced_until = now + pass.saturating_mul(PACING_FACTOR).min(MAX_PACING);
         self.first_event = None;
         self.latest_event = None;
     }
@@ -358,6 +376,9 @@ pub(super) fn run<H: DaemonHandler>(
             watcher = None;
             schedule.interval = RECONCILE_INTERVAL;
         }
+        if tp_index::store::take_republish_request(&maintenance.cache) {
+            schedule.republish_requested(Instant::now());
+        }
         if schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel)) {
             if maintenance.watching && !maintenance.root.is_dir() {
                 eprintln!(
@@ -367,6 +388,7 @@ pub(super) fn run<H: DaemonHandler>(
                 state.stop();
                 return;
             }
+            let started = Instant::now();
             let Some(reconciled) = survive(state, || handler.reconcile()) else {
                 return;
             };
@@ -376,7 +398,7 @@ pub(super) fn run<H: DaemonHandler>(
                 );
             }
             trim_allocator();
-            schedule.completed();
+            schedule.completed(Instant::now(), started.elapsed());
         }
         if let Some(spool) = &mut maintenance.spool {
             super::server::dispatch_spooled(spool, handler, admission, state);
