@@ -28,6 +28,8 @@ SLOW_SECONDS = 3.0
 RECENT_LIMIT = 8
 PENDING_LIMIT = 8
 PENDING_TIMEOUT_SECONDS = 2.5
+# Below the hook's own 2.5 s limit, so a slow poll is audited instead of killed unseen.
+HOOK_PENDING_TIMEOUT_SECONDS = 2.0
 TRUFFLEPIG = os.environ.get("TRUFFLEPIG_BINARY", "trufflepig")
 FLAGS_WITH_VALUES = {
     "--root", "--workspace", "--member", "--cache", "-b", "--budget", "-n",
@@ -41,8 +43,9 @@ FLAGS_WITH_VALUES = {
 HARNESS_LABEL = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 # Board subverbs the lifecycle hooks run; audited as "hook:VERB" so agent recent-call lists skip them.
 HOOK_BOARD_VERBS = {"pending", "bye"}
-# Successful subverbs that open a Board session whose bye a lifecycle hook may later send.
-SESSION_BOARD_VERBS = {"hello", "claim"}
+# Successful subverbs that make this session a Board actor: it polls notices, and a
+# lifecycle hook may later send its bye.
+SESSION_BOARD_VERBS = {"hello", "claim", "post", "new"}
 
 
 def state_dir() -> Path:
@@ -273,7 +276,7 @@ def successful_output(stdout: bytes, stderr: bytes, exit_code: int,
 def track_board_session(harness: str, session: str | None, verb: str,
                         words: list[str], exit_code: int, *,
                         hook_call: bool = False) -> None:
-    """Mark sessions that said hello or claimed; a successful bye clears the mark."""
+    """Mark sessions that wrote to the Board; a successful bye clears the mark."""
     subverb = words[1] if verb == "board" and len(words) > 1 else None
     if not session or exit_code != 0 or subverb not in SESSION_BOARD_VERBS | {"bye"}:
         return
@@ -379,18 +382,24 @@ def main() -> int:
     if feedback_report:
         environment["TRUFFLEPIG_AGENT_STEER"] = steering_mode(harness)
 
+    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
+                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
+    timeout = HOOK_PENDING_TIMEOUT_SECONDS if hook_call and words[1] == "pending" else None
     started = time.monotonic()
     try:
-        completed = subprocess.run(command, capture_output=True, check=False, env=environment)
+        completed = subprocess.run(command, capture_output=True, check=False, env=environment,
+                                   timeout=timeout)
         exit_code = completed.returncode
         stdout, stderr = completed.stdout, completed.stderr
     except FileNotFoundError:
         exit_code = 127
         stdout = b""
         stderr = f"trufflepig-agent: {TRUFFLEPIG} not found on PATH\n".encode()
+    except subprocess.TimeoutExpired:
+        exit_code = 124
+        stdout = b""
+        stderr = f"timed_out: no notice answer within {timeout} s\n".encode()
     elapsed = time.monotonic() - started
-    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
-                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
     track_board_session(harness, session, verb, words, exit_code, hook_call=hook_call)
 
     response: dict = {}
@@ -408,10 +417,13 @@ def main() -> int:
     is_pending_query = verb == "board" and len(words) > 1 and words[1] == "pending"
     audit_verb = f"hook:{words[1]}" if hook_call else verb
     parsed_success = successful_output(stdout, stderr, exit_code, argv, verb, words)
+    notice_ms = None
     if (session and parsed_success is not None and not is_pending_query and not hook_call
             and delivers_pending_notices(harness, values)
             and "board_pending" not in parsed_success):
+        polling = time.monotonic()
         pending_result = poll_board_notices(harness, session, values.get("--session"))
+        notice_ms = int((time.monotonic() - polling) * 1000)
         if pending_result is not None:
             pending, notices = pending_result
             visible_stdout = append_pending_output(stdout, parsed_success, pending, notices)
@@ -428,6 +440,8 @@ def main() -> int:
     if isinstance(response.get("error"), str):
         error_text = response["error"]
     stderr_head = stderr.decode("utf-8", "replace").strip()[:300]
+    if exit_code != 0 and not error_text:
+        error_text = stderr_head  # lines output reports a failure on stderr only
     coverage = coverage_summary(response)
 
     fingerprint = hashlib.blake2s(" ".join([verb, *words[1:]]).encode(), digest_size=8).hexdigest()
@@ -462,6 +476,8 @@ def main() -> int:
         signals.append("semantic_degraded")
     if any(m.get("rerank_status") == "unavailable" for m in coverage.values()):
         signals.append("rerank_unavailable")
+    if notice_ms is not None and notice_ms >= PENDING_TIMEOUT_SECONDS * 1000:
+        signals.append("notice_timeout")
     if elapsed > SLOW_SECONDS:
         signals.append("slow")
     if repeat_count >= 1 and verb in ("search", "refs", "map"):
@@ -481,6 +497,7 @@ def main() -> int:
         "options": audit_options(verb, values),
         "exit_code": exit_code,
         "elapsed_ms": int(elapsed * 1000),
+        "notice_ms": notice_ms,
         "status": status,
         "error": error_prefix(error_text) if private_audit else error_text[:300],
         "stderr": error_prefix(stderr_head) if private_audit else stderr_head,

@@ -18,6 +18,7 @@ class NoticeStateWriteTests(unittest.TestCase):
         self.state = Path(scratch.name) / "claude-notices"
 
     def test_rate_limited_poll_and_watermark_read_do_not_rewrite_state(self):
+        notices.remember_board_session(actor="claude/s", state_dir=self.state, now=999.0)
         with mock.patch.object(notices, "_write_state", wraps=notices._write_state) as write:
             self.assertTrue(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1000.0))
             self.assertEqual(write.call_count, 1)
@@ -26,6 +27,14 @@ class NoticeStateWriteTests(unittest.TestCase):
             self.assertEqual(write.call_count, 1)
             self.assertTrue(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1061.0))
             self.assertEqual(write.call_count, 2)
+
+    def test_only_board_actors_poll(self):
+        self.assertFalse(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1000.0))
+        notices.remember_board_session(actor="claude/s", state_dir=self.state, now=1001.0)
+        self.assertTrue(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1002.0))
+        self.assertFalse(notices.should_poll_pending(actor="claude/other", state_dir=self.state, now=1002.0))
+        notices.forget_board_session(actor="claude/s", state_dir=self.state)
+        self.assertFalse(notices.should_poll_pending(actor="claude/s", state_dir=self.state, now=1100.0))
 
     def test_non_owner_bye_check_does_not_rewrite_state(self):
         notices.remember_board_session(

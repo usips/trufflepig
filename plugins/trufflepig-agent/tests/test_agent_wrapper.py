@@ -18,7 +18,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "bin"))
 from trufflepig_audit_response import parse_lines_response  # noqa: E402
 from trufflepig_board_audit import audit_arguments  # noqa: E402
-from trufflepig_board_notices import board_session_known, pending_after  # noqa: E402
+from trufflepig_board_notices import board_session_known, pending_after, remember_board_session  # noqa: E402
 
 
 class HarnessResolutionTests(unittest.TestCase):
@@ -252,6 +252,12 @@ sys.exit(exit_code)
     def capture(self):
         return json.loads((self.root / "capture.json").read_text())
 
+    def join_board(self, session, harness="codex"):
+        """Mark `session` as a Board actor, as a successful `board hello` does."""
+        folder = "claude-notices" if harness == "claude" else "board-notices"
+        remember_board_session(actor=f"{harness}/{session}",
+                               state_dir=self.root / "state/trufflepig" / folder)
+
     def pending_calls(self):
         path = self.root / "capture.json.pending"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -293,6 +299,8 @@ sys.exit(exit_code)
 
     def test_inherited_claude_session_never_claims_parent_notices(self):
         self.env.update(CLAUDECODE="1", TRUFFLEPIG_CLAUDE_SESSION="parent-session")
+        self.join_board("parent-session", "claude")
+        self.join_board("claude-agent-stable", "claude")
         self.run_wrapper("search", "x")
         self.assertEqual(self.record("claude")["session"], "parent-session")
         self.assertEqual(self.pending_calls(), [])
@@ -302,6 +310,29 @@ sys.exit(exit_code)
         calls = self.pending_calls()
         self.assertEqual(len(calls), 1)
         self.assertNotIn("--session", calls[0])
+
+    def test_sessions_that_never_used_the_board_are_not_polled(self):
+        self.run_wrapper("search", "x")
+        self.assertEqual(self.pending_calls(), [])
+        self.assertLess(self.record()["notice_ms"], 1000)
+        self.run_wrapper("board", "post", "P1", "note", "hi")
+        self.assertEqual(len(self.pending_calls()), 1)
+
+    def test_a_slow_hook_poll_is_audited_instead_of_lost(self):
+        self.fake.write_text("#!/bin/sh\nexec sleep 20\n")
+        self.env["TRUFFLEPIG_AGENT_HOOK"] = "1"
+        result = self.run_wrapper("board", "pending")
+        self.assertEqual(result.returncode, 124)
+        record = self.record()
+        self.assertEqual((record["verb"], record["error"]), ("hook:pending", "timed_out:"))
+
+    def test_failures_on_stderr_alone_fill_the_audit_error(self):
+        self.env.update(RESPONSE="", STDERR="invalid_actor: pending requires a known board actor\n", EXIT="2")
+        self.run_wrapper("board", "pending")
+        self.assertEqual(self.record()["error"], "invalid_actor:")
+        self.env["STDERR"] = "no_definition: no indexed definition named `x`\n"
+        self.run_wrapper("show", "sym:x")
+        self.assertTrue(self.record()["error"].startswith("no_definition: no indexed"))
 
     def test_hook_board_calls_are_audited_apart_and_skip_notice_polling(self):
         self.env["TRUFFLEPIG_AGENT_HOOK"] = "1"
@@ -389,6 +420,7 @@ sys.exit(exit_code)
         self.assertEqual(self.record("codex")["claimed_client"], "human")
 
     def test_environment_overrides_detection(self):
+        self.join_board("explicit")
         self.env.update(TRUFFLEPIG_AGENT_HARNESS="kimi", TRUFFLEPIG_SESSION="explicit")
         self.run_wrapper("search", "x")
         self.assertEqual(self.record("codex")["session"], "explicit")
@@ -400,7 +432,7 @@ sys.exit(exit_code)
         for args, response, stderr, code, expected in (
             (("refs", "x"), "coverage: indexed 1/1; refs 0 sites in 0 files\n", "", "0", True),
             (("map", "README.md"), "coverage: indexed 1/1\n", "", "0", True),
-            (("show", "sym:x"), "", "daemon: no_definition: no indexed definition named `x`\n", "2", True),
+            (("show", "sym:x"), "", "no_definition: no indexed definition named `x`\n", "2", True),
             (("show", "path:a.rs:1-1"), "a.rs lines 1-1\n1\tfn a() {}\nverified: current file\n", "", "0", False),
             (("refs", "x"), hit, "", "0", False),
         ):
@@ -424,6 +456,7 @@ sys.exit(exit_code)
         self.assertEqual(self.record("kimi")["session"], "explicit")
 
     def test_passive_notice_adds_bounded_json_and_uses_a_separate_watermark(self):
+        self.join_board("thread-one")
         now = int(time.time())
         pending = {
             "notices": [{"seq": 24, "kind": "entry", "reason": "question",
@@ -458,6 +491,7 @@ sys.exit(exit_code)
         self.assertEqual(len(self.pending_calls()), 1)
 
     def test_lines_notice_uses_one_fixed_safe_footer(self):
+        self.join_board("thread-one")
         pending = {"notices": [{"seq": 9, "kind": "entry", "reason": "claim",
                                 "entry": {"id": "E9", "kind": "claim", "body": "private"}}],
                    "after": None, "through": 9, "server_now": 1000,
@@ -470,6 +504,7 @@ sys.exit(exit_code)
         self.assertNotIn(b"private", result.stdout)
 
     def test_empty_success_can_carry_notice_footer(self):
+        self.join_board("thread-one")
         pending = {"notices": [{"seq": 9, "kind": "event", "reason": "worker",
                                 "event": {"seq": 9, "kind": "worker", "summary": "private"}}],
                    "after": None, "through": 9, "server_now": 1000,
@@ -481,6 +516,7 @@ sys.exit(exit_code)
                          b"board: 1 pending notice; run trufflepig-agent board pending\n")
 
     def test_pending_failure_or_primary_help_preserves_output(self):
+        self.join_board("thread-one")
         self.env.update(RESPONSE='{"status":"ok","hits":[]}\n', PENDING_EXIT="3",
                         PENDING_STDERR="private router failure\n")
         result = self.run_wrapper("--json", "search", "needle")
@@ -496,6 +532,7 @@ sys.exit(exit_code)
         self.assertEqual(self.pending_calls(), [])
 
     def test_failed_primary_never_attempts_pending(self):
+        self.join_board("thread-one")
         self.env.update(RESPONSE='{"error":"bad flag"}\n', STDERR="diagnostic\n", EXIT="2")
         result = self.run_wrapper("search", "x")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
@@ -503,6 +540,7 @@ sys.exit(exit_code)
         self.assertEqual(self.pending_calls(), [])
 
     def test_invalid_json_success_is_preserved_without_text_footer(self):
+        self.join_board("thread-one")
         self.env["RESPONSE"] = '{"partial":\n'
         result = self.run_wrapper("--json", "search", "x")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
@@ -510,6 +548,7 @@ sys.exit(exit_code)
         self.assertEqual(self.pending_calls(), [])
 
     def test_existing_json_notice_metadata_is_preserved_without_repolling(self):
+        self.join_board("thread-one")
         response = '{"status":"ok","board_pending":{"existing":true}}\n'
         self.env["RESPONSE"] = response
         result = self.run_wrapper("--json", "search", "x")

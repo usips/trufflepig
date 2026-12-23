@@ -3,8 +3,9 @@ import re
 
 LANE_KEYS = {"semantic": "semantic_status", "rerank": "rerank_status"}
 SINGLE_REPO_KEYS = {"indexed", "excluded", "parse_failures", "walk_failures", "truncated", "endpoint"}
-# `next: SET@N`, `next: more SET@N (-n N raises the page size)`, `next: show read:H@B`.
-NEXT_FOOTER = re.compile(r"^next: (?:(?:more|show) )?(\S+)")
+# `next: SET@N`, `next: more SET@N (-n N raises the page size)`, `next: show read:H@B`,
+# `next: show [--member M] path:FILE:A-B`.
+NEXT_FOOTER = re.compile(r"^next: (?:(?:more|show) )?(?:--member \S+ )?(\S+)")
 
 
 # `NAME[@WORKTREE] STATE[ (detail)][ → served from M index (…)][ truncated]`, where the
