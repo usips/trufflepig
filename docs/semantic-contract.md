@@ -188,8 +188,9 @@ diagnostics report residency without attributing whole-process RSS solely to mod
 
 After a model-load failure, the worker retries lazily after 500 ms, doubles the cooldown after each failure,
 and caps it at 30 seconds. The latest load error remains visible while the cooldown is active; a successful
-load clears it. Until then the worker reports `Failed` and answers requests with that error instead of queuing
-them. An ONNX Runtime library that cannot be loaded is refused with the dynamic loader's message before `ort`
+load clears it. Until then the worker reports `Failed` and answers waiting and new requests with that error
+instead of queuing them. A worker that loses an executor thread exits after 30 seconds, and the next request
+starts another. An ONNX Runtime library that cannot be loaded is refused with the dynamic loader's message before `ort`
 opens it. `semantic status` includes the worker's state and errors, and coverage lines print each unavailable
 lane's reason.
 

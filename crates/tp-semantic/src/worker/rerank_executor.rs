@@ -59,6 +59,8 @@ pub(super) struct RerankLane {
     active: bool,
     last_used: Option<Instant>,
     dropped_commands: u64,
+    /// When the executor thread was found gone; it never comes back in this process.
+    executor_lost: Option<Instant>,
     executor_send: SyncSender<RerankExecutorCommand>,
     executor_receive: Receiver<RerankExecutorEvent>,
 }
@@ -85,6 +87,7 @@ impl RerankLane {
             active: false,
             last_used: None,
             dropped_commands: 0,
+            executor_lost: None,
             executor_send,
             executor_receive,
         };
@@ -312,6 +315,7 @@ impl RerankLane {
                 Ok(RerankExecutorEvent::Loaded(Err(error))) => {
                     did_work = true;
                     self.record_load_failure(error, now);
+                    self.drain_queue_with_error();
                 }
                 Ok(RerankExecutorEvent::Completed(completed)) => {
                     let CompletedRerank {
@@ -347,7 +351,9 @@ impl RerankLane {
                     self.loaded = false;
                 }
                 Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) if self.executor_lost.is_some() => break,
                 Err(TryRecvError::Disconnected) => {
+                    self.executor_lost = Some(now);
                     did_work = true;
                     self.active = false;
                     let error = self
@@ -364,8 +370,8 @@ impl RerankLane {
     }
 
     /// Replies `WorkerReply::Error` to every queued connection and drops
-    /// their tickets, used once the executor thread has exited and no
-    /// queued request can ever be dispatched.
+    /// their tickets, used when no queued request can be
+    /// dispatched soon: a load failed or the executor thread has exited.
     fn drain_queue_with_error(&mut self) {
         let message = self
             .load_error
@@ -379,6 +385,10 @@ impl RerankLane {
                 },
             );
         }
+    }
+
+    pub(super) fn executor_lost(&self) -> Option<Instant> {
+        self.executor_lost
     }
 
     /// True when no rerank model is loaded or loading and no rerank work is active or queued.
