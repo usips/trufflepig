@@ -15,3 +15,4 @@ mod board_registration_tests;
 mod board_wait_tests;
 mod board_writer_tests;
 mod project_scope_host_tests;
+mod registration_race_tests;

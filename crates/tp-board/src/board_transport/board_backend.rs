@@ -40,7 +40,7 @@ struct BoardHostShared {
     config: Mutex<BoardConfigCache>,
     backend: Mutex<Option<LocalBoard>>,
     ingestor: Mutex<RepoIngestor>,
-    registrations: Mutex<RepoIdentityCache>,
+    registrations: RepoIdentityCache,
     projects: Mutex<ProjectResolver>,
     sequence: Mutex<EventSeq>,
     changed: Condvar,
