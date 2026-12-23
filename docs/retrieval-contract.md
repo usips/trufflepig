@@ -118,8 +118,8 @@ keeps byte-escaped text verbatim, and never applies to errors or other verbs.
 
 Every stdout response is bounded by `o200k_base` applied to the complete serialized
 response in the selected format, including headers, escaping, metadata, truncation
-notices, and the final newline. The default is 600 tokens; no minimum hit count is promised. A tokenizer
-count is only a guarantee for that tokenizer, not an estimate guaranteed for
+notices, and the final newline. The default is 600 tokens; no minimum hit count is promised. Counts come
+from read-only build-time tables (`crates/tp-runtime/src/output/token_counter.rs`) and equal `tiktoken-rs`. A count is only a guarantee for that tokenizer, not an estimate guaranteed for
 another model. Tiny budgets return a fitting explicit status or no bytes when
 no complete status fits. Pagination has a fresh response budget.
 
