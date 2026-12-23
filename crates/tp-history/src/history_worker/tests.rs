@@ -296,9 +296,9 @@ fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
     let data_version =
         || -> Result<i64> { Ok(observer.query_row("PRAGMA data_version", [], |row| row.get(0))?) };
     std::thread::sleep(2 * POLL_INTERVAL);
-    let idle = (data_version()?, modification_times(&cache)?);
+    let idle = (data_version()?, change_times(&cache)?);
     std::thread::sleep(2 * POLL_INTERVAL + Duration::from_millis(500));
-    assert_eq!((data_version()?, modification_times(&cache)?), idle);
+    assert_eq!((data_version()?, change_times(&cache)?), idle);
     drop(lease);
     receive.recv_timeout(Duration::from_secs(5)).unwrap()?;
     thread.join().unwrap();
@@ -306,14 +306,26 @@ fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
     Ok(())
 }
 
-/// Every file and directory below `path` with its status-change time.
-fn modification_times(path: &Path) -> Result<Vec<(PathBuf, i64, i64)>> {
+/// A file's status-change time, which any write to it moves.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ChangeTime {
+    path: PathBuf,
+    seconds: i64,
+    nanoseconds: i64,
+}
+
+/// Every file and directory below `path`, sorted.
+fn change_times(path: &Path) -> Result<Vec<ChangeTime>> {
     use std::os::unix::fs::MetadataExt;
     let metadata = fs::metadata(path)?;
-    let mut times = vec![(path.to_owned(), metadata.ctime(), metadata.ctime_nsec())];
+    let mut times = vec![ChangeTime {
+        path: path.to_owned(),
+        seconds: metadata.ctime(),
+        nanoseconds: metadata.ctime_nsec(),
+    }];
     if metadata.is_dir() {
         for entry in fs::read_dir(path)? {
-            times.extend(modification_times(&entry?.path())?);
+            times.extend(change_times(&entry?.path())?);
         }
     }
     times.sort_unstable();
