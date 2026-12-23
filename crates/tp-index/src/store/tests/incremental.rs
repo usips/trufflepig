@@ -428,6 +428,41 @@ fn candidate_lists_are_shared_and_pruned_when_documents_compact() {
     assert_eq!(count(&tree, LISTS), 0);
 }
 
+#[test]
+fn restated_files_past_the_read_budget_stage_nothing() {
+    let mut tree = Tree::new(true);
+    let body = "x".repeat(1_900_000);
+    let paths: Vec<String> = (0..10).map(|file| format!("big{file}.txt")).collect();
+    for path in &paths {
+        tree.write(path, &body);
+    }
+    tree.store.index().unwrap();
+    let generation = tree.generation();
+    for path in &paths {
+        tree.write(path, &body);
+    }
+    TEST_SOURCE_READS.set(0);
+    tree.store.index().unwrap();
+    assert_eq!(
+        TEST_SOURCE_READS.get(),
+        paths.len(),
+        "each file is hashed once"
+    );
+    assert_eq!(tree.generation(), generation);
+    tree.store.index().unwrap();
+    assert_eq!(
+        TEST_SOURCE_READS.get(),
+        paths.len(),
+        "the new stats were recorded"
+    );
+
+    let edited = body.replace('x', "y");
+    for path in &paths {
+        tree.write(path, &edited);
+    }
+    tree.check("every large file changed");
+}
+
 /// Provenance names classes and add-ons by content, so an unrelated file that
 /// shifts every staged id leaves PHP rows untouched.
 #[test]

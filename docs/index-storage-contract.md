@@ -65,7 +65,9 @@ Selected-cache refusals (read-only or unopenable caches) are separate; see
 `stat_inode`, and `stat_device` (`crates/tp-index/src/store/scan/file_stat.rs`). A pass first walks
 and stats the tree (`crates/tp-index/src/store/scan/tree_observation.rs`): a file whose stat equals
 the recorded one keeps its published revision without being read or hashed. Other
-files are read and hashed, holding at most 16 MiB before staging. When every file
+published files are read and hashed one at a time; bytes that match the published
+revision are dropped, and at most 16 MiB of changed bytes are held before staging,
+which reads the rest again. When every file
 matches the publication and the fingerprint is unchanged, the pass stages and
 publishes nothing; it only records stats observed for files whose revision stands.
 
