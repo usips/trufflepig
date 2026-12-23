@@ -145,10 +145,10 @@ active or every 30 seconds without one. Watch events are hints that accelerate
 reconciliation; events only inside `.git`, `target`, `node_modules`, or
 `.trufflepig` are ignored, and overflow, watch exhaustion, and missed events
 trigger recovery. After the initial reconcile, a watching daemon's maintenance
-thread runs at nice 10 with idle I/O priority; its request workers do not. Events use a 75 ms quiet period with a one-second maximum debounce; no
-sub-debounce visibility promise applies. The recursive watcher covers the root
-and filters cache events, while the indexing walk prunes ignored/build
-directories. Ignored trees may still consume operating-system watches.
+thread runs at nice 10 with idle I/O priority; its request workers do not. Events use a 75 ms quiet period with a one-second maximum debounce, and wait
+three times the last pass's duration (at most 10 s) after it ends, unless a stale `sym:` read asks for a republish
+(`crates/tp-index/src/store/republish_request.rs`); no sub-debounce visibility promise applies. The recursive watcher covers the root
+and filters cache events, while the indexing walk prunes ignored/build directories. Ignored trees may still consume operating-system watches.
 
 Reconciliation observes ignore rules and relevant configuration/include bytes; module
 candidate resolution runs against the staged files. Cached facts follow the [extraction

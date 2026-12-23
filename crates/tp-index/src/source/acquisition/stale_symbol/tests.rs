@@ -3,7 +3,7 @@ use super::{await_republish, liveness_probe_result};
 use crate::IndexError;
 use crate::search::InvocationDirectory;
 use crate::source::line_span;
-use crate::store::Store;
+use crate::store::{Store, take_republish_request};
 use std::{
     os::unix::net::{UnixListener, UnixStream},
     sync::Arc,
@@ -58,6 +58,10 @@ fn sym_read_falls_back_to_current_bytes() {
     let current = acquire(&store, "sym:target", None, &InvocationDirectory::root()).unwrap();
     assert!(!current.verified);
     assert_eq!(current.freshness, Some("unpublished"));
+    assert!(
+        !take_republish_request(cache.path()),
+        "no daemon serves this index"
+    );
     assert_eq!(
         &current.bytes[current.span.range()],
         b"fn target() -> u8 { 1 }"
@@ -167,6 +171,8 @@ fn stale_republish_wait_obeys_query_deadline() {
         ErrorChain(&error)
     );
     assert!(started.elapsed() < Duration::from_millis(250));
+    assert!(take_republish_request(fixture._cache.path()));
+    assert!(!take_republish_request(fixture._cache.path()));
     assert_eq!(store.generation().unwrap(), fixture.generation);
     drop(fixture.listener);
 }
