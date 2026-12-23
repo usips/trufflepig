@@ -32,9 +32,9 @@ rerank_model_dir = "/absolute/path/to/verified/reranker"
 rerank_gpu_uuid = "GPU-yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy"
 ```
 
-The optional preload remains loaded until the model is released. A CUDA
-provider failure remains visible; provider registration never silently falls
-back to CPU.
+`runtime_library` should name the library's major-version link (`/usr/lib/libonnxruntime.so.1`): a full
+version stops existing at the next package upgrade. The optional preload remains loaded until the model is
+released. A CUDA provider failure remains visible; provider registration never silently falls back to CPU.
 
 `semantic-check` verifies pinned assets, publisher parity, and normalized
 768-value outputs for the provider it actually runs. A CUDA result is admitted
@@ -176,24 +176,23 @@ Every request carries a handshake of protocol version, build id
 (`crates/tp-runtime/src/build_identity.rs:BuildIdentity`), configuration, and model
 fingerprint; the worker answers any other handshake with `handshake_mismatch`.
 
-`semantic worker status` reports whether the per-user worker is running, its
-selected provider and GPU identity, whether the model is loaded, and pending
-work. `semantic worker stop` asks it to release its model and exit. Models stay
-resident for the worker's lifetime unless `inference.toml` sets a positive
-`idle_unload_seconds`; each model then unloads after that idle period and
-reloads on its next request (during which reranking reports `rerank_loading`
-and keeps the fused order). Once both lanes are unloaded and idle for twice
-`idle_unload_seconds` with zero pending work, the worker exits to release host
-allocator and CUDA memory; the next request restarts it. Each model's executor hashes its pinned assets once
-per worker process; a reload hashes a file again only when its device, inode,
-size, or modification time changed. Status and diagnostics report residency
-without attributing whole-process RSS solely to model tensors.
+`semantic worker status` reports whether the per-user worker is running, its selected provider and GPU
+identity, whether the model is loaded, and pending work. `semantic worker stop` asks it to release its model
+and exit. Models stay resident for the worker's lifetime unless `inference.toml` sets a positive
+`idle_unload_seconds`; each model then unloads after that idle period and reloads on its next request (during
+which reranking reports `rerank_loading` and keeps the fused order). Once both lanes are unloaded and idle for
+twice `idle_unload_seconds` with zero pending work, the worker exits to release host allocator and CUDA
+memory; the next request restarts it. Each model's executor hashes its pinned assets once per worker process;
+a reload hashes a file again only when its device, inode, size, or modification time changed. Status and
+diagnostics report residency without attributing whole-process RSS solely to model tensors.
 
-After a model-load failure, the worker retries lazily after 500 ms, doubles the
-cooldown after each failure, and caps it at 30 seconds. The latest load error
-remains visible while the cooldown is active; a successful load clears it.
+After a model-load failure, the worker retries lazily after 500 ms, doubles the cooldown after each failure,
+and caps it at 30 seconds. The latest load error remains visible while the cooldown is active; a successful
+load clears it. Until then the worker reports `Failed` and answers requests with that error instead of queuing
+them. An ONNX Runtime library that cannot be loaded is refused with the dynamic loader's message before `ort`
+opens it. `semantic status` includes the worker's state and errors, and coverage lines print each unavailable
+lane's reason.
 
-Doctor probes inspect cached vector dimensions, finite normalized values, and
-model/input provenance without starting inference. Cached vectors from another
-pinned revision are unverified for the current model, even when their content
-bytes remain reusable.
+Doctor probes inspect cached vector dimensions, finite normalized values, and model/input provenance without
+starting inference. Cached vectors from another pinned revision are unverified for the current model, even
+when their content bytes remain reusable.

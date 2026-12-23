@@ -350,10 +350,11 @@ impl RerankLane {
                 Err(TryRecvError::Disconnected) => {
                     did_work = true;
                     self.active = false;
-                    self.record_load_failure(
-                        "rerank_unavailable: rerank executor exited".into(),
-                        now,
-                    );
+                    let error = self
+                        .load_error
+                        .take()
+                        .unwrap_or_else(|| "rerank_unavailable: rerank executor exited".into());
+                    self.record_load_failure(error, now);
                     self.drain_queue_with_error();
                     break;
                 }

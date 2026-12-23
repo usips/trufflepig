@@ -259,12 +259,7 @@ impl WorkerRuntime {
         let request = match request {
             Ok(request) => request,
             Err(error) => {
-                let _ = write_reply(
-                    &mut stream,
-                    &WorkerReply::Error {
-                        message: format!("protocol: {error}"),
-                    },
-                );
+                refuse(&mut stream, format!("protocol: {error}"));
                 return;
             }
         };
@@ -295,35 +290,32 @@ impl WorkerRuntime {
                 deadline_ms,
             } => {
                 if !handshake_match {
-                    let _ = write_reply(
+                    refuse(
                         &mut stream,
-                        &WorkerReply::Error {
-                            message:
-                                "handshake_mismatch: protocol, build, config, or model changed"
-                                    .into(),
-                        },
+                        "handshake_mismatch: protocol, build, config, or model changed".into(),
                     );
                     return;
                 }
                 if class == RequestClass::Background && self.background_roots.contains(&root_id) {
-                    let _ = write_reply(
+                    refuse(
                         &mut stream,
-                        &WorkerReply::Error {
-                            message: "semantic_root_busy: one outstanding batch per root".into(),
-                        },
+                        "semantic_root_busy: one outstanding batch per root".into(),
                     );
+                    return;
+                }
+                // A batch that cannot run must not fill the queue and hide the cause.
+                if !self.embed_state.is_loaded()
+                    && !self.load_retry.is_ready(Instant::now())
+                    && let Some(error) = &self.load_error
+                {
+                    refuse(&mut stream, error.clone());
                     return;
                 }
                 let bytes = protocol::raw_input_bytes(&texts);
                 let ticket = match self.admission.try_admit(texts.len(), bytes) {
                     Ok(ticket) => ticket,
                     Err(error) => {
-                        let _ = write_reply(
-                            &mut stream,
-                            &WorkerReply::Error {
-                                message: error.to_string(),
-                            },
-                        );
+                        refuse(&mut stream, error.to_string());
                         return;
                     }
                 };
@@ -598,13 +590,26 @@ impl WorkerRuntime {
                         self.embed_state = EmbedLaneState::Unloaded;
                     }
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // Nothing can load again in this process, so waiting work must not
+                    // sit behind a load that never finishes.
+                    if self.embed_state != EmbedLaneState::Unloaded {
+                        let error = self
+                            .load_error
+                            .take()
+                            .unwrap_or_else(|| "semantic_worker: inference executor exited".into());
+                        self.record_load_failure(error, Instant::now());
+                    }
+                    break;
+                }
             }
         }
     }
 
     fn status(&self, handshake_match: bool) -> WorkerStatus {
         let state = match self.embed_state {
+            EmbedLaneState::Unloaded if self.load_error.is_some() => WorkerState::Failed,
             EmbedLaneState::Unloaded | EmbedLaneState::Loading => WorkerState::Loading,
             EmbedLaneState::Idle | EmbedLaneState::Executing => WorkerState::Ready,
         };
@@ -688,6 +693,11 @@ fn trim_allocator() {
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn trim_allocator() {}
+
+/// Answers one request with an error, best effort: the peer may have left.
+fn refuse(stream: &mut UnixStream, message: String) {
+    let _ = write_reply(stream, &WorkerReply::Error { message });
+}
 
 pub(super) fn now_ms() -> u64 {
     SystemTime::now()
@@ -835,6 +845,48 @@ mod tests {
         let status = runtime.status(true);
         assert!(status.loaded);
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn requests_after_a_failed_load_get_its_cause_without_filling_the_queue() {
+        let config = InferenceConfig::default();
+        let handshake = Handshake::for_config(&config);
+        let mut runtime = WorkerRuntime::new(config.clone(), PathBuf::new(), handshake).unwrap();
+        // Repeated failures reach the longest cooldown, so a slow machine cannot outlast it.
+        for _ in 0..8 {
+            runtime.record_load_failure("semantic_unavailable: no library".into(), Instant::now());
+        }
+        assert_eq!(runtime.status(true).state, WorkerState::Failed);
+        for _ in 0..admission::MAX_ADMITTED + 1 {
+            let (item, mut peer) = queued_query(&config);
+            runtime.handle_request(item.stream, Ok(item.request));
+            let reply =
+                protocol::read_reply_with_deadline(&mut peer, Instant::now() + FRAME_READ_DEADLINE)
+                    .unwrap();
+            assert!(matches!(
+                reply,
+                WorkerReply::Error { message } if message == "semantic_unavailable: no library"
+            ));
+        }
+        assert_eq!(runtime.status(true).pending, 0);
+    }
+
+    #[test]
+    fn a_dead_executor_ends_the_loading_state() {
+        let config = InferenceConfig::default();
+        let handshake = Handshake::for_config(&config);
+        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        runtime.executor_receive = receive;
+        runtime.embed_state = EmbedLaneState::Loading;
+        drop(events);
+        runtime.poll_executor();
+        let status = runtime.status(true);
+        assert_eq!(status.state, WorkerState::Failed);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("semantic_worker: inference executor exited")
+        );
     }
 
     #[test]
