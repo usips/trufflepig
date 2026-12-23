@@ -1,153 +1,270 @@
-//! Per-file regex matching and walker setup for live `re:` searches.
-use super::LiveRegexCheckpoint;
+//! Matches candidate files on a bounded set of threads. Workers claim files in
+//! reading order and finish what they claim, so the finished files always form
+//! a prefix and a capped scan returns the same hits on every run.
+use super::{
+    ScanPoll, ScanStop,
+    candidate_files::FAILED_PATH_SAMPLE,
+    declared_name,
+    scanned_files::{FileMatches, LineMatch, ScannedFiles, WorkerPart, merge},
+};
 use crate::{
     index_error::Result,
-    results::{Hit, MAX_HITS},
-    search::{Query, snippets},
-    source,
-    store::Store,
+    results::Hit,
+    search::snippets,
+    source::{self, MAX_READ_BYTES},
 };
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tp_kernel::{coded_error::ErrorCode, path_codec::decode_path};
 
-#[derive(Default)]
-pub(super) struct LiveScanStats {
-    pub(super) failures: usize,
-    pub(super) excluded: usize,
-    pub(super) walk_failures: usize,
-    pub(super) walk_entries: usize,
-    pub(super) checked: usize,
-    unsearched_paths: Vec<String>,
+/// Most threads one scan uses.
+const MAX_WORKERS: usize = 8;
+/// Files that justify one more thread.
+const FILES_PER_WORKER: usize = 32;
+/// Files above this size are read one at a time across all workers, so a scan
+/// holds at most `MAX_WORKERS` of these plus one file of `MAX_READ_BYTES`.
+const SHARED_READ_BYTES: usize = 1024 * 1024;
+const MATCHES_PER_POLL: usize = 64;
+
+/// Lines after which workers claim no more files, and lines kept per file.
+#[derive(Clone, Copy)]
+struct ScanLimits {
+    total: usize,
+    per_file: usize,
 }
 
-impl LiveScanStats {
-    pub(super) fn record_unsearched(&mut self, path: &str, reason: &str) {
-        if self.unsearched_paths.len() >= 5 {
-            return;
-        }
-        let label = format!("{path} ({reason})");
-        if !self.unsearched_paths.contains(&label) {
-            self.unsearched_paths.push(label);
-        }
-    }
-
-    pub(super) fn write_coverage(self, coverage: &mut serde_json::Value) {
-        coverage["live_checked_files"] = self.checked.into();
-        coverage["live_read_failures"] = self.failures.into();
-        coverage["live_excluded_files"] = self.excluded.into();
-        coverage["live_walk_failures"] = self.walk_failures.into();
-        if !self.unsearched_paths.is_empty() {
-            coverage["unsearched_paths"] = self.unsearched_paths.into();
-        }
-    }
+struct Scan<'a> {
+    root: &'a Path,
+    paths: &'a [String],
+    regex: &'a regex::bytes::Regex,
+    kind: &'a str,
+    limits: ScanLimits,
+    poll: &'a ScanPoll<'a>,
+    next: AtomicUsize,
+    matched: AtomicUsize,
+    large_read: Mutex<()>,
 }
 
-pub(super) fn live_regex_walker(store: &Store, cache: &Path) -> ignore::WalkBuilder {
-    // Neither the index cache nor a worktree view's own cache is source.
-    let caches = [cache, store.results_cache()]
-        .map(|cache| cache.canonicalize().unwrap_or_else(|_| cache.to_owned()));
-    let mut walker = ignore::WalkBuilder::new(&store.root);
-    walker
-        .hidden(false)
-        .require_git(false)
-        .follow_links(false)
-        .sort_by_file_path(|a, b| a.cmp(b));
-    walker.filter_entry(move |entry| {
-        !caches.iter().any(|cache| entry.path().starts_with(cache))
-            && (!entry.file_type().is_some_and(|kind| kind.is_dir())
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | "target" | "node_modules" | ".trufflepig")
-                ))
-    });
-    walker
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal per-file regex scan helper carries borrowed matcher, counters, and checkpoint hook"
-)]
-pub(super) fn scan_file_matches(
-    entry_path: &Path,
-    path: &str,
-    source: &[u8],
+/// Every matching line, up to `limit` in reading order.
+pub(super) fn scan(
+    root: &Path,
+    paths: &[String],
     regex: &regex::bytes::Regex,
-    query: &Query,
-    hits: &mut Vec<Hit>,
-    truncated: &mut bool,
-    match_iterations: &mut usize,
-    checkpoint: &mut impl FnMut(&Path, LiveRegexCheckpoint) -> Result<()>,
-) -> Result<()> {
-    checkpoint(entry_path, LiveRegexCheckpoint::BeforeMatchScan)?;
-    let mut matches = regex.find_iter(source);
-    let first_match = matches.next();
-    checkpoint(entry_path, LiveRegexCheckpoint::AfterMatchScan)?;
-    let Some(first_match) = first_match else {
-        return Ok(());
+    kind: &str,
+    limit: usize,
+    poll: &ScanPoll<'_>,
+) -> ScannedFiles {
+    run(
+        root,
+        paths,
+        regex,
+        kind,
+        ScanLimits {
+            total: limit + 1,
+            per_file: limit + 1,
+        },
+        poll,
+    )
+    .capped_at(limit)
+}
+
+/// The first matching line of each of the first `files` matching files.
+pub(super) fn scan_first_matches(
+    root: &Path,
+    paths: &[String],
+    regex: &regex::bytes::Regex,
+    files: usize,
+    poll: &ScanPoll<'_>,
+) -> ScannedFiles {
+    run(
+        root,
+        paths,
+        regex,
+        "",
+        ScanLimits {
+            total: files,
+            per_file: 1,
+        },
+        poll,
+    )
+}
+
+fn run(
+    root: &Path,
+    paths: &[String],
+    regex: &regex::bytes::Regex,
+    kind: &str,
+    limits: ScanLimits,
+    poll: &ScanPoll<'_>,
+) -> ScannedFiles {
+    let scan = Scan {
+        root,
+        paths,
+        regex,
+        kind,
+        limits,
+        poll,
+        next: AtomicUsize::new(0),
+        matched: AtomicUsize::new(0),
+        large_read: Mutex::new(()),
     };
-    checkpoint(entry_path, LiveRegexCheckpoint::BeforeHash)?;
-    let revision = blake3::hash(source).to_hex().to_string();
-    checkpoint(entry_path, LiveRegexCheckpoint::AfterHash)?;
-    let extraction = if query.kind.is_empty() {
-        None
-    } else {
-        checkpoint(entry_path, LiveRegexCheckpoint::BeforeExtract)?;
-        let extraction = Some(tp_extract::extract(path, source));
-        checkpoint(entry_path, LiveRegexCheckpoint::AfterExtract)?;
-        extraction
-    };
-    // One hit per matching line: later matches on the same line add nothing.
-    let mut previous_line = None;
-    for matched in std::iter::once(first_match).chain(matches) {
-        checkpoint(entry_path, LiveRegexCheckpoint::RegexMatch)?;
-        *match_iterations += 1;
-        if (*match_iterations).is_multiple_of(64) {
-            checkpoint(entry_path, LiveRegexCheckpoint::MatchBatch)?;
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_WORKERS)
+        .min(paths.len().div_ceil(FILES_PER_WORKER))
+        .max(1);
+    let mut parts: Vec<WorkerPart> = Vec::with_capacity(workers);
+    std::thread::scope(|scope| {
+        let spawned: Vec<_> = (1..workers).map(|_| scope.spawn(|| scan.work())).collect();
+        parts.push(scan.work());
+        for worker in spawned {
+            match worker.join() {
+                Ok(part) => parts.push(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
         }
-        let (start_line, end_line) = source::line_span(source, matched.start(), matched.end());
-        if previous_line == Some(start_line) {
-            continue;
+    });
+    merge(parts, paths.len())
+}
+
+impl Scan<'_> {
+    fn work(&self) -> WorkerPart {
+        let mut part = WorkerPart::default();
+        while self.matched.load(Ordering::Relaxed) < self.limits.total {
+            let index = self.next.fetch_add(1, Ordering::Relaxed);
+            let Some(path) = self.paths.get(index) else {
+                break;
+            };
+            if let Some(stop) = (self.poll)(Some(path)) {
+                part.totals.stop = Some(stop);
+                break;
+            }
+            let mut lines = Vec::new();
+            match self.scan_file(path, &mut lines) {
+                Ok(FileOutcome::Read) => part.totals.checked += 1,
+                Ok(FileOutcome::Excluded) => part.totals.excluded += 1,
+                Ok(FileOutcome::Stopped(stop)) => part.totals.stop = Some(stop),
+                Err(_) => {
+                    part.totals.failures += 1;
+                    if part.totals.failed_paths.len() < FAILED_PATH_SAMPLE {
+                        part.totals
+                            .failed_paths
+                            .push(format!("{path} (read_error)"));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                self.matched.fetch_add(lines.len(), Ordering::Relaxed);
+                part.files.push(FileMatches { index, lines });
+            }
+            if part.totals.stop.is_some() {
+                break;
+            }
         }
-        let definition = extraction.as_ref().and_then(|e| {
-            e.definitions
-                .iter()
-                .filter(|d| {
-                    d.start_usize() <= matched.start()
-                        && d.end_usize() >= matched.end()
-                        && (query.kind.is_empty() || d.kind == query.kind.as_str())
-                })
-                .min_by_key(|d| d.end - d.start)
-        });
-        if !query.kind.is_empty() && definition.is_none() {
-            continue;
+        part
+    }
+
+    /// Oversized and binary files are excluded by contract, not unsearched.
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let relative = decode_path(path)?;
+        let read = match source::read_contained(self.root, &relative, SHARED_READ_BYTES) {
+            Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
+                let _one_at_a_time = self
+                    .large_read
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                source::read_contained(self.root, &relative, MAX_READ_BYTES)
+            }
+            read => read,
+        };
+        match read {
+            Ok(bytes) => Ok((!bytes.contains(&0)).then_some(bytes)),
+            Err(error) if ErrorCode::SourceExcluded.matches(&error) => Ok(None),
+            Err(error) => Err(error),
         }
-        if hits.len() >= MAX_HITS {
-            *truncated = true;
-            break;
+    }
+
+    fn scan_file(&self, path: &str, lines: &mut Vec<LineMatch>) -> Result<FileOutcome> {
+        let Some(bytes) = self.read(path)? else {
+            return Ok(FileOutcome::Excluded);
+        };
+        let mut matches = self.regex.find_iter(&bytes).peekable();
+        if matches.peek().is_none() {
+            return Ok(FileOutcome::Read);
         }
-        previous_line = Some(start_line);
-        let name: String = String::from_utf8_lossy(matched.as_bytes())
-            .chars()
-            .take(96)
-            .collect();
-        let kind = definition.map_or("region", |d| d.kind.as_str());
-        let container = definition.map(|d| d.name.as_ref());
-        let snippet =
-            snippets::preview(source, matched.start(), matched.end(), start_line, &[], "");
-        hits.push(
-            Hit::new(
+        let revision = blake3::hash(&bytes).to_hex().to_string();
+        let extraction = (!self.kind.is_empty()).then(|| tp_extract::extract(path, &bytes));
+        // One hit per matching line: later matches on the same line add nothing.
+        let mut previous_line = None;
+        for (index, matched) in matches.enumerate() {
+            if index % MATCHES_PER_POLL == MATCHES_PER_POLL - 1
+                && let Some(stop) = (self.poll)(None)
+            {
+                return Ok(FileOutcome::Stopped(stop));
+            }
+            let (start_line, end_line) = source::line_span(&bytes, matched.start(), matched.end());
+            if previous_line == Some(start_line) {
+                continue;
+            }
+            let definition = extraction.as_ref().and_then(|extraction| {
+                extraction
+                    .definitions
+                    .iter()
+                    .filter(|definition| {
+                        definition.start_usize() <= matched.start()
+                            && definition.end_usize() >= matched.end()
+                            && definition.kind == self.kind
+                    })
+                    .min_by_key(|definition| definition.end - definition.start)
+            });
+            if extraction.is_some() && definition.is_none() {
+                continue;
+            }
+            previous_line = Some(start_line);
+            let name: String = String::from_utf8_lossy(matched.as_bytes())
+                .chars()
+                .take(96)
+                .collect();
+            let hit = Hit::new(
                 path,
                 matched.start(),
                 matched.end(),
                 start_line,
                 end_line,
                 name,
-                kind,
+                definition.map_or("region", |definition| definition.kind.as_str()),
             )
             .with_revision(Some(revision.as_str()))
-            .with_container(container)
+            .with_container(definition.map(|definition| definition.name.as_ref()))
             .with_provenance(Some("live_regex"))
-            .with_snippet(snippet),
-        );
+            .with_snippet(snippets::preview(
+                &bytes,
+                matched.start(),
+                matched.end(),
+                start_line,
+                &[],
+                "",
+            ));
+            lines.push(LineMatch {
+                hit,
+                declares: declared_name::covered_by(&bytes, matched.range()),
+            });
+            if lines.len() >= self.limits.per_file {
+                break;
+            }
+        }
+        Ok(FileOutcome::Read)
     }
-    Ok(())
+}
+
+enum FileOutcome {
+    Read,
+    Excluded,
+    /// Lines found before the stop are kept; the file still counts as unread.
+    Stopped(ScanStop),
 }

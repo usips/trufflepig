@@ -149,6 +149,7 @@ pub(super) fn search_member(
         request,
         command,
         member,
+        explains_empty: first,
         hashed_cache: &hashed_cache,
     };
     let answer = search
@@ -182,6 +183,9 @@ struct MemberSearch<'a> {
     request: &'a WorkspaceQuery<'a>,
     command: &'a MemberCommand<'a>,
     member: &'a MemberRoot,
+    /// Only the first member explains an empty answer; widening members would
+    /// each repeat the scan.
+    explains_empty: bool,
     hashed_cache: &'a Path,
 }
 
@@ -275,6 +279,7 @@ impl MemberSearch<'_> {
             }
             None => None,
         };
+        self.explain_if_empty(&store, &mut found)?;
         // A parent-index answer can outline current bytes, so a miss counts after it.
         if command.verb == "map"
             && let Some(miss) = search::map_miss(&found)
@@ -292,6 +297,24 @@ impl MemberSearch<'_> {
             fallback,
             store: command.rerank.then_some(store),
         })))
+    }
+
+    /// Explains the first member's empty search, naming the member unless it is home.
+    fn explain_if_empty(&self, store: &Store, found: &mut ResultSet) -> Result<()> {
+        let command = self.command;
+        if !self.explains_empty || command.verb != "search" || command.references() {
+            return Ok(());
+        }
+        let selector = (!self.member.is_home).then(|| format!("in:{}", self.member.name()));
+        search::explain_if_empty(
+            store,
+            &command.query,
+            selector.as_deref(),
+            store.index_cache(),
+            &self.request.deadline,
+            found,
+        )?;
+        Ok(())
     }
 
     /// Runs `refs`, `map`, or an unreranked search against one member index.

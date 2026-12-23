@@ -213,12 +213,9 @@ impl MemberFusion {
     /// the query widens to the other members.
     pub fn settle_home_scope(&mut self, other_members: usize, home: HomeScopeInput<'_>) -> bool {
         let home_hits = home.resolved || self.lists.first().is_some_and(|list| list.len() > 0);
-        let incomplete_fallback =
-            self.set.coverage.last().is_some_and(|row| {
-                row["issues"]["worktree_reextraction"]["status"] == "incomplete"
-            });
-        let home_answered = !self.lists.is_empty() && !incomplete_fallback;
-        let home_state = if incomplete_fallback {
+        let incomplete_home = self.set.coverage.last().is_some_and(stopped_early);
+        let home_answered = !self.lists.is_empty() && !incomplete_home;
+        let home_state = if incomplete_home {
             "incomplete"
         } else {
             home.state
@@ -281,6 +278,14 @@ impl MemberFusion {
             stores: self.stores,
         })
     }
+}
+
+/// Whether a member answered without examining every file its query needed, so
+/// an empty answer does not show that the member has no match.
+pub(super) fn stopped_early(row: &serde_json::Value) -> bool {
+    ["worktree_reextraction", "live_scan"]
+        .iter()
+        .any(|stage| row["issues"][stage]["status"] == "incomplete")
 }
 
 /// Marks a parent-fallback row partial and truncated with its re-extraction detail.

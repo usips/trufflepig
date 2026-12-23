@@ -3,6 +3,7 @@ mod concept_query;
 mod current_bytes;
 mod current_candidate_reads;
 mod declarations;
+mod empty_answer;
 mod file_ranking;
 mod hit_row_reader;
 mod import_trail;
@@ -25,6 +26,7 @@ pub mod telemetry;
 #[cfg(test)]
 mod tests;
 pub use declarations::InvocationDirectory;
+pub use empty_answer::explain_empty;
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
 use hit_row_reader::HitRowReader;
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
@@ -250,7 +252,35 @@ pub fn search_with_session(
         }
     }
     trace.query_preparation_us = preparation_us;
+    if let Ok(result) = &mut output {
+        explain_if_empty(store, query, None, cache, deadline, result)?;
+    }
     output
+}
+
+/// Adds [`explain_empty`]'s text to a complete answer without hits, and drops an
+/// earlier explanation once the answer has some.
+pub fn explain_if_empty(
+    store: &Store,
+    query: &Query,
+    selector: Option<&str>,
+    cache: &std::path::Path,
+    deadline: &tp_runtime::query_deadline::QueryDeadline,
+    result: &mut ResultSet,
+) -> Result<()> {
+    if !result.hits.is_empty() {
+        if let Some(coverage) = result.coverage.as_object_mut() {
+            coverage.remove("filter_diagnosis");
+        }
+        return Ok(());
+    }
+    if result.truncated {
+        return Ok(());
+    }
+    if let Some(text) = explain_empty(store, query, selector, cache, deadline)? {
+        result.coverage["filter_diagnosis"] = text.into();
+    }
+    Ok(())
 }
 
 /// Runs retrieval with a query embedding prepared once by the calling scope.
@@ -382,6 +412,12 @@ fn run_primary_lanes(
 ) -> Result<(Vec<Hit>, bool)> {
     use std::time::Instant;
     use telemetry::{Lane, LaneOutcome};
+    if query.is_regex() && query.kind == "file" {
+        let files = concept_query::recorded(trace, Lane::File, || {
+            filename_regex_hits(store, query, paths)
+        })?;
+        return Ok((files.hits, files.truncated));
+    }
     if query.is_regex() {
         let mut hits = Vec::with_capacity(128);
         let mut truncated = false;
@@ -402,8 +438,9 @@ fn run_primary_lanes(
             &hits,
             LaneOutcome::from_result(
                 &outcome,
-                coverage["live_read_failures"].as_u64().unwrap_or(0) > 0
-                    || coverage["live_walk_failures"].as_u64().unwrap_or(0) > 0,
+                live::LIVE_UNSEARCHED
+                    .iter()
+                    .any(|key| coverage[*key].as_u64().unwrap_or(0) > 0),
             ),
             truncated,
         );
@@ -649,6 +686,34 @@ fn file_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<La
             .collect(),
         truncated,
     })
+}
+
+/// `re:PATTERN kind:file`: indexed paths the pattern matches, in path order.
+fn filename_regex_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<LaneHits> {
+    let pattern = live::compile(&query.text)?;
+    let mut statement = store.conn.prepare(&format!(
+        "SELECT f.path,f.revision FROM files f
+         WHERE (?1='' OR f.language=?1){}
+         ORDER BY f.path",
+        paths.sql_clause("f.path")
+    ))?;
+    let mut rows = statement.query(params![query.language])?;
+    let mut hits = Vec::with_capacity(32);
+    while let Some(row) = rows.next()? {
+        let path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        if !pattern.is_match(path.as_bytes()) {
+            continue;
+        }
+        hits.push(
+            Hit::new(path, 0, 0, 1, 1, path, "file")
+                .with_revision(row.get::<_, Option<String>>(1)?)
+                .with_provenance(Some("filename_regex")),
+        );
+        if hits.len() > file_ranking::FILE_CANDIDATE_LIMIT {
+            break;
+        }
+    }
+    Ok(cap_lane(hits))
 }
 
 struct FilenameCandidate {
