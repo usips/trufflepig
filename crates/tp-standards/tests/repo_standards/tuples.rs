@@ -64,8 +64,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-history/src/tests/published_afterspan_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/working_tree.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/working_tree/tests.rs", count: 1 },
-    TupleDebt { path: "crates/tp-index/src/results/result_set_store.rs", count: 1 },
-    TupleDebt { path: "crates/tp-index/src/results/result_set_store/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/results/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/search/current_candidate_reads/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/search/declarations.rs", count: 1 },
@@ -111,7 +109,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "src/workspace/home_index/worktree_divergence.rs", count: 1 },
     TupleDebt { path: "src/workspace/home_index/worktree_divergence/tests.rs", count: 1 },
     TupleDebt { path: "src/workspace/owner_navigation.rs", count: 1 },
-    TupleDebt { path: "src/workspace/result_cache.rs", count: 1 },
     TupleDebt { path: "src/workspace/worktree_cache/tests.rs", count: 1 },
     TupleDebt { path: "tests/current_path_cli/process_fixture.rs", count: 3 },
 ];

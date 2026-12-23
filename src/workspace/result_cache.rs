@@ -1,11 +1,13 @@
 //! Bounded workspace snapshots retain immutable entries independently of member caches.
 mod coverage_lines;
 mod index_progress_source;
+mod packed_workspace_set;
 use super::member_root::{GIT_PROBE_TIMEOUT, MemberRoot, linked_root_of_member};
 use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use anyhow::{Result, bail, ensure};
 use coverage_lines::{compact_coverage, mark_worktree_differs, member_coverage_summary};
 pub(super) use index_progress_source::IndexProgressSource;
+pub(crate) use packed_workspace_set::PackedWorkspaceSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,7 +33,7 @@ const WORKSPACE_SQL_BUSY_SLICE: Duration = Duration::from_millis(25);
 const WORKSPACE_BUSY_RETRY_PAUSE: Duration = Duration::from_millis(3);
 const WORKSPACE_PROGRESS_STEPS: i32 = 4_096;
 /// Bump on any change to the `workspace_results` layout or identifier format.
-const WORKSPACE_RESULT_SCHEMA_VERSION: i64 = 2;
+const WORKSPACE_RESULT_SCHEMA_VERSION: i64 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MemberSnapshot {
@@ -203,16 +205,15 @@ impl MemberSnapshot {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct OwnedEntry {
     pub owner: usize,
     pub member_rank: usize,
     pub entry: ResultEntry,
     /// The hit's file may differ between the worktree and the parent index that answered.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree_differs: bool,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct WorkspaceSet {
     pub workspace: String,
     pub home: Option<String>,
@@ -222,7 +223,6 @@ pub struct WorkspaceSet {
     pub truncated: bool,
     /// How an unselected query was scoped: `home (ws:all adds N members)` or
     /// `all (no home hits)`. Absent when the query named its scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
 }
 pub struct WorkspaceResults {
@@ -282,30 +282,16 @@ impl WorkspaceResults {
     pub fn deadline(&self) -> &QueryDeadline {
         &self.deadline
     }
-    pub fn save(&self, mut set: WorkspaceSet) -> Result<String> {
+    /// Persists at most [`results::MAX_HITS`] entries and evicts the oldest sets
+    /// past [`results::MAX_SETS`]. Entries that do not fit are counted in their
+    /// member's coverage row.
+    pub fn save(&self, set: WorkspaceSet) -> Result<String> {
         check_deadline(&self.deadline)?;
-        let mut id = ResultSetId::generate().to_string();
-        set.truncated |= set.hits.len() > results::MAX_HITS;
-        set.hits.truncate(results::MAX_HITS);
-        for (index, hit) in set.hits.iter_mut().enumerate() {
-            hit.entry.set_handle(format!("{id}:{}", index + 1));
-        }
-        refresh_retained_counts(&mut set);
-        let mut payload = serde_json::to_string(&set)?;
-        while payload.len() > results::MAX_BYTES && !set.hits.is_empty() {
-            let keep = (set.hits.len() * results::MAX_BYTES / payload.len()).saturating_sub(1);
-            set.hits.truncate(keep);
-            set.truncated = true;
-            refresh_retained_counts(&mut set);
-            payload = serde_json::to_string(&set)?;
-        }
-        ensure!(
-            payload.len() <= results::MAX_BYTES,
-            coded!(
-                ResultCacheUnavailable,
-                "workspace metadata exceeds capacity"
-            )
-        );
+        let (payload, _) =
+            results::encode_bounded(set.hits.len().min(results::MAX_HITS), |keep| {
+                Ok(PackedWorkspaceSet::pack(&set, keep))
+            })?;
+        drop(set);
         check_deadline(&self.deadline)?;
         let tx = execute_workspace_sql(&self.conn, &self.deadline, || {
             rusqlite::Transaction::new_unchecked(
@@ -319,6 +305,7 @@ impl WorkspaceResults {
                 [results::now()],
             )
         })?;
+        let mut id = ResultSetId::generate().to_string();
         while execute_workspace_sql(&self.conn, &self.deadline, || {
             tx.query_row("SELECT 1 FROM workspace_results WHERE id=?1", [&id], |_| {
                 Ok(())
@@ -328,38 +315,21 @@ impl WorkspaceResults {
         .is_some()
         {
             id = ResultSetId::generate().to_string();
-            for (index, hit) in set.hits.iter_mut().enumerate() {
-                hit.entry.set_handle(format!("{id}:{}", index + 1));
-            }
-            payload = serde_json::to_string(&set)?;
         }
-        check_deadline(&self.deadline)?;
         execute_workspace_sql(&self.conn, &self.deadline, || {
             tx.execute(
                 "INSERT INTO workspace_results VALUES(?1,?2,?3)",
                 params![id, results::now() + 600, payload],
             )
         })?;
-        loop {
-            check_deadline(&self.deadline)?;
-            let (count, bytes): (usize, usize) = execute_workspace_sql(
-                &self.conn,
-                &self.deadline,
-                || {
-                    tx.query_row(
-                        "SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM workspace_results",
-                        [],
-                        |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
-                    )
-                },
-            )?;
-            if count <= 50 && bytes <= results::MAX_BYTES {
-                break;
-            }
-            execute_workspace_sql(&self.conn, &self.deadline, || {
-                tx.execute("DELETE FROM workspace_results WHERE id=(SELECT id FROM workspace_results WHERE id<>?1 ORDER BY expires,id LIMIT 1)", [&id])
-            })?;
-        }
+        execute_workspace_sql(&self.conn, &self.deadline, || {
+            tx.execute(
+                "DELETE FROM workspace_results WHERE id IN (
+                    SELECT id FROM workspace_results WHERE id<>?1
+                    ORDER BY expires DESC,id DESC LIMIT -1 OFFSET ?2)",
+                params![id, results::MAX_SETS as i64 - 1],
+            )
+        })?;
         check_deadline(&self.deadline)?;
         // Retry COMMIT while RAII rollback remains available; after success, Drop sees autocommit.
         execute_workspace_sql(&self.conn, &self.deadline, || tx.execute_batch("COMMIT"))?;
@@ -367,12 +337,13 @@ impl WorkspaceResults {
         check_deadline(&self.deadline)?;
         Ok(id)
     }
-    pub fn load(&self, id: &str) -> Result<WorkspaceSet> {
+
+    fn load_packed(&self, id: &str) -> Result<PackedWorkspaceSet> {
         check_deadline(&self.deadline)?;
         let id = ResultSetId::parse(id)
             .with_coded_context(|| coded!(InvalidHandle, "invalid set identifier"))?
             .to_string();
-        let payload: Option<String> = execute_workspace_sql(&self.conn, &self.deadline, || {
+        let payload: Option<Vec<u8>> = execute_workspace_sql(&self.conn, &self.deadline, || {
             self.conn
                 .query_row(
                     "SELECT payload FROM workspace_results WHERE id=?1 AND expires>?2",
@@ -388,30 +359,31 @@ impl WorkspaceResults {
                 "workspace result expired or was evicted; search again"
             )
         })?;
-        ensure!(
-            payload.len() <= results::MAX_BYTES,
-            coded!(ResultUnavailable, "oversized workspace result")
-        );
-        let set: WorkspaceSet = serde_json::from_str(&payload)
-            .with_coded_context(|| coded!(ResultUnavailable, "invalid workspace result"))?;
-        ensure!(
-            set.owners.len() <= 32
-                && set.hits.len() <= results::MAX_HITS
-                && set.hits.iter().all(|hit| hit.owner < set.owners.len()),
-            coded!(ResultUnavailable, "invalid workspace ownership")
-        );
+        let set = PackedWorkspaceSet::decode(&payload)?;
         check_deadline(&self.deadline)?;
         Ok(set)
     }
+
+    #[cfg(test)]
+    pub fn load(&self, id: &str) -> Result<WorkspaceSet> {
+        let set = self.load_packed(id)?;
+        let entries = 0..set.entries.len();
+        set.into_window(id, entries)
+    }
+
+    /// The set `handle` names, holding only that entry, at the returned index.
     pub fn entry(&self, handle: &str) -> Result<(WorkspaceSet, usize)> {
         let handle: ResultHandle = handle.parse()?;
-        let set = self.load(&handle.set.to_string())?;
+        let id = handle.set.to_string();
+        let set = self.load_packed(&id)?;
+        let index = handle.ordinal_usize() - 1;
         ensure!(
-            handle.ordinal_usize() <= set.hits.len(),
+            index < set.entries.len(),
             coded!(InvalidHandle, "ordinal outside result set")
         );
-        Ok((set, handle.ordinal_usize() - 1))
+        Ok((set.into_window(&id, index..index + 1)?, 0))
     }
+
     pub fn more(&self, cursor: &str, limit: usize, budget: &OutputBudget) -> Result<String> {
         let cursor: ResultCursor = cursor.parse()?;
         self.page(
@@ -428,36 +400,41 @@ impl WorkspaceResults {
         limit: usize,
         budget: &OutputBudget,
     ) -> Result<String> {
-        let mut set = self.load(id)?;
-        check_deadline(&self.deadline)?;
-        refresh_index_progress(&mut set, &self.deadline)?;
+        let packed = self.load_packed(id)?;
+        let total = packed.entries.len();
         ensure!(
-            offset <= set.hits.len(),
+            offset <= total,
             coded!(InvalidCursor, "offset outside result set")
         );
-        let available = set.hits.len() - offset;
+        let available = total - offset;
         let max_count = available.min(limit).min(budget.limit);
+        // Only this page's entries are expanded; `set.hits[0]` is the hit at `offset`.
+        let mut set = packed.into_window(id, offset..offset + max_count)?;
+        check_deadline(&self.deadline)?;
+        refresh_index_progress(&mut set, &self.deadline)?;
         let mut coverage_line = match &set.scope {
             Some(scope) => format!("{}; scope {scope}", member_coverage_summary(&set.coverage)),
             None => member_coverage_summary(&set.coverage),
         };
-        if set.hits.is_empty() {
+        if total == 0 {
             coverage_line.push_str(&filter_diagnoses(&set.owners));
         }
         let render_detail = |count: usize, detail: HitDetail| -> Result<String> {
             check_deadline(&self.deadline)?;
             match budget.format {
-                OutputFormat::Json => {
-                    Ok(budget.encode(&page_value(&set, id, offset, count, detail)?)?)
-                }
+                OutputFormat::Json => Ok(budget.encode(&page_value(
+                    &set,
+                    &PageCursor { id, offset, total },
+                    count,
+                    detail,
+                )?)?),
                 OutputFormat::Lines => {
-                    let cursor =
-                        results::result_lines::next_cursor(id, offset, count, set.hits.len());
+                    let cursor = results::result_lines::next_cursor(id, offset, count, total);
                     let next = cursor.as_deref().map(|cursor| {
                         results::result_lines::more_command(cursor, offset, count, limit)
                     });
                     let text = results::result_lines::page_text(
-                        set.hits[offset..offset + count].iter().map(|owned| {
+                        set.hits[..count].iter().map(|owned| {
                             (Some(set.owners[owned.owner].name.as_str()), &owned.entry)
                         }),
                         detail,
@@ -465,10 +442,7 @@ impl WorkspaceResults {
                         next.as_ref(),
                         set.truncated,
                     );
-                    Ok(mark_worktree_differs(
-                        text,
-                        &set.hits[offset..offset + count],
-                    ))
+                    Ok(mark_worktree_differs(text, &set.hits[..count]))
                 }
             }
         };
@@ -532,7 +506,7 @@ fn ensure_workspace_schema(conn: &Connection, deadline: &QueryDeadline) -> Resul
         execute_workspace_sql(conn, deadline, || {
             tx.execute_batch(&format!(
                 "DROP TABLE IF EXISTS workspace_results;
-                 CREATE TABLE workspace_results(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL);
+                 CREATE TABLE workspace_results(id TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload BLOB NOT NULL);
                  PRAGMA user_version={WORKSPACE_RESULT_SCHEMA_VERSION};"
             ))
         })?;
@@ -629,15 +603,21 @@ fn is_sqlite_busy(error: &rusqlite::Error) -> bool {
     )
 }
 
+/// Where a page starts in its stored set.
+struct PageCursor<'a> {
+    id: &'a str,
+    offset: usize,
+    total: usize,
+}
+
 fn page_value(
     set: &WorkspaceSet,
-    id: &str,
-    offset: usize,
+    cursor: &PageCursor<'_>,
     count: usize,
     detail: HitDetail,
 ) -> Result<Value> {
     let mut hits = Vec::with_capacity(count);
-    for owned in &set.hits[offset..offset + count] {
+    for owned in &set.hits[..count] {
         let owner = &set.owners[owned.owner];
         let root = decode_path(&owner.root)?;
         let mut entry = results::compact_entry(&owned.entry, &root, Some(&owner.name), detail)?;
@@ -652,7 +632,7 @@ fn page_value(
         }
         hits.push(entry);
     }
-    let next = (offset + count < set.hits.len()).then(|| format!("{id}@{}", offset + count));
+    let next = results::result_lines::next_cursor(cursor.id, cursor.offset, count, cursor.total);
     Ok(json!({
         "workspace": set.workspace,
         "home": set.home,
@@ -682,24 +662,6 @@ fn filter_diagnoses(owners: &[MemberSnapshot]) -> String {
         text.push_str(&format!("; {}: {diagnosis}", members.join(", ")));
     }
     text
-}
-
-fn refresh_retained_counts(set: &mut WorkspaceSet) {
-    let mut counts = vec![0; set.owners.len()];
-    for hit in &set.hits {
-        counts[hit.owner] += 1;
-    }
-    for (owner, count) in set.owners.iter().zip(counts) {
-        if let Some(coverage) = set.coverage.iter_mut().find(|v| v["member"] == owner.name) {
-            if coverage["retained"]
-                .as_u64()
-                .is_some_and(|old| old > count as u64)
-            {
-                coverage["truncated"] = true.into();
-            }
-            coverage["retained"] = count.into();
-        }
-    }
 }
 
 #[cfg(test)]

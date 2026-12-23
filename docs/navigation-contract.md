@@ -53,9 +53,9 @@ keeps sites whose target or a candidate is owned by `A`. Rows order the
 declaration, other code, imports (including `use` bindings), then every test
 site whatever its role, each tier in path order. Sites on one line with the same
 role and resolution collapse into one row whose `repeats` field holds the count
-(lines output appends `×N`). Coverage adds `reference_sites`, `reference_files`,
-and `reference_sites_truncated` when the site cap was reached; the coverage
-summary reads `refs T sites in F files` (`T+` when capped).
+(lines output appends `×N`). Coverage adds the exact totals `reference_sites` and
+`reference_files`, and [`omitted_hits`](retrieval-contract.md#immutable-handles-and-pagination)
+past the 10,000-site cap; the coverage summary reads `refs T sites in F files`.
 
 Indexed `refs` verifies candidate files against current disk bytes (up to 128
 hashed and 64 re-extracted): deleted files and files where the identifier was

@@ -65,10 +65,13 @@ a path error.
 `more <cursor>` names its result set and next ordinal explicitly; JSON carries
 the bare cursor as `next`. Pagination keeps original ranking and revisions, and
 persisted sets survive daemon restart until their ten-minute expiry. Expiration
-and eviction produce explicit errors. Retention caps at 32 MiB total, 50 sets,
-and 10,000 hits per set; capped searches report truncation. Each set records its
-payload size, and eviction returns up to 1,024 free pages. `results.sqlite3` and
-`workspace.sqlite3` are versioned caches rebuilt on `user_version` changes.
+and eviction produce explicit errors. Each database keeps the newest 50 sets of at
+most 10,000 hits, 32 MiB plain and 2 MiB compressed each, so a large set never evicts
+another one early (`crates/tp-index/src/results/stored_payload.rs`). Entries are stored as locators over
+shared tables and expand per page (`crates/tp-index/src/results/packed_entries.rs`). Matches left out
+of a `refs` answer or a saved set are counted exactly in coverage as `omitted_hits: {count, narrow_with}`;
+lines read `N hits omitted, narrow with ...`. Other capped searches report `truncated` alone. Eviction returns up
+to 1,024 free pages. `results.sqlite3` and `workspace.sqlite3` are versioned caches rebuilt on `user_version` changes.
 
 Reference targets and candidates carry explicit path, revision, and byte spans.
 A page may shorten a candidate list while reporting `candidates_total` and

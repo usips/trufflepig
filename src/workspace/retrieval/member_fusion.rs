@@ -13,7 +13,11 @@ use crate::workspace::{
     result_cache::{OwnedEntry, WorkspaceSet},
 };
 use anyhow::{Result, ensure};
-use tp_index::{results::ResultEntry, search, store::Store};
+use tp_index::{
+    results::{OMITTED_HITS_KEY, ResultEntry, record_omitted_hits},
+    search,
+    store::Store,
+};
 use tp_kernel::coded_error::{CodeDetail, CodedError, ErrorCode};
 
 /// Workspace results as members answer, before interleaving.
@@ -160,28 +164,28 @@ impl MemberFusion {
             store,
         } = answer;
         // A member cannot reserve the full workspace staging capacity before others run.
-        let byte_quota = tp_index::results::MAX_BYTES / members;
         let hit_quota = tp_index::results::MAX_HITS / members;
         owner.coverage = found.coverage.clone();
         let owner_index = self.set.owners.len();
-        let mut bytes = 0;
-        let mut entries = Vec::with_capacity(found.hits.len().min(hit_quota));
-        let total = found.hits.len();
-        for (rank, hit) in found.hits.into_iter().enumerate().take(hit_quota) {
-            let entry = OwnedEntry {
+        let mut hits = found.hits;
+        let over_quota: usize = hits
+            .iter()
+            .skip(hit_quota)
+            .map(|hit| hit.repeats_usize().unwrap_or(1))
+            .sum();
+        hits.truncate(hit_quota);
+        let entries: Vec<OwnedEntry> = hits
+            .into_iter()
+            .enumerate()
+            .map(|(rank, hit)| OwnedEntry {
                 owner: owner_index,
                 member_rank: rank + 1,
                 worktree_differs: hit.differs
                     || fallback.as_ref().is_some_and(|(_, d)| d.flags(&hit)),
                 entry: ResultEntry::LiveSource(hit),
-            };
-            bytes += serde_json::to_vec(&entry)?.len();
-            if bytes > byte_quota {
-                break;
-            }
-            entries.push(entry);
-        }
-        let truncated = found.truncated || entries.len() < total;
+            })
+            .collect();
+        let truncated = found.truncated || over_quota > 0;
         let mut row = searched_row(
             member,
             owner.generation,
@@ -196,11 +200,15 @@ impl MemberFusion {
             let differing = entries.iter().filter(|e| e.worktree_differs).count();
             fallback.describe(&mut row, differing_files, differing);
         }
-        for key in search::REFERENCE_COVERAGE_KEYS {
+        for key in search::REFERENCE_COVERAGE_KEYS
+            .into_iter()
+            .chain([OMITTED_HITS_KEY])
+        {
             if let Some(value) = found.coverage.get(key) {
                 row[key] = value.clone();
             }
         }
+        record_omitted_hits(&mut row, over_quota);
         self.set.truncated |= truncated;
         self.set.owners.push(owner);
         self.owner_rows.push(self.set.coverage.len());

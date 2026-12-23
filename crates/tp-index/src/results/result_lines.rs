@@ -152,6 +152,7 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
         parts.push(diagnosis.to_owned());
     }
     parts.extend(crate::search::reference_summary(coverage));
+    parts.extend(super::omitted_hits_summary(coverage));
     parts.join("; ")
 }
 

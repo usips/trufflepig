@@ -6,7 +6,7 @@ mod hit_serde;
 mod tests;
 
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::Arc};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DefinitionTarget {
@@ -75,7 +75,8 @@ pub struct HitExtras {
     pub container: Option<Box<str>>,
     pub provenance: Option<Box<str>>,
     pub resolution: Option<Box<str>>,
-    pub candidates: Box<[DefinitionTarget]>,
+    /// Shared by every `refs` row that resolves to the same definitions.
+    pub candidates: Arc<[DefinitionTarget]>,
     pub target: Option<DefinitionTarget>,
     pub snippet: Option<Snippet>,
 }
@@ -227,7 +228,7 @@ impl Hit {
 
     pub fn with_candidates(mut self, candidates: Vec<DefinitionTarget>) -> Self {
         if !candidates.is_empty() {
-            self.extras_mut().candidates = candidates.into_boxed_slice();
+            self.extras_mut().candidates = candidates.into();
         }
         self
     }
@@ -261,10 +262,10 @@ impl Hit {
     pub fn set_candidates(&mut self, candidates: Vec<DefinitionTarget>) {
         if candidates.is_empty() {
             if let Some(extras) = self.extras.as_deref_mut() {
-                extras.candidates = Box::default();
+                extras.candidates = Arc::default();
             }
         } else {
-            self.extras_mut().candidates = candidates.into_boxed_slice();
+            self.extras_mut().candidates = candidates.into();
         }
     }
 
