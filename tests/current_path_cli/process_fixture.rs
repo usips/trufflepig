@@ -10,7 +10,8 @@ use std::{
 };
 
 static CHILD_SERIAL: AtomicUsize = AtomicUsize::new(1);
-const OUTPUT_BUDGET: &str = "16000";
+/// Holds some but not all rows of a 240-line fixture file.
+const OUTPUT_BUDGET: &str = "4000";
 
 pub struct Fixture {
     pub temp: tempfile::TempDir,
