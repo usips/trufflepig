@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::super::ancestor_path::SyntaxSite;
 use super::names::qualified;
 
 #[derive(Clone)]
@@ -88,39 +89,32 @@ pub(super) fn namespace_region_at(
         .min_by_key(|region| region.range.len())
 }
 
-pub(super) fn ancestor<'tree>(node: Node<'tree>, kinds: &[&str]) -> Option<Node<'tree>> {
-    let mut current = Some(node);
-    while let Some(candidate) = current {
-        if kinds.contains(&candidate.kind()) {
-            return Some(candidate);
-        }
-        current = candidate.parent();
-    }
-    None
+pub(super) fn function_scope(site: &SyntaxSite<'_, '_>) -> Range<usize> {
+    site.nearest(&[
+        "method_declaration",
+        "function_definition",
+        "anonymous_function",
+        "arrow_function",
+    ])
+    .map_or_else(
+        || site.node.byte_range(),
+        |function| function.node.byte_range(),
+    )
 }
 
-pub(super) fn function_scope(node: Node<'_>) -> Range<usize> {
-    ancestor(
-        node,
-        &[
-            "method_declaration",
-            "function_definition",
-            "anonymous_function",
-            "arrow_function",
-        ],
-    )
-    .map_or_else(|| node.byte_range(), |function| function.byte_range())
+pub(super) fn class_site<'path, 'tree>(
+    site: &SyntaxSite<'path, 'tree>,
+) -> Option<SyntaxSite<'path, 'tree>> {
+    site.nearest(&[
+        "class_declaration",
+        "interface_declaration",
+        "trait_declaration",
+        "enum_declaration",
+        "anonymous_class",
+    ])
 }
 
-pub(super) fn class_node(node: Node<'_>) -> Option<Node<'_>> {
-    ancestor(
-        node,
-        &[
-            "class_declaration",
-            "interface_declaration",
-            "trait_declaration",
-            "enum_declaration",
-            "anonymous_class",
-        ],
-    )
+/// The enclosing class's span, or the node's own outside a class.
+pub(super) fn class_scope(site: &SyntaxSite<'_, '_>) -> Range<usize> {
+    class_site(site).map_or_else(|| site.node.byte_range(), |class| class.node.byte_range())
 }

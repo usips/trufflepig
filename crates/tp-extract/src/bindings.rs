@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::ancestor_path::{SyntaxSite, parent_below};
 use super::syntax_names::{declaration, name_tokens};
 use super::{Definition, Extraction};
 
@@ -16,13 +17,27 @@ pub(super) struct Binding {
     pub namespaces: u8,
 }
 
+/// A node being bound. `conditional` holds when it or an ancestor directly
+/// follows a `cfg` attribute.
+struct BindingSite<'path, 'tree> {
+    syntax: SyntaxSite<'path, 'tree>,
+    conditional: bool,
+}
+
+/// Comments and strings hold no declarations or references.
+pub(super) fn is_opaque(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "comment" | "line_comment" | "block_comment" | "string" | "string_literal"
+    )
+}
+
 pub(super) fn text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
     std::str::from_utf8(&source[node.byte_range()]).unwrap_or("")
 }
 
-pub(super) fn scope(node: Node<'_>) -> Range<usize> {
-    let mut ancestor = node.parent();
-    while let Some(parent) = ancestor {
+fn scope(site: &SyntaxSite<'_, '_>) -> Range<usize> {
+    for parent in site.ancestors() {
         if matches!(
             parent.kind(),
             "block"
@@ -44,14 +59,12 @@ pub(super) fn scope(node: Node<'_>) -> Range<usize> {
         ) {
             return parent.byte_range();
         }
-        ancestor = parent.parent();
     }
-    node.byte_range()
+    site.node.byte_range()
 }
 
-pub(super) fn function_scope(node: Node<'_>) -> Range<usize> {
-    let mut ancestor = node.parent();
-    while let Some(parent) = ancestor {
+pub(super) fn function_scope(site: &SyntaxSite<'_, '_>) -> Range<usize> {
+    for parent in site.ancestors() {
         if matches!(
             parent.kind(),
             "function_item"
@@ -64,13 +77,12 @@ pub(super) fn function_scope(node: Node<'_>) -> Range<usize> {
         ) {
             return parent.byte_range();
         }
-        ancestor = parent.parent();
     }
-    node.byte_range()
+    site.node.byte_range()
 }
 
 fn add_binding(
-    node: Node<'_>,
+    site: &BindingSite<'_, '_>,
     name: Node<'_>,
     kind: super::DefinitionKind,
     container: Option<&str>,
@@ -79,6 +91,7 @@ fn add_binding(
     bindings: &mut Vec<Binding>,
 ) {
     use super::{DefinitionKind, SourceLanguage};
+    let node = site.syntax.node;
     let name_text = text(name, source);
     if name_text.is_empty() {
         return;
@@ -100,15 +113,16 @@ fn add_binding(
     let is_var = matches!(
         result.language,
         SourceLanguage::JavaScript | SourceLanguage::TypeScript
-    ) && node
+    ) && site
+        .syntax
         .parent()
         .is_some_and(|parent| parent.kind() == "variable_declaration");
     let scope = if is_var {
-        function_scope(node)
+        function_scope(&site.syntax)
     } else {
-        scope(node)
+        scope(&site.syntax)
     };
-    let member_property = name.parent().is_some_and(|parent| {
+    let member_property = parent_below(&site.syntax, name).is_some_and(|parent| {
         matches!(
             parent.kind(),
             "dot_index_expression" | "method_index_expression"
@@ -119,7 +133,8 @@ fn add_binding(
         kind,
         DefinitionKind::Method | DefinitionKind::Field | DefinitionKind::Variant
     ) && !member_property
-        && !conditional(node, source);
+        && !site.conditional
+        && !text(node, source).contains("#[cfg");
     bindings.push(Binding {
         definition: result.definitions.len(),
         token: name.byte_range(),
@@ -138,7 +153,7 @@ fn add_binding(
         ) && !member_property,
         function_boundary: (result.language == SourceLanguage::Rust
             && matches!(kind, DefinitionKind::Variable | DefinitionKind::Parameter))
-        .then(|| function_scope(node).start),
+        .then(|| function_scope(&site.syntax).start),
         namespaces: match kind {
             DefinitionKind::Type | DefinitionKind::Trait | DefinitionKind::Interface => 2,
             DefinitionKind::Struct
@@ -159,19 +174,32 @@ fn add_binding(
     });
 }
 
-pub(super) fn collect(
-    node: Node<'_>,
+pub(super) fn collect_root(
+    root: Node<'_>,
+    source: &[u8],
+    result: &mut Extraction,
+    bindings: &mut Vec<Binding>,
+) {
+    let mut above = Vec::with_capacity(64);
+    collect(root, false, &mut above, source, None, result, bindings);
+}
+
+fn collect<'tree>(
+    node: Node<'tree>,
+    conditional: bool,
+    above: &mut Vec<Node<'tree>>,
     source: &[u8],
     container: Option<&str>,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
 ) {
-    if matches!(
-        node.kind(),
-        "comment" | "line_comment" | "block_comment" | "string" | "string_literal"
-    ) {
+    if is_opaque(node) {
         return;
     }
+    let site = BindingSite {
+        syntax: SyntaxSite::new(node, above),
+        conditional,
+    };
     let mut owned_container: Option<String> = None;
     let mut static_container: Option<&str> = None;
     // An `impl` header names its items' container (`impl Trait for A`), which
@@ -181,12 +209,12 @@ pub(super) fn collect(
     } else if node.kind() == "impl_item" {
         owned_container = Some(impl_header_container(node, source));
     }
-    if let Some((kind, name)) = declaration(node) {
+    if let Some((kind, name)) = declaration(&site.syntax) {
         use super::DefinitionKind;
         let mut names = Vec::with_capacity(4);
         name_tokens(name, &mut names);
         for token in names {
-            add_binding(node, token, kind, container, source, result, bindings);
+            add_binding(&site, token, kind, container, source, result, bindings);
         }
         if matches!(
             kind,
@@ -206,31 +234,53 @@ pub(super) fn collect(
             static_container = None;
         }
     }
-    collect_secondary_bindings(node, source, container, result, bindings);
+    collect_secondary_bindings(&site, source, container, result, bindings);
     let next_container = owned_container
         .as_deref()
         .or(static_container)
         .or(container);
     let mut cursor = node.walk();
+    let mut attributed = false;
+    above.push(node);
     for child in node.named_children(&mut cursor) {
-        collect(child, source, next_container, result, bindings);
+        collect(
+            child,
+            conditional || attributed,
+            above,
+            source,
+            next_container,
+            result,
+            bindings,
+        );
+        attributed =
+            child.kind() == "attribute_item" && (attributed || text(child, source).contains("cfg"));
     }
+    above.pop();
 }
 
 fn collect_secondary_bindings(
-    node: Node<'_>,
+    site: &BindingSite<'_, '_>,
     source: &[u8],
     container: Option<&str>,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
 ) {
-    if node.kind() == "variable_list" && ancestor_kind(node, "variable_declaration") {
+    let node = site.syntax.node;
+    let parent = site.syntax.parent();
+    if node.kind() == "variable_list" && ancestor_kind(&site.syntax, "variable_declaration") {
+        let declaration = match site.syntax.above.split_last() {
+            Some((parent, above)) => SyntaxSite::new(*parent, above),
+            None => SyntaxSite::new(node, &[]),
+        };
+        let declaration = BindingSite {
+            syntax: declaration,
+            conditional: site.conditional,
+        };
         let mut cursor = node.walk();
         for name in node.children_by_field_name("name", &mut cursor) {
             if name.kind() == "identifier" {
-                let declaration = node.parent().unwrap_or(node);
                 add_binding(
-                    declaration,
+                    &declaration,
                     name,
                     super::DefinitionKind::Variable,
                     container,
@@ -247,7 +297,7 @@ fn collect_secondary_bindings(
             .filter(|n| n.kind() == "identifier")
     {
         add_binding(
-            node,
+            site,
             name,
             super::DefinitionKind::Field,
             container,
@@ -257,12 +307,11 @@ fn collect_secondary_bindings(
         );
     }
     if node.kind() == "identifier"
-        && node
-            .parent()
+        && parent
             .is_some_and(|parent| matches!(parent.kind(), "import_clause" | "namespace_import"))
     {
         add_binding(
-            node,
+            site,
             node,
             super::DefinitionKind::Import,
             container,
@@ -274,7 +323,7 @@ fn collect_secondary_bindings(
     if matches!(
         node.kind(),
         "identifier" | "object_pattern" | "array_pattern" | "assignment_pattern" | "rest_pattern"
-    ) && node.parent().is_some_and(|parent| {
+    ) && parent.is_some_and(|parent| {
         matches!(parent.kind(), "formal_parameters" | "closure_parameters")
             || parent.kind() == "arrow_function"
                 && parent.child_by_field_name("parameter") == Some(node)
@@ -283,7 +332,7 @@ fn collect_secondary_bindings(
         name_tokens(node, &mut names);
         for name in names {
             add_binding(
-                node,
+                site,
                 name,
                 super::DefinitionKind::Parameter,
                 container,
@@ -296,7 +345,15 @@ fn collect_secondary_bindings(
     if node.kind() == "use_declaration"
         && let Some(argument) = node.child_by_field_name("argument")
     {
-        collect_use(argument, source, container, result, bindings);
+        let mut above = site.syntax.above.to_vec();
+        above.push(node);
+        let mut uses = UseClauses {
+            above,
+            conditional: site.conditional,
+            source,
+            container,
+        };
+        uses.collect(argument, result, bindings);
     }
 }
 
@@ -321,57 +378,52 @@ fn is_unsafe_extern_block(node: Node<'_>) -> bool {
         })
 }
 
-fn conditional(node: Node<'_>, source: &[u8]) -> bool {
-    let mut current = Some(node);
-    while let Some(ancestor) = current {
-        let mut previous = ancestor.prev_named_sibling();
-        while let Some(attribute) = previous.filter(|n| n.kind() == "attribute_item") {
-            if text(attribute, source).contains("cfg") {
-                return true;
+/// The names one `use` declaration binds.
+struct UseClauses<'context, 'tree> {
+    above: Vec<Node<'tree>>,
+    conditional: bool,
+    source: &'context [u8],
+    container: Option<&'context str>,
+}
+
+impl<'tree> UseClauses<'_, 'tree> {
+    fn collect(&mut self, node: Node<'tree>, result: &mut Extraction, bindings: &mut Vec<Binding>) {
+        let name = match node.kind() {
+            "identifier" => Some(node),
+            "scoped_identifier" => node.child_by_field_name("name"),
+            "use_as_clause" => node.child_by_field_name("alias"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            add_binding(
+                &BindingSite {
+                    syntax: SyntaxSite::new(node, &self.above),
+                    conditional: self.conditional,
+                },
+                name,
+                super::DefinitionKind::Import,
+                self.container,
+                self.source,
+                result,
+                bindings,
+            );
+            return;
+        }
+        self.above.push(node);
+        if let Some(list) = node.child_by_field_name("list") {
+            self.collect(list, result, bindings);
+        } else if node.kind() == "use_list" {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                self.collect(child, result, bindings);
             }
-            previous = attribute.prev_named_sibling();
         }
-        current = ancestor.parent();
-    }
-    text(node, source).contains("#[cfg")
-}
-
-fn collect_use(
-    node: Node<'_>,
-    source: &[u8],
-    container: Option<&str>,
-    result: &mut Extraction,
-    bindings: &mut Vec<Binding>,
-) {
-    let name = match node.kind() {
-        "identifier" => Some(node),
-        "scoped_identifier" => node.child_by_field_name("name"),
-        "use_as_clause" => node.child_by_field_name("alias"),
-        _ => None,
-    };
-    if let Some(name) = name {
-        add_binding(
-            node,
-            name,
-            super::DefinitionKind::Import,
-            container,
-            source,
-            result,
-            bindings,
-        );
-    } else if let Some(list) = node.child_by_field_name("list") {
-        collect_use(list, source, container, result, bindings);
-    } else if node.kind() == "use_list" {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            collect_use(child, source, container, result, bindings);
-        }
+        self.above.pop();
     }
 }
 
-pub(super) fn ancestor_kind(node: Node<'_>, kind: &str) -> bool {
-    let mut parent = node.parent();
-    while let Some(current) = parent {
+pub(super) fn ancestor_kind(site: &SyntaxSite<'_, '_>, kind: &str) -> bool {
+    for current in site.ancestors() {
         if current.kind() == kind {
             return true;
         }
@@ -381,7 +433,6 @@ pub(super) fn ancestor_kind(node: Node<'_>, kind: &str) -> bool {
         ) {
             break;
         }
-        parent = current.parent();
     }
     false
 }

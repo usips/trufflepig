@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
+use super::ancestor_path::SyntaxSite;
 use super::bindings::{Binding, function_scope};
 use super::{DefinitionKind, Extraction};
 
@@ -47,28 +48,22 @@ impl BindingIndex {
             .map(|binding| binding.definition)
     }
 
-    pub fn owner(&self, node: Node<'_>) -> Option<usize> {
-        let mut ancestor = node.parent();
-        while let Some(parent) = ancestor {
-            if let Some(owner) = self.owners.get(&parent.start_byte()) {
-                return Some(*owner);
-            }
-            ancestor = parent.parent();
-        }
-        None
+    pub fn owner(&self, site: &SyntaxSite<'_, '_>) -> Option<usize> {
+        site.ancestors()
+            .find_map(|ancestor| self.owners.get(&ancestor.start_byte()).copied())
     }
 
     pub fn resolve(
         &self,
         name: &str,
-        node: Node<'_>,
+        site: &SyntaxSite<'_, '_>,
         namespace: u8,
     ) -> (Option<usize>, Vec<usize>, bool) {
-        let position = node.start_byte();
-        let function_boundary = function_scope(node).start;
         let Some(indices) = self.names.get(name) else {
             return (None, Vec::new(), false);
         };
+        let position = site.node.start_byte();
+        let function_boundary = function_scope(site).start;
         let candidates = indices
             .iter()
             .take(64)
