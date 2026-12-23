@@ -27,7 +27,7 @@ const COMPACT_KEYS: [&str; 19] = [
     "filter_diagnosis",
     "reference_sites",
     "reference_files",
-    "reference_sites_truncated",
+    "omitted_hits",
     "hint",
     "next_step",
 ];

@@ -81,7 +81,7 @@ stop`. Match `--root` and `--cache` to the daemon being controlled. Daemon start
 also launches a leased history worker without awaiting indexing. `hist-index --wait`
 continues history batches until completion or explicit failure. `doctor` runs bounded
 integrity/provenance probes without starting inference. The index daemon attempts
-probes while idle. `semantic status` reports root preparation state; `semantic worker
+them once per publication. `semantic status` reports root preparation state; `semantic worker
 status` reports shared-worker residency.
 Every daemon assembles frames incrementally without blocking its accept loop,
 with pending capacity 128 at the router and 64 at a root daemon or coordinator.
@@ -107,7 +107,7 @@ Root widths are 1/2/1; regex and maintenance refusals keep their limits and neve
 One maintenance thread (`src/daemon/reconciler.rs`) watches non-pruned directories
 (skipping `.git`, `target`, `node_modules`, `.trufflepig`, `.worktrees`, and nested repos,
 capped at 4,096 watches before falling back to polling), reconciles on watch events and
-periodically, trims allocator pages after reconcile, drains the spool, and runs idle probes.
+periodically, trims allocator pages after reconcile, drains the spool, and runs publication probes.
 Workers spawn lazily per lane up to their configured widths, and idle root daemons (15 min
 default, `TRUFFLEPIG_ROOT_IDLE_SECS`) and coordinators (30 min, `TRUFFLEPIG_COORDINATOR_IDLE_SECS`)
 exit cleanly once no request or background preparation is active; the next query respawns them

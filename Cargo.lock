@@ -1720,6 +1720,7 @@ dependencies = [
  "crossbeam-utils",
  "imara-diff",
  "libc",
+ "regex-syntax",
  "rusqlite",
  "serde",
  "serde_json",

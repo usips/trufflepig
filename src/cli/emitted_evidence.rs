@@ -1,11 +1,18 @@
 //! Preserve only identities present in the final prepared JSON response.
 use crate::diagnostics::{Outcome, RequestEvent};
+use crate::workspace::PackedWorkspaceSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tp_index::results::{self, HistoricalSource, RESULTS_DATABASE, ResultEntry, ResultSetStore};
-use tp_kernel::{identity::ResultHandle, path_codec::encode_path};
+use tp_index::results::{
+    self, HistoricalSource, PackedResultSet, RESULTS_DATABASE, ResultEntry, ResultSetStore,
+};
+use tp_kernel::{
+    identity::{ResultHandle, ResultSetId},
+    path_codec::encode_path,
+};
 use tp_runtime::query_deadline::QueryDeadline;
 
 const AUDIT_DEADLINE: Duration = Duration::from_millis(50);
@@ -17,7 +24,14 @@ pub(super) struct SavedEntries {
     root: PathBuf,
     singleton: Option<ResultSetStore>,
     workspace: Option<Connection>,
+    /// The set last read; one response names handles of a single set.
+    loaded: RefCell<Option<(ResultSetId, LoadedSet)>>,
     deadline: QueryDeadline,
+}
+
+enum LoadedSet {
+    Workspace(Box<PackedWorkspaceSet>),
+    Singleton(Box<PackedResultSet>),
 }
 
 impl SavedEntries {
@@ -32,6 +46,7 @@ impl SavedEntries {
             root: root.to_owned(),
             singleton,
             workspace: None,
+            loaded: RefCell::default(),
             deadline,
         }
     }
@@ -54,6 +69,7 @@ impl SavedEntries {
             root: root.to_owned(),
             singleton: None,
             workspace,
+            loaded: RefCell::default(),
             deadline,
         }
     }
@@ -62,23 +78,40 @@ impl SavedEntries {
         if self.deadline.expired() {
             return None;
         }
-        if let Some(connection) = &self.workspace
-            && let Some(resolved) = resolve_workspace(connection, handle, &self.deadline)
-        {
-            return Some(resolved);
+        let mut loaded = self.loaded.borrow_mut();
+        if loaded.as_ref().is_none_or(|(id, _)| *id != handle.set) {
+            *loaded = Some((handle.set, self.load(handle.set)?));
         }
-        let set = self
-            .singleton
-            .as_ref()?
-            .load(&handle.set.to_string())
-            .ok()?;
-        let entry = set.hits.get(handle.ordinal_usize() - 1)?.clone();
-        Some(ResolvedEntry {
-            owner_root: encode_path(&self.root),
-            member: None,
-            member_rank: handle.ordinal_usize(),
-            entry,
-        })
+        let (_, set) = loaded.as_ref()?;
+        match set {
+            LoadedSet::Workspace(set) => {
+                let id = handle.set.to_string();
+                let (owner, owned) = set.owned_entry(&id, handle.ordinal_usize() - 1)?;
+                Some(ResolvedEntry {
+                    owner_root: owner.root.clone(),
+                    member: Some(owner.name.clone()),
+                    member_rank: owned.member_rank,
+                    entry: owned.entry,
+                })
+            }
+            LoadedSet::Singleton(set) => Some(ResolvedEntry {
+                owner_root: encode_path(&self.root),
+                member: None,
+                member_rank: handle.ordinal_usize(),
+                entry: set.entry(handle).ok()?,
+            }),
+        }
+    }
+
+    fn load(&self, id: ResultSetId) -> Option<LoadedSet> {
+        if let Some(connection) = &self.workspace
+            && let Some(set) = load_workspace_set(connection, id, &self.deadline)
+        {
+            return Some(LoadedSet::Workspace(Box::new(set)));
+        }
+        let singleton = self.singleton.as_ref()?;
+        let set = singleton.load_packed(&id.to_string()).ok()?;
+        Some(LoadedSet::Singleton(Box::new(set)))
     }
 }
 
@@ -89,60 +122,30 @@ struct ResolvedEntry {
     entry: ResultEntry,
 }
 
-#[derive(serde::Deserialize)]
-struct WorkspaceOwner {
-    name: String,
-    root: String,
-}
-
-#[derive(serde::Deserialize)]
-struct WorkspaceOwnedEntry {
-    owner: usize,
-    member_rank: usize,
-    entry: ResultEntry,
-}
-
-#[derive(serde::Deserialize)]
-struct WorkspacePayload {
-    owners: Vec<WorkspaceOwner>,
-    hits: Vec<WorkspaceOwnedEntry>,
-}
-
-fn resolve_workspace(
+fn load_workspace_set(
     connection: &Connection,
-    handle: ResultHandle,
+    id: ResultSetId,
     deadline: &QueryDeadline,
-) -> Option<ResolvedEntry> {
+) -> Option<PackedWorkspaceSet> {
     if deadline.expired() {
         return None;
     }
     connection
         .busy_timeout(deadline.cap(AUDIT_BUSY_SLICE))
         .ok()?;
-    let payload: Option<String> = connection
+    let payload: Option<Vec<u8>> = connection
         .query_row(
             "SELECT payload FROM workspace_results WHERE id=?1 AND expires>?2",
-            params![handle.set.to_string(), results::now()],
+            params![id.to_string(), results::now()],
             |row| row.get(0),
         )
         .optional()
-        .ok()?
-        .flatten();
+        .ok()?;
     if deadline.expired() {
         return None;
     }
-    let payload: WorkspacePayload = serde_json::from_str(&payload?).ok()?;
-    if deadline.expired() {
-        return None;
-    }
-    let owned = payload.hits.get(handle.ordinal_usize() - 1)?;
-    let owner = payload.owners.get(owned.owner)?;
-    Some(ResolvedEntry {
-        owner_root: owner.root.clone(),
-        member: Some(owner.name.clone()),
-        member_rank: owned.member_rank,
-        entry: owned.entry.clone(),
-    })
+    let set = PackedWorkspaceSet::decode(&payload?).ok()?;
+    (!deadline.expired()).then_some(set)
 }
 
 pub(super) fn capture_emitted(

@@ -69,6 +69,9 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
         if let Some(refs) = tp_index::search::reference_summary(value) {
             part.push_str(&format!(" ({refs})"));
         }
+        if let Some(omitted) = tp_index::results::omitted_hits_summary(value) {
+            part.push_str(&format!(" ({omitted})"));
+        }
         parts.push(part);
         let issues = &value["issues"];
         if let Some(status) = issues["semantic_status"].as_str()
@@ -198,6 +201,7 @@ pub(crate) fn compact_coverage(values: &[Value]) -> Vec<Value> {
             ]
             .into_iter()
             .chain(tp_index::search::REFERENCE_COVERAGE_KEYS)
+            .chain([tp_index::results::OMITTED_HITS_KEY])
             {
                 if let Some(value) = object.get(key) {
                     compact.insert(key.into(), value.clone());

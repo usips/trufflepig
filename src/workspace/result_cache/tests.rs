@@ -57,12 +57,19 @@ fn workspace_result_retention_expiry_and_corrupt_ownership_are_explicit() -> Res
             .starts_with("expired_result:")
     );
     let invalid = results.save(empty_set())?;
-    let entry = json!({"owner":4,"member_rank":1,"entry":{"entry":"commit","handle":format!("{invalid}:1"),"repository":"root","commit":"a".repeat(40),"parent":null,"summary":"commit","committer_time":0}});
-    let mut payload = serde_json::to_value(empty_set())?;
-    payload["hits"] = json!([entry]);
+    let commit = json!({"entry":"commit","repository":"root","commit":"a".repeat(40),"parent":null,"summary":"commit","committer_time":0});
+    let mut unowned = empty_set();
+    unowned.hits.push(OwnedEntry {
+        owner: 4,
+        member_rank: 1,
+        entry: serde_json::from_value(commit)?,
+        worktree_differs: false,
+    });
+    let (payload, _) =
+        results::encode_bounded(1, |keep| Ok(PackedWorkspaceSet::pack(&unowned, keep)))?;
     results.conn.execute(
         "UPDATE workspace_results SET payload=?1 WHERE id=?2",
-        params![payload.to_string(), invalid],
+        params![payload, invalid],
     )?;
     assert!(
         results
@@ -92,6 +99,59 @@ fn workspace_result_metadata_never_exceeds_retention_capacity() -> Result<()> {
         |r| r.get(0),
     )?;
     assert_eq!(bytes, 0);
+    Ok(())
+}
+
+#[test]
+fn a_large_answer_counts_omissions_per_member_and_keeps_other_sets() -> Result<()> {
+    let directory = tp_test_support::try_scratch_dir()?;
+    let results = open_results(directory.path())?;
+    let other = results.save(empty_set())?;
+    let owner = |name: &str| MemberSnapshot {
+        name: name.into(),
+        root: encode_path(directory.path()),
+        cache: encode_path(directory.path()),
+        device: 0,
+        inode: 0,
+        index_identity: "epoch".into(),
+        generation: 1,
+        coverage: json!({}),
+        worktree: None,
+        parent_index: None,
+    };
+    let mut set = empty_set();
+    set.owners = vec![owner("home"), owner("engine")];
+    set.coverage = vec![
+        json!({"member":"home","state":"searched"}),
+        json!({"member":"engine","state":"searched"}),
+    ];
+    let total = results::MAX_HITS + 9;
+    set.hits = (0..total)
+        .map(|index| OwnedEntry {
+            owner: usize::from(index >= results::MAX_HITS - 1),
+            member_rank: index + 1,
+            entry: ResultEntry::LiveSource(tp_index::results::Hit::new(
+                "a.rs", index, index, 1, 1, "x", "call",
+            )),
+            worktree_differs: index == 0,
+        })
+        .collect();
+
+    let id = results.save(set)?;
+
+    let loaded = results.load(&id)?;
+    assert_eq!(loaded.hits.len(), results::MAX_HITS);
+    assert!(loaded.truncated && loaded.hits[0].worktree_differs);
+    assert_eq!(results::omitted_hits(&loaded.coverage[0]), 0);
+    assert_eq!(results::omitted_hits(&loaded.coverage[1]), 9);
+    assert_eq!(loaded.coverage[1]["retained"], 1);
+    let page: Value =
+        serde_json::from_str(&results.page(&id, 0, 5, &OutputBudget::new(4_000)?)?)?;
+    assert_eq!(page["coverage"][1]["omitted_hits"]["count"], 9);
+    let last = format!("{id}:{}", results::MAX_HITS);
+    let (single, index) = results.entry(&last)?;
+    assert_eq!(single.hits[index].member_rank, results::MAX_HITS);
+    assert!(results.load(&other).is_ok());
     Ok(())
 }
 

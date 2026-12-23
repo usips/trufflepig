@@ -1,6 +1,8 @@
+mod bound_tests;
+
 use super::*;
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
-use tp_kernel::coded_error::{ErrorChain, format_chain};
+use tp_kernel::coded_error::ErrorChain;
 use tp_runtime::query_deadline::QueryDeadline;
 
 fn set() -> StoredResultSet {
@@ -166,51 +168,14 @@ fn row_count(conn: &Connection) -> i64 {
 }
 
 #[test]
-fn save_records_payload_bytes_in_a_versioned_incremental_file() {
+fn schema_is_versioned_and_incremental() {
     let scratch = tp_test_support::scratch_dir();
     let store = ResultSetStore::open(scratch.path()).unwrap();
-
-    let id = store.save(set()).unwrap();
-
-    let (bytes, length): (i64, i64) = store
-        .conn
-        .query_row(
-            "SELECT bytes,length(CAST(payload AS BLOB)) FROM result_sets WHERE id=?1",
-            [&id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(bytes, length);
     assert_eq!(
         pragma(&store.conn, "user_version"),
         result_set_schema::RESULT_SCHEMA_VERSION
     );
     assert_eq!(pragma(&store.conn, "auto_vacuum"), 2, "incremental");
-}
-
-#[test]
-fn eviction_uses_recorded_bytes_and_keeps_the_new_set() {
-    let scratch = tp_test_support::scratch_dir();
-    let store = ResultSetStore::open(scratch.path()).unwrap();
-    let large = store.save(set()).unwrap();
-    // Only the recorded size marks this set as filling the cache.
-    store
-        .conn
-        .execute(
-            "UPDATE result_sets SET bytes=?1 WHERE id=?2",
-            params![MAX_BYTES as i64, large],
-        )
-        .unwrap();
-
-    let kept = store.save(set()).unwrap();
-
-    let error = store.load(&large).unwrap_err();
-    assert!(
-        format_chain(&error).contains("expired_result"),
-        "{}",
-        ErrorChain(&error)
-    );
-    assert_eq!(store.load(&kept).unwrap().generation, 7);
 }
 
 #[test]
@@ -247,8 +212,8 @@ fn removing_sets_returns_free_pages_to_the_filesystem() {
         store
             .conn
             .execute(
-                "INSERT INTO result_sets(id,created,expires,bytes,payload) VALUES(?1,0,0,?2,?3)",
-                params![format!("expired-{index}"), payload.len() as i64, payload],
+                "INSERT INTO result_sets(id,created,expires,payload) VALUES(?1,0,0,?2)",
+                params![format!("expired-{index}"), payload.as_bytes()],
             )
             .unwrap();
     }

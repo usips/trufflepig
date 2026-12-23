@@ -358,3 +358,35 @@ fn semantic_prepare_reserves_every_effective_member_root_unless_selected() {
     let ordinary_owner = classify_workspace(&workspace_a, &home_a, &["index"]);
     assert_eq!(ordinary_owner.roots, [home_a]);
 }
+
+#[test]
+fn integrity_probe_runs_once_per_publication() {
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
+    let source = root.path().join("lib.rs");
+    std::fs::write(&source, "pub fn first() {}\n").unwrap();
+    let options = parse(&["--diagnostics".to_owned(), "off".to_owned()]).unwrap();
+    let daemon = RootDaemon::open(root.path(), cache.path(), &options);
+    let overdue = Instant::now()
+        .checked_sub(PROBE_INTERVAL)
+        .expect("uptime exceeds the probe interval");
+    // Runs one maintenance tick with the interval elapsed; reports whether it probed.
+    let probes = || {
+        daemon.maintenance.lock().unwrap().last_probe = overdue;
+        daemon.idle();
+        daemon.maintenance.lock().unwrap().last_probe != overdue
+    };
+
+    assert!(!probes(), "nothing is published yet");
+    daemon.reconcile().unwrap();
+    assert!(probes(), "the first publication is probed");
+    assert!(!probes(), "an idle index is not probed again");
+    daemon.reconcile().unwrap();
+    assert!(
+        !probes(),
+        "a reconcile that publishes nothing is not probed"
+    );
+    std::fs::write(&source, "pub fn second() {}\n").unwrap();
+    daemon.reconcile().unwrap();
+    assert!(probes(), "a new publication is probed");
+}

@@ -23,6 +23,7 @@ pub(crate) use home_index::{
     acquire_through_parent, reextracted_entry, standalone_parent_view,
 };
 use member_root::MemberRoot;
+pub(crate) use result_cache::PackedWorkspaceSet;
 use result_cache::WorkspaceResults;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
