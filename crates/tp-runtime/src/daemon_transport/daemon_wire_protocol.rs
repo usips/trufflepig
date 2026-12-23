@@ -73,21 +73,17 @@ impl DaemonReply {
     }
 
     /// The client boundary: a failure's code is parsed here, once, so callers
-    /// match [`ErrorCode`] instead of relayed text. A direct `timed_out` answer
-    /// stays unwrapped; every other failure gains one `daemon: ` wrapper.
+    /// match [`ErrorCode`] instead of relayed text. The text stays verbatim. A
+    /// relayed failure is typed as relayed, coded or [`UncodedRelayedText`]; a
+    /// failure to reach the daemon is neither.
     pub(crate) fn into_result(self) -> Result<String> {
         match self {
             Self::Success { output } => Ok(output),
             Self::Failure { message } => match DaemonReplyTimeout::from_message(&message) {
                 Some(failure) => Err(failure.into()),
                 None => Err(match CodedError::from_relayed(message) {
-                    Ok(coded)
-                        if coded.code() == ErrorCode::TimedOut && !coded.is_relay_wrapped() =>
-                    {
-                        coded.into()
-                    }
-                    Ok(coded) => coded.relayed_by_daemon().into(),
-                    Err(message) => UncodedRelayedText::new(format!("daemon: {message}")).into(),
+                    Ok(coded) => coded.into(),
+                    Err(message) => UncodedRelayedText::new(message).into(),
                 }),
             },
         }

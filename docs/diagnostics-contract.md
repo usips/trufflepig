@@ -118,9 +118,10 @@ cache refusal, local spool timeout, current-source recheck). Details never rende
 and do not cross a process boundary.
 
 Text crosses a process boundary once. The daemon client decodes a failure reply
-with `CodedError::from_relayed`, which accepts a registered code after any
-`daemon:` relay labels, or exactly `database is locked`, and keeps the text
-verbatim; unregistered prefixes stay uncoded (`UncodedRelayedText`). The leading
+with `CodedError::from_relayed`, which accepts a leading registered code, or exactly
+`database is locked`, and keeps the text verbatim through every hop; unregistered
+prefixes stay uncoded (`UncodedRelayedText`). Both types mark a relayed failure; a
+failure to reach the daemon carries neither. The leading
 code is the relayed error's code. `named_codes` also reports codes spelled as
 whole words later in relayed text (`usage` only as `usage:`); only request
 outcomes and the router's unavailable-owner fallback read them. Board answers

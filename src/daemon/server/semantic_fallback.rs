@@ -355,7 +355,7 @@ mod tests {
         };
         let output = r#"{"coverage":{"indexed_files":3},"hits":[],"next":null}"#;
         let local = fallback.annotate(output).unwrap_err();
-        let relayed = crate::cli_errors::relayed_error(format!("daemon: {local:#}"));
+        let relayed = crate::cli_errors::relayed_error(format!("{local:#}"));
         (local, relayed)
     }
 

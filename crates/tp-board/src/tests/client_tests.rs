@@ -97,9 +97,7 @@ fn feedback_domain_answers_are_not_queued() {
         "claim_conflict",
         "budget_too_small",
     ] {
-        for prefix in ["", "daemon: ", "daemon: daemon: "] {
-            assert!(domain_answer(&format!("{prefix}{code}: failure")));
-        }
+        assert!(domain_answer(&format!("{code}: failure")));
     }
     for message in [
         "read frame failed: invalid_body: incidental prose",
@@ -110,7 +108,7 @@ fn feedback_domain_answers_are_not_queued() {
         "unknown_code: stale_revision: detail",
         "board_unavailable: permission denied",
         "schema_newer: storage requires a newer binary",
-        "daemon: read frame: broken pipe",
+        "read frame: broken pipe",
         "database is locked",
     ] {
         assert!(!domain_answer(message));

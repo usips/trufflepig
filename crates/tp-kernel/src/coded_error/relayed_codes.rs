@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn relayed_layers_expose_inner_codes_and_local_layers_do_not() {
-        let relayed = relayed_error("daemon: timed_out: wait; index_cache_unavailable".into());
+        let relayed = relayed_error("timed_out: wait; index_cache_unavailable".into());
         assert_eq!(
             named_codes_in_failure(&relayed),
             [ErrorCode::TimedOut, ErrorCode::IndexCacheUnavailable]
