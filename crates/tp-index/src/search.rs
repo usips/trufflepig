@@ -489,27 +489,7 @@ fn exact_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<L
     if query.is_exact() {
         return declarations::declaration_hits(store, query, paths);
     }
-    let mut statement = store.conn.prepare(&format!(
-        "WITH ranked AS (
-             SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container,
-                    'exact_identifier' AS provenance,d.id,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY f.path ORDER BY d.start,d.end,d.id
-                    ) AS file_rank
-             FROM definitions d
-             JOIN files f ON f.id=d.file_id
-             JOIN contents c ON c.revision=f.revision
-             WHERE (?1='' OR d.name=?1){}
-               AND (?2='' OR f.language=?2)
-               AND (?3='' OR d.kind=?3)
-         )
-         SELECT path,revision,start,end,name,kind,container,provenance
-         FROM ranked
-         WHERE file_rank=1
-         ORDER BY path,start,end,id
-         LIMIT ?4",
-        paths.sql_clause("f.path")
-    ))?;
+    let mut statement = store.conn.prepare(&exact_hits_sql(query, paths))?;
     let mut reader = HitRowReader::new(store)?;
     let hits = statement
         .query_map(
@@ -523,6 +503,36 @@ fn exact_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<L
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(cap_lane(hits))
+}
+
+fn exact_hits_sql(query: &Query, paths: &BoundPathFilter) -> String {
+    // A `?1='' OR` test would keep SQLite off `definition_name`.
+    let named = if query.text.is_empty() {
+        "?1=''"
+    } else {
+        "d.name=?1"
+    };
+    format!(
+        "WITH ranked AS (
+             SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container,
+                    'exact_identifier' AS provenance,d.id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY f.path ORDER BY d.start,d.end,d.id
+                    ) AS file_rank
+             FROM definitions d
+             JOIN files f ON f.id=d.file_id
+             JOIN contents c ON c.revision=f.revision
+             WHERE {named}{}
+               AND (?2='' OR f.language=?2)
+               AND (?3='' OR d.kind=?3)
+         )
+         SELECT path,revision,start,end,name,kind,container,provenance
+         FROM ranked
+         WHERE file_rank=1
+         ORDER BY path,start,end,id
+         LIMIT ?4",
+        paths.sql_clause("f.path")
+    )
 }
 
 fn lexical_hits(
