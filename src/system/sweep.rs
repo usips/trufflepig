@@ -5,6 +5,8 @@
 //! created or written, and a root that may sit on an unmounted volume does not
 //! count as deleted ([`vanished_root`]). Removals respect the daemon and writer leases.
 
+mod history_sweep;
+mod unmarked_diagnostics;
 mod vanished_root;
 
 use fs2::FileExt;
@@ -53,12 +55,17 @@ pub struct Evicted {
 }
 
 /// What one sweep removed: whole caches, and in kept caches the indexes of older
-/// schema revisions and stale stage directories.
+/// schema revisions and stale stage directories, then rootless diagnostics and
+/// histories of deleted repositories.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SweepReport {
     pub evicted: Vec<Evicted>,
     pub removed_indexes: Vec<PathBuf>,
     pub removed_stages: Vec<PathBuf>,
+    /// Idle caches that held only diagnostics and named no root.
+    pub removed_diagnostics: Vec<PathBuf>,
+    /// History caches of deleted repositories.
+    pub removed_histories: Vec<PathBuf>,
 }
 
 /// Pure over `base` and the user's `home`; never errors on one entry.
@@ -74,6 +81,9 @@ pub fn sweep(base: &Path, home: Option<&Path>, now: SystemTime, grace: Duration)
         }
         match evict_entry(base, home, &cache, now, grace) {
             Some(evicted) => report.evicted.push(evicted),
+            None if unmarked_diagnostics::remove_unmarked_diagnostics(&cache, now) => {
+                report.removed_diagnostics.push(cache);
+            }
             None => {
                 if remove_obsolete_index(&cache, now, grace) {
                     report.removed_indexes.push(cache.join("index.sqlite3"));
@@ -82,6 +92,7 @@ pub fn sweep(base: &Path, home: Option<&Path>, now: SystemTime, grace: Duration)
             }
         }
     }
+    report.removed_histories = history_sweep::sweep_histories(base, home, now, grace);
     report
 }
 
