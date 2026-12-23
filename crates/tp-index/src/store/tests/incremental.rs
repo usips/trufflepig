@@ -1,6 +1,10 @@
 //! Incremental publication: the stat shortcut, racy timestamps, diff
 //! publication, and equivalence with a full rebuild of the same tree.
 mod canonical_index;
+mod edit_model;
+mod edit_shrink;
+mod edit_templates;
+mod random_equivalence;
 
 use super::*;
 use crate::store::scan::{TEST_PASS_START_SKEW_NS, TEST_SOURCE_READS};
@@ -32,7 +36,7 @@ impl Tree {
         }
     }
 
-    fn write(&mut self, path: &str, body: &str) {
+    fn write(&mut self, path: &str, body: impl AsRef<[u8]>) {
         let path = self.store.root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, body).unwrap();
@@ -48,11 +52,17 @@ impl Tree {
         }
     }
 
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.store.root.join(path)).ok()
+    }
+
     fn remove(&self, path: &str) {
         std::fs::remove_file(self.store.root.join(path)).unwrap();
     }
 
     fn rename(&self, from: &str, to: &str) {
+        let parent = self.store.root.join(to);
+        std::fs::create_dir_all(parent.parent().unwrap()).unwrap();
         std::fs::rename(self.store.root.join(from), self.store.root.join(to)).unwrap();
     }
 
@@ -118,7 +128,7 @@ fn edit_sequence(trusted_stats: bool) {
         "import { helper } from './helpers';\nhelper();\n",
     );
     tree.check("import follows rename");
-    tree.write("php/Base.php", &BASE_PHP.replace("run()", "execute()"));
+    tree.write("php/Base.php", BASE_PHP.replace("run()", "execute()"));
     tree.check("inherited method renamed");
     tree.write("src/c.rs", "fn gamma() {\0}\n");
     tree.write(".ignore", "src/d.rs\n");
@@ -355,7 +365,7 @@ fn lexical_documents_follow_edits_between_optimizations() {
     for file in 0..20 {
         tree.write(
             &format!("f{file}.rs"),
-            &format!("pub fn unchanged_{file}() {{}}\n"),
+            format!("pub fn unchanged_{file}() {{}}\n"),
         );
     }
     tree.write("edited.rs", "pub fn obsolete_marker() {}\n");

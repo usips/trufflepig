@@ -1,0 +1,109 @@
+//! Random edit sequences, each published incrementally and compared with a
+//! rebuild. `TRUFFLEPIG_EDIT_SEEDS=FIRST..LAST` and `TRUFFLEPIG_EDITS=N` widen
+//! a run; a failure prints its smallest sequence.
+use super::Tree;
+use super::canonical_index::index_difference;
+use super::edit_model::{Edit, EditGenerator, apply, simpler};
+use super::edit_shrink::shrink;
+use crate::store::Store;
+use rusqlite::Connection;
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+const DEFAULT_SEEDS: Range<u64> = 0..6;
+const DEFAULT_EDITS: usize = 24;
+
+/// Cross-file facts the default seeds must produce; without them the
+/// comparison would pass while proving nothing about their resolvers.
+const EXPECTED_FACTS: [&str; 12] = [
+    "framework_parent_candidate",
+    "full candidate list",
+    "import",
+    "import_candidate",
+    "include_candidate",
+    "inheritance_issue",
+    "php_extends_candidate",
+    "php_parent_call_candidate",
+    "php_type_candidate",
+    "xenforo_addon_requirement_candidate",
+    "xenforo_class_extension_candidate",
+    "xenforo_class_extension_implementation_candidate",
+];
+
+fn record_facts(conn: &Connection, facts: &mut BTreeSet<String>) {
+    let mut statement = conn
+        .prepare(
+            "SELECT DISTINCT kind FROM relationships UNION
+             SELECT 'full candidate list' FROM occurrence_facts WHERE json_array_length(candidates)=64",
+        )
+        .unwrap();
+    let rows = statement.query_map([], |row| row.get(0)).unwrap();
+    facts.extend(rows.map(Result::unwrap));
+}
+
+/// The first difference from a rebuild after any publication of `edits`;
+/// `facts` collects what the compared indexes held.
+fn first_difference(
+    edits: &[Edit],
+    trusted_stats: bool,
+    facts: &mut BTreeSet<String>,
+) -> Option<String> {
+    let mut tree = Tree::new(trusted_stats);
+    for (step, edit) in edits.iter().chain([&Edit::Publish]).enumerate() {
+        if *edit != Edit::Publish {
+            apply(&mut tree, *edit);
+            continue;
+        }
+        if let Err(error) = tree.store.index() {
+            return Some(format!("step {step}: incremental pass failed: {error:?}"));
+        }
+        let rebuilt_cache = tree.directory.path().join("rebuilt");
+        let mut rebuilt = Store::open(&tree.store.root, &rebuilt_cache).unwrap();
+        rebuilt.index().unwrap();
+        let difference = index_difference(&tree.store.conn, &rebuilt.conn);
+        record_facts(&rebuilt.conn, facts);
+        drop(rebuilt);
+        std::fs::remove_dir_all(&rebuilt_cache).unwrap();
+        if let Some(difference) = difference {
+            return Some(format!("step {step}: {difference}"));
+        }
+    }
+    None
+}
+
+fn seeds() -> Range<u64> {
+    let Ok(range) = std::env::var("TRUFFLEPIG_EDIT_SEEDS") else {
+        return DEFAULT_SEEDS;
+    };
+    let (first, last) = range.split_once("..").expect("FIRST..LAST");
+    first.parse().unwrap()..last.parse().unwrap()
+}
+
+#[test]
+fn random_edits_match_full_rebuilds() {
+    let edits =
+        std::env::var("TRUFFLEPIG_EDITS").map_or(DEFAULT_EDITS, |edits| edits.parse().unwrap());
+    let mut facts = BTreeSet::new();
+    for seed in seeds() {
+        let trusted_stats = seed % 2 == 0;
+        let sequence = EditGenerator::new(seed).sequence(edits);
+        if first_difference(&sequence, trusted_stats, &mut facts).is_none() {
+            continue;
+        }
+        let smallest = shrink(
+            sequence,
+            |edit| simpler(*edit),
+            |edits| first_difference(edits, trusted_stats, &mut facts).is_some(),
+        );
+        let difference = first_difference(&smallest, trusted_stats, &mut facts);
+        panic!(
+            "seed {seed} (trusted_stats {trusted_stats}): smallest failing edits: {smallest:#?}\n{}",
+            difference.unwrap_or_else(|| "did not fail again".into())
+        );
+    }
+    let missing: Vec<_> = EXPECTED_FACTS
+        .iter()
+        .filter(|fact| !facts.contains(**fact))
+        .collect();
+    assert!(missing.is_empty(), "no edit produced {missing:?}");
+}
