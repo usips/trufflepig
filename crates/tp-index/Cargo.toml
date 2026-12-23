@@ -35,4 +35,5 @@ tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["limits"] }
+sha2.workspace = true
 tp-test-support.workspace = true

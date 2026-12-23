@@ -11,7 +11,7 @@ use crate::{
 };
 use std::path::Path;
 use tp_kernel::coded_error::format_chain;
-use tp_semantic::Embedding;
+use tp_semantic::{Embedding, embedding_store::StoreLocation};
 
 #[cfg(test)]
 mod tests;
@@ -81,6 +81,17 @@ pub(super) fn append(
     }
 }
 
+/// The store behind `cache`, which belongs to the root read from or to the root whose
+/// index answers for it; both are checkouts of one repository.
+fn vector_store(store: &Store, cache: &Path) -> Result<StoreLocation> {
+    let root = if StoreLocation::is_default_cache(&store.root, cache) {
+        &store.root
+    } else {
+        store.index_root()
+    };
+    Ok(StoreLocation::resolve(root, cache)?)
+}
+
 fn retrieve(
     store: &Store,
     query: &Query,
@@ -91,10 +102,9 @@ fn retrieve(
     coverage: &mut serde_json::Value,
 ) -> Result<bool> {
     use std::collections::BinaryHeap;
-    use tp_semantic::{SemanticHit, content_key, embedding_cache::EmbeddingCache};
+    use tp_semantic::{SemanticHit, content_key, embedding_store::EmbeddingSnapshot};
     const FILE_LIMIT: usize = 1000;
-    let cache = EmbeddingCache::open_query(directory)?;
-    let vectors = cache.begin_snapshot()?;
+    let vectors = EmbeddingSnapshot::open(&vector_store(store, directory)?)?;
     let mut statement = store.conn.prepare(&format!(
         "SELECT r.id,r.file_id,f.revision,r.start,r.end FROM regions r JOIN files f ON f.id=r.file_id
          WHERE f.revision IS NOT NULL{}
@@ -173,7 +183,7 @@ fn retrieve(
     coverage["semantic_total_regions"] = (embedded + pending).into();
     coverage["semantic_regions"] = embedded.into();
     coverage["semantic_pending"] = pending.into();
-    coverage["semantic_failures"] = vectors.status().corrupt_misses.into();
+    coverage["semantic_failures"] = vectors.invalid_vectors().into();
     coverage["semantic_scope"] = "query_filters".into();
     coverage["semantic_status"] = if pending == 0 { "ready" } else { "partial" }.into();
     Ok(ranked_files > FILE_LIMIT)

@@ -38,8 +38,8 @@ Source text lives only in `contents`, and values shared by many rows are interne
   Staged builds and in-memory views keep both inline, because resolvers rewrite them.
 - A publication that runs `optimize` also drops candidate lists no occurrence uses.
 
-A seed copies only extraction facts, up to 512 MiB as stored, and embeddings. The
-embeddings copy stops 250 ms before the seed deadline, so the facts still publish.
+A seed copies only extraction facts, up to 512 MiB as stored. Vectors need no copy:
+checkouts share a [store](vector-stores.md).
 
 ## Corruption recovery
 

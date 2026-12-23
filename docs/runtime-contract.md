@@ -16,7 +16,7 @@ mount point. Anything else, such as removable media whose `/media/$USER/<label>`
 vanished, may be an unmounted volume, so that cache stays until idle. While their leases are free, kept caches
 lose an index of an older schema revision, keeping embeddings, and `stage-*` directories other than `stage-index-checkpoint`.
 A cache holding only `diagnostics/` names no root and goes once idle for 14 days; [histories](history-contract.md#storage) go with their repository.
-`system prune` sweeps now and reports `evicted`, `removed_` `indexes`, `stages`, `diagnostics`, and `histories`, and `compressed_segments`. Explicit `--cache` bases are never swept. History defaults to the normal cache base keyed by canonical Git common
+`system prune` sweeps now and reports `evicted`, `removed_` `indexes`, `stages`, `diagnostics`, and `histories`, `compressed_segments`, and `vectors` ([stores](vector-stores.md)). Explicit `--cache` bases are never swept. History defaults to the normal cache base keyed by canonical Git common
 directory, so linked worktrees share immutable Git facts. An explicit `--cache` isolates
 history; `--history-cache DIRECTORY` selects a shared history-cache base. In workspace mode,
 `--cache` supplies an isolated base with coordinator state and separate member caches.

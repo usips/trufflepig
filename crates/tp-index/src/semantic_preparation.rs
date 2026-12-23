@@ -8,6 +8,8 @@ mod preparation_cache;
 mod preparation_snapshot;
 mod preparation_worker;
 
+#[cfg(feature = "semantic")]
+pub(crate) use preparation_cache::LEASE_FILE;
 #[doc(hidden)]
 pub use preparation_worker::ClosureWorker;
 pub use preparation_worker::{EmbeddingWorker, ForegroundWorker, SharedWorker};
@@ -150,13 +152,13 @@ pub fn has_pending_request(root: &Path, cache: &Path) -> Result<bool> {
         return Ok(false);
     }
     let store = crate::store::Store::open(root, cache)?;
-    preparation_cache::has_pending_sweep(cache, &read_published_generation(&store.conn)?)
+    preparation_cache::has_pending_sweep(root, cache, &read_published_generation(&store.conn)?)
 }
 
 /// Returns current-generation counts from the index and verified embedding cache.
 pub fn status(root: &Path, cache: &Path) -> Result<PreparationStatus> {
     let mut index = open_index(root, cache)?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache)?;
+    let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
     current_status(&mut index, &mut preparation)
 }
 
@@ -174,7 +176,7 @@ pub fn wait_timeout(
     loop {
         let index = open_index(root, cache)?;
         let current_generation = read_generation(&index)?;
-        let preparation = preparation_cache::PreparationCache::open(cache)?;
+        let preparation = preparation_cache::PreparationCache::open(root, cache)?;
         if current_generation > captured_generation {
             let status = superseded_status(captured_generation, &preparation);
             return Ok(PreparationWait {
@@ -220,7 +222,8 @@ pub fn run_foreground<W: EmbeddingWorker>(
         )
         .into());
     };
-    let mut preparation = preparation_cache::PreparationCache::open(cache)?;
+    prepare_store(root, cache)?;
+    let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
     preparation.bind_epoch(&published)?;
     let _ = prepare_generation(
         &mut index,
@@ -430,7 +433,7 @@ fn worker_loop(
                         Ok(Some(lease)) => {
                             match (
                                 open_index(&root, &cache),
-                                preparation_cache::PreparationCache::open(&cache),
+                                preparation_cache::PreparationCache::open(&root, &cache),
                             ) {
                                 (Ok(index), Ok(preparation)) => Some(WorkerContext {
                                     root: root.clone(),
@@ -440,14 +443,14 @@ fn worker_loop(
                                     preparation,
                                 }),
                                 (Err(error), _) | (_, Err(error)) => {
-                                    record_worker_error(&cache, &error.to_string());
+                                    record_worker_error(&root, &cache, &error.to_string());
                                     None
                                 }
                             }
                         }
                         Ok(None) => None,
                         Err(error) => {
-                            record_worker_error(&cache, &error.to_string());
+                            record_worker_error(&root, &cache, &error.to_string());
                             None
                         }
                     };
@@ -455,12 +458,15 @@ fn worker_loop(
                 // The worker owns this connection for its lifetime. A failed
                 // sweep remains persisted and is visible through status/wait.
                 if let Some(context) = context.as_mut()
-                    && let Err(error) = process_pending_context(
-                        &mut context.index,
-                        &mut context.preparation,
-                        worker.as_mut(),
-                        reset_terminal,
-                    )
+                    && let Err(error) =
+                        prepare_store(&context.root, &context.cache).and_then(|()| {
+                            process_pending_context(
+                                &mut context.index,
+                                &mut context.preparation,
+                                worker.as_mut(),
+                                reset_terminal,
+                            )
+                        })
                 {
                     record_worker_error_in_cache(&mut context.preparation, &error.to_string());
                 }
@@ -471,6 +477,16 @@ fn worker_loop(
             }
         }
     }
+}
+
+/// Makes the root's vector store usable before missing vectors are computed. Older
+/// caches that cannot be moved stay in place; the router sweep reports them.
+fn prepare_store(root: &Path, cache: &Path) -> Result<()> {
+    #[cfg(feature = "semantic")]
+    crate::vector_upkeep::prepare_store(root, cache)?;
+    #[cfg(not(feature = "semantic"))]
+    let _ = (root, cache);
+    Ok(())
 }
 
 fn request_schedule(root: &Path, cache: &Path) -> Result<ScheduleReceipt> {
@@ -492,7 +508,7 @@ fn request_schedule_with_reset_inner(
     if generation <= 0 {
         return Err(coded!(PreparationUnavailable, "no published source generation").into());
     }
-    let mut preparation = preparation_cache::PreparationCache::open(cache)?;
+    let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
     preparation.bind_epoch(&published)?;
     let requested = preparation.request(generation)?;
     let reset = reset_terminal && preparation.reset_terminal(generation)?;
@@ -894,8 +910,8 @@ fn record_worker_error_in_cache(
     }
 }
 
-fn record_worker_error(cache: &Path, message: &str) {
-    let Ok(mut preparation) = preparation_cache::PreparationCache::open(cache) else {
+fn record_worker_error(root: &Path, cache: &Path, message: &str) {
+    let Ok(mut preparation) = preparation_cache::PreparationCache::open(root, cache) else {
         return;
     };
     record_worker_error_in_cache(&mut preparation, message);

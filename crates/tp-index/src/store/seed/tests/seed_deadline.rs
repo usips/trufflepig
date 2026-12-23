@@ -101,7 +101,6 @@ fn expired_seed_deadline_cleans_staging_without_publishing() {
     let staged_journal = journal_path(&staged);
     fs::write(&staged, b"stale staged index").unwrap();
     fs::write(&staged_journal, b"stale staged journal").unwrap();
-    let mut record = serde_json::json!({"source": encode_path(&fixture.member_cache)});
 
     let result = seed(
         &fixture.member_cache,
@@ -109,7 +108,6 @@ fn expired_seed_deadline_cleans_staging_without_publishing() {
         &fixture.worktree_cache,
         MAX_SEED_FACT_BYTES,
         &QueryDeadline::after(Duration::ZERO),
-        &mut record,
     );
 
     assert!(result.is_err());
@@ -226,13 +224,11 @@ fn small_valid_member_seed_is_published_with_extraction_facts() {
         outcome,
         SeedOutcome::Seeded {
             extraction_rows: source_rows as u64,
-            embeddings: false,
         },
         "seed diagnostic: {diagnostic}"
     );
     assert_eq!(diagnostic["outcome"], "seeded");
     assert_eq!(diagnostic["extraction_rows"], source_rows);
-    assert_eq!(diagnostic["embeddings"], false);
     assert_eq!(count_extractions(&fixture.worktree_cache), source_rows);
     assert!(!seed_path(&fixture.worktree_cache, INDEX_NAME).exists());
 }

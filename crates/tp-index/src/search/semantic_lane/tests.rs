@@ -7,7 +7,8 @@ use crate::{
 use tp_runtime::query_deadline::QueryDeadline;
 #[cfg(feature = "semantic")]
 use tp_semantic::{
-    DIMENSIONS, Embedding, SemanticSession, content_key, embedding_cache::EmbeddingCache,
+    DIMENSIONS, Embedding, SemanticSession, content_key,
+    embedding_store::{EmbeddingStore, StoreLocation},
 };
 
 #[cfg(feature = "semantic")]
@@ -35,8 +36,11 @@ fn unit_vector(axis: usize) -> Embedding {
 
 #[cfg(feature = "semantic")]
 fn cache_vector(directory: &std::path::Path, body: &str, vector: &Embedding) {
-    let mut cache = EmbeddingCache::open(directory).unwrap();
-    cache.put(&content_key(body), vector).unwrap();
+    let location = StoreLocation::resolve(directory, directory).unwrap();
+    let mut store = EmbeddingStore::open(&location).unwrap();
+    store
+        .put_many([(content_key(body).as_str(), vector)])
+        .unwrap();
 }
 
 #[cfg(feature = "semantic")]
@@ -161,6 +165,11 @@ fn semantic_coverage_counts_cached_and_pending_regions_exactly() {
 #[test]
 fn semantic_cache_failure_preserves_lexical_hits() {
     let (_root, cache, store) = fixture(&[("source.rs", b"lexical fallback needle")]);
+    std::fs::write(
+        cache.path().join("vectors-00000001.sqlite3"),
+        vec![0x5A; 40_000],
+    )
+    .unwrap();
     let result = prepared_search(&store, cache.path(), "fallback needle", &unit_vector(0));
     assert!(
         result
@@ -255,7 +264,7 @@ fn no_daemon_search_uses_cached_query_and_source_vectors_without_model()
     let (_root, cache, store) = fixture(&[("source.rs", b"fn cached_source() {}")]);
     let query = "semantic intent";
     let vector = unit_vector(0);
-    cache_vector(cache.path(), query, &vector);
+    tp_semantic::query_vectors::put(cache.path(), &content_key(query), &vector)?;
     cache_vector(cache.path(), "fn cached_source() {}", &vector);
 
     let initializations = tp_semantic::model_initializations();

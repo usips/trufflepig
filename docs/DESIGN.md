@@ -30,6 +30,7 @@ semantic retrieval requires an explicit `--sem` request.
 - [Language extraction and relationship evidence](language-contract.md)
 - [PHP extraction and XenForo metadata candidates](php-contract.md)
 - [Semantic inference gate and resource limits](semantic-contract.md)
+- [Vector stores shared by checkouts](vector-stores.md)
 - [Evaluation and acceptance](evaluation-contract.md)
 - [Retained licensing declarations for Josh](licensing-notes.md)
 

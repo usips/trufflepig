@@ -97,7 +97,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-index/src/store/scan/tree_observation.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/store/tests/seed.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/store/tests.rs", count: 1 },
-    TupleDebt { path: "crates/tp-semantic/src/embedding_cache.rs", count: 1 },
     TupleDebt { path: "crates/tp-semantic/src/inference/batch.rs", count: 1 },
     TupleDebt { path: "crates/tp-semantic/src/worker/admission.rs", count: 1 },
     TupleDebt { path: "src/cli/root_daemon/tests.rs", count: 1 },

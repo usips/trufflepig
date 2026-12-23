@@ -10,12 +10,12 @@ use std::{
 };
 use tp_semantic::Embedding;
 #[cfg(feature = "semantic")]
-use tp_semantic::embedding_cache::EmbeddingCache;
-#[cfg(feature = "semantic")]
-use tp_semantic::embedding_cache::EmbeddingCacheSnapshot;
+use tp_semantic::embedding_store::{EmbeddingSnapshot, EmbeddingStore, StoreLocation};
 
 const RUN_RETENTION: i64 = 256;
 const PREPARATION_DATABASE: &str = "preparation.sqlite3";
+/// Held by the process whose preparation may write for a root.
+pub(crate) const LEASE_FILE: &str = "preparation.lock";
 
 #[derive(Clone, Debug)]
 pub(super) struct RunRecord {
@@ -31,18 +31,23 @@ pub(super) struct RunRecord {
 pub(super) struct PreparationCache {
     pub(super) db: Connection,
     #[cfg(feature = "semantic")]
-    embedding_cache: EmbeddingCache,
+    location: StoreLocation,
+    /// Opened by the first vector written; readers never need it.
+    #[cfg(feature = "semantic")]
+    store: Option<EmbeddingStore>,
 }
 
 pub(super) enum CachedSnapshot {
     #[cfg(feature = "semantic")]
-    Semantic(EmbeddingCacheSnapshot),
+    Semantic(EmbeddingSnapshot),
     #[cfg(not(feature = "semantic"))]
     Completions,
 }
 
 impl PreparationCache {
-    pub(super) fn open(directory: &Path) -> Result<Self> {
+    pub(super) fn open(root: &Path, directory: &Path) -> Result<Self> {
+        #[cfg(not(feature = "semantic"))]
+        let _ = root;
         fs::create_dir_all(directory).context("create preparation cache directory")?;
         let db = Connection::open(directory.join(PREPARATION_DATABASE))?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -75,11 +80,13 @@ impl PreparationCache {
                  ON preparation_runs(updated_ms,generation);",
         )?;
         #[cfg(feature = "semantic")]
-        let embedding_cache = EmbeddingCache::open(directory)?;
+        let location = StoreLocation::resolve(root, directory)?;
         Ok(Self {
             db,
             #[cfg(feature = "semantic")]
-            embedding_cache,
+            location,
+            #[cfg(feature = "semantic")]
+            store: None,
         })
     }
 
@@ -92,15 +99,14 @@ impl PreparationCache {
     /// generations, so runs are discarded and the request is clamped, keeping the
     /// opt-in; completions and vectors are keyed by content and survive.
     pub(super) fn bind_epoch(&mut self, published: &PublishedGeneration) -> Result<()> {
-        if published.generation <= 0
-            || bound_epoch(&self.db)?.as_deref() == Some(published.index_epoch.as_str())
-        {
+        let epoch = self.run_epoch(published)?;
+        if published.generation <= 0 || is_bound(&self.db, &epoch)? {
             return Ok(());
         }
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if bound_epoch(&tx)?.as_deref() == Some(published.index_epoch.as_str()) {
+        if is_bound(&tx, &epoch)? {
             return Ok(());
         }
         tx.execute("DELETE FROM preparation_runs", [])?;
@@ -112,9 +118,20 @@ impl PreparationCache {
         tx.execute(
             "INSERT INTO preparation_epoch(id,index_epoch) VALUES(1,?1)
              ON CONFLICT(id) DO UPDATE SET index_epoch=excluded.index_epoch",
-            [&published.index_epoch],
+            [&epoch],
         )?;
         Ok(tx.commit()?)
+    }
+
+    #[cfg(feature = "semantic")]
+    fn run_epoch(&self, published: &PublishedGeneration) -> Result<String> {
+        run_epoch(&self.location, published)
+    }
+
+    #[cfg(not(feature = "semantic"))]
+    #[expect(clippy::unnecessary_wraps, reason = "same signature as with vectors")]
+    fn run_epoch(&self, published: &PublishedGeneration) -> Result<String> {
+        Ok(published.index_epoch.clone())
     }
 
     pub(super) fn requested_generation(&self) -> Result<i64> {
@@ -362,8 +379,13 @@ impl PreparationCache {
             return Ok(());
         }
         #[cfg(feature = "semantic")]
-        self.embedding_cache
-            .put_many(entries.iter().map(|(key, vector)| (key, vector)))?;
+        {
+            let store = match &mut self.store {
+                Some(store) => store,
+                None => self.store.insert(EmbeddingStore::open(&self.location)?),
+            };
+            store.put_many(entries.iter().map(|(key, vector)| (key.as_str(), vector)))?;
+        }
         let tx = self.db.transaction()?;
         for (key, _) in entries {
             tx.execute(
@@ -425,9 +447,9 @@ impl PreparationCache {
     pub(super) fn snapshot(&self) -> Result<CachedSnapshot> {
         #[cfg(feature = "semantic")]
         {
-            Ok(CachedSnapshot::Semantic(
-                self.embedding_cache.begin_snapshot()?,
-            ))
+            Ok(CachedSnapshot::Semantic(EmbeddingSnapshot::open(
+                &self.location,
+            )?))
         }
         #[cfg(not(feature = "semantic"))]
         {
@@ -510,7 +532,11 @@ impl PreparationCache {
 
 /// Whether a persisted request still needs a sweep of `published`. Reads without
 /// creating state; a run bound to another epoch is stale and the sweep rebinds it.
-pub(super) fn has_pending_sweep(directory: &Path, published: &PublishedGeneration) -> Result<bool> {
+pub(super) fn has_pending_sweep(
+    root: &Path,
+    directory: &Path,
+    published: &PublishedGeneration,
+) -> Result<bool> {
     if published.generation <= 0 || !PreparationCache::exists(directory) {
         return Ok(false);
     }
@@ -526,7 +552,11 @@ pub(super) fn has_pending_sweep(directory: &Path, published: &PublishedGeneratio
     if requested.is_none_or(|requested| requested <= 0) {
         return Ok(false);
     }
-    if bound_epoch(&db)?.as_deref() != Some(published.index_epoch.as_str()) {
+    #[cfg(feature = "semantic")]
+    let epoch = run_epoch(&StoreLocation::resolve(root, directory)?, published)?;
+    #[cfg(not(feature = "semantic"))]
+    let (epoch, _) = (&published.index_epoch, root);
+    if bound_epoch(&db)?.as_deref() != Some(epoch.as_str()) {
         return Ok(true);
     }
     let state: Option<String> = db
@@ -541,7 +571,45 @@ pub(super) fn has_pending_sweep(directory: &Path, published: &PublishedGeneratio
         .is_some_and(|state| matches!(state, "completed" | "failed" | "capacity")))
 }
 
-/// The index epoch run state belongs to; `None` before the first bind.
+/// Store part of a run epoch read before the store exists.
+const NO_STORE: &str = "no-store";
+
+/// Whether run state already belongs to `epoch`. One read before the store existed must
+/// not undo the binding of a sweep that has created the store since.
+fn is_bound(db: &Connection, epoch: &str) -> Result<bool> {
+    let Some(bound) = bound_epoch(db)? else {
+        return Ok(false);
+    };
+    let same_index = |index: &str| bound.split(';').next() == Some(index);
+    Ok(bound == epoch
+        || epoch
+            .strip_suffix(NO_STORE)
+            .and_then(|epoch| epoch.strip_suffix(';'))
+            .is_some_and(same_index))
+}
+
+/// Runs count as done only for one index and one vector store: a store that replaced a
+/// damaged one may lack vectors a finished run had stored.
+#[cfg(feature = "semantic")]
+fn run_epoch(location: &StoreLocation, published: &PublishedGeneration) -> Result<String> {
+    let store = EmbeddingSnapshot::open(location)
+        .and_then(|snapshot| snapshot.store_id())
+        .or_else(|error| {
+            // The repair that follows gives the store a new identity.
+            if error.is_sqlite_damaged() {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        })?;
+    Ok(format!(
+        "{};{}",
+        published.index_epoch,
+        store.as_deref().unwrap_or(NO_STORE)
+    ))
+}
+
+/// The epoch run state belongs to; `None` before the first bind.
 fn bound_epoch(db: &Connection) -> Result<Option<String>> {
     let table: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='preparation_epoch')",
@@ -570,7 +638,7 @@ impl PreparationLease {
     pub(super) fn try_acquire(directory: &Path) -> Result<Option<Self>> {
         fs::create_dir_all(directory)?;
         let directory = fs::canonicalize(directory)?;
-        let path = directory.join("preparation.lock");
+        let path = directory.join(LEASE_FILE);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
