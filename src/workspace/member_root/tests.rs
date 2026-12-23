@@ -133,7 +133,11 @@ fn home_root_ignores_unrelated_repositories_and_missing_git() {
             .is_none()
     );
     assert!(linked_worktree_top(&other).is_none());
-    assert!(linked_worktree_top(scratch.path()).is_none());
+    // Scratch sits inside this checkout, which may itself be a linked worktree.
+    assert_eq!(
+        linked_worktree_top(scratch.path()),
+        linked_worktree_top(&tp_test_support::scratch_parent())
+    );
 }
 
 #[test]
