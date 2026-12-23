@@ -6,7 +6,7 @@ use super::{HitDetail, ResultEntry, concise_name};
 use serde_json::Value;
 use std::fmt::Write;
 use tp_kernel::output_format::lines_format::{
-    COVERAGE_KEY, NextCommand, PAGE_BUDGET_HINT, PAGE_SIZE_HINT, footer,
+    COVERAGE_KEY, LANES_KEY, NextCommand, PAGE_BUDGET_HINT, PAGE_SIZE_HINT, footer,
 };
 
 /// Renders one entry: `HANDLE<TAB>[MEMBER/]PATH:START-END[<TAB>NAME]` for live
@@ -235,6 +235,61 @@ pub fn page_text<'a>(
     out
 }
 
+/// Appends every searched member's lane states, if any, to a fitted page. The client strips the
+/// line before delivery, so it stays outside the page's token budget.
+pub fn append_lanes(page: &mut String, coverage: &Value) {
+    let mut lanes = serde_json::Map::new();
+    if let Some(rows) = coverage.as_array() {
+        for row in rows {
+            // Result pages keep lane fields in `issues`, cache-free pages in `coverage`.
+            let Some(fields) = [&row["issues"], &row["coverage"]]
+                .into_iter()
+                .find(|fields| fields.is_object())
+            else {
+                continue;
+            };
+            let member = row["member"].as_str().unwrap_or("?");
+            let name = match row["worktree"].as_str() {
+                Some(label) => format!("{member}@{label}"),
+                None => member.to_owned(),
+            };
+            lanes.insert(name, lane_states(fields));
+        }
+    } else {
+        lanes.insert("root".to_owned(), lane_states(coverage));
+    }
+    if lanes.is_empty() {
+        return;
+    }
+    // `LANES_KEY` ends with the object's opening brace.
+    page.push_str(LANES_KEY.trim_end_matches('{'));
+    page.push_str(&Value::Object(lanes).to_string());
+    page.push('\n');
+}
+
+/// `STATUS`, `not_requested`, or `unconfigured` per lane, with the reason for a status
+/// other than `ready`.
+fn lane_states(coverage: &Value) -> Value {
+    let mut states = serde_json::Map::with_capacity(4);
+    for (lane, status_key, reason_key) in [
+        ("semantic", "semantic_status", "semantic_reason"),
+        ("rerank", "rerank_status", "rerank_reason"),
+    ] {
+        let reason = coverage[reason_key].as_str();
+        let status = match coverage[status_key].as_str() {
+            None => "not_requested",
+            Some(_) if unconfigured(reason) => "unconfigured",
+            Some(status) => status,
+        };
+        states.insert(lane.to_owned(), status.into());
+        if let Some(reason) = reason.filter(|_| status != "ready") {
+            let short: String = reason.chars().take(120).collect();
+            states.insert(format!("{lane}_reason"), short.into());
+        }
+    }
+    Value::Object(states)
+}
+
 /// Cursor for the entries after this page, `SET@OFFSET`.
 pub fn next_cursor(id: &str, offset: usize, count: usize, total: usize) -> Option<String> {
     (offset + count < total).then(|| format!("{id}@{}", offset + count))
@@ -316,6 +371,38 @@ mod tests {
         assert_eq!(
             single_repo_coverage(&coverage),
             "indexed 11/12; excluded 1; rerank unavailable"
+        );
+    }
+
+    #[test]
+    fn lanes_tell_ready_from_not_requested_for_each_searched_member() {
+        let mut page = "coverage: a complete\n".to_owned();
+        let rows = json!([
+            {"member":"a","worktree":"wt","issues":{"semantic_status":"ready","rerank_status":"unavailable","rerank_reason":"timed out"}},
+            {"member":"b","issues":{}},
+            {"member":"c","issues":{"semantic_status":"unavailable","semantic_reason":"model_dir is unset"}},
+            {"member":"d","state":"warming"}
+        ]);
+        append_lanes(&mut page, &rows);
+        let line = page.lines().last().unwrap();
+        assert!(line.starts_with(LANES_KEY));
+        let lanes: Value = serde_json::from_str(line.strip_prefix("lanes: ").unwrap()).unwrap();
+        assert_eq!(
+            lanes["a@wt"],
+            json!({"semantic":"ready","rerank":"unavailable","rerank_reason":"timed out"})
+        );
+        assert_eq!(
+            lanes["b"],
+            json!({"semantic":"not_requested","rerank":"not_requested"})
+        );
+        assert_eq!(lanes["c"]["semantic"], "unconfigured");
+        assert!(
+            lanes.get("d").is_none(),
+            "an unsearched member has no lanes"
+        );
+        assert_eq!(
+            tp_kernel::output_format::lines_format::without_lanes(&page),
+            "coverage: a complete\n"
         );
     }
 

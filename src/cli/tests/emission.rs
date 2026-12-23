@@ -1,7 +1,7 @@
 use crate::cli::emission::*;
 use std::io::{self, Write};
 
-fn args(cache: &std::path::Path, extra: &[&str]) -> Vec<String> {
+pub(super) fn args(cache: &std::path::Path, extra: &[&str]) -> Vec<String> {
     [
         vec![
             "--no-daemon".into(),

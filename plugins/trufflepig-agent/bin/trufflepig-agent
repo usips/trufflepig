@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from trufflepig_runtime import client_environment, fallback_root, steering_mode
-from trufflepig_audit_response import coverage_summary, parse_lines_response
+from trufflepig_audit_response import coverage_summary, parse_lines_response, split_lanes
 from trufflepig_board_audit import BOARD_VERBS, FEEDBACK_REPORT_KINDS, PRIVATE_OPTIONS, audit_arguments, audit_options, error_prefix, recent_calls
 from trufflepig_board_notices import (claim_pending_notices, claude_process_owner,
                                      forget_board_session, pending_after, pending_metadata,
@@ -379,6 +379,7 @@ def main() -> int:
         injected.extend(["--recent-calls", recent_calls([log_dir(), runtime / "agent-audit"], harness, session)])
     command = [TRUFFLEPIG, *injected, *argv]
     environment = client_environment()
+    environment["TRUFFLEPIG_AUDIT_LANES"] = "1"
     if feedback_report:
         environment["TRUFFLEPIG_AGENT_STEER"] = steering_mode(harness)
 
@@ -400,6 +401,9 @@ def main() -> int:
         stdout = b""
         stderr = f"timed_out: no notice answer within {timeout} s\n".encode()
     elapsed = time.monotonic() - started
+    lanes: dict = {}
+    if verb in ("search", "refs", "map", "more"):
+        stdout, lanes = split_lanes(stdout)
     track_board_session(harness, session, verb, words, exit_code, hook_call=hook_call)
 
     response: dict = {}
@@ -442,7 +446,7 @@ def main() -> int:
     stderr_head = stderr.decode("utf-8", "replace").strip()[:300]
     if exit_code != 0 and not error_text:
         error_text = stderr_head  # lines output reports a failure on stderr only
-    coverage = coverage_summary(response)
+    coverage = coverage_summary(response, lanes)
 
     fingerprint = hashlib.blake2s(" ".join([verb, *words[1:]]).encode(), digest_size=8).hexdigest()
     # Unattributed calls share one per-directory file, which still unlocks `block` steering.

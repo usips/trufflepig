@@ -159,7 +159,9 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
     let mut event = RequestEvent::new(context, operation, outcome);
     event.stderr_accepted_bytes = stderr.accepted;
     event.elapsed_micros = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-    match crate::diagnostics::emit_response(stdout, &response) {
+    let audited = std::env::var_os("TRUFFLEPIG_AUDIT_LANES").is_some_and(|value| value == "1");
+    let response = delivered_page(options, &response, audited);
+    match crate::diagnostics::emit_response(stdout, response) {
         Ok(receipt) => {
             if !receipt.complete {
                 exit_code = 2;
@@ -189,7 +191,7 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
         };
         capture_emitted(
             &root,
-            &response,
+            response,
             &mut event,
             saved.as_ref(),
             options.words.get(1).map(String::as_str),
@@ -247,6 +249,18 @@ pub(super) fn operation(options: &Arguments) -> Operation {
         | "system-serve" | "semantic-check" => Operation::Other,
         _ => Operation::Usage,
     }
+}
+
+/// The page a caller receives: its lane line stays only for a caller that audits lanes.
+fn delivered_page<'a>(options: &Arguments, response: &'a str, audited: bool) -> &'a str {
+    let page_verb = matches!(
+        options.words.first().map(String::as_str),
+        Some("search" | "refs" | "map" | "more")
+    );
+    if audited || !page_verb || options.format != "lines" {
+        return response;
+    }
+    tp_kernel::output_format::lines_format::without_lanes(response)
 }
 
 fn retry_budget(current: usize) -> Option<usize> {

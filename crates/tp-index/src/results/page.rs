@@ -70,6 +70,21 @@ pub fn page(
 ) -> Result<String> {
     let mut set = load_entries(store, id)?;
     refresh_index_progress(store, &mut set)?;
+    let mut text = fit_page(store, &set, id, offset, limit, budget)?;
+    if budget.format == OutputFormat::Lines {
+        result_lines::append_lanes(&mut text, &set.coverage);
+    }
+    Ok(text)
+}
+
+fn fit_page(
+    store: &Store,
+    set: &StoredResultSet,
+    id: &str,
+    offset: usize,
+    limit: usize,
+    budget: &OutputBudget,
+) -> Result<String> {
     if offset > set.hits.len() {
         return Err(coded!(InvalidCursor, "offset outside result set").into());
     }
@@ -81,7 +96,7 @@ pub fn page(
         |count: usize, detail: HitDetail, candidate_limit: Option<usize>| -> Result<String> {
             match budget.format {
                 OutputFormat::Json => Ok(budget.encode(&page_value(
-                    &set,
+                    set,
                     id,
                     store.root.as_path(),
                     &PageSlice {
@@ -139,7 +154,7 @@ pub fn page(
         if max_count > 0
             && budget.format == OutputFormat::Json
             && let Some(text) = fit_trimmed_single_hit(
-                &set,
+                set,
                 id,
                 store.root.as_path(),
                 &PageSlice {

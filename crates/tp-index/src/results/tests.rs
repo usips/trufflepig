@@ -361,7 +361,8 @@ fn lines_page_fits_more_hits_than_json_for_same_budget() {
         "lines {} vs json {json_hits}",
         handles.len()
     );
-    assert!(lines_budget(300).fits(&text));
+    let delivered = tp_kernel::output_format::lines_format::without_lanes(&text);
+    assert!(delivered.len() < text.len() && lines_budget(300).fits(delivered));
     let coverage = text
         .lines()
         .find(|line| line.starts_with("coverage: "))

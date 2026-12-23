@@ -20,7 +20,11 @@ Events retain identities at emission time, so audits do not need surviving resul
 sets. Search telemetry records actual retrieval lanes, elapsed time, candidate
 identity and original rank, coverage, and typed outcomes. A `--format lines`
 delivery records emitted handles from the page's first column but no coverage
-(`src/cli/emitted_evidence.rs:capture_emitted`). It does not invent
+(`src/cli/emitted_evidence.rs:capture_emitted`). A rendered lines page ends with a
+`lanes: {MEMBER: {"semantic", "rerank"}}` line outside its token budget: a lane is
+`ready`, `not_requested`, `unconfigured`, or its reported status with a reason. The client
+removes it unless `TRUFFLEPIG_AUDIT_LANES=1`, which the agent wrapper sets to audit lane
+states and strips before delivery. Telemetry does not invent
 graph retrieval, confidence probabilities, billed usage, or token savings.
 
 ## Modes and retention

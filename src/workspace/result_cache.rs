@@ -431,6 +431,21 @@ impl WorkspaceResults {
         let mut set = self.load(id)?;
         check_deadline(&self.deadline)?;
         refresh_index_progress(&mut set, &self.deadline)?;
+        let mut text = self.fit_page(&set, id, offset, limit, budget)?;
+        if budget.format == OutputFormat::Lines {
+            results::result_lines::append_lanes(&mut text, &Value::Array(set.coverage));
+        }
+        Ok(text)
+    }
+
+    fn fit_page(
+        &self,
+        set: &WorkspaceSet,
+        id: &str,
+        offset: usize,
+        limit: usize,
+        budget: &OutputBudget,
+    ) -> Result<String> {
         ensure!(
             offset <= set.hits.len(),
             coded!(InvalidCursor, "offset outside result set")
@@ -448,7 +463,7 @@ impl WorkspaceResults {
             check_deadline(&self.deadline)?;
             match budget.format {
                 OutputFormat::Json => {
-                    Ok(budget.encode(&page_value(&set, id, offset, count, detail)?)?)
+                    Ok(budget.encode(&page_value(set, id, offset, count, detail)?)?)
                 }
                 OutputFormat::Lines => {
                     let cursor =

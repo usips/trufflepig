@@ -153,7 +153,10 @@ fn render_ephemeral(
             max_count,
             budget,
         };
-        if let Some((count, rendered)) = page.largest_fitting()? {
+        if let Some((count, mut rendered)) = page.largest_fitting()? {
+            if budget.format == OutputFormat::Lines {
+                crate::results::result_lines::append_lanes(&mut rendered, &coverage);
+            }
             if count == max_count {
                 return Ok(rendered);
             }

@@ -311,6 +311,28 @@ sys.exit(exit_code)
         self.assertEqual(len(calls), 1)
         self.assertNotIn("--session", calls[0])
 
+    def test_lane_states_are_audited_and_never_shown(self):
+        page = ("0123456789ab:1\ta/x.rs:1-1\ncoverage: a complete; b complete; "
+                "semantic unavailable\n")
+        lanes = {"a": {"semantic": "ready", "rerank": "not_requested"},
+                 "b": {"semantic": "unavailable", "semantic_reason": "timed out", "rerank": "not_requested"}}
+        self.env["RESPONSE"] = page + "lanes: " + json.dumps(lanes) + "\n"
+        result = self.run_wrapper("search", "x")
+        self.assertEqual(result.stdout.decode(), page)
+        record = self.record()
+        self.assertEqual(record["stdout_bytes"], len(page))
+        self.assertEqual(record["coverage"]["a"]["semantic_status"], "ready")
+        self.assertEqual(record["coverage"]["a"]["rerank_status"], "not_requested")
+        self.assertEqual((record["coverage"]["b"]["semantic_status"], record["coverage"]["b"]["semantic_reason"]),
+                         ("unavailable", "timed out"))
+        self.assertIn("semantic_degraded", record["signals"])
+        # An older binary prints no lane line; source text is never mistaken for one.
+        self.env["RESPONSE"] = page
+        self.assertEqual(self.run_wrapper("search", "x").stdout.decode(), page)
+        source = 'a.json lines 1-1\nlanes: {"a":{}}\n'
+        self.env["RESPONSE"] = source
+        self.assertEqual(self.run_wrapper("show", "path:a.json").stdout.decode(), source)
+
     def test_sessions_that_never_used_the_board_are_not_polled(self):
         self.run_wrapper("search", "x")
         self.assertEqual(self.pending_calls(), [])
