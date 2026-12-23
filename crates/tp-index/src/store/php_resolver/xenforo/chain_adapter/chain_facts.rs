@@ -455,9 +455,9 @@ fn edge_provenance(
 
 fn registration_provenance(evidence: &RegistrationEvidence) -> String {
     format!(
-        "xenforo_class_extensions_xml;active=1;execute_order={};addon_enabled=unknown;source_assumption=registration_and_addon_applicable_enabled;runtime_order_unverified;row_file_id={};row_index={};base={};implementation={}",
+        "xenforo_class_extensions_xml;active=1;execute_order={};addon_enabled=unknown;source_assumption=registration_and_addon_applicable_enabled;runtime_order_unverified;row_addon={};row_index={};base={};implementation={}",
         evidence.priority,
-        evidence.file_id,
+        evidence.addon_directory,
         evidence.row_index,
         evidence.base_name,
         evidence.implementation_name,

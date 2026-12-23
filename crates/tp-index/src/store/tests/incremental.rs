@@ -427,3 +427,47 @@ fn candidate_lists_are_shared_and_pruned_when_documents_compact() {
     assert_eq!(count(&tree, AMBIGUOUS), 0);
     assert_eq!(count(&tree, LISTS), 0);
 }
+
+/// Provenance names classes and add-ons by content, so an unrelated file that
+/// shifts every staged id leaves PHP rows untouched.
+#[test]
+fn an_unrelated_file_does_not_rewrite_inheritance_rows() {
+    let mut tree = Tree::new(true);
+    tree.write(
+        "src/Orphan.php",
+        "<?php\nclass Orphan extends Missing { public function run() { parent::run(); } }\n",
+    );
+    tree.write(
+        "src/Base.php",
+        "<?php\nnamespace XF;\nclass Base { public function run() {} }\n",
+    );
+    tree.write(
+        "src/addons/Foo/Base.php",
+        "<?php\nnamespace Foo;\nclass Base extends XFCP_Base { public function run() { parent::run(); } }\n",
+    );
+    tree.write(
+        "src/addons/Foo/_data/class_extensions.xml",
+        "<class_extensions><extension from_class=\"XF\\Base\" to_class=\"Foo\\Base\" active=\"1\" execute_order=\"10\"/></class_extensions>",
+    );
+    tree.store.index().unwrap();
+    let rows = |tree: &Tree| -> Vec<(i64, String, String)> {
+        tree.store
+            .conn
+            .prepare("SELECT rowid,kind,provenance FROM relationships ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let before = rows(&tree);
+    for kind in ["inheritance_issue", "framework_parent_candidate"] {
+        assert!(
+            before.iter().any(|row| row.1 == kind),
+            "{kind}: {before:#?}"
+        );
+    }
+    tree.write("a.rs", "pub fn first() {}\npub fn second() {}\n");
+    tree.store.index().unwrap();
+    assert_eq!(rows(&tree), before);
+}
