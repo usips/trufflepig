@@ -430,6 +430,7 @@ fn register_or_block_pending(
         .context("validated XenForo canonical base disappeared")?;
     let evidence = RegistrationEvidence {
         file_id: pending.file.file_id,
+        addon_directory: pending.file.directory.clone(),
         row_index: pending.row_index,
         tag_span: pending.extension.tag_span.clone(),
         base_name: base_name.to_owned(),
