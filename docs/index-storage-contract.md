@@ -21,6 +21,10 @@ on any table, column, or index change. There are no migrations:
 - The [router sweep](runtime-contract.md#cache-and-daemon) removes an index of an
   older revision that no daemon has reopened.
 
+Opening an index this build already initialized writes nothing, so `Store::open`
+never waits for a publication's write lock
+(`crates/tp-index/src/store/live_index.rs:is_initialized`).
+
 New databases use `auto_vacuum=INCREMENTAL`; a discarded database gets one
 `VACUUM` after its tables are dropped, which also returns its old pages.
 
