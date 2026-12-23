@@ -1,24 +1,32 @@
 #[cfg(target_os = "linux")]
 mod replaced_executable;
 
+use super::registration::REGISTRATIONS;
 use super::*;
+use crate::{History, HistoryError};
+
+fn register(root: &Path, cache: &Path) -> Result<RegistrationLease> {
+    RegistrationLease::acquire(root, cache)
+}
 
 #[test]
-fn leases_expire_and_can_be_renewed_without_duplicate_roots() -> Result<()> {
+fn a_root_stays_registered_while_any_daemon_holds_it() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");
     let cache = directory.path().join("history");
     fs::create_dir(&root)?;
-    register(&root, &cache)?;
-    register(&root, &cache)?;
-    assert_eq!(
-        active_roots(&cache, clock_ms()?)?,
-        vec![root.canonicalize()?]
-    );
-    assert!(active_roots(&cache, clock_ms()? + 16_000)?.is_empty());
+    let first = register(&root, &cache)?;
+    let second = register(&root, &cache)?;
+    let registered = vec![root.canonicalize()?];
+    assert_eq!(active_roots(&cache)?, registered);
+    drop(first);
+    assert!(second.is_current());
+    assert_eq!(active_roots(&cache)?, registered);
+    drop(second);
+    assert!(active_roots(&cache)?.is_empty());
     assert_eq!(fs::read_dir(cache.join(REGISTRATIONS))?.count(), 0);
-    register(&root, &cache)?;
-    assert_eq!(active_roots(&cache, clock_ms()?)?.len(), 1);
+    let _renewed = register(&root, &cache)?;
+    assert_eq!(active_roots(&cache)?, registered);
     Ok(())
 }
 
@@ -30,23 +38,21 @@ fn worktrees_have_independent_leases() -> Result<()> {
     let right = directory.path().join("right");
     fs::create_dir(&left)?;
     fs::create_dir(&right)?;
-    register(&left, &cache)?;
-    register(&right, &cache)?;
-    let left_key = blake3::hash(left.canonicalize()?.as_os_str().as_bytes())
-        .to_hex()
-        .to_string();
-    let stale = Registration {
-        root: left,
-        heartbeat_ms: clock_ms()? - 20_000,
-    };
-    fs::write(
-        cache.join(REGISTRATIONS).join(left_key),
-        serde_json::to_vec(&stale)?,
-    )?;
-    assert_eq!(
-        active_roots(&cache, clock_ms()?)?,
-        vec![right.canonicalize()?]
-    );
+    let ended = register(&left, &cache)?;
+    let _held = register(&right, &cache)?;
+    assert_eq!(active_roots(&cache)?.len(), 2);
+    drop(ended);
+    assert_eq!(active_roots(&cache)?, vec![right.canonicalize()?]);
+    Ok(())
+}
+
+#[test]
+fn a_lease_notices_that_its_registration_was_removed() -> Result<()> {
+    let directory = tp_test_support::try_scratch_dir()?;
+    let lease = register(directory.path(), &directory.path().join("history"))?;
+    assert!(lease.is_current());
+    fs::remove_dir_all(directory.path().join("history"))?;
+    assert!(!lease.is_current());
     Ok(())
 }
 
@@ -118,7 +124,7 @@ fn oversized_or_malformed_leases_do_not_keep_worker_alive() -> Result<()> {
     private_directory(&cache.join(REGISTRATIONS))?;
     fs::write(cache.join(REGISTRATIONS).join("malformed"), b"{broken")?;
     let oversized = File::create(cache.join(REGISTRATIONS).join("oversized"))?;
-    oversized.set_len(MAX_REGISTRATION_BYTES + 1)?;
+    oversized.set_len(1024 * 1024)?;
     serve(cache)?;
     assert_eq!(fs::read_dir(cache.join(REGISTRATIONS))?.count(), 0);
     Ok(())
@@ -128,7 +134,7 @@ fn oversized_or_malformed_leases_do_not_keep_worker_alive() -> Result<()> {
 fn registration_cache_is_private() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path().join("cache");
-    register(directory.path(), &cache)?;
+    let _lease = register(directory.path(), &cache)?;
     assert_eq!(fs::metadata(&cache)?.permissions().mode() & 0o777, 0o700);
     let registration = fs::read_dir(cache.join(REGISTRATIONS))?
         .next()
@@ -145,7 +151,7 @@ fn registration_cache_is_private() -> Result<()> {
 fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     let cache = directory.path().join("cache");
-    register(directory.path(), &cache)?;
+    let lease = register(directory.path(), &cache)?;
     let (finished, receive) = std::sync::mpsc::channel();
     let worker_cache = cache.clone();
     let thread = std::thread::spawn(move || {
@@ -164,21 +170,10 @@ fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    {
-        let _guard = registration_lock(&cache)?;
-        let path = fs::read_dir(cache.join(REGISTRATIONS))?
-            .next()
-            .unwrap()?
-            .path();
-        let stale = Registration {
-            root: directory.path().to_owned(),
-            heartbeat_ms: 0,
-        };
-        fs::write(path, serde_json::to_vec(&stale)?)?;
-    }
+    drop(lease);
     receive.recv_timeout(Duration::from_secs(5)).unwrap()?;
     thread.join().unwrap();
-    assert!(active_roots(&cache, clock_ms()?)?.is_empty());
+    assert!(active_roots(&cache)?.is_empty());
     Ok(())
 }
 
@@ -282,7 +277,7 @@ fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
         ],
     )?;
     assert_ne!(captured.tip, History::open(&root, &cache)?.tip);
-    register(&root, &cache)?;
+    let lease = register(&root, &cache)?;
     let worker_cache = cache.clone();
     let (finished, receive) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -296,14 +291,31 @@ fn worker_finishes_a_scheduled_tip_after_head_moves() -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    {
-        let _guard = registration_lock(&cache)?;
-        for entry in fs::read_dir(cache.join(REGISTRATIONS))? {
-            fs::remove_file(entry?.path())?;
-        }
-    }
+    // With every tip complete the worker keeps polling but writes nothing.
+    let observer = History::open(&root, &cache)?.conn;
+    let data_version =
+        || -> Result<i64> { Ok(observer.query_row("PRAGMA data_version", [], |row| row.get(0))?) };
+    std::thread::sleep(2 * POLL_INTERVAL);
+    let idle = (data_version()?, modification_times(&cache)?);
+    std::thread::sleep(2 * POLL_INTERVAL + Duration::from_millis(500));
+    assert_eq!((data_version()?, modification_times(&cache)?), idle);
+    drop(lease);
     receive.recv_timeout(Duration::from_secs(5)).unwrap()?;
     thread.join().unwrap();
     assert_eq!(captured.status()?["visited"], 1);
     Ok(())
+}
+
+/// Every file and directory below `path` with its status-change time.
+fn modification_times(path: &Path) -> Result<Vec<(PathBuf, i64, i64)>> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::metadata(path)?;
+    let mut times = vec![(path.to_owned(), metadata.ctime(), metadata.ctime_nsec())];
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path)? {
+            times.extend(modification_times(&entry?.path())?);
+        }
+    }
+    times.sort_unstable();
+    Ok(times)
 }

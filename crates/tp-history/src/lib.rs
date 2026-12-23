@@ -77,21 +77,15 @@ impl History {
         storage::schedule(self)?;
         self.status()
     }
-    pub fn index_pending(&mut self) -> Result<Value> {
-        self.schedule()?;
-        use rusqlite::OptionalExtension;
-        let pending: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT tip FROM views WHERE complete=0 ORDER BY updated,created,tip LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(tip) = pending {
-            self.tip = GitOid::parse(&tip)?;
-        }
-        self.index()
+    /// The incomplete view to extend next, least recently extended first.
+    pub(crate) fn next_pending(&self, skip: impl Fn(&GitOid) -> bool) -> Result<Option<GitOid>> {
+        storage::next_pending(self, skip)
+    }
+
+    /// Extends the view of `tip` by one batch; false when it cannot progress now.
+    pub(crate) fn advance_pending(&mut self, tip: &GitOid) -> Result<bool> {
+        self.tip = tip.clone();
+        storage::advance(self)
     }
     pub fn status(&self) -> Result<Value> {
         storage::status(self)

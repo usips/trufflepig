@@ -97,11 +97,17 @@ common directory. Separate clones remain separate. `--cache` isolates history
 beneath that override; `--history-cache` selects an explicit shared base. One
 leased worker owns each canonical history cache/common-directory pair.
 
-Root daemons register and heartbeat independently of foreground work. The worker
-polls tips every two seconds and treats ref watches as hints. Registrations
-expire after fifteen seconds; no active roots means the worker exits. Startup
-launches it without waiting for history indexing. `--no-daemon` launches no
-background processes. Interrupted batches resume from committed checkpoints.
+Root daemons register by holding a shared lock on their root's file below
+`registrations-v2/`, so staying registered writes nothing and a daemon that dies is
+unregistered at once; without a held registration the worker exits. Startup launches
+the worker without waiting for history indexing. `--no-daemon` launches no background
+processes. Interrupted batches resume from committed checkpoints.
+
+The worker keeps one connection open and looks for scheduled views every two
+seconds. It reads tips after a ref event, at most every two seconds, and otherwise
+every thirty (`crates/tp-history/src/history_worker/tip_watch.rs`). It writes only to
+record a new tip, extend a view, or renew one. A view that failed waits a minute
+before it is tried again.
 
 ## Storage
 
@@ -131,8 +137,9 @@ Each view captures a two-year cutoff of 730 days and at most 20,000 visited
 first-parent commits. Dates filter eligibility; an old timestamp alone does not
 stop traversal. Batches publish at most 128 commits atomically inside the history
 database. Publication is not atomic across live, history, and diagnostic databases.
-Views unused for thirty days expire; they are pruned before every capacity check,
-so a database filled by them accepts new views again.
+Views unused for thirty days expire. The tip of a registered root renews its view once
+a day, and an operation never drops its own tip's view. Expired views are pruned before
+every capacity check, so a database filled by them accepts new views again.
 
 Historical blobs and supplied Git input are capped at 2 MiB; each subprocess has
 an 8 MiB combined stdout/stderr cap. Retained history staging has a conservative

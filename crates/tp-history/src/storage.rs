@@ -1,9 +1,11 @@
 mod commit_chain;
 mod legacy_database;
 mod storage_bounds;
+mod view_lifecycle;
 pub(super) use commit_chain::view_commits;
 pub(super) use legacy_database::LEGACY_DATABASE;
 pub(super) use storage_bounds::{capacity, try_write_lease, write_lease};
+pub(super) use view_lifecycle::{next_pending, schedule};
 
 use super::{
     Connection, GitOid, GitRepository, History, MAX_COMMITS, Result, Value, commands,
@@ -11,35 +13,6 @@ use super::{
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
-
-/// Views no request renewed for this long are dropped.
-const VIEW_RETENTION_SECONDS: i64 = 30 * 86400;
-
-/// Runs before every capacity check: a database filled by expired views must be
-/// able to accept the next one.
-fn prune_expired_views(conn: &Connection, now: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM views WHERE updated<?1",
-        [now - VIEW_RETENTION_SECONDS],
-    )?;
-    Ok(())
-}
-
-pub(super) fn schedule(history: &History) -> Result<()> {
-    let time = tp_index::results::now();
-    prune_expired_views(&history.conn, time)?;
-    capacity(history)?;
-    let tip = history.tip.to_hex();
-    history.conn.execute(
-        "INSERT OR IGNORE INTO views(tip,cutoff,created,updated) VALUES(?1,?2,?3,?3)",
-        params![tip.as_str(), time - 2 * 365 * 86400, time],
-    )?;
-    history.conn.execute(
-        "UPDATE views SET updated=?2 WHERE tip=?1 AND complete=1",
-        params![tip.as_str(), time],
-    )?;
-    Ok(())
-}
 
 pub(super) fn initialize(conn: &Connection, repository: &GitRepository) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_millis(250))?;
@@ -107,31 +80,32 @@ pub(super) fn status(history: &History) -> Result<Value> {
 }
 
 pub(super) fn index(history: &mut History) -> Result<Value> {
-    let _writer = write_lease(&history.cache)?;
-    let time = tp_index::results::now();
-    prune_expired_views(&history.conn, time)?;
-    let tip = history.tip.to_hex();
-    history.conn.execute(
-        "INSERT OR IGNORE INTO views(tip,cutoff,created,updated) VALUES(?1,?2,?3,?3)",
-        params![tip.as_str(), time - 2 * 365 * 86400, time],
-    )?;
-    history.conn.execute(
-        "UPDATE views SET updated=?2 WHERE tip=?1",
-        params![tip.as_str(), time],
-    )?;
-    let result = index_batch(history);
-    if let Err(error) = result {
-        let category = if error.is_resource_limited() {
-            "resource_limited"
-        } else {
-            "unavailable"
-        };
-        history.conn.execute(
-            "UPDATE views SET failure=?2,boundary=?2,updated=?3 WHERE tip=?1",
-            params![tip.as_str(), category, time],
-        )?;
+    {
+        let _writer = write_lease(&history.cache)?;
+        view_lifecycle::ensure_view(history)?;
     }
+    advance(history)?;
     status(history)
+}
+
+/// Extends the captured tip's view by one batch and returns whether it did. A failure
+/// is recorded in the view, once: repeating it changes nothing.
+pub(super) fn advance(history: &mut History) -> Result<bool> {
+    let _writer = write_lease(&history.cache)?;
+    let error = match index_batch(history) {
+        Ok(()) => return Ok(true),
+        Err(error) => error,
+    };
+    let category = if error.is_resource_limited() {
+        "resource_limited"
+    } else {
+        "unavailable"
+    };
+    history.conn.execute(
+        "UPDATE views SET failure=?2,boundary=?2 WHERE tip=?1 AND failure IS NOT ?2",
+        params![history.tip.to_hex().as_str(), category],
+    )?;
+    Ok(false)
 }
 
 struct BatchCommitPlan<'a> {
