@@ -1,6 +1,8 @@
 use super::*;
 use crate::search::tests::fixture;
 
+mod qualified_owners;
+
 fn sites(store: &Store, text: &str) -> Vec<String> {
     references(store, &reference_query(text).unwrap())
         .unwrap()

@@ -1,6 +1,8 @@
 //! `refs NAME [file:P] [lang:L] [kind:K]`: occurrence sites ordered declaration
 //! first, then other non-test sites, imports, and test sites, each tier in path
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
+mod site_owner;
+
 use super::definition_target;
 use crate::{
     index_error::Result,
@@ -11,7 +13,8 @@ use crate::{
     },
     store::Store,
 };
-use rusqlite::params;
+use rusqlite::{params, types::ValueRef};
+use site_owner::{SiteOwner, SiteOwners};
 use std::collections::{HashMap, HashSet};
 
 /// Parses `refs` words (or a `refs:NAME ...` search) as one query, so unquoted
@@ -97,8 +100,11 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     let generation = store.generation()?;
     let mut coverage = serde_json::to_value(store.coverage()?)?;
     let paths = query.path.bind(&store.conn)?;
-    let (mut sites, mut truncated) =
-        collect_priority_sites(store, query, &name, &paths, max_sites)?;
+    let CollectedSites {
+        mut sites,
+        mut truncated,
+        unproven,
+    } = collect_priority_sites(store, query, &name, &paths, max_sites)?;
     let files = sites
         .iter()
         .map(|site| site.hit.path.as_ref())
@@ -108,6 +114,10 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     coverage["reference_files"] = files.into();
     if truncated {
         coverage["reference_sites_truncated"] = true.into();
+    }
+    if unproven > 0 {
+        coverage["reference_sites_unproven"] = unproven.into();
+        coverage["reference_name"] = name.name.as_str().into();
     }
     sites.sort_by_key(Site::tier);
     let mut hits = collapse_site_rows(store, sites, &mut truncated)?;
@@ -142,7 +152,7 @@ fn collect_priority_sites(
     name: &QualifiedName,
     paths: &BoundPathFilter,
     max_sites: usize,
-) -> Result<(Vec<Site>, bool)> {
+) -> Result<CollectedSites> {
     let mut stmt = store.conn.prepare(&format!(
         "SELECT f.path,f.revision,o.start,o.end,o.name,o.role,NULL,o.provenance,
                 o.target,o.candidates,
@@ -159,42 +169,53 @@ fn collect_priority_sites(
                 SELECT 1 FROM definitions t
                 WHERE t.kind=?3
                   AND (t.id=o.target OR t.id IN (SELECT value FROM json_each(o.candidates)))))
-           AND (?5='' OR EXISTS(
+           AND (?5='' OR o.target IS NULL OR EXISTS(
                 SELECT 1 FROM definitions t JOIN files tf ON tf.id=t.file_id
-                WHERE (t.id=o.target OR t.id IN (SELECT value FROM json_each(o.candidates)))
+                WHERE t.id=o.target
                   AND instr(coalesce(t.container,'')||'/'||replace(tf.path,'-','_'),?5)>0))
          ORDER BY f.path,o.start,o.id
          LIMIT ?4",
         paths.sql_clause("f.path")
     ))?;
     let mut hit_rows = HitRowReader::new(store)?;
-    let rows = stmt.query_map(
-        params![
-            name.name,
-            query.language,
-            query.kind,
-            i64::MAX,
-            name.owner_hint()
-        ],
-        |r| {
-            Ok(Site {
-                hit: hit_rows.read(r)?,
-                target: r.get(8)?,
-                candidates: r.get(9)?,
-                in_test_module: r.get(10)?,
-                target_kind: r.get(11)?,
-                candidate_ids: Vec::new(),
-            })
-        },
-    )?;
+    let mut rows = stmt.query(params![
+        name.name,
+        query.language,
+        query.kind,
+        i64::MAX,
+        name.owner_hint()
+    ])?;
+    let mut unproven = 0usize;
+    let mut owners = SiteOwners::new(store, name);
     let result_cap = max_sites.saturating_add(1);
     let mut priority_sites: [Vec<Site>; 4] = std::array::from_fn(|_| Vec::new());
     let mut retained = 0usize;
     let mut truncated = false;
-    for row in rows {
-        let mut site = row?;
+    while let Some(row) = rows.next()? {
+        if name.is_qualified() && row.get_ref(8)? == ValueRef::Null {
+            let start = row.get::<_, i64>(2)? as usize;
+            match owners.judge(hit_rows.source(row)?, start, row.get_ref(9)?.as_str()?)? {
+                SiteOwner::Named => {}
+                SiteOwner::Other => continue,
+                SiteOwner::Unknown => {
+                    unproven += 1;
+                    continue;
+                }
+            }
+        }
+        let mut site = Site {
+            hit: hit_rows.read(row)?,
+            target: row.get(8)?,
+            candidates: row.get(9)?,
+            in_test_module: row.get(10)?,
+            target_kind: row.get(11)?,
+            candidate_ids: Vec::new(),
+        };
         site.candidate_ids = serde_json::from_str(&site.candidates)?;
-        if name.is_qualified() && !site_matches_qualifier(store, name, &site)? {
+        if let Some(target) = site.target
+            && name.is_qualified()
+            && !owners.list_names_owner(&format!("[{target}]"))?
+        {
             continue;
         }
         let priority = site.tier() as usize;
@@ -226,7 +247,19 @@ fn collect_priority_sites(
     let mut sites: Vec<Site> = priority_sites.into_iter().flatten().collect();
     truncated |= sites.len() > max_sites;
     sites.truncate(max_sites);
-    Ok((sites, truncated))
+    Ok(CollectedSites {
+        sites,
+        truncated,
+        unproven,
+    })
+}
+
+struct CollectedSites {
+    sites: Vec<Site>,
+    truncated: bool,
+    /// Sites of the name with no resolved owner and no written qualifier, as
+    /// `value.name()` on a value of unknown type.
+    unproven: usize,
 }
 
 fn collapse_site_rows(
@@ -288,10 +321,12 @@ fn collapse_site_rows(
 }
 
 /// Coverage keys a `refs` result carries; workspace member coverage copies them.
-pub const REFERENCE_COVERAGE_KEYS: [&str; 3] = [
+pub const REFERENCE_COVERAGE_KEYS: [&str; 5] = [
     "reference_sites",
     "reference_files",
     "reference_sites_truncated",
+    "reference_sites_unproven",
+    "reference_name",
 ];
 
 /// `refs T sites in F files` from a `refs` result's coverage, so a page states
@@ -305,11 +340,21 @@ pub fn reference_summary(coverage: &serde_json::Value) -> Option<String> {
         ""
     };
     let plural = |count: u64| if count == 1 { "" } else { "s" };
-    Some(format!(
+    let mut summary = format!(
         "refs {sites}{more} site{} in {files} file{}",
         plural(sites),
         plural(files)
-    ))
+    );
+    if let (Some(unproven), Some(name)) = (
+        coverage["reference_sites_unproven"].as_u64(),
+        coverage["reference_name"].as_str(),
+    ) {
+        summary.push_str(&format!(
+            ", {unproven} unresolved `{name}` site{} left out: `refs {name}`",
+            plural(unproven)
+        ));
+    }
+    Some(summary)
 }
 
 /// Occurrences on one line collapse only when role and resolution agree.
@@ -348,21 +393,6 @@ impl Site {
             1
         }
     }
-}
-
-/// A qualified `refs A::b` keeps sites whose target or a candidate is `b` owned by `A`.
-fn site_matches_qualifier(store: &Store, name: &QualifiedName, site: &Site) -> Result<bool> {
-    for id in site.target.iter().chain(&site.candidate_ids) {
-        let (path, container): (String, Option<String>) = store.conn.query_row(
-            "SELECT f.path,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        if name.matches(&path, container.as_deref()).is_some() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]
