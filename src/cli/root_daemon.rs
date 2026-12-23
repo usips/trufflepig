@@ -18,13 +18,14 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{Duration, Instant},
 };
 use tp_index::{semantic_runtime::SemanticSession, store::Store};
 
 const PREPARATION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Least time between integrity probes when publications follow each other.
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Serves `root` from `cache` in the foreground until stopped or the root is gone.
@@ -55,11 +56,15 @@ pub(crate) struct RootDaemon {
     /// lock-free reads hand each request a cloned handle.
     log_queue: ArcSwapOption<DiagnosticQueue>,
     journal_opened: AtomicBool,
+    /// Generation the last reconcile left published; 0 before the first one.
+    published: AtomicI64,
     maintenance: Mutex<MaintenanceClock>,
 }
 
 struct MaintenanceClock {
     last_probe: Instant,
+    /// Generation the last probe checked, so an idle index is not probed again.
+    probed: i64,
     last_preparation_check: Instant,
 }
 
@@ -73,8 +78,10 @@ impl RootDaemon {
             preparation: super::semantic_commands::open_preparation(root),
             log_queue: ArcSwapOption::empty(),
             journal_opened: AtomicBool::new(false),
+            published: AtomicI64::new(0),
             maintenance: Mutex::new(MaintenanceClock {
                 last_probe: Instant::now(),
+                probed: 0,
                 last_preparation_check: Instant::now(),
             }),
         }
@@ -151,7 +158,10 @@ impl DaemonHandler for RootDaemon {
         if !self.journal_opened.swap(true, Ordering::AcqRel) {
             self.reopen_journal();
         }
-        Store::open(&self.root, &self.cache)?.index()?;
+        let mut store = Store::open(&self.root, &self.cache)?;
+        store.index()?;
+        self.published.store(store.generation()?, Ordering::Release);
+        drop(store);
         schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
     }
 
@@ -171,8 +181,10 @@ impl DaemonHandler for RootDaemon {
             }
             clock.last_preparation_check = Instant::now();
         }
-        if clock.last_probe.elapsed() >= PROBE_INTERVAL {
+        let published = self.published.load(Ordering::Acquire);
+        if published != clock.probed && clock.last_probe.elapsed() >= PROBE_INTERVAL {
             self.probe();
+            clock.probed = published;
             clock.last_probe = Instant::now();
         }
     }
