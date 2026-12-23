@@ -287,6 +287,9 @@ fn lane_states(coverage: &Value) -> Value {
             states.insert(format!("{lane}_reason"), short.into());
         }
     }
+    if let Some(scored) = coverage["rerank_window"].as_u64() {
+        states.insert("rerank_window".to_owned(), scored.into());
+    }
     Value::Object(states)
 }
 
@@ -379,6 +382,7 @@ mod tests {
         let mut page = "coverage: a complete\n".to_owned();
         let rows = json!([
             {"member":"a","worktree":"wt","issues":{"semantic_status":"ready","rerank_status":"unavailable","rerank_reason":"timed out"}},
+            {"member":"scored","issues":{"rerank_status":"ready","rerank_window":32}},
             {"member":"b","issues":{}},
             {"member":"c","issues":{"semantic_status":"unavailable","semantic_reason":"model_dir is unset"}},
             {"member":"d","state":"warming"}
@@ -395,6 +399,7 @@ mod tests {
             lanes["b"],
             json!({"semantic":"not_requested","rerank":"not_requested"})
         );
+        assert_eq!(lanes["scored"]["rerank_window"], 32);
         assert_eq!(lanes["c"]["semantic"], "unconfigured");
         assert!(
             lanes.get("d").is_none(),

@@ -121,6 +121,8 @@ def coverage_summary(response: dict, lanes: dict | None = None) -> dict:
             if isinstance(states.get(lane), str):
                 fields[f"{lane}_status"] = states[lane]
                 fields[f"{lane}_reason"] = states.get(f"{lane}_reason")
+        if isinstance(states.get("rerank_window"), int):
+            fields["rerank_window"] = states["rerank_window"]
     return summary
 
 

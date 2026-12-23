@@ -314,7 +314,7 @@ sys.exit(exit_code)
     def test_lane_states_are_audited_and_never_shown(self):
         page = ("0123456789ab:1\ta/x.rs:1-1\ncoverage: a complete; b complete; "
                 "semantic unavailable\n")
-        lanes = {"a": {"semantic": "ready", "rerank": "not_requested"},
+        lanes = {"a": {"semantic": "ready", "rerank": "ready", "rerank_window": 32},
                  "b": {"semantic": "unavailable", "semantic_reason": "timed out", "rerank": "not_requested"}}
         self.env["RESPONSE"] = page + "lanes: " + json.dumps(lanes) + "\n"
         result = self.run_wrapper("search", "x")
@@ -322,7 +322,8 @@ sys.exit(exit_code)
         record = self.record()
         self.assertEqual(record["stdout_bytes"], len(page))
         self.assertEqual(record["coverage"]["a"]["semantic_status"], "ready")
-        self.assertEqual(record["coverage"]["a"]["rerank_status"], "not_requested")
+        self.assertEqual(record["coverage"]["a"]["rerank_window"], 32)
+        self.assertEqual(record["coverage"]["b"]["rerank_status"], "not_requested")
         self.assertEqual((record["coverage"]["b"]["semantic_status"], record["coverage"]["b"]["semantic_reason"]),
                          ("unavailable", "timed out"))
         self.assertIn("semantic_degraded", record["signals"])

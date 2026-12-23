@@ -60,13 +60,43 @@ pub fn render_owned(
     }
     let count = low + largest_fitting(high - low, |extra| fits(low + extra))?;
     if count == 0 {
-        return Err(coded!(
-            BudgetTooSmall,
-            "source line and response envelope do not fit"
-        )
-        .into());
+        let mut message = "source line and response envelope do not fit".to_owned();
+        if fits(0)? {
+            let bytes_after = |length: usize| format!("read:{handle}{suffix}@{}", start + length);
+            message.push_str(&skip_line_advice(
+                &bytes[start..end],
+                first,
+                last,
+                &Value::Object(identity),
+                bytes_after,
+            ));
+        }
+        return Err(coded!(BudgetTooSmall, "{message}").into());
     }
     render(count)
+}
+
+/// Names the leading line of `span` that no page holds and the `show` command that reads
+/// on after it: the remaining range of a path read, else the same identity's cursor.
+fn skip_line_advice(
+    span: &[u8],
+    first: usize,
+    last: usize,
+    identity: &Value,
+    cursor_after: impl Fn(usize) -> String,
+) -> String {
+    let length = span
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map_or(span.len(), |index| index + 1);
+    let path = identity["path"].as_str().unwrap_or_default();
+    let line = format!("; line {first} of `{path}` is {length} bytes");
+    if length == span.len() {
+        return format!("{line} and ends this read");
+    }
+    let target = show_lines::remaining_range(identity, first as u64, last)
+        .unwrap_or_else(|| cursor_after(length));
+    format!("{line}; continue after it with `show {target}`")
 }
 
 /// The leading rows of `span` to try against `limit` tokens: every row costs at least
@@ -148,70 +178,4 @@ fn identity_fields(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{search::InvocationDirectory, source::acquisition, store::Store};
-    use std::time::{Duration, Instant};
-
-    fn lines_page(body: &str, target: &str, limit: usize) -> Result<String> {
-        let root = tp_test_support::scratch_dir();
-        let cache = tp_test_support::scratch_dir();
-        std::fs::write(root.path().join("big.rs"), body).unwrap();
-        let store = Store::unpublished(root.path(), cache.path())?;
-        let origin = InvocationDirectory::root();
-        let source =
-            acquisition::acquire_current_path_without_cache(&store, target, None, &origin)?;
-        let budget = OutputBudget::new(limit)?.with_format(OutputFormat::Lines);
-        let text = render_owned(source, &budget, &json!({}))?;
-        assert!(budget.fits(&text));
-        Ok(text)
-    }
-
-    #[test]
-    fn the_budget_alone_bounds_rows_and_the_page_names_the_next_range() {
-        let body = "let value = 1;\n".repeat(900);
-        let all = lines_page(&body, "path:big.rs:1-600", 20_000).unwrap();
-        assert!(all.starts_with("big.rs lines 1-600\n"));
-        assert!(!all.contains("next: "));
-
-        let page = lines_page(&body, "path:big.rs:101-600", 1_000).unwrap();
-        let header = page.lines().next().unwrap();
-        let shown: usize = header.rsplit('-').next().unwrap().parse().unwrap();
-        assert!(shown > 101 && shown < 600, "{header}");
-        assert!(
-            page.contains(&format!("\nnext: show path:big.rs:{}-600\n", shown + 1)),
-            "{page}"
-        );
-        // One more row would not have fit, so the page is not needlessly short.
-        let more = lines_page(&body, &format!("path:big.rs:101-{}", shown + 8), 1_000).unwrap();
-        assert!(more.contains("next: "), "{more}");
-    }
-
-    #[test]
-    fn candidate_rows_stay_within_the_budget_on_huge_input() {
-        let many = b"x\n".repeat(1_000_000);
-        assert_eq!(candidate_rows(&many, 0, 1, 500).len(), 500);
-        let wide = [vec![b'a'; 5_000_000], b"\nshort\n".to_vec()].concat();
-        assert!(candidate_rows(&wide, 0, 1, 2_500).is_empty());
-        let rows = candidate_rows(&b"0123456789abcdef\n".repeat(100_000), 7, 1, 1_000);
-        let held: usize = rows
-            .iter()
-            .map(|row| row["text"].as_str().unwrap().len())
-            .sum();
-        assert!(held <= 1_000 * PAGE_BYTES_PER_TOKEN);
-        assert_eq!(rows[0]["start"], 7);
-    }
-
-    #[test]
-    fn a_huge_file_and_a_huge_line_answer_quickly_within_budget() {
-        let started = Instant::now();
-        let page = lines_page(&"fn f() {}\n".repeat(1_000_000), "path:big.rs", 2_500).unwrap();
-        assert!(page.len() < 2_500 * PAGE_BYTES_PER_TOKEN);
-        let error = lines_page(&"a".repeat(8_000_000), "path:big.rs", 2_500).unwrap_err();
-        assert!(
-            error.to_string().starts_with("budget_too_small:"),
-            "{error}"
-        );
-        assert!(started.elapsed() < Duration::from_secs(20));
-    }
-}
+mod tests;

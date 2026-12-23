@@ -8,7 +8,7 @@ use std::fmt::Write;
 use tp_kernel::output_format::lines_format::{NextCommand, footer};
 
 /// The rest of an explicit path read as a `show` target that needs no cursor.
-fn remaining_range(value: &Value, shown: u64, last: usize) -> Option<String> {
+pub(super) fn remaining_range(value: &Value, shown: u64, last: usize) -> Option<String> {
     (value["source"] == "current_file").then(|| {
         let path = value["path"].as_str().unwrap_or_default();
         let member = value["member"]

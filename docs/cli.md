@@ -124,7 +124,7 @@ the definition from the current bytes, marked `verified: false` and
 
 Paths are percent-encoded; paste them unchanged into `show` (`%20`, `%25`, `%3A`). `file:` and `path:` accept root-relative paths; absolute paths report `invalid_path`.
 `show path:FILE[:START-END]` (`:N` is one line) reads contained current bytes, including unindexed Markdown, without an index, writable cache, or saved result set; `--no-daemon` bypasses the daemon.
-JSON marks `source:"current_file"` and `verified:false`. The token budget alone bounds a read's rows, at most 16 source bytes per token; a longer single line is `budget_too_small`. Opaque stateless `read:path:` cursors bind the selected root/member, range, and revision across processes; revision changes return `stale_source`.
+JSON marks `source:"current_file"` and `verified:false`. The token budget alone bounds a read's rows, at most 16 source bytes per token; a longer single line is `budget_too_small`, naming the line and the `show` command that continues after it. Opaque stateless `read:path:` cursors bind the selected root/member, range, and revision across processes; revision changes return `stale_source`.
 `.` and `..` resolve by text inside the root; paths that leave it, absolute paths, and symlinks are rejected. A missing path names the closest reads: an indexed file of that name, a member, a symbol, or `map DIR`. Persistent `daemon_busy` retries and current-path fallback are bounded; see the [runtime contract](runtime-contract.md#cache-and-daemon). Use the harness file reader for external inputs.
 
 ## Historical navigation
