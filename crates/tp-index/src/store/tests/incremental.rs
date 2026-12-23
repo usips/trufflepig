@@ -509,12 +509,12 @@ fn an_unrelated_file_does_not_rewrite_inheritance_rows() {
         "<class_extensions><extension from_class=\"XF\\Base\" to_class=\"Foo\\Base\" active=\"1\" execute_order=\"10\"/></class_extensions>",
     );
     tree.store.index().unwrap();
-    let rows = |tree: &Tree| -> Vec<(i64, String, String)> {
+    let rows = |tree: &Tree| -> Vec<String> {
         tree.store
             .conn
-            .prepare("SELECT rowid,kind,provenance FROM relationships ORDER BY rowid")
+            .prepare("SELECT kind||' '||rowid||' '||provenance FROM relationships ORDER BY rowid")
             .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .query_map([], |row| row.get(0))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
@@ -522,7 +522,7 @@ fn an_unrelated_file_does_not_rewrite_inheritance_rows() {
     let before = rows(&tree);
     for kind in ["inheritance_issue", "framework_parent_candidate"] {
         assert!(
-            before.iter().any(|row| row.1 == kind),
+            before.iter().any(|row| row.starts_with(kind)),
             "{kind}: {before:#?}"
         );
     }
