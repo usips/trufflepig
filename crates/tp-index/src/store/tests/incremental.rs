@@ -463,6 +463,30 @@ fn restated_files_past_the_read_budget_stage_nothing() {
     tree.check("every large file changed");
 }
 
+/// The child's occurrences keep the same candidates, so only comparing its
+/// relationships shows that it must be rewritten.
+#[test]
+fn a_parent_turning_conditional_updates_an_unchanged_child() {
+    let mut tree = Tree::new(true);
+    tree.write("Base.php", "<?php\nclass Base {}\n");
+    tree.write("Child.php", "<?php\nclass Child extends Base {}\n");
+    tree.check("ordinary parent");
+    let edges = |tree: &Tree| -> i64 {
+        tree.store
+            .conn
+            .query_row(
+                "SELECT count(*) FROM relationships WHERE kind='php_extends_candidate'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(edges(&tree), 1);
+    tree.write("Base.php", "<?php\nif (X) { class Base {} }\n");
+    tree.check("conditional parent");
+    assert_eq!(edges(&tree), 0);
+}
+
 /// Provenance names classes and add-ons by content, so an unrelated file that
 /// shifts every staged id leaves PHP rows untouched.
 #[test]
