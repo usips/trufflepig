@@ -7,12 +7,14 @@ fn member_summary_keeps_partial_and_truncated_per_member() {
         json!({"member":"lunatic","state":"searched","partial":true,"truncated":false,
                "issues":{"semantic_status":"partial","rerank_status":"ready"}}),
         json!({"member":"tg","state":"searched","partial":false,"truncated":true,
-               "issues":{"semantic_status":"unavailable","rerank_status":"unavailable"}}),
+               "issues":{"semantic_status":"unavailable",
+                         "semantic_reason":"semantic_worker: semantic_unavailable: cannot start ONNX Runtime: lib.so: cannot open (missing)",
+                         "rerank_status":"unavailable"}}),
         json!({"member":"warm","state":"warming"}),
     ];
     assert_eq!(
         member_coverage_summary(&coverage),
-        "lunatic partial; tg complete truncated; warm warming; semantic unavailable; rerank unavailable"
+        "lunatic partial; tg complete truncated; warm warming; semantic unavailable (cannot start ONNX Runtime: lib.so: cannot open ,missing,); rerank unavailable"
     );
     let ready = [json!({"member":"a","state":"searched","partial":false,
                         "issues":{"semantic_status":"ready"}})];
