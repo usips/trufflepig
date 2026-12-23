@@ -28,6 +28,7 @@ fn pending_candidate_plan_uses_task_worker_and_entry_keys() {
                 1_800_000_000_i64,
                 0_i64,
                 i64::MAX,
+                0_i64,
             ],
             |row| row.get::<_, String>(3),
         )
@@ -263,6 +264,7 @@ fn candidate_event_seqs(board: &LocalBoard, actor: i64, identity: &str) -> HashS
                 1_800_000_000_i64,
                 0_i64,
                 through,
+                0_i64,
             ],
             |row| row.get::<_, i64>(0),
         )

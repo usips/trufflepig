@@ -400,7 +400,7 @@ fn explicit_task_question_recipients_override_dynamic_task_routing() {
 }
 
 /// Lead `codex` claims a task, adds worker `helper`, and `grok` binds to it.
-fn lead_with_bound_worker(board: &mut LocalBoard) -> (TaskId, WorkerAddress) {
+pub(super) fn lead_with_bound_worker(board: &mut LocalBoard) -> (TaskId, WorkerAddress) {
     let plan = plan(board);
     let task = create_task(board, plan);
     call(
