@@ -81,17 +81,6 @@ pub fn unconfigured(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| reason.contains("model_dir") || reason.contains("not configured"))
 }
 
-/// Bounded comma-separated list of unsearched paths from `coverage["unsearched_paths"]`.
-pub fn format_unsearched_paths(coverage: &Value) -> Option<String> {
-    let paths: Vec<&str> = coverage["unsearched_paths"]
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .take(5)
-        .collect();
-    (!paths.is_empty()).then(|| paths.join(", "))
-}
-
 /// Summarizes a single repository's coverage: indexed ratio, nonzero issue
 /// counters, and any retrieval lane that is not `ready`.
 pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
@@ -155,6 +144,7 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
     parts.join("; ")
 }
 
+/// Counts and kinds only; JSON coverage samples the paths in `unsearched_paths`.
 fn partial_coverage_summary(coverage: &Value) -> Option<String> {
     let count = |key: &str| coverage[key].as_u64().unwrap_or(0);
     let mut partial = Vec::with_capacity(4);
@@ -201,9 +191,6 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
     }
     if partial.is_empty() {
         return None;
-    }
-    if let Some(paths) = format_unsearched_paths(coverage) {
-        partial.push(format!("paths: {paths}"));
     }
     Some(format!("partial ({})", partial.join("; ")))
 }

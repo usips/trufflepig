@@ -91,7 +91,8 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
     parts.join("; ")
 }
 
-/// `partial (N unsearched: KIND[, KIND][; paths: ...])`, naming why files went unsearched.
+/// `partial (N unsearched: KIND[, KIND])`, naming why files went unsearched; JSON
+/// coverage samples the paths.
 fn partial_text(value: &Value) -> String {
     let kinds: Vec<&str> = value["unsearched_kinds"]
         .as_array()
@@ -104,10 +105,6 @@ fn partial_text(value: &Value) -> String {
         }
         Some(count) if count > 0 => detail.push(format!("{count} unsearched")),
         _ => {}
-    }
-    if let Some(paths) = tp_index::results::result_lines::format_unsearched_paths(&value["issues"])
-    {
-        detail.push(format!("paths: {paths}"));
     }
     if detail.is_empty() {
         "partial".to_owned()

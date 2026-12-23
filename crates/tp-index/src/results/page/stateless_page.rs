@@ -323,10 +323,6 @@ fn workspace_stateless_coverage(rows: &[Value]) -> String {
                     } else if let Some(reason) = limit {
                         detail.push(reason.to_owned());
                     }
-                    if let Some(paths) = crate::results::result_lines::format_unsearched_paths(row)
-                    {
-                        detail.push(format!("paths: {paths}"));
-                    }
                     if detail.is_empty() {
                         format!("{name} partial")
                     } else {

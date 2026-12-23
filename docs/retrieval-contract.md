@@ -178,7 +178,7 @@ selected cache, and observes shared file, byte, fact, walk, hit, and deadline
 limits. Extraction stops at three quarters of the remaining deadline; a walk,
 read, or extraction limit returns hits found so far with `complete: false`,
 `current_source.limit`, and up to five `PATH (REASON)` entries in
-`unsearched_paths` (also shown in `lines` summaries). Live regex deadlines return
+`unsearched_paths` (JSON only; `lines` summaries give counts and kinds). Live regex deadlines return
 `timed_out` and discard partial hits. Partial pages carry a `hint` and, when a
 narrower scope exists, a `next_step` command. Read/walk failures, hit caps, and
 oversized text files (>2 MiB passing prefilter or >16 MiB unread) stay incomplete
