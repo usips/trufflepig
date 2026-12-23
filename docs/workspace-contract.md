@@ -36,11 +36,10 @@ at most 256 KiB. `[output].budget` sets the workspace's default response
 budget in `o200k_base` tokens (1 to 1,000,000); an explicit `-b/--budget`
 on the request always wins.
 
-Member paths resolve relative to the configuration file. `~` expands to the
-current user's home. Existing roots are canonical directories; missing roots
-remain normalized absolute paths and are reported unavailable. Duplicate and
-overlapping roots within one workspace are errors, including symlink aliases.
-Separate workspace configurations may share roots.
+Member paths resolve relative to the configuration file. `~` expands to the current user's home. Existing roots are
+canonical directories; missing roots remain normalized absolute paths and are reported unavailable. Duplicate and
+overlapping roots within one workspace are errors, including symlink aliases. Separate workspace configurations may
+share roots.
 
 Selection precedence is `--workspace FILE`, nearest ancestor
 `trufflepig.workspace.toml`, then the global registry. The registry is
@@ -82,15 +81,18 @@ or discover unrelated siblings.
 
 ## Retrieval and output
 
-Unscoped member queries search home. An unpublished linked-worktree home can answer from the member's
-published index (`src/workspace/home_index.rs`). Workspace parent reads use the configured member cache
-under the workspace base; worktree results and divergence remain separate. Standalone worktree parent
-reads can use a Git-verified index from the main checkout's default cache, even when `--cache` selects
-worktree results and divergence. Root mismatches fail closed; without a parent, daemon reads wait up to 8 s.
-Only complete empty configured-root home results widen; warming, unavailable, incomplete, or linked-worktree homes do not (use `ws:all` or `in:MEMBER` for other members' configured roots). Pages record scope; lines append it to coverage.
-Outside members, queries search all members.
-`in:NAME` and `--member NAME` select a member; `ws:home` selects home and `ws:all` selects the workspace.
-Explicit selectors never widen or establish dependency, import, or compiler-resolution relationships.
+Unscoped member queries search home. An unpublished linked-worktree home can answer from the member's published index
+(`src/workspace/home_index.rs`). Workspace parent reads use the configured member cache under the workspace base;
+worktree results and divergence remain separate. Standalone worktree parent reads can use a Git-verified index from
+the main checkout's default cache, even when `--cache` selects worktree results and divergence. Root mismatches fail
+closed; without a parent, daemon reads wait up to 8 s. Only complete empty configured-root home results widen, and
+only when no `file:` value names a path home has; warming, unavailable, incomplete, or linked-worktree homes do not. A
+page that stayed home without hits ends its scope with the same query as a `ws:all` command. Widened members share
+three seconds and answer from their published indexes, rechecked against current bytes; widening never starts a
+daemon. A member without a published index, or left when the time ends, is `not_searched` with its reason, and the
+page is truncated. Pages record scope; lines append it to coverage. Outside members, queries search all members.
+`in:NAME` and `--member NAME` select a member; `ws:home` selects home and `ws:all` selects the workspace. Explicit
+selectors never widen or establish dependency, import, or compiler-resolution relationships.
 
 Parent answers read worktree bytes. Coverage records `state: parent_fallback`, `home_state`, `served_from`, `differs` (`null` when unknown), and `differing_hits`. Lines read `MEMBER@WT warming → served from MEMBER index`
 with `(N files differ)`, `(1 file differs)`, `(no files differ)`, or `(differences unknown)`. Changed-file hits
@@ -103,25 +105,23 @@ one at-most-2 s member slice covers cache registration, marker/seed, open, and i
 within the original query deadline. Skipped seeding does not block a usable published parent.
 Indexed `search`, `map`, `refs`, and symbol reads use the index when its cache is usable and re-check changed files on disk; eligible `--no-cache` reads and bounded router-replacement recovery inspect current source.
 
-Each member produces its existing ranked candidate list. Retrieval collapses
-each lane to one representative occurrence per file, then fuses file ranks with
-stable path and span tie breaks. The coordinator combines member file lanes with
-member provenance; raw scores from separate indexes are not compared. There is no elapsed-time lane omission.
-Member ranks interleave round-robin; an opt-in rerank then reorders the top 32 merged hits with one
-cross-encoder request, whose scores compare across members ([semantic contract](semantic-contract.md#optional-reranking)).
+Each member produces its existing ranked candidate list. Retrieval collapses each lane to one representative
+occurrence per file, then fuses file ranks with stable path and span tie breaks. The coordinator combines member file
+lanes with member provenance; raw scores from separate indexes are not compared. There is no elapsed-time lane
+omission. Member ranks interleave round-robin; an opt-in rerank then reorders the top 32 merged hits with one
+cross-encoder request, whose scores compare across members ([semantic
+contract](semantic-contract.md#optional-reranking)).
 
-Every emitted hit includes its member name. The page's `members` mapping
-resolves represented names to percent-encoded canonical roots. Coverage
-distinguishes unavailable members and retained candidate counts from exhaustive
-match counts. A member is `partial` only when files could not be examined,
-counted as `unsearched` by kind (`walk_error`, `read_error`, `fact_limit`,
-`worktree_reextraction`, `current_source_recheck`); up to five unsearched paths
-appear in `issues.unsearched_paths` and inside `partial (...)` lines summaries.
-Exclusions, parse failures, and semantic/rerank status remain in `issues`. Lines
-read `MEMBER complete` or `MEMBER partial (N unsearched: KIND[; paths: ...])`
-and omit lanes never configured. Each member receives an equal share of the
-retained candidate/byte ceiling; omissions are explicit rather than exhaustive
-counts. Unpublished members report `warming`; unavailable or timed-out members retain a 120-character `reason`. No answers produce `workspace_unavailable` or `timed_out`; details name the member, phase, optional worktree root, and `show path:FILE` fallback with `absence=not_proven`.
+Every emitted hit includes its member name. The page's `members` mapping resolves represented names to percent-encoded
+canonical roots. Coverage distinguishes unavailable members and retained candidate counts from exhaustive match
+counts. A member is `partial` only when files could not be examined, counted as `unsearched` by kind (`walk_error`,
+`read_error`, `fact_limit`, `worktree_reextraction`, `current_source_recheck`); up to five unsearched paths appear in
+`issues.unsearched_paths` and inside `partial (...)` lines summaries. Exclusions, parse failures, and semantic/rerank
+status remain in `issues`. Lines read `MEMBER complete` or `MEMBER partial (N unsearched: KIND[; paths: ...])` and
+omit lanes never configured. Each member receives an equal share of the retained candidate/byte ceiling; omissions are
+explicit rather than exhaustive counts. Unpublished members report `warming`; unavailable or timed-out members retain
+a 120-character `reason`. No answers produce `workspace_unavailable` or `timed_out`; details name the member, phase,
+optional worktree root, and `show path:FILE` fallback with `absence=not_proven`.
 
 The normal 600-token `o200k_base` budget applies once to the complete response, including provenance and coverage. Compact entries carry a percent-encoded `file` URI, line span, and owner-qualified handle; lines prefix paths with the member and name every member's `partial` and `truncated` state (`src/workspace/result_cache/coverage_lines.rs`). Labels cannot be removed to fit more hits; tiny budgets retain explicit insufficient-budget behavior. Pages freeze each member's publication generation for follow-up reads, not one atomic cross-repository snapshot.
 

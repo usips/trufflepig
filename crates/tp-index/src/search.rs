@@ -26,7 +26,7 @@ pub mod telemetry;
 #[cfg(test)]
 mod tests;
 pub use declarations::InvocationDirectory;
-pub use empty_answer::explain_empty;
+pub use empty_answer::{explain_empty, shell_quoted};
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
 use hit_row_reader::HitRowReader;
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};

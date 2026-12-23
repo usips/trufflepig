@@ -3,6 +3,7 @@ use serde_json::json;
 
 mod cache_progress_tests;
 mod router_recovery_tests;
+mod widening_tests;
 
 #[test]
 fn unavailable_lanes_surface_reasons_without_marking_lexical_coverage_partial() {

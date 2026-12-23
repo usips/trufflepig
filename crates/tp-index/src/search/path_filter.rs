@@ -57,6 +57,26 @@ impl PathFilter {
         &self.exclude
     }
 
+    /// Whether some indexed path matches a `file:` value; false without any.
+    pub fn includes_indexed_path(&self, conn: &Connection) -> Result<bool> {
+        if self.include.is_empty() {
+            return Ok(false);
+        }
+        let included = Self {
+            include: self.include.clone(),
+            exclude: Vec::new(),
+        }
+        .bind(conn)?;
+        Ok(conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM files f WHERE 1{})",
+                included.sql_clause("f.path")
+            ),
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Fixes each include value to root-prefix matching when an indexed path
     /// continues it at `/`, `.`, or its end, else to component matching.
     pub fn bind(&self, conn: &Connection) -> Result<BoundPathFilter> {

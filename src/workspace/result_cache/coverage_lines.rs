@@ -54,10 +54,13 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
                 part
             }
             "timed_out" => format!("{name} timed out"),
-            _ => match value["reason"].as_str() {
-                Some(reason) => format!("{name} {state} ({reason})"),
-                None => format!("{name} {state}"),
-            },
+            _ => {
+                let state = state.replace('_', " ");
+                match value["reason"].as_str() {
+                    Some(reason) => format!("{name} {state} ({reason})"),
+                    None => format!("{name} {state}"),
+                }
+            }
         };
         if let Some(progress) = value.get("index_progress").and_then(index_progress_summary) {
             part.push_str("; ");

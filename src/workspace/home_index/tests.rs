@@ -452,7 +452,8 @@ fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
         "{unselected}"
     );
     assert_eq!(
-        unselected["scope"], "home (incomplete; ws:all searches 2 members)",
+        unselected["scope"],
+        "home (incomplete; ws:all searches 2 members): `search 'ws:all sym:OnlyAtEnd'`",
         "an incomplete home fallback must not widen into a sibling result: {unselected}"
     );
     let lines = seeded.search(&["--format", "lines", "search", "sym:OnlyAtEnd", "in:engine"]);
@@ -592,7 +593,7 @@ fn warming_or_unavailable_home_never_widens() {
     );
     assert_eq!(
         text,
-        "coverage: engine@wt-l2 warming (no parent index); scope home (warming; ws:all searches 2 members)\n"
+        "coverage: engine@wt-l2 warming (no parent index); scope home (warming; ws:all searches 2 members): `search 'ws:all sym:SharedThing'`\n"
     );
     let seeded = SeededWorktree::new();
     fs::write(
@@ -604,7 +605,7 @@ fn warming_or_unavailable_home_never_widens() {
     assert!(page["hits"].as_array().unwrap().is_empty(), "{page}");
     assert_eq!(
         page["scope"],
-        "home (unavailable; ws:all searches 2 members)"
+        "home (unavailable; ws:all searches 2 members): `search 'ws:all sym:SharedThing'`"
     );
     let reason = page["coverage"][0]["reason"].as_str().unwrap();
     assert!(
@@ -831,7 +832,7 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
     assert_eq!(regex_page["coverage"][0]["member"], "engine");
     assert_eq!(
         regex_page["scope"],
-        "home (linked worktree; ws:all searches 2 members)"
+        "home (linked worktree; ws:all searches 2 members): `search 'ws:all re:pack_marker'`"
     );
     let lines = seeded.search(&["--format", "lines", "search", "re:pack_marker"]);
     assert!(
@@ -851,7 +852,7 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
     );
     assert_eq!(
         refs_page["scope"],
-        "home (linked worktree; ws:all searches 2 members)"
+        "home (linked worktree; ws:all searches 2 members): `refs 'ws:all pack_marker'`"
     );
 
     let explicit = seeded.search_json(&["search", "re:pack_marker ws:all"]);

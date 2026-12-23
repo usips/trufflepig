@@ -270,7 +270,8 @@ fn command_text(query: &Query, selector: Option<&str>) -> String {
     words.join(" ")
 }
 
-fn shell_quoted(text: &str) -> String {
+/// `text` as one single-quoted shell word.
+pub fn shell_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

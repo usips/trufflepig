@@ -1,7 +1,9 @@
 //! One member's answer from its own published, parent, or inline-built index.
 //! Member searches never rerank; [`super::fused_rerank`] scores the merged
 //! window once, so a member answer keeps its store for that stage.
-use super::{WorkspaceQuery, inline_member_index::inline_member_index};
+use super::{
+    WorkspaceQuery, inline_member_index::inline_member_index, member_scope::selected_command,
+};
 use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use crate::{
     diagnostics::{DiagnosticsMode, EventStage, Operation, Outcome, RequestEvent},
@@ -28,6 +30,7 @@ use tp_index::{
     store::Store,
 };
 use tp_kernel::coded_error::{CodedError, ErrorCode};
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// The parsed command every member runs, with its query vector prepared once.
 pub(super) struct MemberCommand<'w> {
@@ -110,10 +113,24 @@ impl<'w> MemberCommand<'w> {
     }
 }
 
+/// Why a member is searched.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MemberRole {
+    /// Searched first: records the shared preparation and explains an empty answer.
+    First,
+    /// Named by the query's selector.
+    Selected,
+    /// Added because home had no hits. It answers from its published index, if it
+    /// has one; widening never starts a daemon.
+    Widened,
+}
+
 /// One member's hits, or warming without a published index.
 pub(super) enum MemberAnswer {
     Found(Box<FoundMember>),
     Warming(Option<&'static str>),
+    /// A widened member without a usable published index, and why.
+    NotSearched(String),
 }
 
 /// A member's ranked answer and the snapshot that owns its hits.
@@ -124,6 +141,8 @@ pub(super) struct FoundMember {
     pub fallback: Option<(ParentFallback, DifferingFiles)>,
     /// The answering index, kept only for the merged rerank's body reads.
     pub store: Option<Store>,
+    /// A `file:` value of the query names paths this member has.
+    pub own_paths: bool,
 }
 
 /// A member search outcome with the index progress source it observed.
@@ -138,7 +157,7 @@ pub(super) fn search_member(
     request: &WorkspaceQuery,
     command: &MemberCommand,
     member: &MemberRoot,
-    first: bool,
+    role: MemberRole,
     map_miss: &mut Option<CodedError>,
 ) -> Result<SearchedMember> {
     let hashed_cache = hashed_member_cache(&member.root, request.options.cache.as_deref())?;
@@ -149,13 +168,13 @@ pub(super) fn search_member(
         request,
         command,
         member,
-        explains_empty: first,
+        role,
         hashed_cache: &hashed_cache,
     };
     let answer = search
         .answer(&mut trace, &mut progress_source, map_miss)
         .map_err(|error| classify_deadline(&request.deadline, error));
-    if command.semantic && first {
+    if command.semantic && role == MemberRole::First {
         trace.query_preparation_us = Some(command.preparation_us);
     }
     let outcome = if matches!(answer, Ok(MemberAnswer::Found(_))) {
@@ -183,9 +202,7 @@ struct MemberSearch<'a> {
     request: &'a WorkspaceQuery<'a>,
     command: &'a MemberCommand<'a>,
     member: &'a MemberRoot,
-    /// Only the first member explains an empty answer; widening members would
-    /// each repeat the scan.
-    explains_empty: bool,
+    role: MemberRole,
     hashed_cache: &'a Path,
 }
 
@@ -226,27 +243,19 @@ impl MemberSearch<'_> {
             Err(error) => return Err(error),
         };
         *progress_source = IndexProgressSource::capture(&member.root, &member_cache);
-        coordinator::ensure_member(member, options, deadline)?;
-        let source = match inline_deadline {
-            Some(slice) => {
-                inline_member_index(member, &member_cache, explicit_cache, deadline, &slice)?
-            }
-            None => resolve_home_index(
-                member,
-                &member_cache,
-                explicit_cache,
-                request.policy,
-                deadline,
-            ),
-        };
+        let published_only = self.published_only();
+        let source = self.open_index(&member_cache, inline_deadline.as_ref())?;
         let (store, fallback) = match source {
             HomeIndexSource::Own(store) => (store, None),
             HomeIndexSource::Parent(view) => (view.store, Some(view.fallback)),
+            HomeIndexSource::Warming { .. } if published_only => {
+                return Ok(MemberAnswer::NotSearched(self.without_index()));
+            }
             HomeIndexSource::Warming { reason } => return Ok(MemberAnswer::Warming(reason)),
             HomeIndexSource::Unavailable { error } => return Err(error),
         };
         #[cfg(feature = "semantic")]
-        let preparation_error = if command.semantic && !options.no_daemon {
+        let preparation_error = if command.semantic && !options.no_daemon && !published_only {
             tp_index::semantic_preparation::schedule(&member.root, &member_cache).err()
         } else {
             None
@@ -295,14 +304,55 @@ impl MemberSearch<'_> {
             owner,
             found,
             fallback,
+            own_paths: command.query.path.includes_indexed_path(&store.conn)?,
             store: command.rerank.then_some(store),
         })))
+    }
+
+    /// Whether the member may answer only from an index some daemon already
+    /// published. Inline maintenance runs in this process, so it is not limited.
+    fn published_only(&self) -> bool {
+        self.role == MemberRole::Widened
+            && !matches!(self.request.policy, HomeIndexPolicy::IndexInline)
+    }
+
+    /// The member's index, after starting its daemon unless it is `published_only`.
+    fn open_index(
+        &self,
+        member_cache: &Path,
+        inline_deadline: Option<&QueryDeadline>,
+    ) -> Result<HomeIndexSource> {
+        let (options, deadline) = (self.request.options, &self.request.deadline);
+        let explicit_cache = options.cache.as_deref();
+        if !self.published_only() {
+            coordinator::ensure_member(self.member, options, deadline)?;
+        } else if !member_cache.join("index.sqlite3").exists() {
+            return Ok(HomeIndexSource::Warming { reason: None });
+        }
+        match inline_deadline {
+            Some(slice) => {
+                inline_member_index(self.member, member_cache, explicit_cache, deadline, slice)
+            }
+            None => Ok(resolve_home_index(
+                self.member,
+                member_cache,
+                explicit_cache,
+                self.request.policy,
+                deadline,
+            )),
+        }
+    }
+
+    fn without_index(&self) -> String {
+        let selector = format!("in:{}", self.member.name());
+        let command = selected_command(&self.request.options.words, &selector);
+        format!("no published index; `{command}` starts one")
     }
 
     /// Explains the first member's empty search, naming the member unless it is home.
     fn explain_if_empty(&self, store: &Store, found: &mut ResultSet) -> Result<()> {
         let command = self.command;
-        if !self.explains_empty || command.verb != "search" || command.references() {
+        if self.role != MemberRole::First || command.verb != "search" || command.references() {
             return Ok(());
         }
         let selector = (!self.member.is_home).then(|| format!("in:{}", self.member.name()));
@@ -335,7 +385,10 @@ impl MemberSearch<'_> {
         if command.verb == "map" {
             let path = command.words.get(1).map(String::as_str).unwrap_or("");
             let mut found = search::map(store, path)?;
-            if own_index && (self.member.worktree.is_some() || search::map_miss(&found).is_some()) {
+            let checks_bytes = self.member.worktree.is_some()
+                || self.role == MemberRole::Widened
+                || search::map_miss(&found).is_some();
+            if own_index && checks_bytes {
                 ParentFallback::refresh_current_map(store, path, &mut found)?;
             }
             return Ok(found);

@@ -2,7 +2,7 @@
 //! interleave round-robin by member rank; raw scores are never compared.
 use super::{
     member_coverage::{member_row, searched_row, short_reason},
-    member_scope::implicit_home_scope,
+    member_scope::{HomeOutcome, implicit_home_scope, widened_scope},
     member_search::{FoundMember, MemberAnswer, SearchedMember},
     timeout_without_member_answer,
 };
@@ -33,6 +33,8 @@ pub(super) struct HomeScopeInput<'a> {
     pub state: &'a str,
     pub resolved: bool,
     pub worktree: bool,
+    /// A `file:` value names paths home has.
+    pub own_paths: bool,
 }
 
 /// The interleaved result set with what the merged rerank needs per owner.
@@ -80,6 +82,17 @@ impl MemberFusion {
             Ok(MemberAnswer::Found(answer)) => {
                 (self.admit_found(member, *answer, members)?, "searched")
             }
+            Ok(MemberAnswer::NotSearched(reason)) => {
+                // One command shows how; repeating it per member would crowd out hits.
+                let repeated = self
+                    .set
+                    .coverage
+                    .iter()
+                    .any(|row| row["state"] == "not_searched");
+                let short = reason.split_once("; ").map_or(&*reason, |(cause, _)| cause);
+                self.leave_out(member, if repeated { short } else { &reason });
+                return Ok("not_searched");
+            }
             Ok(MemberAnswer::Warming(reason)) => {
                 let mut row = member_row(member, "warming");
                 if let Some(reason) = reason {
@@ -115,6 +128,27 @@ impl MemberFusion {
         }
         self.set.coverage.push(row);
         Ok(state)
+    }
+
+    /// Records a member that a widened query did not search.
+    pub fn leave_out(&mut self, member: &MemberRoot, reason: &str) {
+        let mut row = member_row(member, "not_searched");
+        row["reason"] = reason.into();
+        self.set.coverage.push(row);
+        self.set.truncated = true;
+    }
+
+    /// Records the scope of a query that widened past an empty home.
+    pub fn settle_widened_scope(&mut self, other_members: usize, command: &str) {
+        let unsearched: Vec<&str> = self
+            .set
+            .coverage
+            .iter()
+            .filter(|row| row["state"] != "searched")
+            .filter_map(|row| row["member"].as_str())
+            .collect();
+        self.set.scope = Some(widened_scope(other_members, &unsearched, command));
+        self.set.truncated |= !unsearched.is_empty();
     }
 
     /// Records why a failed member's bounded current-source retry did not answer.
@@ -158,6 +192,7 @@ impl MemberFusion {
             found,
             fallback,
             store,
+            own_paths: _,
         } = answer;
         // A member cannot reserve the full workspace staging capacity before others run.
         let byte_quota = tp_index::results::MAX_BYTES / members;
@@ -211,27 +246,31 @@ impl MemberFusion {
 
     /// Records the implicit home scope after home answered; returns whether
     /// the query widens to the other members.
-    pub fn settle_home_scope(&mut self, other_members: usize, home: HomeScopeInput<'_>) -> bool {
+    pub fn settle_home_scope(
+        &mut self,
+        other_members: usize,
+        home: HomeScopeInput<'_>,
+        command: &str,
+    ) -> bool {
         let home_hits = home.resolved || self.lists.first().is_some_and(|list| list.len() > 0);
         let incomplete_home = self.set.coverage.last().is_some_and(stopped_early);
-        let home_answered = !self.lists.is_empty() && !incomplete_home;
-        let home_state = if incomplete_home {
-            "incomplete"
-        } else {
-            home.state
-        };
-        let outcome = if !home_answered {
-            super::member_scope::HomeOutcome::Unanswered { state: home_state }
+        let outcome = if incomplete_home {
+            HomeOutcome::Unanswered {
+                state: "incomplete",
+            }
+        } else if self.lists.is_empty() {
+            HomeOutcome::Unanswered { state: home.state }
         } else if home_hits {
-            super::member_scope::HomeOutcome::AnsweredWithHits
+            HomeOutcome::AnsweredWithHits
         } else if home.worktree {
-            super::member_scope::HomeOutcome::EmptyLinkedWorktree
+            HomeOutcome::EmptyLinkedWorktree
+        } else if home.own_paths {
+            HomeOutcome::EmptyOwnPaths
         } else {
-            super::member_scope::HomeOutcome::EmptyPrimary
+            HomeOutcome::EmptyPrimary
         };
-        let (scope, widen) = implicit_home_scope(other_members, outcome);
-        self.set.scope = Some(scope);
-        widen
+        self.set.scope = implicit_home_scope(other_members, outcome, command);
+        self.set.scope.is_none()
     }
 
     /// Fails an unanswerable query, then interleaves member ranks round-robin.

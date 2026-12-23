@@ -69,36 +69,62 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
 /// Outcome of querying the implicit home member before widening.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HomeOutcome<'a> {
-    Unanswered { state: &'a str },
+    Unanswered {
+        state: &'a str,
+    },
     EmptyLinkedWorktree,
+    /// No hits, though a `file:` value names paths home has.
+    EmptyOwnPaths,
     EmptyPrimary,
     AnsweredWithHits,
 }
 
-/// Scope of an unselected query after the home member ran, and whether to widen:
-/// `home`, `home (ws:all adds N members)`, `all (no home hits)` (widens), or,
-/// when home did not answer or is a linked worktree,
-/// `home (STATE; ws:all searches N members)`.
-pub(super) fn implicit_home_scope(others: usize, outcome: HomeOutcome<'_>) -> (String, bool) {
+/// Scope of an unselected query after the home member ran; `None` widens it.
+/// Every text for a page that may be empty ends in `command`, which runs the
+/// same query in all members.
+pub(super) fn implicit_home_scope(
+    others: usize,
+    outcome: HomeOutcome<'_>,
+    command: &str,
+) -> Option<String> {
     let plural = if others == 1 { "" } else { "s" };
     if others == 0 {
-        return ("home".to_owned(), false);
+        return Some("home".to_owned());
     }
-    match outcome {
-        HomeOutcome::Unanswered { state } => {
-            let state = state.replace('_', " ");
-            (
-                format!("home ({state}; ws:all searches {others} member{plural})"),
-                false,
-            )
-        }
-        HomeOutcome::EmptyLinkedWorktree => (
-            format!("home (linked worktree; ws:all searches {others} member{plural})"),
-            false,
-        ),
-        HomeOutcome::EmptyPrimary => ("all (no home hits)".to_owned(), true),
+    let state = match outcome {
+        HomeOutcome::EmptyPrimary => return None,
         HomeOutcome::AnsweredWithHits => {
-            (format!("home (ws:all adds {others} member{plural})"), false)
+            return Some(format!("home (ws:all adds {others} member{plural})"));
         }
+        HomeOutcome::Unanswered { state } => state.replace('_', " "),
+        HomeOutcome::EmptyLinkedWorktree => "linked worktree".to_owned(),
+        HomeOutcome::EmptyOwnPaths => "file: names home paths".to_owned(),
+    };
+    Some(format!(
+        "home ({state}; ws:all searches {others} member{plural}): `{command}`"
+    ))
+}
+
+/// Scope of a widened query: every member, or which ones it left out.
+pub(super) fn widened_scope(others: usize, unsearched: &[&str], command: &str) -> String {
+    if unsearched.is_empty() {
+        return "all (no home hits)".to_owned();
     }
+    format!(
+        "home and {} of {others} other members (no home hits; not searched: {}): `{command}`",
+        others - unsearched.len(),
+        unsearched.join(", ")
+    )
+}
+
+/// The query as typed, run with another `selector`: `search 'ws:all re:x file:y'`.
+pub(super) fn selected_command(words: &[String], selector: &str) -> String {
+    let (verb, rest) = words
+        .split_first()
+        .map_or(("search", &[][..]), |(verb, rest)| (verb.as_str(), rest));
+    let text = std::iter::once(selector)
+        .chain(rest.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{verb} {}", tp_index::search::shell_quoted(&text))
 }
