@@ -3,7 +3,8 @@ use rusqlite::Connection;
 
 /// Global name matches remain candidates even when only one definition matches.
 /// Candidates depend only on an occurrence's name and language, so each
-/// distinct pair is resolved once and then assigned to its occurrences.
+/// distinct pair is resolved once and then assigned to its occurrences. Lists
+/// follow path and position, never row ids, which depend on edit history.
 pub(super) fn references(conn: &mut Connection) -> Result<()> {
     let transaction = conn.transaction()?;
     transaction.execute_batch(
@@ -15,7 +16,7 @@ pub(super) fn references(conn: &mut Connection) -> Result<()> {
              WHERE definition.name=wanted.name
                AND (definition_file.language=wanted.language OR
                  (definition_file.language IN ('typescript','javascript') AND wanted.language IN ('typescript','javascript')))
-             ORDER BY definition.id LIMIT 64))
+             ORDER BY definition_file.path,definition.start,definition.end,definition.id LIMIT 64))
          FROM (SELECT DISTINCT occurrence.name,occurrence_file.language FROM occurrences AS occurrence
                JOIN files AS occurrence_file ON occurrence_file.id=occurrence.file_id
                WHERE occurrence.target IS NULL AND occurrence.candidates='[]'

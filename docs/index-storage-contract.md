@@ -80,8 +80,10 @@ index content.
 Each pass stages into `stage-*/index.sqlite3` with `journal_mode=OFF` and
 `synchronous=OFF`; any failure discards the directory. Staged tables are loaded
 without secondary indexes, and staged documents are plain rows rather than FTS.
-Staged ids follow walk order exactly as in a full rebuild, because resolvers
-order by row id. Every file's facts are staged, reusing the published extraction
+Staged ids follow walk order exactly as in a full rebuild, because the PHP
+resolvers order by row id. Global-name and module candidates follow path and
+position instead, and provenance names classes and add-ons by content, so neither
+depends on row ids. Every file's facts are staged, reusing the published extraction
 for a revision that stands. Bytes, extraction cache rows, and regions are staged
 only for files listed in the staged-only `restaged` table: a new or changed
 revision, or every file when the live `regions_contract` meta differs from
@@ -94,7 +96,7 @@ statements compiled once per connection.
 
 Resolution is global: global-name candidates, module and include targets, and PHP
 inheritance, XenForo extensions, and parent projections read every file's
-definitions and bytes, honor row-id order, and share one derived-fact budget, so an
+definitions and bytes, and the PHP resolvers share one derived-fact budget, so an
 edit to one file can change rows stored for any other. Each staged pass therefore
 runs every resolver over the complete staged tree, exactly as a full rebuild does,
 and publication compares results instead of predicting dependents. Tracking

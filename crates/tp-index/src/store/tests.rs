@@ -483,3 +483,24 @@ fn linked_worktree_git_file_is_not_indexed() {
     assert_eq!(paths, ["lib.rs"]);
     assert_eq!(store.coverage().unwrap().total_files, 1);
 }
+
+/// `mod inner` starts where the file does, so only its name tells it apart.
+#[test]
+fn a_file_module_is_not_confused_with_its_inline_modules() {
+    let (_directory, mut store) = fixture();
+    std::fs::write(store.root.join("lib.rs"), "mod inner {}\nfn rest() {}\n").unwrap();
+    std::fs::write(store.root.join("caller.ts"), "import './lib.rs';\n").unwrap();
+    store.index().unwrap();
+    let edges: Vec<(String, String)> = store
+        .conn
+        .prepare(
+            "SELECT s.name,t.name FROM relationships r JOIN definitions s ON s.id=r.source
+             JOIN definitions t ON t.id=r.target WHERE r.kind='import'",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(edges, [("caller.ts".into(), "lib.rs".into())]);
+}

@@ -1,9 +1,12 @@
 use super::module_config as config;
 use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tp_kernel::path_codec::{decode_path, encode_path};
 
+/// Links static imports, requires, and includes to the files they may load,
+/// in path order.
 pub(super) fn resolve(conn: &mut Connection) -> Result<()> {
     let transaction = conn.transaction()?;
     {
@@ -42,23 +45,19 @@ pub(super) fn resolve(conn: &mut Connection) -> Result<()> {
                 paths = config::typescript(&transaction, directory, &name)?;
                 provenance = "typescript_paths";
             }
-            let mut candidates = Vec::with_capacity(8);
+            let mut candidates = BTreeMap::new();
             for path in paths.into_iter().take(64) {
                 for path in variants(&path, &language) {
-                    let candidate: Option<i64> = transaction.query_row(
-                        "SELECT definitions.id FROM definitions JOIN files ON files.id=definitions.file_id WHERE files.path=?1 AND definitions.kind='module'",
-                        [encode_path(&path)], |row| row.get(0),
-                    ).optional()?;
-                    if let Some(candidate) = candidate {
-                        candidates.push(candidate);
+                    let path = encode_path(&path);
+                    if let Some(candidate) = file_module(&transaction, &path)? {
+                        candidates.insert(path, candidate);
                     }
                 }
             }
-            candidates.sort_unstable();
-            candidates.dedup();
+            let candidates: Vec<i64> = candidates.into_values().collect();
             let exact = config::normalized(&directory.join(&name)).map(|path| encode_path(&path));
             let exact_target: Option<i64> = if let Some(exact) = exact {
-                transaction.query_row("SELECT definitions.id FROM definitions JOIN files ON files.id=definitions.file_id WHERE files.path=?1 AND definitions.kind='module'", [exact], |row| row.get(0)).optional()?
+                file_module(&transaction, &exact)?
             } else {
                 None
             };
@@ -83,7 +82,7 @@ pub(super) fn resolve(conn: &mut Connection) -> Result<()> {
                 )?;
                 for candidate in &candidates {
                     transaction.execute(
-                        "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) SELECT definitions.id,?1,?2,occurrences.file_id,occurrences.start,occurrences.end,occurrences.provenance FROM occurrences JOIN definitions ON definitions.file_id=occurrences.file_id AND definitions.kind='module' WHERE occurrences.id=?3",
+                        "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) SELECT definitions.id,?1,?2,occurrences.file_id,occurrences.start,occurrences.end,occurrences.provenance FROM occurrences JOIN files ON files.id=occurrences.file_id JOIN definitions ON definitions.file_id=files.id AND definitions.kind='module' AND definitions.name=files.path WHERE occurrences.id=?3",
                         params![candidate, if role == "include" { "include_candidate" } else if target.is_some() { "import" } else { "import_candidate" }, id],
                     )?;
                 }
@@ -92,6 +91,18 @@ pub(super) fn resolve(conn: &mut Connection) -> Result<()> {
     }
     transaction.commit()?;
     Ok(())
+}
+
+/// The definition standing for the whole file at `path`; inline modules of the
+/// same file carry their own names.
+fn file_module(conn: &Connection, path: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT definitions.id FROM definitions JOIN files ON files.id=definitions.file_id
+             WHERE files.path=?1 AND definitions.kind='module' AND definitions.name=files.path",
+        )?
+        .query_row([path], |row| row.get(0))
+        .optional()?)
 }
 
 fn variants(path: &Path, language: &str) -> Vec<PathBuf> {
