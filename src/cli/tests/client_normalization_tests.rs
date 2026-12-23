@@ -153,3 +153,10 @@ fn json_flag_conflicts_with_lines_format() {
     );
     assert!(parse(&["--format".into(), "yaml".into(), "status".into()]).is_err());
 }
+
+#[test]
+fn board_reference_shorthand_keeps_the_show_budget() {
+    let options = crate::cli::parse(&["board".into(), "P7".into()]).unwrap();
+    assert_eq!(options.words, ["board", "show", "P7"]);
+    assert_eq!(options.budget, 4_000);
+}

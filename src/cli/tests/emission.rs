@@ -269,17 +269,26 @@ fn emission_broken_pipe_returns_failure_without_retry() {
 }
 
 #[test]
-fn lines_format_errors_stay_json() {
+fn lines_format_failures_print_once_on_stderr() {
     let scratch = tp_test_support::scratch_dir();
     std::fs::create_dir(scratch.path().join("root")).unwrap();
     let cache = scratch.path().join("cache");
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = execute(
-        &args(&cache, &["--format", "lines", "show"]),
-        &mut stdout,
-        &mut stderr,
-    );
-    assert_eq!(code, 2);
-    let response: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
-    assert!(response["error"].as_str().unwrap().contains("usage"));
+    for (extra, expected) in [
+        (&["--format", "lines", "show"][..], "usage"),
+        (
+            &["--format", "lines", "search", "door", "--path", "ui"],
+            "`search 'door file:ui'`",
+        ),
+    ] {
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = execute(&args(&cache, extra), &mut stdout, &mut stderr);
+        assert_eq!(code, 2);
+        assert!(stdout.is_empty(), "{}", String::from_utf8_lossy(&stdout));
+        let message = String::from_utf8(stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+        assert!(
+            !message.contains("to pass '--path' as a value"),
+            "{message}"
+        );
+    }
 }

@@ -15,6 +15,7 @@ mod root_daemon;
 mod stateless_dispatch;
 pub(crate) use root_daemon::{ClassifiedDaemonRequest, classify_daemon_request};
 mod system_client_routing;
+mod usage_hints;
 use system_client_routing::{system_command, system_reply, system_routes};
 pub(crate) mod semantic_commands;
 use anyhow::{Context, Result};

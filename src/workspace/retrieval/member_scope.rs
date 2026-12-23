@@ -49,7 +49,10 @@ pub(in crate::workspace) fn scope(roots: &[MemberRoot], options: &Arguments) -> 
     if let Some(name) = selected {
         ensure!(
             roots.iter().any(|m| m.name() == name),
-            coded!(InvalidMember, "member is not configured")
+            crate::workspace::unknown_member(
+                name,
+                &roots.iter().map(MemberRoot::name).collect::<Vec<_>>()
+            )
         );
     }
     let mut members: Vec<_> = roots
