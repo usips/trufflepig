@@ -1,4 +1,4 @@
-use super::{DiagnosticsMode, RequestEvent, records, sessions};
+use super::{DiagnosticsMode, RequestEvent, records, segments, sessions};
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -6,11 +6,10 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub(super) const RETENTION_SECONDS: u64 = 30 * 24 * 60 * 60;
-const SEGMENT_BYTES: u64 = 50 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 const DATABASE_BYTES: u64 = 72 * 1024 * 1024;
 const RECORD_BYTES: usize = 64 * 1024;
@@ -30,6 +29,8 @@ pub struct DiagnosticStore {
     mode: DiagnosticsMode,
     epoch: i64,
     pub(super) local_drops: AtomicU64,
+    /// A record started a new segment, which closed the one before it.
+    rotated: AtomicBool,
 }
 
 impl DiagnosticStore {
@@ -63,6 +64,7 @@ impl DiagnosticStore {
             mode,
             epoch,
             local_drops: AtomicU64::new(0),
+            rotated: AtomicBool::new(false),
         })
     }
 
@@ -115,20 +117,17 @@ impl DiagnosticStore {
         bytes.push(b'\n');
         let mut segments = self.segments()?;
         self.prune(&mut segments, bytes.len() as u64)?;
-        let active = segments
-            .last()
-            .filter(|path| {
-                path.metadata()
-                    .is_ok_and(|m| m.len() + bytes.len() as u64 <= SEGMENT_BYTES)
-            })
-            .cloned()
-            .unwrap_or_else(|| {
+        let active = match segments::open_segment(&segments, bytes.len() as u64) {
+            Some(open) => open.clone(),
+            None => {
+                self.rotated.store(true, Ordering::Relaxed);
                 self.directory.join(format!(
                     "events-{:020}-{}.jsonl",
                     records::now(),
                     uuid::Uuid::new_v4()
                 ))
-            });
+            }
+        };
         private_open(&active, true)?.write_all(&bytes)?;
         self.persist_drops()?;
         Ok(RecordStatus::Recorded)
@@ -203,28 +202,21 @@ impl DiagnosticStore {
             [],
         )?;
         transaction.commit()?;
-        for segment in self.segments()? {
-            std::fs::remove_file(segment)?;
-        }
+        segments::remove_all(&self.directory)?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }
 
     pub(super) fn segments(&self) -> Result<Vec<PathBuf>> {
-        let mut paths = Vec::with_capacity(5);
-        for entry in std::fs::read_dir(&self.directory)? {
-            let entry = entry?;
-            if entry.file_type()?.is_file()
-                && entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|s| s.starts_with("events-") && s.ends_with(".jsonl"))
-            {
-                paths.push(entry.path());
-            }
+        segments::list(&self.directory)
+    }
+
+    /// Compresses segments that closed since the last call, if any did.
+    pub(super) fn compress_after_rotation(&self) -> Result<()> {
+        if self.rotated.swap(false, Ordering::Relaxed) {
+            segments::compress_closed(&self.directory)?;
         }
-        paths.sort();
-        Ok(paths)
+        Ok(())
     }
 
     fn prune(&self, segments: &mut Vec<PathBuf>, incoming: u64) -> Result<()> {
@@ -266,19 +258,24 @@ impl DiagnosticStore {
     }
 
     pub(super) fn lock(&self) -> Result<Option<File>> {
-        let file = private_open(&self.directory.join("append.lock"), false)?;
-        let deadline = Instant::now() + Duration::from_millis(10);
-        loop {
-            match fs2::FileExt::try_lock_exclusive(&file) {
-                Ok(()) => return Ok(Some(file)),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return Ok(None);
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
+        lock_directory(&self.directory)
+    }
+}
+
+/// Serializes changes to a diagnostics directory; `None` when it stays busy for 10 ms.
+pub(super) fn lock_directory(directory: &Path) -> Result<Option<File>> {
+    let file = private_open(&directory.join("append.lock"), false)?;
+    let deadline = Instant::now() + Duration::from_millis(10);
+    loop {
+        match fs2::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => return Ok(Some(file)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
                 }
-                Err(error) => return Err(error.into()),
+                std::thread::sleep(Duration::from_millis(1));
             }
+            Err(error) => return Err(error.into()),
         }
     }
 }

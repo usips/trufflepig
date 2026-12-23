@@ -40,6 +40,8 @@ impl DiagnosticQueue {
                         store.local_drops.fetch_add(1, Ordering::Relaxed);
                     }
                 }
+                // Best effort: the router sweep compresses what this leaves.
+                let _ = store.compress_after_rotation();
             }
             store
                 .local_drops
