@@ -3,14 +3,6 @@ mod resolution;
 use super::extract;
 
 #[test]
-fn pinned_queries_compile() {
-    for path in ["a.rs", "a.ts", "a.tsx", "a.js", "a.luau"] {
-        let (grammar, source) = super::syntax::grammar(path);
-        tree_sitter::Query::new(&grammar, source).unwrap();
-    }
-}
-
-#[test]
 fn php_extensions_route_to_the_php_extractor() {
     assert_eq!(super::language("src/XF.php"), "php");
     assert_eq!(super::language("src/Widget.phtml"), "php");

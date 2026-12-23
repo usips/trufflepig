@@ -55,7 +55,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-extract/src/binding_index.rs", count: 1 },
     TupleDebt { path: "crates/tp-extract/src/dreammaker.rs", count: 1 },
     TupleDebt { path: "crates/tp-extract/src/dreammaker/dm_declarations.rs", count: 1 },
-    TupleDebt { path: "crates/tp-extract/src/php/php_references.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/blame.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/blame/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-history/src/commands/change_entries.rs", count: 1 },

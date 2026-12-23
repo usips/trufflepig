@@ -7,9 +7,10 @@ mod tests;
 use super::{
     BOARD_API, BOARD_WRITE_RECEIPT_RETENTION_SECS, BoardActor, BoardError, BoardErrorCode, BoardOp,
     BoardRef, BoardReply, BoardRequest, BoardResult, EventSeq, FeedbackVia, LocalBoard,
-    OptionalExtension, PlanId, TaskId, Transaction, WriteContext, board_feed, board_queries,
-    board_writes, ensure_actor, invalid, is_dedupable, max_seq, params, receipt_current,
-    request_dedupe_key, sql_error, sql_number, unix_now, write_grant, write_revoke,
+    OptionalExtension, PlanId, RepoRegistration, TaskId, Transaction, WriteContext, board_feed,
+    board_queries, board_writes, ensure_actor, invalid, is_dedupable, max_seq, params,
+    receipt_current, request_dedupe_key, sql_error, sql_number, unix_now, write_grant,
+    write_revoke,
 };
 use tp_board_domain::board_vocabulary::FeedbackImportKey;
 
@@ -19,6 +20,21 @@ impl LocalBoard {
     pub fn settled_bye(&self, actor: &BoardActor) -> Result<Option<BoardReply>, BoardError> {
         let conn = self.reader.as_ref().unwrap_or(&self.conn);
         let mut reply = board_writes::task_claims::settled_bye(conn, actor)?;
+        if let Some(reply) = &mut reply {
+            reply.backend = format!("local:{}", self.path.display());
+        }
+        Ok(reply)
+    }
+
+    /// Answers a registration that would change nothing without taking the writer.
+    pub fn settled_registration(
+        &self,
+        actor: &BoardActor,
+        registration: &RepoRegistration,
+    ) -> Result<Option<BoardReply>, BoardError> {
+        let conn = self.reader.as_ref().unwrap_or(&self.conn);
+        let mut reply =
+            board_writes::entry_writes::settled_registration(conn, actor, registration)?;
         if let Some(reply) = &mut reply {
             reply.backend = format!("local:{}", self.path.display());
         }

@@ -579,27 +579,20 @@ pub(super) fn read_events(
             "event batch limit must be 1..501",
         ));
     }
+    if let Some(plan) = plan {
+        return read_plan_events(conn, after, through, plan, scope, limit);
+    }
     let scope_sql = ScopeSql::new(scope)?;
-    let membership = ScopeSql::event_predicate(5, 6);
-    let requested_plan = ScopeSql::plan_predicate("?3", 5, 6);
+    let membership = ScopeSql::event_predicate(4, 5);
     let mut statement = conn
         .prepare(&format!(
-            concat!(
-                "{EVENT_SELECT} WHERE e.seq>?1 AND e.seq<=?2 ",
-                "AND (?3 IS NULL OR e.plan_id=?3 OR EXISTS(SELECT 1 FROM entries evidence ",
-                "WHERE evidence.seq=e.seq AND evidence.plan_id=?3)) ",
-                "AND (?3 IS NULL OR {requested_plan}) AND {membership} ORDER BY e.seq LIMIT ?4"
-            ),
-            EVENT_SELECT = EVENT_SELECT,
-            membership = membership,
-            requested_plan = requested_plan,
+            "{EVENT_SELECT} WHERE e.seq>?1 AND e.seq<=?2 AND {membership} ORDER BY e.seq LIMIT ?3"
         ))
         .map_err(sql_error)?;
     let mut rows = statement
         .query(params![
             sql_number(after.get()),
             sql_number(through.get()),
-            plan.map(|id| sql_number(id.get())),
             limit as i64,
             scope_sql.kind,
             scope_sql.keys_json
@@ -608,6 +601,56 @@ pub(super) fn read_events(
     let mut events = Vec::with_capacity(limit);
     while let Some(row) = rows.next().map_err(sql_error)? {
         events.push(event_row(row)?);
+    }
+    Ok(events)
+}
+
+/// A plan's events are its own and those whose evidence entry it holds. Merging
+/// the two plan indexes visits only those, however many other events lie between.
+fn read_plan_events(
+    conn: &Connection,
+    after: EventSeq,
+    through: EventSeq,
+    plan: PlanId,
+    scope: &ReadScope,
+    limit: usize,
+) -> Result<Vec<EventRecord>, BoardError> {
+    let scope_sql = ScopeSql::new(scope)?;
+    let mut candidates = conn
+        .prepare(concat!(
+            "SELECT seq FROM events WHERE plan_id=?1 AND seq>?2 AND seq<=?3 ",
+            "UNION SELECT seq FROM entries WHERE plan_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq"
+        ))
+        .map_err(sql_error)?;
+    let mut event = conn
+        .prepare(&format!(
+            "{EVENT_SELECT} WHERE e.seq=?1 AND {requested_plan} AND {membership}",
+            requested_plan = ScopeSql::plan_predicate("?2", 3, 4),
+            membership = ScopeSql::event_predicate(3, 4),
+        ))
+        .map_err(sql_error)?;
+    let mut sequences = candidates
+        .query(params![
+            sql_number(plan.get()),
+            sql_number(after.get()),
+            sql_number(through.get())
+        ])
+        .map_err(sql_error)?;
+    let mut events = Vec::with_capacity(limit);
+    while events.len() < limit
+        && let Some(sequence) = sequences.next().map_err(sql_error)?
+    {
+        let mut rows = event
+            .query(params![
+                sequence.get::<_, i64>(0).map_err(sql_error)?,
+                sql_number(plan.get()),
+                scope_sql.kind,
+                scope_sql.keys_json
+            ])
+            .map_err(sql_error)?;
+        if let Some(row) = rows.next().map_err(sql_error)? {
+            events.push(event_row(row)?);
+        }
     }
     Ok(events)
 }

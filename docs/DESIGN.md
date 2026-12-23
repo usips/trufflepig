@@ -64,8 +64,8 @@ embedding, reranker, or CUDA dependencies), and enables optional `tp-semantic`
 only when `--features semantic` or `--features semantic-cuda` is requested. Shared test fixtures
 live in the dev-only `tp-test-support` crate rather than Cargo features on
 production crates. `src/cli/emission.rs:execute` installs
-`crates/tp-runtime/src/build_identity.rs:BuildIdentity` once at startup by hashing
-the running executable with BLAKE3, so workspace edits never require a root
+`crates/tp-runtime/src/build_identity.rs:BuildIdentity` once at startup; its first
+reader hashes the running image with BLAKE3, so workspace edits never require a root
 `build.rs` or invalidate cross-worktree compilation caches.
 `crates/tp-index/build.rs` derives the extraction-cache grammar versions from
 the workspace `Cargo.lock`.

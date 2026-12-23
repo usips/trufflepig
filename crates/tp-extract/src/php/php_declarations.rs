@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::super::ancestor_path::SyntaxSite;
 use super::super::{
     DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
     byte_u32,
@@ -10,7 +11,7 @@ use super::super::{
 use super::imports;
 use super::names::{Import, join, text};
 use super::php_scopes::{
-    NamespaceRegion, class_node, function_scope, namespace_at, namespace_regions,
+    NamespaceRegion, class_scope, class_site, function_scope, namespace_at, namespace_regions,
 };
 use super::{Definition, Extraction, Occurrence, Relationship};
 
@@ -45,7 +46,13 @@ pub(super) fn collect(root: Node<'_>, source: &[u8], result: &mut Extraction) ->
         owners: HashMap::new(),
         uncertain_globals: Vec::new(),
     };
-    collect_at(root, source, &mut catalog, result);
+    collect_at(
+        root,
+        &mut Vec::with_capacity(64),
+        source,
+        &mut catalog,
+        result,
+    );
     for symbol in &mut catalog.symbols {
         if symbol.kind == DefinitionKind::Parameter
             && catalog.uncertain_globals.iter().any(|(scope, name)| {
@@ -61,40 +68,59 @@ pub(super) fn collect(root: Node<'_>, source: &[u8], result: &mut Extraction) ->
     catalog
 }
 
-fn collect_at(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn collect_at<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
     if matches!(node.kind(), "comment" | "php_tag" | "text") {
         return;
     }
+    let site = SyntaxSite::new(node, above);
     match node.kind() {
-        "namespace_definition" => add_namespace(node, source, catalog, result),
-        "class_declaration" => add_named_type(node, DefinitionKind::Class, source, catalog, result),
+        "namespace_definition" => add_namespace(&site, source, catalog, result),
+        "class_declaration" => {
+            add_named_type(&site, DefinitionKind::Class, source, catalog, result)
+        }
         "interface_declaration" => {
-            add_named_type(node, DefinitionKind::Interface, source, catalog, result)
+            add_named_type(&site, DefinitionKind::Interface, source, catalog, result)
         }
-        "trait_declaration" => add_named_type(node, DefinitionKind::Trait, source, catalog, result),
-        "enum_declaration" => add_named_type(node, DefinitionKind::Enum, source, catalog, result),
-        "function_definition" => add_function(node, source, catalog, result),
-        "method_declaration" => add_method(node, source, catalog, result),
-        "namespace_use_clause" => add_import(node, source, catalog, result),
-        "property_element" => add_property(node, source, catalog, result),
-        "const_element" => add_constant(node, source, catalog, result),
-        "enum_case" => add_enum_case(node, source, catalog, result),
+        "trait_declaration" => {
+            add_named_type(&site, DefinitionKind::Trait, source, catalog, result)
+        }
+        "enum_declaration" => add_named_type(&site, DefinitionKind::Enum, source, catalog, result),
+        "function_definition" => add_function(&site, source, catalog, result),
+        "method_declaration" => add_method(&site, source, catalog, result),
+        "namespace_use_clause" => add_import(&site, source, catalog, result),
+        "property_element" => add_property(&site, source, catalog, result),
+        "const_element" => add_constant(&site, source, catalog, result),
+        "enum_case" => add_enum_case(&site, source, catalog, result),
         "simple_parameter" | "variadic_parameter" | "property_promotion_parameter" => {
-            add_parameter(node, source, catalog, result)
+            add_parameter(&site, source, catalog, result)
         }
-        "global_declaration" => add_global_names(node, source, catalog),
-        "variable_name" if is_variable_binding(node, source) => {
-            add_variable(node, source, catalog, result)
+        "global_declaration" => add_global_names(&site, source, catalog),
+        "variable_name" if is_variable_binding(&site) => {
+            add_variable(&site, source, catalog, result)
         }
         _ => {}
     }
     let mut cursor = node.walk();
+    above.push(node);
     for child in node.named_children(&mut cursor) {
-        collect_at(child, source, catalog, result);
+        collect_at(child, above, source, catalog, result);
     }
+    above.pop();
 }
 
-fn add_namespace(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_namespace(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
@@ -103,7 +129,7 @@ fn add_namespace(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
         return;
     }
     add_definition(
-        node,
+        site,
         name,
         spelling,
         DefinitionKind::Namespace,
@@ -117,18 +143,19 @@ fn add_namespace(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
 }
 
 fn add_named_type(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     kind: DefinitionKind,
     source: &[u8],
     catalog: &mut Catalog,
     result: &mut Extraction,
 ) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
     let namespace = namespace_at(&catalog.regions, node.start_byte());
     let definition = add_definition(
-        node,
+        site,
         name,
         text(name, source),
         kind,
@@ -144,14 +171,20 @@ fn add_named_type(
         .insert(node.start_byte(), definition);
 }
 
-fn add_function(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_function(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
     let container = namespace_at(&catalog.regions, node.start_byte());
     let scope = namespace_scope(node, catalog);
     let definition = add_definition(
-        node,
+        site,
         name,
         text(name, source),
         DefinitionKind::Function,
@@ -165,14 +198,20 @@ fn add_function(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
     catalog.owners.insert(node.start_byte(), definition);
 }
 
-fn add_method(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_method(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
-    let container = class_fqcn(node, source, catalog);
-    let scope = class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range());
+    let container = class_fqcn(site, source, catalog);
+    let scope = class_scope(site);
     let definition = add_definition(
-        node,
+        site,
         name,
         text(name, source),
         DefinitionKind::Method,
@@ -186,7 +225,13 @@ fn add_method(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
     catalog.owners.insert(node.start_byte(), definition);
 }
 
-fn add_import(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_import(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(import) = catalog
         .imports
         .iter()
@@ -199,7 +244,7 @@ fn add_import(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
     let spelling = std::str::from_utf8(alias_token).unwrap_or(&import.alias);
     let scope = import.scope.clone();
     let definition = add_definition(
-        node,
+        site,
         node,
         &import.alias,
         DefinitionKind::Import,
@@ -239,19 +284,25 @@ fn add_import(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut
     });
 }
 
-fn add_property(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_property(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
     let property = text(name, source).trim_start_matches('$');
-    let container = class_fqcn(node, source, catalog);
+    let container = class_fqcn(site, source, catalog);
     add_definition(
-        node,
+        site,
         name,
         property,
         DefinitionKind::Property,
         nonempty(&container),
-        class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
+        class_scope(site),
         false,
         source,
         catalog,
@@ -259,29 +310,35 @@ fn add_property(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
     );
 }
 
-fn add_constant(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_constant(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node
         .named_children(&mut node.walk())
         .find(|child| child.kind() == "name")
     else {
         return;
     };
-    let container = class_fqcn(node, source, catalog);
-    let in_class = class_node(node).is_some();
+    let container = class_fqcn(site, source, catalog);
+    let in_class = class_site(site).is_some();
     let container = if in_class {
         nonempty(&container)
     } else {
         nonempty(namespace_at(&catalog.regions, node.start_byte()))
     };
     add_definition(
-        node,
+        site,
         name,
         text(name, source),
         DefinitionKind::Constant,
         container,
-        class_node(node).map_or_else(
+        class_site(site).map_or_else(
             || namespace_scope(node, catalog),
-            |class| class.byte_range(),
+            |class| class.node.byte_range(),
         ),
         false,
         source,
@@ -290,18 +347,24 @@ fn add_constant(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
     );
 }
 
-fn add_enum_case(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_enum_case(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
-    let container = class_fqcn(node, source, catalog);
+    let container = class_fqcn(site, source, catalog);
     add_definition(
-        node,
+        site,
         name,
         text(name, source),
         DefinitionKind::EnumCase,
         nonempty(&container),
-        class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
+        class_scope(site),
         false,
         source,
         catalog,
@@ -309,14 +372,20 @@ fn add_enum_case(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
     );
 }
 
-fn add_parameter(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_parameter(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
     let name_text = text(name, source);
-    let scope = function_scope(node);
+    let scope = function_scope(site);
     add_definition(
-        node,
+        site,
         name,
         name_text,
         DefinitionKind::Parameter,
@@ -328,14 +397,14 @@ fn add_parameter(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
         result,
     );
     if node.kind() == "property_promotion_parameter" {
-        let container = class_fqcn(node, source, catalog);
+        let container = class_fqcn(site, source, catalog);
         add_definition(
-            node,
+            site,
             name,
             name_text.trim_start_matches('$'),
             DefinitionKind::Property,
             nonempty(&container),
-            class_node(node).map_or_else(|| node.byte_range(), |class| class.byte_range()),
+            class_scope(site),
             false,
             source,
             catalog,
@@ -344,18 +413,24 @@ fn add_parameter(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &
     }
 }
 
-fn add_variable(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &mut Extraction) {
+fn add_variable(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &mut Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let name = text(node, source);
     if name == "$this" || is_superglobal(name) {
         return;
     }
     add_definition(
-        node,
+        site,
         node,
         name,
         DefinitionKind::Variable,
         None,
-        function_scope(node),
+        function_scope(site),
         false,
         source,
         catalog,
@@ -363,8 +438,9 @@ fn add_variable(node: Node<'_>, source: &[u8], catalog: &mut Catalog, result: &m
     );
 }
 
-fn add_global_names(node: Node<'_>, source: &[u8], catalog: &mut Catalog) {
-    let scope = function_scope(node);
+fn add_global_names(site: &SyntaxSite<'_, '_>, source: &[u8], catalog: &mut Catalog) {
+    let node = site.node;
+    let scope = function_scope(site);
     let mut cursor = node.walk();
     for name in node.named_children(&mut cursor) {
         if name.kind() == "variable_name" {
@@ -380,7 +456,7 @@ fn add_global_names(node: Node<'_>, source: &[u8], catalog: &mut Catalog) {
     reason = "internal PHP declaration builder passes borrowed AST and extraction state"
 )]
 fn add_definition(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     token: Node<'_>,
     spelling: &str,
     kind: DefinitionKind,
@@ -394,6 +470,7 @@ fn add_definition(
     if spelling.is_empty() {
         return usize::MAX;
     }
+    let node = site.node;
     let definition = result.definitions.len();
     let token_range = token.byte_range();
     let container_name = container.as_deref().unwrap_or("");
@@ -409,7 +486,7 @@ fn add_definition(
         | DefinitionKind::EnumCase => join(container_name, spelling),
         _ => spelling.to_owned(),
     };
-    let function_scope = function_scope(node);
+    let function_scope = function_scope(site);
     result.definitions.push(Definition {
         name: spelling.into(),
         kind,
@@ -444,8 +521,8 @@ fn namespace_scope(node: Node<'_>, catalog: &Catalog) -> Range<usize> {
         .map_or_else(|| node.byte_range(), |region| region.range.clone())
 }
 
-fn class_fqcn(node: Node<'_>, source: &[u8], catalog: &Catalog) -> String {
-    let Some(class) = class_node(node) else {
+fn class_fqcn(site: &SyntaxSite<'_, '_>, source: &[u8], catalog: &Catalog) -> String {
+    let Some(class) = class_site(site).map(|class| class.node) else {
         return String::new();
     };
     let Some(name) = class.child_by_field_name("name") else {
@@ -461,8 +538,10 @@ fn nonempty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-fn is_variable_binding(node: Node<'_>, source: &[u8]) -> bool {
-    if node.parent().is_some_and(|parent| {
+fn is_variable_binding(site: &SyntaxSite<'_, '_>) -> bool {
+    let node = site.node;
+    let parent = site.parent();
+    if parent.is_some_and(|parent| {
         matches!(
             parent.kind(),
             "simple_parameter"
@@ -475,7 +554,7 @@ fn is_variable_binding(node: Node<'_>, source: &[u8]) -> bool {
     }) {
         return false;
     }
-    if node.parent().is_some_and(|parent| {
+    if parent.is_some_and(|parent| {
         matches!(
             parent.kind(),
             "member_access_expression"
@@ -485,28 +564,27 @@ fn is_variable_binding(node: Node<'_>, source: &[u8]) -> bool {
     }) {
         return false;
     }
-    if node.parent().is_some_and(|parent| {
+    if parent.is_some_and(|parent| {
         parent.kind() == "assignment_expression" && parent.child_by_field_name("left") == Some(node)
     }) {
         return true;
     }
-    if node.parent().is_some_and(|parent| {
+    if parent.is_some_and(|parent| {
         parent.kind() == "static_variable_declaration"
             && parent.child_by_field_name("name") == Some(node)
     }) {
         return true;
     }
-    if node.parent().is_some_and(|parent| {
+    if parent.is_some_and(|parent| {
         parent.kind() == "catch_clause" && parent.child_by_field_name("name") == Some(node)
     }) {
         return true;
     }
-    if let Some(foreach) = super::php_scopes::ancestor(node, &["foreach_statement"])
-        && let Some(target) = foreach.named_child(1)
+    if let Some(foreach) = site.nearest(&["foreach_statement"])
+        && let Some(target) = foreach.node.named_child(1)
     {
         return foreach_target_contains(target, node);
     }
-    let _ = source;
     false
 }
 

@@ -1,36 +1,43 @@
 use std::time::{Duration, Instant};
 
-use streaming_iterator::StreamingIterator;
-use tree_sitter::{Language, Node, ParseOptions, Parser, Query, QueryCursor};
+use tree_sitter::{Language, Node, ParseOptions, Parser};
 
+use super::ancestor_path::{SyntaxSite, bounded_tree, walk_sites};
 use super::binding_index::BindingIndex;
-use super::bindings::{self, ancestor_kind, text};
+use super::bindings::{self, ancestor_kind, is_opaque, text};
 use super::{
     DefIndex, Extraction, ExtractionStatus, Occurrence, OccurrenceRole, Provenance, Relationship,
-    RelationshipKind, boxed_u32_slice, byte_u32,
+    RelationshipKind, SourceLanguage, boxed_u32_slice, byte_u32,
 };
 
-pub(super) fn grammar(path: &str) -> (Language, &'static str) {
-    match super::language(path) {
-        "rust" => (
-            tree_sitter_rust::LANGUAGE.into(),
-            "[(identifier) (type_identifier) (field_identifier)] @reference",
-        ),
-        "typescript" if path.ends_with(".tsx") => (
-            tree_sitter_typescript::LANGUAGE_TSX.into(),
-            "[(identifier) (type_identifier) (property_identifier) (shorthand_property_identifier)] @reference",
-        ),
-        "typescript" => (
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            "[(identifier) (type_identifier) (property_identifier) (shorthand_property_identifier)] @reference",
-        ),
-        "javascript" => (
-            tree_sitter_javascript::LANGUAGE.into(),
-            "[(identifier) (property_identifier) (shorthand_property_identifier)] @reference",
-        ),
-        "luau" => (tree_sitter_luau::LANGUAGE.into(), "(identifier) @reference"),
+pub(super) fn grammar(path: &str) -> Language {
+    match super::source_language(path) {
+        SourceLanguage::Rust => tree_sitter_rust::LANGUAGE.into(),
+        SourceLanguage::TypeScript if path.ends_with(".tsx") => {
+            tree_sitter_typescript::LANGUAGE_TSX.into()
+        }
+        SourceLanguage::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        SourceLanguage::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        SourceLanguage::Luau => tree_sitter_luau::LANGUAGE.into(),
         _ => unreachable!("language dispatch occurs before parsing"),
     }
+}
+
+/// Whether `node` names something: the identifier kinds of each grammar.
+fn is_reference(node: Node<'_>, language: SourceLanguage) -> bool {
+    node.is_named()
+        && match node.kind() {
+            "identifier" => true,
+            "type_identifier" => {
+                matches!(language, SourceLanguage::Rust | SourceLanguage::TypeScript)
+            }
+            "field_identifier" => language == SourceLanguage::Rust,
+            "property_identifier" | "shorthand_property_identifier" => matches!(
+                language,
+                SourceLanguage::TypeScript | SourceLanguage::JavaScript
+            ),
+            _ => false,
+        }
 }
 
 pub(super) fn extract(path: &str, source: &[u8]) -> Extraction {
@@ -47,7 +54,7 @@ pub(super) fn extract_with_deadline(path: &str, source: &[u8], budget: Duration)
         result.status = ExtractionStatus::InvalidEncoding;
         return result;
     }
-    let (language, query_source) = grammar(path);
+    let language = grammar(path);
     let mut parser = Parser::new();
     if parser.set_language(&language).is_err() {
         result.status = ExtractionStatus::IncompatibleGrammar;
@@ -65,23 +72,20 @@ pub(super) fn extract_with_deadline(path: &str, source: &[u8], budget: Duration)
     if tree.root_node().has_error() {
         result.status = ExtractionStatus::ParseError;
     }
-    let Ok(query) = Query::new(&language, query_source) else {
-        result.status = ExtractionStatus::InvalidQuery;
-        return result;
-    };
     if !bounded_tree(tree.root_node()) {
         result.status = ExtractionStatus::DepthLimit;
         return result;
     }
     let mut bindings = Vec::with_capacity(source.len() / 128);
-    bindings::collect(tree.root_node(), source, None, &mut result, &mut bindings);
+    bindings::collect_root(tree.root_node(), source, &mut result, &mut bindings);
     let bindings = BindingIndex::new(bindings, &result);
-    let mut cursor = QueryCursor::new();
-    let mut captures = cursor.captures(&query, tree.root_node(), source);
-    while let Some((matched, capture_index)) = captures.next() {
-        let node = matched.captures[*capture_index].node;
-        observe(node, source, &bindings, &mut result);
-    }
+    // Comments and strings declare and reference nothing, so the walk skips them.
+    walk_sites(tree.root_node(), |site| {
+        if is_reference(site.node, result.language) {
+            observe(site, source, &bindings, &mut result);
+        }
+        !is_opaque(site.node)
+    });
     super::syntax_modules::collect(tree.root_node(), source, &mut result);
     result
         .occurrences
@@ -89,30 +93,13 @@ pub(super) fn extract_with_deadline(path: &str, source: &[u8], budget: Duration)
     result
 }
 
-fn bounded_tree(root: Node<'_>) -> bool {
-    let mut cursor = root.walk();
-    let mut depth = 0;
-    loop {
-        if cursor.goto_first_child() {
-            depth += 1;
-            if depth > 256 {
-                return false;
-            }
-            continue;
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return true;
-            }
-            depth -= 1;
-        }
-    }
-}
-
-fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut Extraction) {
+fn observe(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    bindings: &BindingIndex,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let name = text(node, source);
     if name.is_empty() {
         return;
@@ -129,17 +116,7 @@ fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut 
         });
         return;
     }
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        if matches!(
-            ancestor.kind(),
-            "comment" | "line_comment" | "block_comment" | "string" | "string_literal"
-        ) {
-            return;
-        }
-        parent = ancestor.parent();
-    }
-    let qualified = node.parent().is_some_and(|parent| {
+    let qualified = site.parent().is_some_and(|parent| {
         matches!(
             parent.kind(),
             "scoped_identifier" | "scoped_type_identifier"
@@ -149,16 +126,16 @@ fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut 
                 .is_some_and(|child| child.id() == node.id())
         })
     });
-    let role = if ancestor_kind(node, "use_declaration") || ancestor_kind(node, "import_statement")
+    let role = if ancestor_kind(site, "use_declaration") || ancestor_kind(site, "import_statement")
     {
         OccurrenceRole::Import
     } else if node.kind() == "type_identifier" {
         OccurrenceRole::Type
-    } else if node.parent().is_some_and(|parent| {
+    } else if site.parent().is_some_and(|parent| {
         parent.kind() == "macro_invocation" && parent.child_by_field_name("macro") == Some(node)
     }) {
         OccurrenceRole::Macro
-    } else if is_call(node) {
+    } else if is_call(site) {
         OccurrenceRole::Call
     } else {
         OccurrenceRole::Read
@@ -168,7 +145,7 @@ fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut 
         OccurrenceRole::Macro => 4,
         _ => 1,
     };
-    let (mut target, candidates, limited) = bindings.resolve(name, node, namespace);
+    let (mut target, candidates, limited) = bindings.resolve(name, site, namespace);
     if qualified || role == OccurrenceRole::Import || result.status != ExtractionStatus::Complete {
         target = None;
     }
@@ -187,7 +164,7 @@ fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut 
         Provenance::CandidateName
     };
     if role == OccurrenceRole::Call
-        && let Some(owner) = bindings.owner(node)
+        && let Some(owner) = bindings.owner(site)
     {
         result.relationships.push(Relationship {
             source: byte_u32(owner),
@@ -213,9 +190,9 @@ fn observe(node: Node<'_>, source: &[u8], bindings: &BindingIndex, result: &mut 
     });
 }
 
-fn is_call(node: Node<'_>) -> bool {
-    let mut current = node;
-    while let Some(parent) = current.parent() {
+fn is_call(site: &SyntaxSite<'_, '_>) -> bool {
+    let mut current = site.node;
+    for parent in site.ancestors() {
         if matches!(parent.kind(), "call_expression" | "function_call") {
             return parent
                 .child_by_field_name("function")
@@ -245,4 +222,26 @@ fn is_call(node: Node<'_>) -> bool {
         current = parent;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grammar;
+
+    #[test]
+    fn pinned_grammars_define_every_reference_kind() {
+        let script = "identifier property_identifier shorthand_property_identifier";
+        for (path, kinds) in [
+            ("a.rs", "identifier type_identifier field_identifier"),
+            ("a.ts", &format!("{script} type_identifier")),
+            ("a.tsx", &format!("{script} type_identifier")),
+            ("a.js", script),
+            ("a.luau", "identifier"),
+        ] {
+            let grammar = grammar(path);
+            for kind in kinds.split(' ') {
+                assert_ne!(grammar.id_for_node_kind(kind, true), 0, "{path} {kind}");
+            }
+        }
+    }
 }

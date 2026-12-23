@@ -1,7 +1,11 @@
 use super::DefinitionKind;
+use super::ancestor_path::SyntaxSite;
 use tree_sitter::Node;
 
-pub(super) fn declaration(node: Node<'_>) -> Option<(DefinitionKind, Node<'_>)> {
+pub(super) fn declaration<'tree>(
+    site: &SyntaxSite<'_, 'tree>,
+) -> Option<(DefinitionKind, Node<'tree>)> {
+    let node = site.node;
     let mut kind = match node.kind() {
         "function_item"
         | "function_declaration"
@@ -50,12 +54,13 @@ pub(super) fn declaration(node: Node<'_>) -> Option<(DefinitionKind, Node<'_>)> 
         _ => return None,
     };
     if kind == DefinitionKind::Function
-        && node.parent().is_some_and(|parent| {
-            parent.kind() == "declaration_list"
-                && parent
-                    .parent()
-                    .is_some_and(|owner| matches!(owner.kind(), "impl_item" | "trait_item"))
-        })
+        && site
+            .parent()
+            .is_some_and(|parent| parent.kind() == "declaration_list")
+        && site
+            .ancestors()
+            .nth(1)
+            .is_some_and(|owner| matches!(owner.kind(), "impl_item" | "trait_item"))
     {
         kind = DefinitionKind::Method;
     }

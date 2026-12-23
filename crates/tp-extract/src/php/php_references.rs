@@ -2,75 +2,108 @@ use tree_sitter::Node;
 
 use crate::php_markers::{Marker, encode};
 
+use super::super::ancestor_path::SyntaxSite;
 use super::super::{
     DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
     byte_u32,
 };
 use super::names::{canonical, final_segment, terminal_name, text};
 use super::php_declarations::Catalog;
-use super::php_scopes::{ancestor, class_node, namespace_at};
+use super::php_scopes::{class_site, namespace_at};
 use super::{Extraction, Occurrence, Relationship};
 
 pub(super) fn collect(root: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
-    collect_at(root, source, catalog, result);
+    collect_at(root, &mut Vec::with_capacity(64), source, catalog, result);
 }
 
-fn collect_at(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
+fn collect_at<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
     if matches!(node.kind(), "comment" | "php_tag" | "text") {
         return;
     }
+    let site = SyntaxSite::new(node, above);
     match node.kind() {
         "function_call_expression" => {
             if let Some(function) = node.child_by_field_name("function")
                 && let Some(name) = static_name(function)
             {
-                observe_call(name, "function", source, node, catalog, result);
+                observe_call(name, "function", source, &site, catalog, result);
             }
         }
         "member_call_expression" | "nullsafe_member_call_expression" | "scoped_call_expression" => {
-            observe_scoped_call(node, source, catalog, result);
+            observe_scoped_call(&site, source, catalog, result);
         }
-        "object_creation_expression" => observe_object_creation(node, source, catalog, result),
-        "class_constant_access_expression" => observe_class_constant(node, source, catalog, result),
+        "object_creation_expression" => observe_object_creation(&site, source, catalog, result),
+        "class_constant_access_expression" => {
+            observe_class_constant(&site, source, catalog, result)
+        }
         "scoped_property_access_expression" => {
-            observe_scoped_property(node, source, catalog, result)
+            observe_scoped_property(&site, source, catalog, result)
         }
         "member_access_expression" | "nullsafe_member_access_expression" => {
             observe_member_access(node, source, catalog, result)
         }
-        "use_declaration" => observe_trait_use(node, source, catalog, result),
-        "variable_name" => observe_variable(node, source, catalog, result),
+        "use_declaration" => observe_trait_use(&site, source, catalog, result),
+        "variable_name" => observe_variable(&site, source, catalog, result),
         "name" | "qualified_name" | "relative_name" => {
-            observe_named_reference(node, source, catalog, result)
+            observe_named_reference(&site, source, catalog, result)
         }
         _ => {}
     }
     let mut cursor = node.walk();
+    above.push(node);
     for child in node.named_children(&mut cursor) {
-        collect_at(child, source, catalog, result);
+        collect_at(child, above, source, catalog, result);
     }
+    above.pop();
 }
 
 fn observe_named_reference(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
-    if is_suppressed_name(node, catalog) || is_nested_name_component(node) {
+    let node = site.node;
+    if is_suppressed_name(node, catalog) || is_nested_name_component(site) {
         return;
     }
-    if in_import_or_trait_use(node) || in_call_name(node) || in_object_name(node) {
+    if in_import_or_trait_use(site) || in_call_name(site) || in_object_name(site) {
         return;
     }
-    if is_type_context(node) {
-        observe_type(node, source, catalog, result);
-    } else if is_constant_context(node) {
+    if is_type_context(site) {
+        observe_type(site, source, catalog, result);
+    } else if is_constant_context(site) {
         observe_constant(node, source, catalog, result);
     }
 }
 
-fn observe_type(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
+/// Observes a type name that is a direct child of `site`.
+fn observe_child_type(
+    child: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
+    let mut above = Vec::with_capacity(site.above.len() + 1);
+    above.extend_from_slice(site.above);
+    above.push(site.node);
+    observe_type(&SyntaxSite::new(child, &above), source, catalog, result);
+}
+
+fn observe_type(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let raw = text(node, source);
     let namespace = namespace_at(&catalog.regions, node.start_byte());
     let (canonical_name, resolved) =
@@ -107,7 +140,7 @@ fn observe_type(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut E
         candidates,
         provenance,
     });
-    if let Some((source_definition, kind)) = inheritance_owner(node, catalog) {
+    if let Some((source_definition, kind)) = inheritance_owner(site, catalog) {
         result.relationships.push(Relationship {
             source: byte_u32(source_definition),
             target: None,
@@ -116,7 +149,7 @@ fn observe_type(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut E
             evidence_end: byte_u32(node.end_byte()),
             provenance: Provenance::UnresolvedInheritance,
         });
-    } else if let Some(source_definition) = trait_owner(node, catalog) {
+    } else if let Some(source_definition) = trait_owner(site, catalog) {
         result.relationships.push(Relationship {
             source: byte_u32(source_definition),
             target: None,
@@ -138,7 +171,7 @@ fn observe_call(
     node: Node<'_>,
     call_kind: &str,
     source: &[u8],
-    expression: Node<'_>,
+    expression: &SyntaxSite<'_, '_>,
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
@@ -163,7 +196,7 @@ fn observe_call(
     } else if call_kind == "method" {
         candidates_for_call(
             raw,
-            method_container(expression, source, catalog).as_deref(),
+            method_container(expression.node, source, catalog).as_deref(),
             catalog,
         )
     } else {
@@ -194,13 +227,19 @@ fn observe_call(
     }
 }
 
-fn observe_scoped_call(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
+fn observe_scoped_call(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     if node.kind() == "scoped_call_expression"
         && let Some(scope) = node.child_by_field_name("scope")
         && is_parent_scope(scope, source)
     {
         if let Some(name) = node.child_by_field_name("name") {
-            observe_parent_call(name, node, source, catalog, result);
+            observe_parent_call(name, site, source, catalog, result);
         }
         return;
     }
@@ -209,25 +248,25 @@ fn observe_scoped_call(node: Node<'_>, source: &[u8], catalog: &Catalog, result:
         return;
     };
     if matches!(name.kind(), "name" | "qualified_name" | "relative_name") {
-        observe_call(name, "method", source, node, catalog, result);
+        observe_call(name, "method", source, site, catalog, result);
     }
     if node.kind() == "scoped_call_expression"
         && let Some(scope) = node.child_by_field_name("scope")
         && is_name_node(scope)
     {
-        observe_type(scope, source, catalog, result);
+        observe_child_type(scope, site, source, catalog, result);
     }
 }
 
 fn observe_parent_call(
     name: Node<'_>,
-    expression: Node<'_>,
+    expression: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
     if name.kind() == "name"
-        && let Some((caller_method, owner_class)) = parent_call_owner(expression, catalog)
+        && let Some(owner) = parent_call_owner(expression, catalog)
     {
         result.occurrences.push(Occurrence {
             name: text(name, source).into(),
@@ -239,8 +278,8 @@ fn observe_parent_call(
             provenance: Provenance::PhpParentCall,
         });
         result.relationships.push(encode(
-            caller_method,
-            Some(owner_class),
+            owner.method,
+            Some(owner.class),
             name.start_byte()..name.end_byte(),
             Marker::ParentCall,
         ));
@@ -258,54 +297,63 @@ fn observe_parent_call(
     });
 }
 
+/// Definitions enclosing a `parent::` call.
+struct ParentCallOwner {
+    method: usize,
+    class: usize,
+}
+
 fn is_parent_scope(scope: Node<'_>, source: &[u8]) -> bool {
     (scope.kind() == "relative_scope" || is_name_node(scope))
         && text(scope, source).eq_ignore_ascii_case("parent")
 }
 
-fn parent_call_owner(expression: Node<'_>, catalog: &Catalog) -> Option<(usize, usize)> {
-    let mut current = Some(expression);
-    let method = loop {
-        let node = current?;
-        match node.kind() {
-            "method_declaration" => break node,
-            "function_definition" | "anonymous_function" | "arrow_function" => return None,
-            _ => current = node.parent(),
-        }
-    };
-
-    let class = class_node(method)?;
+fn parent_call_owner(
+    expression: &SyntaxSite<'_, '_>,
+    catalog: &Catalog,
+) -> Option<ParentCallOwner> {
+    let method = expression.nearest(&[
+        "method_declaration",
+        "function_definition",
+        "anonymous_function",
+        "arrow_function",
+    ])?;
+    if method.node.kind() != "method_declaration" {
+        return None;
+    }
+    let class = class_site(&method)?.node;
     if class.kind() != "class_declaration" {
         return None;
     }
-
-    Some((
-        *catalog.owners.get(&method.start_byte())?,
-        *catalog.class_definitions.get(&class.start_byte())?,
-    ))
+    Some(ParentCallOwner {
+        method: *catalog.owners.get(&method.node.start_byte())?,
+        class: *catalog.class_definitions.get(&class.start_byte())?,
+    })
 }
 
 fn observe_object_creation(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
+    let node = site.node;
     let mut cursor = node.walk();
     if let Some(name) = node
         .named_children(&mut cursor)
         .find(|child| is_name_node(*child))
     {
-        observe_type(name, source, catalog, result);
+        observe_child_type(name, site, source, catalog, result);
     }
 }
 
 fn observe_class_constant(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
+    let node = site.node;
     let mut cursor = node.walk();
     let children: Vec<_> = node.named_children(&mut cursor).collect();
     if let Some(scope) = children
@@ -313,7 +361,7 @@ fn observe_class_constant(
         .copied()
         .filter(|child| is_name_node(*child))
     {
-        observe_type(scope, source, catalog, result);
+        observe_child_type(scope, site, source, catalog, result);
     }
     if let Some(constant) = children.get(1).copied().and_then(terminal_name) {
         observe_constant(constant, source, catalog, result);
@@ -321,15 +369,16 @@ fn observe_class_constant(
 }
 
 fn observe_scoped_property(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     result: &mut Extraction,
 ) {
+    let node = site.node;
     if let Some(scope) = node.child_by_field_name("scope")
         && is_name_node(scope)
     {
-        observe_type(scope, source, catalog, result);
+        observe_child_type(scope, site, source, catalog, result);
     }
     if let Some(name) = node.child_by_field_name("name") {
         observe_member_name(name, source, catalog, result);
@@ -366,11 +415,17 @@ fn observe_member_name(node: Node<'_>, source: &[u8], catalog: &Catalog, result:
     });
 }
 
-fn observe_trait_use(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
+fn observe_trait_use(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         if is_name_node(child) {
-            observe_type(child, source, catalog, result);
+            observe_child_type(child, site, source, catalog, result);
         }
     }
 }
@@ -411,12 +466,18 @@ fn observe_constant(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
     });
 }
 
-fn observe_variable(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
-    if is_suppressed_name(node, catalog) || is_member_name(node) {
+fn observe_variable(
+    site: &SyntaxSite<'_, '_>,
+    source: &[u8],
+    catalog: &Catalog,
+    result: &mut Extraction,
+) {
+    let node = site.node;
+    if is_suppressed_name(node, catalog) || is_member_name(site) {
         return;
     }
     let name = text(node, source);
-    let scope = super::php_scopes::function_scope(node);
+    let scope = super::php_scopes::function_scope(site);
     let matching: Vec<_> = catalog
         .symbols
         .iter()
@@ -458,9 +519,10 @@ fn observe_variable(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
     });
 }
 
-fn is_type_context(node: Node<'_>) -> bool {
+fn is_type_context(site: &SyntaxSite<'_, '_>) -> bool {
+    let node = site.node;
     let mut child = node;
-    while let Some(parent) = child.parent() {
+    for parent in site.ancestors() {
         if parent.kind() == "attribute" {
             return parent.named_child(0) == Some(child);
         }
@@ -498,18 +560,13 @@ fn is_type_context(node: Node<'_>) -> bool {
     false
 }
 
-fn is_constant_context(node: Node<'_>) -> bool {
-    if ancestor(node, &["named_label_statement"]).is_some() {
-        return false;
-    }
-    if node.parent().is_some_and(|parent| {
-        parent.kind() == "argument" && parent.child_by_field_name("name") == Some(node)
-    }) {
-        return false;
-    }
-    ancestor(
-        node,
-        &[
+fn is_constant_context(site: &SyntaxSite<'_, '_>) -> bool {
+    let names_argument = site.parent().is_some_and(|parent| {
+        parent.kind() == "argument" && parent.child_by_field_name("name") == Some(site.node)
+    });
+    !names_argument
+        && !site.is_within(&[
+            "named_label_statement",
             "function_call_expression",
             "member_call_expression",
             "nullsafe_member_call_expression",
@@ -522,9 +579,7 @@ fn is_constant_context(node: Node<'_>) -> bool {
             "nullsafe_member_access_expression",
             "scoped_property_access_expression",
             "variable_name",
-        ],
-    )
-    .is_none()
+        ])
 }
 
 fn is_suppressed_name(node: Node<'_>, catalog: &Catalog) -> bool {
@@ -534,49 +589,50 @@ fn is_suppressed_name(node: Node<'_>, catalog: &Catalog) -> bool {
         .any(|range| range.start <= node.start_byte() && node.end_byte() <= range.end)
 }
 
-fn is_nested_name_component(node: Node<'_>) -> bool {
-    ancestor(node, &["qualified_name", "relative_name", "namespace_name"])
-        .is_some_and(|parent| parent.id() != node.id())
+fn is_nested_name_component(site: &SyntaxSite<'_, '_>) -> bool {
+    !matches!(
+        site.node.kind(),
+        "qualified_name" | "relative_name" | "namespace_name"
+    ) && site.is_within(&["qualified_name", "relative_name", "namespace_name"])
 }
 
-fn in_import_or_trait_use(node: Node<'_>) -> bool {
-    ancestor(node, &["namespace_use_declaration", "use_declaration"]).is_some()
+fn in_import_or_trait_use(site: &SyntaxSite<'_, '_>) -> bool {
+    site.is_within(&["namespace_use_declaration", "use_declaration"])
 }
 
-fn in_call_name(node: Node<'_>) -> bool {
-    let mut child = node;
-    while let Some(parent) = child.parent() {
-        if matches!(
-            parent.kind(),
-            "function_call_expression"
-                | "member_call_expression"
-                | "nullsafe_member_call_expression"
-                | "scoped_call_expression"
-        ) {
-            return parent
-                .child_by_field_name("function")
-                .or_else(|| parent.child_by_field_name("name"))
-                .is_some_and(|field| {
-                    field.start_byte() <= node.start_byte() && node.end_byte() <= field.end_byte()
-                });
-        }
-        child = parent;
-    }
-    false
+fn in_call_name(site: &SyntaxSite<'_, '_>) -> bool {
+    let node = site.node;
+    site.ancestors()
+        .find(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                "function_call_expression"
+                    | "member_call_expression"
+                    | "nullsafe_member_call_expression"
+                    | "scoped_call_expression"
+            )
+        })
+        .and_then(|call| {
+            call.child_by_field_name("function")
+                .or_else(|| call.child_by_field_name("name"))
+        })
+        .is_some_and(|field| {
+            field.start_byte() <= node.start_byte() && node.end_byte() <= field.end_byte()
+        })
 }
 
-fn in_object_name(node: Node<'_>) -> bool {
-    ancestor(node, &["object_creation_expression"]).is_some()
+fn in_object_name(site: &SyntaxSite<'_, '_>) -> bool {
+    site.is_within(&["object_creation_expression"])
 }
 
-fn is_member_name(node: Node<'_>) -> bool {
-    node.parent().is_some_and(|parent| {
+fn is_member_name(site: &SyntaxSite<'_, '_>) -> bool {
+    site.parent().is_some_and(|parent| {
         matches!(
             parent.kind(),
             "member_access_expression"
                 | "nullsafe_member_access_expression"
                 | "scoped_property_access_expression"
-        ) && parent.child_by_field_name("name") == Some(node)
+        ) && parent.child_by_field_name("name") == Some(site.node)
     })
 }
 
@@ -659,11 +715,14 @@ fn candidates_for_constant(name: &str, catalog: &Catalog) -> Box<[u32]> {
         .collect()
 }
 
-fn inheritance_owner(node: Node<'_>, catalog: &Catalog) -> Option<(usize, RelationshipKind)> {
-    let parent = ancestor(node, &["base_clause", "class_interface_clause"])?;
-    let class = class_node(parent)?;
+fn inheritance_owner(
+    site: &SyntaxSite<'_, '_>,
+    catalog: &Catalog,
+) -> Option<(usize, RelationshipKind)> {
+    let clause = site.nearest(&["base_clause", "class_interface_clause"])?;
+    let class = class_site(&clause)?.node;
     let source = *catalog.class_definitions.get(&class.start_byte())?;
-    let kind = if parent.kind() == "base_clause" {
+    let kind = if clause.node.kind() == "base_clause" {
         RelationshipKind::Extends
     } else {
         RelationshipKind::Implements
@@ -671,30 +730,24 @@ fn inheritance_owner(node: Node<'_>, catalog: &Catalog) -> Option<(usize, Relati
     Some((source, kind))
 }
 
-fn trait_owner(node: Node<'_>, catalog: &Catalog) -> Option<usize> {
-    let use_node = ancestor(node, &["use_declaration"])?;
-    if is_trait_adaptation(node, use_node) {
+fn trait_owner(site: &SyntaxSite<'_, '_>, catalog: &Catalog) -> Option<usize> {
+    let trait_use = site.nearest(&["use_declaration"])?;
+    if is_trait_adaptation(site, trait_use.node) {
         return None;
     }
-    let class = class_node(use_node)?;
+    let class = class_site(&trait_use)?.node;
     catalog.class_definitions.get(&class.start_byte()).copied()
 }
 
-fn is_trait_adaptation(node: Node<'_>, use_node: Node<'_>) -> bool {
-    let mut current = node.parent();
-    while let Some(parent) = current {
-        if parent.id() == use_node.id() {
-            return false;
-        }
-        if matches!(
-            parent.kind(),
-            "use_list" | "use_as_clause" | "use_instead_of_clause"
-        ) {
-            return true;
-        }
-        current = parent.parent();
-    }
-    true
+fn is_trait_adaptation(site: &SyntaxSite<'_, '_>, trait_use: Node<'_>) -> bool {
+    site.ancestors()
+        .take_while(|ancestor| ancestor.id() != trait_use.id())
+        .any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                "use_list" | "use_as_clause" | "use_instead_of_clause"
+            )
+        })
 }
 
 fn method_container(expression: Node<'_>, source: &[u8], catalog: &Catalog) -> Option<String> {
@@ -713,7 +766,7 @@ fn method_container(expression: Node<'_>, source: &[u8], catalog: &Catalog) -> O
     resolved.then_some(name)
 }
 
-fn owner(node: Node<'_>, catalog: &Catalog) -> Option<usize> {
-    let function = ancestor(node, &["method_declaration", "function_definition"])?;
-    catalog.owners.get(&function.start_byte()).copied()
+fn owner(site: &SyntaxSite<'_, '_>, catalog: &Catalog) -> Option<usize> {
+    let function = site.nearest(&["method_declaration", "function_definition"])?;
+    catalog.owners.get(&function.node.start_byte()).copied()
 }
