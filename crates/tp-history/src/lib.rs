@@ -16,6 +16,7 @@ mod blame;
 mod commands;
 mod comparison;
 pub mod history_error;
+pub mod history_retention;
 pub mod history_worker;
 pub mod source_diff;
 mod staging;
@@ -34,6 +35,8 @@ use tp_kernel::identity::GitOid;
 use tp_runtime::git_runner::GitRepository;
 use tp_runtime::output::OutputBudget;
 
+/// Names the schema: a build that changes it changes the name.
+pub(crate) const HISTORY_DATABASE: &str = "history-v2.sqlite3";
 pub const MAX_COMMITS: usize = 20_000;
 pub const MAX_BLOB_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_DATABASE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -44,6 +47,8 @@ pub struct History {
     pub(crate) conn: Connection,
     cache: PathBuf,
     pub tip: GitOid,
+    /// Size at which new work needs reclaimed pages; tests lower it.
+    pub(crate) max_database_bytes: u64,
 }
 
 impl History {
@@ -51,14 +56,16 @@ impl History {
         let repository = GitRepository::discover(root)?;
         let tip = repository.resolve("HEAD")?;
         std::fs::create_dir_all(cache)?;
-        let conn = Connection::open(cache.join("history.sqlite3"))?;
+        let conn = Connection::open(cache.join(HISTORY_DATABASE))?;
         let _writer = storage::write_lease(cache)?;
         storage::initialize(&conn, &repository)?;
+        storage::reclaim_legacy_database(&conn, cache)?;
         Ok(Self {
             repository,
             conn,
             cache: cache.to_owned(),
             tip,
+            max_database_bytes: MAX_DATABASE_BYTES,
         })
     }
 

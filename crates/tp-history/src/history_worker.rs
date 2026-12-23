@@ -27,7 +27,11 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const REGISTRATION_TTL: Duration = Duration::from_secs(15);
 const MAX_REGISTRATIONS: usize = 256;
 const MAX_REGISTRATION_BYTES: u64 = 16 * 1024;
-const REGISTRATIONS: &str = "registrations";
+// Named with the database schema. An older worker indexes only its own database, so
+// daemons of this build must neither count it as theirs nor keep it registered.
+const REGISTRATIONS: &str = "registrations-v2";
+const WORKER_LOCK: &str = "worker-v2.lock";
+const LEGACY_WORKER_LOCK: &str = "worker.lock";
 
 #[derive(Serialize, Deserialize)]
 struct Registration {
@@ -142,7 +146,28 @@ fn open_lock(path: &Path) -> Result<HistoryLock> {
 
 fn worker_lock(cache: &Path) -> Result<HistoryLock> {
     private_directory(cache)?;
-    open_lock(&cache.join("worker.lock"))
+    open_lock(&cache.join(WORKER_LOCK))
+}
+
+/// Holds the worker leases of this and older builds.
+pub(crate) struct ExcludedWorkers {
+    _leases: [HistoryLock; 2],
+}
+
+/// Keeps every worker out of `cache`, or `None` without waiting while one runs.
+pub(crate) fn try_exclude_workers(cache: &Path) -> Result<Option<ExcludedWorkers>> {
+    let leases = [
+        open_lock(&cache.join(WORKER_LOCK))?,
+        open_lock(&cache.join(LEGACY_WORKER_LOCK))?,
+    ];
+    for lease in &leases {
+        match lease.try_lock_exclusive() {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error).context("exclude history workers"),
+        }
+    }
+    Ok(Some(ExcludedWorkers { _leases: leases }))
 }
 
 fn registration_lock(cache: &Path) -> Result<HistoryLock> {
@@ -156,7 +181,7 @@ pub fn is_running(cache: &Path) -> Result<bool> {
     let lock = match OpenOptions::new()
         .read(true)
         .write(true)
-        .open(cache.join("worker.lock"))
+        .open(cache.join(WORKER_LOCK))
     {
         Ok(lock) => HistoryLock(lock),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
