@@ -83,6 +83,7 @@ fn manual_link_count(board: &LocalBoard, sql: &str) -> i64 {
         .unwrap()
 }
 
+mod commit_gap_tests;
 mod commit_task_tests;
 mod commit_unlink_edge_tests;
 mod commit_unlink_tests;

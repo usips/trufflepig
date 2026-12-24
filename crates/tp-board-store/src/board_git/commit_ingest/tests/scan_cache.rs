@@ -58,7 +58,11 @@ fn unknown_plan_advances_stamp_until_plan_set_changes() {
         )
         .unwrap();
     assert_eq!(second.skipped, 1);
-    assert_eq!(backend.requests, 1);
+    assert_eq!(
+        backend.requests, 0,
+        "a commit naming no known plan is not written"
+    );
+    assert_eq!(backend.gap_reads.get(), 1);
     assert_eq!(second.unknown_plans, vec![unknown]);
     backend.unknown_plans.clear();
     target.plans.push(unknown);
@@ -66,7 +70,7 @@ fn unknown_plan_advances_stamp_until_plan_set_changes() {
         .ingest(&mut backend, &actor(), &[target], Duration::from_secs(5))
         .unwrap();
     assert_eq!(third.scanned, 1);
-    assert_eq!(backend.requests, 2);
+    assert_eq!(backend.requests, 1);
 }
 
 #[test]
