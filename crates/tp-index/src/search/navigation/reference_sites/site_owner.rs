@@ -11,7 +11,7 @@ use std::{collections::HashMap, rc::Rc};
 pub(super) enum SiteOwner {
     Named,
     Other,
-    /// `value.b()` or `Self::b()` with no complete candidate list.
+    /// `value.b()` or `Self::b()` with no list that settles it.
     Unknown,
 }
 
@@ -50,7 +50,11 @@ impl<'a> SiteOwners<'a> {
         if let Some(target) = site.target {
             return self.names_owner(target).map(owned);
         }
-        let written = written_owner(source()?, site.start as usize);
+        let (source, start) = (source()?, site.start as usize);
+        // PHP lists only the calling file's definitions, so for a value of unknown
+        // type a list can name an owner but not rule one out.
+        let php_value = site.provenance.starts_with("php_call") && on_php_value(source, start);
+        let written = written_owner(source, start).filter(|_| !php_value);
         if written
             .as_ref()
             .is_some_and(|owner| owner.name == self.name.owner_hint().as_bytes())
@@ -58,7 +62,10 @@ impl<'a> SiteOwners<'a> {
             return Ok(SiteOwner::Named);
         }
         if !site.candidates.is_empty() && !site.candidates_cut {
-            return self.list_names_owner(&site.candidates).map(owned);
+            let named = self.list_names_owner(&site.candidates)?;
+            if named || !php_value {
+                return Ok(owned(named));
+            }
         }
         Ok(match written {
             Some(owner) if owner.scoped && !names_enclosing(owner.name, &site.provenance) => {
@@ -113,6 +120,32 @@ fn names_enclosing(owner: &[u8], provenance: &str) -> bool {
     ]
     .iter()
     .any(|keyword| owner == *keyword || php && owner.eq_ignore_ascii_case(keyword))
+}
+
+/// Whether the PHP method name at `start` is called on a value other than `$this`:
+/// `$a->b()`, `a()?->b()` or `$class::b()`.
+pub(super) fn on_php_value(source: &[u8], start: usize) -> bool {
+    let Some(before) = source.get(..start).map(<[u8]>::trim_ascii_end) else {
+        return false;
+    };
+    let (receiver, arrow) = match before.strip_suffix(b"->") {
+        Some(receiver) => (receiver.strip_suffix(b"?").unwrap_or(receiver), true),
+        None => match before.strip_suffix(b"::") {
+            Some(receiver) => (receiver, false),
+            None => return false,
+        },
+    };
+    let receiver = receiver.trim_ascii_end();
+    let name = receiver
+        .iter()
+        .rposition(|&byte| !(byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80))
+        .map_or(0, |index| index + 1);
+    let variable = receiver[..name].ends_with(b"$");
+    if variable && &receiver[name..] == b"this" {
+        return false;
+    }
+    // Before `::`, a bare name is a class; anything else is a value.
+    arrow || variable || name == receiver.len()
 }
 
 /// The identifier written directly before a name.
