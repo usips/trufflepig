@@ -1,24 +1,32 @@
 use anyhow::Result;
+#[cfg(feature = "semantic")]
+use {crate::cli_errors::ErrorCodeExt, tp_kernel::coded_error::ErrorCode};
 
 #[cfg(feature = "semantic")]
 #[test]
-fn preparation_wait_terminates_when_root_daemon_dies() -> Result<()> {
+fn a_wait_that_breaks_off_is_an_error() -> Result<()> {
     let root = tp_test_support::try_scratch_dir()?;
     let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("source.rs"), "fn example() {}")?;
     let mut store = tp_index::store::Store::open(root.path(), cache.path())?;
     store.index()?;
     let receipt = tp_index::semantic_preparation::schedule(root.path(), cache.path())?;
-    let result = super::preparation_wait::wait_until_terminal(
+    let stopped = super::preparation_wait::wait_until_terminal(
         root.path(),
         cache.path(),
         receipt.captured_generation,
-    )?;
-    assert!(result.is_terminal());
-    assert_eq!(
-        result.status.error.as_deref(),
-        Some("preparation_daemon_stopped")
-    );
+    )
+    .unwrap_err();
+    assert!(ErrorCode::PreparationUnavailable.is_code_of(&stopped));
+
+    let listener = std::os::unix::net::UnixListener::bind(cache.path().join("daemon.sock"))?;
+    let after = |seconds| {
+        let waited = std::time::Duration::from_secs(seconds);
+        super::preparation_wait::ensure_can_finish(cache.path(), waited, "preparation ended")
+    };
+    assert!(after(3599).is_ok());
+    assert!(ErrorCode::TimedOut.is_code_of(&after(3600).unwrap_err()));
+    drop(listener);
     Ok(())
 }
 
@@ -58,12 +66,12 @@ fn waiting_without_a_generation_follows_the_first_publication_or_the_daemon() ->
         store.index().unwrap();
         tp_test_support::abandon_listener(listener);
     });
-    let waited = wait_until_terminal(root.path(), cache.path(), None)?;
+    // The index arrived, then the daemon went away without preparing it.
+    let stopped = wait_until_terminal(root.path(), cache.path(), None).unwrap_err();
     daemon.join().unwrap();
-    assert_eq!(waited.captured_generation, 1);
-    assert_eq!(
-        waited.status.error.as_deref(),
-        Some("preparation_daemon_stopped")
+    assert!(
+        stopped.to_string().contains("before preparation ended"),
+        "{stopped}"
     );
     Ok(())
 }

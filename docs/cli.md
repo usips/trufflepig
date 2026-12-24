@@ -187,7 +187,7 @@ model and runtime paths may also use `TRUFFLEPIG_MODEL_DIR` and `ORT_DYLIB_PATH`
 `semantic-check MODEL_DIRECTORY` to verify assets and provider execution before
 preparing a root. `semantic prepare` schedules missing source-region vectors for
 background preparation; `semantic prepare --wait` waits for the requested generation, and first for the index if a new
-root has none.
+root has none. It fails if the daemon stops or an hour passes first; units that failed are reported with exit code 0.
 `semantic status` reports preparation coverage. `semantic worker status` and
 `semantic worker stop` inspect or stop the shared per-user worker. Missing assets,
 provider failures, pending vectors, and query timeouts remain explicit statuses

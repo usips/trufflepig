@@ -7,7 +7,7 @@ use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tp_index::semantic_preparation;
 use tp_runtime::{output::OutputBudget, workspace_config::WorkspaceConfig};
 
@@ -66,7 +66,8 @@ pub(crate) fn wait_for_workspace(
         if generation.is_some() || member["status"] == "waiting_for_index" {
             waited.push(json!({
                 "member": member["member"].clone(),
-                "status": wait_until_terminal(&root, &cache, generation)?,
+                "status": wait_until_terminal(&root, &cache, generation)
+                    .with_context(|| format!("member {name}"))?,
             }));
         }
     }
@@ -74,12 +75,14 @@ pub(crate) fn wait_for_workspace(
     Ok(OutputBudget::new(options.budget)?.render(&value)?)
 }
 
+/// Waits until the sweep of `generation` ends, whatever its outcome. A wait that breaks
+/// off first is an error, so the command does not exit 0 for work nobody finished.
 pub(super) fn wait_until_terminal(
     root: &Path,
     cache: &Path,
     generation: Option<i64>,
 ) -> Result<semantic_preparation::PreparationWait> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     // A request stored before the first publication names no generation yet.
     let mut generation = generation;
     let generation = loop {
@@ -88,34 +91,36 @@ pub(super) fn wait_until_terminal(
         }
         generation = semantic_preparation::published_generation(root, cache)?;
         if generation.is_none() {
-            ensure!(
-                tp_runtime::daemon_transport::running(cache) && started.elapsed() < WAIT_LIMIT,
-                coded!(
-                    PreparationUnavailable,
-                    "the daemon stopped before it published an index; the request stays stored"
-                )
-            );
+            ensure_can_finish(cache, started.elapsed(), "an index was published")?;
             std::thread::sleep(INDEX_POLL);
         }
     };
     loop {
-        let mut waited =
+        let waited =
             semantic_preparation::wait_timeout(root, cache, generation, Duration::from_secs(1))?;
         if waited.status.error.as_deref() != Some("preparation_wait_timeout") {
             return Ok(waited);
         }
-        if !tp_runtime::daemon_transport::running(cache) || started.elapsed() >= WAIT_LIMIT {
-            waited.state = semantic_preparation::PreparationState::Failed;
-            waited.status.state = semantic_preparation::PreparationState::Failed;
-            waited.status.error = Some(
-                if started.elapsed() >= WAIT_LIMIT {
-                    "preparation_wait_deadline"
-                } else {
-                    "preparation_daemon_stopped"
-                }
-                .into(),
-            );
-            return Ok(waited);
-        }
+        ensure_can_finish(cache, started.elapsed(), "preparation ended")?;
     }
+}
+
+/// Fails once the daemon that does the work is gone, or the wait has lasted too long.
+pub(super) fn ensure_can_finish(cache: &Path, waited: Duration, awaited: &str) -> Result<()> {
+    ensure!(
+        waited < WAIT_LIMIT,
+        coded!(
+            TimedOut,
+            "waited {} s, but gave up before {awaited}; the request stays stored",
+            WAIT_LIMIT.as_secs()
+        )
+    );
+    ensure!(
+        tp_runtime::daemon_transport::running(cache),
+        coded!(
+            PreparationUnavailable,
+            "the daemon stopped before {awaited}; the request stays stored"
+        )
+    );
+    Ok(())
 }
