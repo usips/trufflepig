@@ -377,3 +377,29 @@ fn private_storage_and_expired_segment_eviction_are_observable() {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
+
+#[test]
+fn a_record_without_drops_commits_nothing() {
+    let directory = tp_test_support::scratch_dir();
+    let store = DiagnosticStore::open(directory.path(), DiagnosticsMode::Metadata).unwrap();
+    let observer =
+        rusqlite::Connection::open(directory.path().join("diagnostics/sessions.sqlite3")).unwrap();
+    let commits = || -> i64 {
+        observer
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .unwrap()
+    };
+    let event = event();
+    let before = commits();
+    assert_eq!(store.record(&event).unwrap(), RecordStatus::Recorded);
+    assert_eq!(commits(), before);
+    store
+        .local_drops
+        .fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(store.record(&event).unwrap(), RecordStatus::Recorded);
+    assert_ne!(commits(), before, "counted drops are stored");
+    // Opening an existing store changes nothing either.
+    let before = commits();
+    DiagnosticStore::open(directory.path(), DiagnosticsMode::Metadata).unwrap();
+    assert_eq!(commits(), before);
+}

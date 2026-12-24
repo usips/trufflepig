@@ -45,7 +45,7 @@ impl DiagnosticStore {
         let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
         conn.pragma_update(None, "max_page_count", DATABASE_BYTES as i64 / page_size)?;
         conn.execute_batch(
-            "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+            "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS diagnostic_meta(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
             INSERT OR IGNORE INTO diagnostic_meta VALUES('epoch',0);
             INSERT OR IGNORE INTO diagnostic_meta VALUES('drops',0);
@@ -53,6 +53,7 @@ impl DiagnosticStore {
             INSERT OR IGNORE INTO diagnostic_meta VALUES('evicted',0);",
         )?;
         sessions::create_schema(&conn)?;
+        conn.execute_batch("COMMIT")?;
         let epoch = conn.query_row(
             "SELECT value FROM diagnostic_meta WHERE key='epoch'",
             [],
@@ -135,6 +136,9 @@ impl DiagnosticStore {
 
     pub(super) fn persist_drops(&self) -> Result<()> {
         let drops = self.local_drops.swap(0, Ordering::Relaxed);
+        if drops == 0 {
+            return Ok(());
+        }
         let epoch: i64 = self.conn.query_row(
             "SELECT value FROM diagnostic_meta WHERE key='epoch'",
             [],
