@@ -1,3 +1,4 @@
+mod luau_members;
 mod resolution;
 
 use super::extract;

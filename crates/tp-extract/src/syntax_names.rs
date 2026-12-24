@@ -51,6 +51,9 @@ pub(super) fn declaration<'tree>(
             return (property.kind() == "property_identifier")
                 .then_some((DefinitionKind::Function, property));
         }
+        "assignment_statement" => {
+            return assigned_member(node).map(|name| (DefinitionKind::Function, name));
+        }
         _ => return None,
     };
     if kind == DefinitionKind::Function
@@ -74,6 +77,40 @@ pub(super) fn declaration<'tree>(
                 .flatten()
         })?;
     Some((kind, name))
+}
+
+/// The `Table.name` of a Luau `Table.name = function ... end`.
+fn assigned_member(assignment: Node<'_>) -> Option<Node<'_>> {
+    let (names, values) = (assignment.named_child(0)?, assignment.named_child(1)?);
+    if names.named_child_count() != 1 || values.named_child_count() != 1 {
+        return None;
+    }
+    let (name, value) = (names.named_child(0)?, values.named_child(0)?);
+    (name.kind() == "dot_index_expression" && value.kind() == "function_definition").then_some(name)
+}
+
+/// A Luau member's table, as in `Table.name` or `Table:name`, and its own name.
+pub(super) struct TableMember<'tree> {
+    pub table: Node<'tree>,
+    pub name: Node<'tree>,
+}
+
+pub(super) fn table_member(name: Node<'_>) -> Option<TableMember<'_>> {
+    let field = match name.kind() {
+        "dot_index_expression" => "field",
+        "method_index_expression" => "method",
+        _ => return None,
+    };
+    let mut root = name.child_by_field_name("table")?;
+    let table = root;
+    // Only a plain path names a table: `a.b`, not `f().b`.
+    while root.kind() == "dot_index_expression" {
+        root = root.child_by_field_name("table")?;
+    }
+    (root.kind() == "identifier").then_some(TableMember {
+        table,
+        name: name.child_by_field_name(field)?,
+    })
 }
 
 pub(super) fn name_tokens<'a>(node: Node<'a>, result: &mut Vec<Node<'a>>) {

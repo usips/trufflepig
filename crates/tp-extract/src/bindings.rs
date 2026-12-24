@@ -3,7 +3,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use super::ancestor_path::{SyntaxSite, parent_below};
-use super::syntax_names::{declaration, name_tokens};
+use super::syntax_names::{declaration, name_tokens, table_member};
 use super::{Definition, Extraction};
 
 pub(super) struct Binding {
@@ -213,8 +213,18 @@ fn collect<'tree>(
         use super::DefinitionKind;
         let mut names = Vec::with_capacity(4);
         name_tokens(name, &mut names);
+        let nested = |part: &str| match container {
+            Some(parent) => format!("{parent}::{part}"),
+            None => part.to_owned(),
+        };
+        // A Luau member belongs to its table: `Job` contains the `run` of `Job:run`.
+        let member = table_member(name);
+        let table = member
+            .as_ref()
+            .map(|member| nested(text(member.table, source)));
+        let owner = table.as_deref().or(container);
         for token in names {
-            add_binding(&site, token, kind, container, source, result, bindings);
+            add_binding(&site, token, kind, owner, source, result, bindings);
         }
         if matches!(
             kind,
@@ -227,9 +237,9 @@ fn collect<'tree>(
                 | DefinitionKind::Module
                 | DefinitionKind::Interface
         ) {
-            owned_container = Some(match container {
-                Some(parent) => format!("{parent}::{}", text(name, source)),
-                None => text(name, source).into(),
+            owned_container = Some(match (&table, &member) {
+                (Some(table), Some(member)) => format!("{table}.{}", text(member.name, source)),
+                _ => nested(text(name, source)),
             });
             static_container = None;
         }
