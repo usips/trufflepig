@@ -23,6 +23,8 @@ mod publish;
 mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
+#[cfg(feature = "semantic")]
+pub(crate) mod region_keys;
 mod regions;
 mod republish_request;
 mod scan;
@@ -39,7 +41,7 @@ pub use cache_access::{
 };
 pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_index};
 pub(crate) use contents::ContentReader;
-#[cfg(test)]
+#[cfg(all(test, feature = "semantic"))]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
 #[cfg(test)]

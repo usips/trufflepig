@@ -54,6 +54,22 @@ impl DaemonWake {
         *woken = false;
     }
 
+    /// Blocks for `limit` or until `stopped`; other wakes stay latched for the next
+    /// [`Self::wait_maintenance`].
+    pub(in crate::daemon) fn wait_until_stopped(
+        &self,
+        limit: Duration,
+        stopped: impl Fn() -> bool,
+    ) {
+        let guard = self
+            .maintenance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _ = self
+            .maintenance_signal
+            .wait_timeout_while(guard, limit, |_| !stopped());
+    }
+
     pub(super) fn wake_ingress(&self) {
         if let Some(ingress) = &self.ingress {
             // A full buffer already holds a wake.

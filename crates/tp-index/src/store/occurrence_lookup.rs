@@ -1,7 +1,7 @@
 //! Reads occurrences: a name's posting list picks the files, and each file's
 //! facts give its rows. Resolver results replace what a file's own facts say,
 //! and unresolved names get their global candidates here
-//! ([occurrence reads](../../docs/index-storage-contract.md#occurrence-reads)).
+//! ([occurrence reads](../../docs/index-layout-contract.md#occurrence-reads)).
 mod extracted_sites;
 
 use super::facts::MAX_CANDIDATES;

@@ -18,6 +18,7 @@ semantic retrieval requires an explicit `--sem` request.
 - [Definition, reference, and outline navigation](navigation-contract.md)
 - [Authoritative storage and publication](index-contract.md)
 - [Index database revision, recovery, and reclamation](index-storage-contract.md)
+- [Index tables, facts encoding, and how queries read them](index-layout-contract.md)
 - [Cache ownership, daemon lifecycle, and transport](runtime-contract.md)
 - [Router binary replacement, read fallback, and daemon placement](router-lifecycle.md)
 - [Plan revisions, task claims, commit links, and storage](board-contract.md)

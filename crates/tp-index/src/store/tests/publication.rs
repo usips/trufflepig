@@ -330,7 +330,7 @@ fn publication_copies_staged_columns_by_name() {
              CREATE TABLE definitions(container TEXT,end INTEGER,start INTEGER,kind TEXT,name TEXT,file_id INTEGER,id INTEGER PRIMARY KEY);
              CREATE TABLE occurrences(provenance TEXT,candidates TEXT,target INTEGER,role TEXT,end INTEGER,start INTEGER,name TEXT,ordinal INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
              CREATE TABLE relationships(provenance TEXT,end INTEGER,start INTEGER,file_id INTEGER,kind TEXT,target INTEGER,source INTEGER);
-             CREATE TABLE regions(kind TEXT,name TEXT,end INTEGER,start INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
+             CREATE TABLE regions(content_key BLOB,kind TEXT,name TEXT,end INTEGER,start INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
              CREATE TABLE documents(path TEXT,body TEXT,expanded TEXT,name TEXT,id INTEGER PRIMARY KEY);
              CREATE TABLE extraction_cache(facts BLOB,version INTEGER,grammar TEXT,revision TEXT);
              CREATE TABLE restaged(file_id INTEGER PRIMARY KEY);
@@ -339,7 +339,7 @@ fn publication_copies_staged_columns_by_name() {
              INSERT INTO definitions VALUES(NULL,2,0,'function','a',1,131072);
              INSERT INTO occurrences VALUES('derived','[131072]',NULL,'added',7,3,'made',NULL,1,11);
              INSERT INTO relationships VALUES('syntax',2,0,1,'overrides',131072,131072);
-             INSERT INTO regions VALUES('file','lib.rs',2,0,1,13);
+             INSERT INTO regions VALUES(x'0a','file','lib.rs',2,0,1,13);
              INSERT INTO documents VALUES('lib.rs','ab','lib rs ab','lib.rs',13);
              INSERT INTO restaged VALUES(1);"
                 .replace("REVISION", REVISION)
@@ -443,9 +443,9 @@ fn assert_permuted_publication_rows(store: &Store, extracted: usize) {
     );
     assert_eq!(
         row(
-            "SELECT r.file_id||r.start||r.\"end\"||r.name||r.kind FROM regions r JOIN documents d ON d.rowid=r.id WHERE documents MATCH 'expanded:rs'"
+            "SELECT r.file_id||r.start||r.\"end\"||r.name||r.kind||hex(r.content_key) FROM regions r JOIN documents d ON d.rowid=r.id WHERE documents MATCH 'expanded:rs'"
         ),
-        "102lib.rsfile"
+        "102lib.rsfile0A"
     );
     assert_eq!(
         row("SELECT length||','||last_line||','||hex(bytes) FROM contents"),
