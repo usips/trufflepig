@@ -63,8 +63,11 @@ const STAGED_TABLES: &str = "CREATE TABLE IF NOT EXISTS definitions(id INTEGER P
 const STAGED_INDEXES: &str =
     "CREATE INDEX IF NOT EXISTS definition_file_kind_span ON definitions(file_id,kind,start,end);
      CREATE INDEX IF NOT EXISTS occurrence_file_span_role ON occurrences(file_id,start,end,role);
-     CREATE INDEX IF NOT EXISTS relationship_kind_source ON relationships(kind,source);
-     CREATE INDEX IF NOT EXISTS relationship_file ON relationships(file_id);
+     CREATE INDEX IF NOT EXISTS relationship_kind_source ON relationships(kind,source);";
+
+/// Publication reads these tables file by file; resolvers only add rows to one.
+const PUBLICATION_INDEXES: &str =
+    "CREATE INDEX IF NOT EXISTS relationship_file ON relationships(file_id);
      CREATE INDEX IF NOT EXISTS region_file ON regions(file_id);";
 
 /// Creates the schema of the live index and of in-memory views.
@@ -80,6 +83,12 @@ pub(super) fn create_live(conn: &Connection) -> Result<()> {
 pub(super) fn create_staged(conn: &Connection) -> Result<()> {
     conn.execute_batch(SHARED_TABLES)?;
     conn.execute_batch(STAGED_TABLES)?;
+    Ok(())
+}
+
+/// Adds the indexes publication reads by, after the resolvers' inserts.
+pub(super) fn create_publication_indexes(conn: &Connection) -> Result<()> {
+    conn.execute_batch(PUBLICATION_INDEXES)?;
     Ok(())
 }
 

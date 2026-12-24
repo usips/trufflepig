@@ -154,6 +154,14 @@ fn every_staged_occurrence_kind_is_needed() {
         for edit in fitting_tree() {
             apply(&mut tree, edit);
         }
+        // The fitting tree has no `use` line that names a class of another file.
+        apply(
+            &mut tree,
+            Edit::Write {
+                slot: PathSlot::of("php/Child.php"),
+                variant: 1,
+            },
+        );
         let mut rebuilt =
             Store::open(&tree.store.root, &tree.directory.path().join("full")).unwrap();
         rebuilt.index().unwrap();

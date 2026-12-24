@@ -148,6 +148,7 @@ impl Store {
         checkpoint.set_finalizing()?;
         schema::create_staged_indexes(&staged)
             .and_then(|()| resolve_staged(&mut staged))
+            .and_then(|()| schema::create_publication_indexes(&staged))
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         check_slice(&mut checkpoint, deadline)?;
         drop(staged);
