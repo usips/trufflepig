@@ -1,6 +1,6 @@
 use super::*;
 use rusqlite::Error as SqliteError;
-use std::{io, time::Duration};
+use std::{io, os::unix::fs::MetadataExt, time::Duration};
 use tp_kernel::coded_error::{ErrorChain, format_chain};
 
 #[test]
@@ -219,4 +219,35 @@ fn successful_preflight_removes_its_probe() -> Result<()> {
     assert!(cache.is_dir());
     assert!(fs::read_dir(&cache)?.next().is_none());
     Ok(())
+}
+
+/// The kernel's POSIX locks on `path`, one line each.
+fn posix_locks(path: &Path) -> Vec<String> {
+    let inode = format!(":{} ", fs::metadata(path).unwrap().ino());
+    fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(" POSIX ") && line.contains(&inode))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn preflight_keeps_the_locks_of_open_connections() {
+    let cache = tp_test_support::scratch_dir();
+    let database = cache.path().join("results.sqlite3");
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; CREATE TABLE held(id INTEGER); BEGIN; SELECT * FROM held;",
+    )
+    .unwrap();
+    assert!(
+        !posix_locks(&database).is_empty(),
+        "the connection holds one"
+    );
+    preflight_results_cache(cache.path(), None).unwrap();
+    assert!(
+        !posix_locks(&database).is_empty(),
+        "another request's connection lost its lock"
+    );
 }
