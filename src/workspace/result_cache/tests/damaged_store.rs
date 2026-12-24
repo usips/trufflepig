@@ -36,8 +36,7 @@ fn a_damaged_header_or_page_is_replaced_before_the_next_search() -> Result<()> {
         overwrite(directory.path(), from)?;
         // Every coordinator start and local command creates, then opens.
         WorkspaceResults::create(directory.path(), &QueryDeadline::after(DEADLINE))?;
-        let results =
-            WorkspaceResults::open(directory.path(), &QueryDeadline::after(DEADLINE))?;
+        let results = WorkspaceResults::open(directory.path(), &QueryDeadline::after(DEADLINE))?;
         let id = results.save(empty_set())?;
         results.load(&id)?;
     }
