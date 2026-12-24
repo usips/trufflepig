@@ -45,9 +45,14 @@ quarantine, never by repair:
   previous one, so at most one corrupt copy is retained.
 - When an unbounded pass fails this way and `PRAGMA quick_check` confirms the
   live index is damaged, the pass quarantines it under its lease and returns the
-  error; the next pass rebuilds. Bounded slices only report the error. A pass that
-  reads damaged `contents` does the same, because no other copy of those bytes exists.
+  error; the next pass rebuilds. Bounded slices only report the error. A pass that needs
+  damaged `contents` which no file on disk still matches does the same.
 - A held lease leaves a corrupt file in place; its writer recovers it.
+
+One damaged row does not cost the index. A reader extracts again from damaged facts, and takes
+damaged `contents` from the file on disk while its hash matches; otherwise it drops that file's
+hits and names it in `unsearched_paths` and `damaged_files`. Either way it adds the revision to the
+republish request (`crates/tp-index/src/store/republish_request.rs`), and the next pass replaces the rows.
 
 Selected-cache refusals (read-only or unopenable caches) are separate; see
 `crates/tp-index/src/store/cache_access.rs`. Retained checkpoint corruption follows
@@ -102,7 +107,7 @@ the sets their changes reach (`crates/tp-index/src/store/scan/update_scope.rs`):
 
 Resolvers run over the staged files exactly as in a full rebuild. Another input to a resolver needs another rule:
 `tests/incremental/random_equivalence.rs` compares random edits with rebuilds and shows that each rule is needed.
-Damaged facts of a file outside the scope stay until it is staged; queries extract that file again meanwhile.
+A file whose rows a reader [reported as damaged](#corruption-recovery) counts as changed.
 
 ## Publication storage
 

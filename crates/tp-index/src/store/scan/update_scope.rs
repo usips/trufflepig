@@ -3,6 +3,7 @@
 //! ([update scope](../../../docs/index-storage-contract.md#update-scope)).
 use super::tree_observation::{FileSource, ObservedFile, TreeObservation};
 use crate::index_error::Result;
+use crate::store::contents::undamaged;
 use crate::store::module_config::{self, is_module_config};
 use crate::store::php_resolver::is_php_input;
 use rusqlite::Connection;
@@ -81,8 +82,10 @@ impl UpdateScope {
             .map(|file| file.path.as_str())
             .chain(removed)
             .collect();
-        let project =
-            module_config::rojo_project(previous)?.map(|path: PathBuf| encode_path(&path));
+        // Damaged bytes are on disk unless `trufflepig.json` changed, which is
+        // a reason of its own.
+        let project = undamaged(module_config::rojo_project(previous))?
+            .map(|path: PathBuf| encode_path(&path));
         let module_moved = changed.iter().any(|file| moves_module(file))
             || observation
                 .removed

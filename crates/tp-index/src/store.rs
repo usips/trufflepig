@@ -46,6 +46,7 @@ pub(crate) use contents::ContentReader;
 #[cfg(all(test, feature = "semantic"))]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
+pub(crate) use contents::undamaged;
 pub(crate) use file_facts::call_edges;
 pub use file_facts::{FileOccurrence, file_occurrences};
 pub use index_checkpoint::{
@@ -141,7 +142,15 @@ pub struct Store {
     results_cache: PathBuf,
     query_deadline: Option<QueryDeadline>,
     result_sets: std::cell::OnceCell<ResultSetStore>,
+    /// Files whose stored bytes a query could not read, until it reports them.
+    unreadable: std::cell::RefCell<Vec<UnreadableFile>>,
     access: StoreAccess,
+}
+
+/// A published file whose stored bytes are damaged and not on disk either.
+pub(crate) struct UnreadableFile {
+    pub(crate) path: Box<str>,
+    pub(crate) revision: Box<str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,8 +199,24 @@ impl Store {
             cache,
             query_deadline: deadline,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Writer,
         })
+    }
+
+    pub(crate) fn note_unreadable(&self, path: &str, revision: &str) {
+        let mut unreadable = self.unreadable.borrow_mut();
+        let known = |file: &UnreadableFile| &*file.path == path && &*file.revision == revision;
+        if !unreadable.iter().any(known) {
+            unreadable.push(UnreadableFile {
+                path: path.into(),
+                revision: revision.into(),
+            });
+        }
+    }
+
+    pub(crate) fn take_unreadable(&self) -> Vec<UnreadableFile> {
+        self.unreadable.take()
     }
 
     /// The root this index describes; differs from `root` for a worktree view.

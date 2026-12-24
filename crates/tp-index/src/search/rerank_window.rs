@@ -14,7 +14,7 @@ use super::{
 use crate::{
     index_error::Result,
     results::Hit,
-    store::{Store, read_content},
+    store::{Store, read_content, undamaged},
 };
 use rusqlite::OptionalExtension;
 use std::{
@@ -308,7 +308,7 @@ fn indexed_body(store: &Store, hit: &Hit) -> Result<Option<String>> {
     let Some(revision) = published else {
         return Ok(None);
     };
-    let source = read_content(&store.conn, &revision)?;
+    let source = undamaged(read_content(&store.conn, &revision))?;
     Ok(source.and_then(|source| {
         // A span past the end reads what is there, as `substr` would.
         let end = end.min(source.len());

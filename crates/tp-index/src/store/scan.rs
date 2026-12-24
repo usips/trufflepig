@@ -48,10 +48,9 @@ thread_local! {
     pub(super) static TEST_SCOPED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Where a pass stages: the live index it reuses from, and whether its regions are current.
+/// The tree a pass stages, and what it knows of the publication it updates.
 pub(super) struct StageInputs<'a> {
     pub(super) root: &'a Path,
-    pub(super) live_index: &'a Path,
     pub(super) regions_current: bool,
     pub(super) published: PublishedState,
 }
@@ -95,6 +94,7 @@ pub(super) fn stage(
             file_extraction(&file, previous, cache_version, checkpoint.as_deref_mut())?;
         check_deadline(deadline)?;
         let stable = inputs.regions_current
+            && !file.damaged
             && extraction.stands_in_live_index()
             && file.published.as_ref().is_some_and(|published| {
                 published.revision == file.revision && published.status != "cancelled"
@@ -154,7 +154,7 @@ pub(super) fn stage(
     }
     check_deadline(deadline)?;
     transaction.commit()?;
-    copy_resolver_sources(conn, inputs.live_index)?;
+    copy_resolver_sources(conn, previous)?;
     if let Some(checkpoint) = checkpoint
         && observation.walk_failures == 0
     {

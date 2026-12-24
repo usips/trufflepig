@@ -27,7 +27,7 @@ mod tests;
 pub use declarations::InvocationDirectory;
 pub(crate) use declarations::similar_members;
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
-use hit_row_reader::{HitColumns, HitRowReader};
+use hit_row_reader::{HitColumns, HitRowReader, leave_out_unreadable};
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
 pub use import_trail::{ImportHop, trace_import};
 pub use navigation::context_entry;
@@ -330,6 +330,7 @@ pub fn search_prepared(
             deadline,
         )?;
     }
+    truncated |= leave_out_unreadable(store, &mut hits, &mut coverage);
     // Reranking follows the recheck: a hit replaced from current source carries
     // a revision with no indexed body, so it stays unscored in its fused place.
     if let Some(scorer) = reranker {
@@ -445,11 +446,12 @@ pub fn definitions(
 ) -> Result<ResultSet> {
     let snapshot = store.conn.unchecked_transaction()?;
     let generation = store.generation()?;
-    let coverage = serde_json::to_value(store.coverage()?)?;
+    let mut coverage = serde_json::to_value(store.coverage()?)?;
     let LaneHits {
         mut hits,
-        truncated,
+        mut truncated,
     } = declarations::declaration_hits(store, query, &query.path.bind(&store.conn)?)?;
+    truncated |= leave_out_unreadable(store, &mut hits, &mut coverage);
     rank_definitions(&mut hits, origin);
     snippets::attach(store, &snippets::preview_terms(&query.text), &mut hits)?;
     snapshot.commit()?;

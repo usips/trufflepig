@@ -1,5 +1,5 @@
 use crate::store::facts::{decode_extraction, encode_extraction};
-use crate::store::{Store, live_index, php_resolver, scan, schema};
+use crate::store::{Store, php_resolver, scan, schema};
 use rusqlite::{Connection, params};
 use tp_extract::{Extraction, Occurrence, php_markers::MARKER_KIND};
 
@@ -116,12 +116,16 @@ fn scan_fingerprint(fixture: &InheritanceCacheFixture) -> String {
     let store = &fixture.store;
     let mut staged = Connection::open_in_memory().unwrap();
     schema::create_staged(&staged).unwrap();
-    let observation =
-        scan::TreeObservation::observe(&store.conn, &store.root, &store.cache, None).unwrap();
-    let live_index = store.cache.join(live_index::INDEX_NAME);
+    let observation = scan::TreeObservation::observe(
+        &store.conn,
+        &store.root,
+        &store.cache,
+        &Default::default(),
+        None,
+    )
+    .unwrap();
     let inputs = scan::StageInputs {
         root: &store.root,
-        live_index: &live_index,
         regions_current: false,
         published: scan::PublishedState {
             rows_current: false,

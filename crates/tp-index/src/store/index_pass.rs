@@ -7,10 +7,11 @@ use super::published_contract::{regions_current, rows_current};
 use super::staged_build::open_staged;
 use super::{
     Coverage, Publication, Store, index_checkpoint, index_deadline, live_index, php_resolver,
-    publish, scan, schema,
+    publish, republish_request, scan, schema,
 };
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::BTreeSet;
 use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -24,7 +25,11 @@ impl Store {
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
-        let result = self.index_pass(resolve_staged, deadline);
+        let damaged = republish_request::take_damaged(&self.cache);
+        let result = self.index_pass(resolve_staged, &damaged, deadline);
+        if !matches!(result, Ok(Some(_))) {
+            republish_request::restore_damaged(&self.cache, &damaged);
+        }
         if let Err(error) = &result
             && deadline.is_none()
             && (error.is_damaged_contents()
@@ -49,6 +54,7 @@ impl Store {
     fn index_pass(
         &mut self,
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
+        damaged: &BTreeSet<String>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
         let mut checkpoint =
@@ -65,9 +71,14 @@ impl Store {
             super::region_keys::refresh(&self.conn)?;
         }
         let capture_started_ms = publish::timestamp_ms()?;
-        let observation =
-            scan::TreeObservation::observe(&self.conn, &self.index_root, &self.cache, deadline)
-                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+        let observation = scan::TreeObservation::observe(
+            &self.conn,
+            &self.index_root,
+            &self.cache,
+            damaged,
+            deadline,
+        )
+        .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         if let Some((coverage, scan_fingerprint)) = observation.unchanged_tally()
             && self
                 .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &observation.stat_refresh())
@@ -92,10 +103,9 @@ impl Store {
         let published = self
             .published_state()
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-        let live_index = self.cache.join(live_index::INDEX_NAME);
+        let repairs_damage = observation.repairs_damage();
         let inputs = scan::StageInputs {
             root: &self.index_root,
-            live_index: &live_index,
             regions_current,
             published,
         };
@@ -115,9 +125,10 @@ impl Store {
         let fingerprint =
             scan::resolved_fingerprint(&scan_fingerprint, php_resolver::SHARED_RESOLVER_REVISION);
         let capture_completed_ms = publish::timestamp_ms()?.max(capture_started_ms);
-        if self
-            .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &stat_refresh)
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
+        if !repairs_damage
+            && self
+                .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &stat_refresh)
+                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
         {
             checkpoint.mark_complete()?;
             return Ok(Some(coverage));

@@ -5,9 +5,15 @@ use crate::{
 };
 use rusqlite::Row;
 
+/// Files named in `unsearched_paths`; `damaged_files` has the full count.
+const UNSEARCHED_PATH_SAMPLE: usize = 5;
+
 /// Builds a hit from metadata columns and loads source bytes only when its
-/// revision differs from the one cached by this reader.
+/// revision differs from the one cached by this reader. A file whose stored
+/// bytes are damaged yields hits without lines, and [`leave_out_unreadable`]
+/// drops them unless the recheck replaced them from the file on disk.
 pub(super) struct HitRowReader<'conn> {
+    store: &'conn Store,
     contents: ContentReader<'conn>,
 }
 
@@ -27,6 +33,7 @@ pub(super) struct HitColumns<'a> {
 impl<'conn> HitRowReader<'conn> {
     pub(super) fn new(store: &'conn Store) -> rusqlite::Result<Self> {
         Ok(Self {
+            store,
             contents: ContentReader::new(&store.conn).map_err(as_sqlite)?,
         })
     }
@@ -46,8 +53,14 @@ impl<'conn> HitRowReader<'conn> {
 
     pub(super) fn hit(&mut self, columns: &HitColumns<'_>) -> rusqlite::Result<Hit> {
         let HitColumns { start, end, .. } = *columns;
-        let bytes = self.contents.read(columns.revision).map_err(as_sqlite)?;
-        let (start_line, end_line) = source::line_span(bytes, start, end);
+        let (start_line, end_line) = match self.contents.read(columns.revision) {
+            Ok(bytes) => source::line_span(bytes, start, end),
+            Err(error) if error.is_damaged_contents() => {
+                self.store.note_unreadable(columns.path, columns.revision);
+                (1, 1)
+            }
+            Err(error) => return Err(as_sqlite(error)),
+        };
         let (name, kind) = (columns.name, columns.kind);
         Ok(
             Hit::new(columns.path, start, end, start_line, end_line, name, kind)
@@ -56,6 +69,44 @@ impl<'conn> HitRowReader<'conn> {
                 .with_provenance(Some(columns.provenance)),
         )
     }
+}
+
+/// Drops hits whose lines could not be read, and names their files in `coverage`
+/// as [unsearched](../../../docs/index-contract.md#coherent-publication). Returns
+/// whether any hit went.
+pub(super) fn leave_out_unreadable(
+    store: &Store,
+    hits: &mut Vec<Hit>,
+    coverage: &mut serde_json::Value,
+) -> bool {
+    let unreadable = store.take_unreadable();
+    let before = hits.len();
+    let mut dropped = Vec::new();
+    hits.retain(|hit| {
+        let revision = hit.revision();
+        let lost = unreadable
+            .iter()
+            .find(|file| file.path == hit.path && revision == Some(file.revision.as_ref()));
+        if let Some(file) = lost
+            && !dropped.contains(&file.path)
+        {
+            dropped.push(file.path.clone());
+        }
+        lost.is_none()
+    });
+    if dropped.is_empty() {
+        return false;
+    }
+    let mut named = coverage["unsearched_paths"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let room = UNSEARCHED_PATH_SAMPLE.saturating_sub(named.len());
+    let labels = dropped.iter().take(room);
+    named.extend(labels.map(|path| format!("{path} (damaged_contents)").into()));
+    coverage["unsearched_paths"] = named.into();
+    coverage["damaged_files"] = dropped.len().into();
+    hits.len() < before
 }
 
 /// Row callbacks can only return SQLite errors.

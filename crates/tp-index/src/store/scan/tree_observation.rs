@@ -8,7 +8,7 @@ use super::scan_tally::ScanTally;
 use crate::index_error::Result;
 use crate::store::{Coverage, index_deadline};
 use rusqlite::{Connection, params};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -56,6 +56,8 @@ pub(in crate::store) struct ObservedFile {
     /// The stat to record; absent when racy or unreadable.
     pub(in crate::store) stat: Option<FileStat>,
     pub(in crate::store) published: Option<PublishedFileRecord>,
+    /// A reader found the stored rows of the published revision damaged.
+    pub(super) damaged: bool,
 }
 
 pub(in crate::store) struct TreeObservation {
@@ -66,10 +68,12 @@ pub(in crate::store) struct TreeObservation {
 
 impl TreeObservation {
     /// Walks `root` in path order, skipping `cache` and pruned build/VCS trees.
+    /// Files whose published revision is `damaged` are read again.
     pub(in crate::store) fn observe(
         previous: &Connection,
         root: &Path,
         cache: &Path,
+        damaged: &BTreeSet<String>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Self> {
         let pass_start = PassStart::now();
@@ -103,12 +107,16 @@ impl TreeObservation {
                 revision: None,
                 source: FileSource::Unreadable,
                 stat: None,
+                damaged: previous
+                    .as_ref()
+                    .and_then(|record| record.revision.as_ref())
+                    .is_some_and(|revision| damaged.contains(revision)),
                 published: previous,
             };
             match root.join(&file.relative).symlink_metadata() {
                 Ok(metadata) => {
                     let stat = FileStat::of(&metadata);
-                    if !file.reuse_published(&stat) {
+                    if file.damaged || !file.reuse_published(&stat) {
                         file.stat = (!stat.is_racy(pass_start)).then_some(stat);
                         file.length = metadata.len();
                         file.source = FileSource::Pending;
@@ -132,6 +140,11 @@ impl TreeObservation {
                 })
                 .collect(),
         })
+    }
+
+    /// Whether the pass must publish even if the tree equals the publication.
+    pub(in crate::store) fn repairs_damage(&self) -> bool {
+        self.files.iter().any(|file| file.damaged)
     }
 
     /// The coverage and fingerprint the previous publication would record for
@@ -218,7 +231,7 @@ impl ObservedFile {
                 }
                 FileSource::Pending => false,
             };
-            same && published.status != "cancelled"
+            same && !self.damaged && published.status != "cancelled"
         })
     }
 
@@ -254,10 +267,9 @@ impl ObservedFile {
         let FileSource::Read(source) = &self.source else {
             return;
         };
-        let stands = self
-            .published
-            .as_ref()
-            .is_some_and(|published| published.has_contents && published.revision == self.revision);
+        let stands = self.published.as_ref().is_some_and(|published| {
+            !self.damaged && published.has_contents && published.revision == self.revision
+        });
         if stands {
             self.source = FileSource::Published;
         } else if source.len() <= *budget {

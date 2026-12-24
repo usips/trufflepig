@@ -54,8 +54,10 @@ pub enum IndexError {
     /// Stored facts that fail their checks; the file must be extracted again.
     #[error(transparent)]
     Facts(#[from] crate::store::facts::FactsError),
-    #[error("stored contents are damaged")]
-    DamagedContents,
+    #[error(
+        "stored contents of {file} are damaged and the file on disk does not match them; run `trufflepig index` to repair the index"
+    )]
+    DamagedContents { file: Box<str> },
     #[error("{0}")]
     Message(Box<str>),
 }

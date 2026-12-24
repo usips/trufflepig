@@ -1,7 +1,10 @@
 //! Source bytes in `contents`: one checksummed zstd frame per revision, with
 //! its length and last line number in plain columns.
-use crate::index_error::{IndexContext, IndexError, Result};
+use super::republish_request::report_damage;
+use crate::index_error::{IndexError, Result};
+use crate::source::read_contained;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
+use tp_kernel::path_codec::decode_path;
 
 /// Source text shrinks about 3.5 times at this level; 9 saves 7% more.
 const LEVEL: i32 = 3;
@@ -39,9 +42,18 @@ pub fn read_content(conn: &Connection, revision: &str) -> Result<Option<Vec<u8>>
     })
 }
 
+/// Treats damaged bytes as absent, for readers that only lose detail by it.
+pub(crate) fn undamaged<T>(read: Result<Option<T>>) -> Result<Option<T>> {
+    match read {
+        Err(error) if error.is_damaged_contents() => Ok(None),
+        read => read,
+    }
+}
+
 /// Reads stored bytes, keeping the last revision; callers visit one file's rows
 /// together, so each file is decompressed once.
 pub(crate) struct ContentReader<'conn> {
+    conn: &'conn Connection,
     select: CachedStatement<'conn>,
     decompressor: zstd::bulk::Decompressor<'static>,
     revision: Option<Box<str>>,
@@ -51,6 +63,7 @@ pub(crate) struct ContentReader<'conn> {
 impl<'conn> ContentReader<'conn> {
     pub(crate) fn new(conn: &'conn Connection) -> Result<Self> {
         Ok(Self {
+            conn,
             select: conn.prepare_cached("SELECT length,bytes FROM contents WHERE revision=?1")?,
             decompressor: zstd::bulk::Decompressor::new()?,
             revision: None,
@@ -98,7 +111,10 @@ impl<'conn> ContentReader<'conn> {
         let Some(decompressed) = found else {
             return Ok(false);
         };
-        decompressed.with_context(|| format!("read stored contents of revision {revision}"))?;
+        if !decompressed {
+            report_damage(self.conn, revision);
+            self.bytes = undamaged_source(self.conn, revision)?;
+        }
         self.revision = Some(revision.into());
         Ok(true)
     }
@@ -108,26 +124,51 @@ impl<'conn> ContentReader<'conn> {
     }
 }
 
-/// Decompresses one frame, which must hold exactly `length` bytes. Space is
-/// reserved for no more than the frame itself announces.
+/// The file on disk whose bytes still are `revision`; the error names the file.
+fn undamaged_source(conn: &Connection, revision: &str) -> Result<Vec<u8>> {
+    let mut statement = conn.prepare(
+        "SELECT f.path,(SELECT value FROM meta WHERE key='root') FROM files f
+         WHERE f.revision=?1 ORDER BY f.path",
+    )?;
+    let mut rows = statement.query([revision])?;
+    let mut damaged: Option<Box<str>> = None;
+    while let Some(row) = rows.next()? {
+        let path = row.get_ref(0)?.as_str()?;
+        if let Some(root) = row.get_ref(1)?.as_str_or_null()? {
+            let limit = usize::try_from(super::MAX_SOURCE_BYTES)?;
+            let current = read_contained(&decode_path(root)?, &decode_path(path)?, limit);
+            if let Ok(bytes) = current
+                && blake3::hash(&bytes).to_hex().as_str() == revision
+            {
+                return Ok(bytes);
+            }
+        }
+        damaged.get_or_insert_with(|| path.into());
+    }
+    Err(IndexError::DamagedContents {
+        file: damaged.unwrap_or_else(|| format!("revision {revision}").into()),
+    })
+}
+
+/// Decompresses one frame, which must hold exactly `length` bytes; false when it
+/// does not. Space is reserved for no more than the frame itself announces.
 fn decompress(
     decompressor: &mut zstd::bulk::Decompressor<'static>,
     frame: &[u8],
     length: usize,
     output: &mut Vec<u8>,
-) -> Result<()> {
+) -> bool {
     output.clear();
     let announced = zstd::zstd_safe::get_frame_content_size(frame)
         .ok()
         .flatten();
     if announced != Some(length as u64) {
-        return Err(IndexError::DamagedContents);
+        return false;
     }
     output.reserve_exact(length);
-    match decompressor.decompress_to_buffer(frame, output) {
-        Ok(written) if written == length => Ok(()),
-        _ => Err(IndexError::DamagedContents),
-    }
+    decompressor
+        .decompress_to_buffer(frame, output)
+        .is_ok_and(|written| written == length)
 }
 
 #[cfg(test)]

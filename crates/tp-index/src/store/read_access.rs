@@ -74,6 +74,7 @@ impl Store {
             results_cache: cache.clone(),
             cache,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Reader,
             query_deadline: Some(deadline),
         })
@@ -104,6 +105,7 @@ impl Store {
             results_cache: cache.clone(),
             cache,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Reader,
             query_deadline: None,
         })

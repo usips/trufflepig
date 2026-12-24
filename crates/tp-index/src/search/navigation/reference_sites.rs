@@ -6,8 +6,8 @@ use crate::{
     index_error::Result,
     results::{self, DefinitionTarget, MAX_HITS, ResultSet},
     search::{
-        BoundPathFilter, HitColumns, HitRowReader, Query, path_class::is_test_path,
-        qualified_name::QualifiedName, snippets,
+        BoundPathFilter, HitColumns, HitRowReader, Query, leave_out_unreadable,
+        path_class::is_test_path, qualified_name::QualifiedName, snippets,
     },
     store::{OccurrenceLookup, OccurrenceSite, Store},
 };
@@ -130,6 +130,10 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
             &mut truncated,
             &deadline,
         )?;
+        update_reference_counts(&hits, &mut coverage);
+    }
+    if leave_out_unreadable(store, &mut hits, &mut coverage) {
+        truncated = true;
         update_reference_counts(&hits, &mut coverage);
     }
     snapshot.commit()?;

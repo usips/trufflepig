@@ -1,8 +1,9 @@
 //! Loads files' facts for queries. Facts that are missing or fail their checks
 //! are extracted again from the stored contents, so a damaged row costs time
-//! but never changes an answer; the next pass that reads it replaces it.
+//! but never changes an answer; the next pass replaces it.
 use super::contents::ContentReader;
 use super::facts::{FactsView, encode_extraction};
+use super::republish_request::report_damage;
 use super::scan;
 use crate::index_error::{IndexError, Result};
 use rusqlite::{CachedStatement, Connection, OptionalExtension};
@@ -45,6 +46,7 @@ impl<'conn> FactsReader<'conn> {
                 return visited;
             }
         }
+        report_damage(self.conn, key.revision);
         let fresh = self.extract_again(key)?;
         visit(&FactsView::parse(&fresh)?)
     }

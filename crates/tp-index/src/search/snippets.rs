@@ -46,8 +46,11 @@ pub(super) fn attach(store: &Store, terms: &[String], hits: &mut [Hit]) -> Resul
         let Some(revision) = group[0].revision() else {
             continue;
         };
-        let Some(bytes) = contents.find(revision)? else {
-            continue;
+        let bytes = match contents.find(revision) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(error) if error.is_damaged_contents() => continue,
+            Err(error) => return Err(error),
         };
         for hit in group {
             let snippet = preview(

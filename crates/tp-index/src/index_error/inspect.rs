@@ -69,7 +69,7 @@ impl IndexError {
     /// Whether stored source bytes failed their length or checksum.
     pub fn is_damaged_contents(&self) -> bool {
         match self {
-            Self::DamagedContents => true,
+            Self::DamagedContents { .. } => true,
             Self::Context { source, .. } => source.is_damaged_contents(),
             _ => false,
         }
