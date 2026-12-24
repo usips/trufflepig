@@ -6,7 +6,7 @@ use super::canonical_index::index_difference;
 use super::edit_model::{Edit, EditGenerator, PathSlot, apply, fitting_tree, simpler};
 use super::edit_shrink::shrink;
 use crate::store::Store;
-use crate::store::scan::{ScopeRule, TEST_DISABLED_RULE};
+use crate::store::scan::{ResolverInput, ScopeRule, TEST_DISABLED_RULE, TEST_UNSTAGED_INPUT};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -138,5 +138,42 @@ fn every_scope_rule_is_needed() {
         let missed = difference();
         TEST_DISABLED_RULE.set(None);
         assert!(missed.is_some(), "nothing notices the loss of {rule:?}");
+    }
+}
+
+/// The rebuild stages everything; only the compared index lacks one input.
+#[test]
+fn every_staged_occurrence_kind_is_needed() {
+    for input in [
+        ResolverInput::ModulePath,
+        ResolverInput::PhpType,
+        ResolverInput::PhpImport,
+        ResolverInput::PhpParentCall,
+    ] {
+        let mut tree = Tree::new(true);
+        for edit in fitting_tree() {
+            apply(&mut tree, edit);
+        }
+        let mut rebuilt =
+            Store::open(&tree.store.root, &tree.directory.path().join("full")).unwrap();
+        rebuilt.index().unwrap();
+        TEST_UNSTAGED_INPUT.set(Some(input));
+        let indexed = tree.store.index();
+        TEST_UNSTAGED_INPUT.set(None);
+        let noticed =
+            indexed.is_err() || index_difference(&tree.store.conn, &rebuilt.conn).is_some();
+        assert!(noticed, "nothing notices the loss of {input:?}");
+        // The next complete pass must not depend on what that one missed.
+        tree.store
+            .conn
+            .execute(
+                "UPDATE meta SET value='stale' WHERE key='rows_contract'",
+                [],
+            )
+            .unwrap();
+        tree.write("extra.rs", "pub fn extra() {}\n");
+        tree.store.index().unwrap();
+        rebuilt.index().unwrap();
+        assert_eq!(index_difference(&tree.store.conn, &rebuilt.conn), None);
     }
 }

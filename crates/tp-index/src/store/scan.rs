@@ -13,6 +13,8 @@ mod update_scope;
 pub(crate) use extraction_reuse::extraction_cache_version;
 pub(super) use extraction_reuse::{MAX_FACTS, grammar, limit_facts};
 pub(super) use fact_rows::write_candidates;
+#[cfg(test)]
+pub(super) use fact_rows::{ResolverInput, TEST_UNSTAGED_INPUT};
 use fact_rows::{insert_facts, insert_module_definition};
 #[cfg(test)]
 pub(super) use file_stat::TEST_PASS_START_SKEW_NS;

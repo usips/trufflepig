@@ -83,7 +83,7 @@ directory. Staged tables are loaded without secondary indexes, and staged docume
 Staged file ids follow walk order exactly as in a full rebuild, because the PHP resolvers order by row id. Module
 candidates follow paths, and provenance names classes and add-ons by content, so neither depends on row ids. Files
 outside the [update scope](#update-scope) are staged as a `files` row and a module definition only, and listed in
-`standing`. The others stage their definitions and the occurrences a resolver reads: whole PHP files, and `require`,
+`standing`. The others stage their definitions and the occurrences a resolver reads: PHP types, imports, and `parent::` calls, and `require`,
 `import_path`, and `include` elsewhere (`crates/tp-index/src/store/scan/fact_rows.rs`). Calls are not staged. Bytes,
 extraction cache rows, and regions are staged only for files listed in `restaged`: a new or changed revision, or every
 file when the live `regions_contract` meta differs from `crates/tp-index/src/store/regions.rs:contract`. Published

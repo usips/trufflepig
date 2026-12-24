@@ -5,12 +5,66 @@ use crate::index_error::Result;
 use crate::store::definition_id::{MODULE_ORDINAL, definition_id};
 use crate::store::facts::MAX_CANDIDATES;
 use rusqlite::{Transaction, params};
-use tp_extract::{Extraction, Occurrence, RelationshipKind, SourceLanguage};
+use std::collections::HashSet;
+use tp_extract::{
+    Extraction, Occurrence, OccurrenceRole, RelationshipKind, SourceLanguage, php_markers,
+};
 
-/// Whether a resolver may read or rewrite this occurrence: the module resolver
-/// takes path roles, and the PHP resolvers take whole PHP files.
-fn is_resolver_input(language: SourceLanguage, occurrence: &Occurrence) -> bool {
-    language == SourceLanguage::Php || occurrence.role.is_module_path()
+/// A kind of occurrence that a resolver reads or rewrites; tests leave each out
+/// to prove that the rebuild comparison notices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::store) enum ResolverInput {
+    ModulePath,
+    /// Class names, and the placeholder parents of XenForo proxies.
+    PhpType,
+    PhpImport,
+    /// The call of a `parent::method()` marker, found by its span.
+    PhpParentCall,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: the input this thread's passes do not stage.
+    pub(in crate::store) static TEST_UNSTAGED_INPUT: std::cell::Cell<Option<ResolverInput>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// What resolvers need `occurrence` for; [`Extraction`]s hold many times more
+/// PHP reads, declarations, and calls that none of them looks at.
+fn resolver_input(
+    language: SourceLanguage,
+    occurrence: &Occurrence,
+    parent_calls: &HashSet<[u32; 2]>,
+) -> Option<ResolverInput> {
+    let input = if occurrence.role.is_module_path() {
+        ResolverInput::ModulePath
+    } else if language != SourceLanguage::Php {
+        return None;
+    } else {
+        match occurrence.role {
+            OccurrenceRole::Type => ResolverInput::PhpType,
+            OccurrenceRole::Import => ResolverInput::PhpImport,
+            OccurrenceRole::Call if parent_calls.contains(&[occurrence.start, occurrence.end]) => {
+                ResolverInput::PhpParentCall
+            }
+            _ => return None,
+        }
+    };
+    #[cfg(test)]
+    if TEST_UNSTAGED_INPUT.get() == Some(input) {
+        return None;
+    }
+    Some(input)
+}
+
+/// The spans of the calls that `parent::method()` markers point at.
+fn parent_call_spans(extraction: &Extraction) -> HashSet<[u32; 2]> {
+    extraction
+        .relationships
+        .iter()
+        .filter(|relationship| php_markers::is_parent_call(relationship))
+        .map(|relationship| [relationship.evidence_start, relationship.evidence_end])
+        .collect()
 }
 
 /// Inserts one file's extracted facts with statements compiled once per connection.
@@ -37,10 +91,11 @@ pub(in crate::store) fn insert_facts(
         "INSERT INTO occurrences(file_id,ordinal,name,start,end,role,target,candidates,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?;
     let mut candidates = String::new();
+    let parent_calls = parent_call_spans(extraction);
     let count = extraction.definitions.len();
     let known = |index: u32| ((index as usize) < count).then(|| definition_id(file_id, index));
     for (ordinal, occurrence) in (0_u32..).zip(&extraction.occurrences) {
-        if !is_resolver_input(extraction.language, occurrence) {
+        if resolver_input(extraction.language, occurrence, &parent_calls).is_none() {
             continue;
         }
         let ids = occurrence.candidates.iter().copied().filter_map(known);
