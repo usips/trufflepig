@@ -89,10 +89,10 @@ sessions, or leases. Missing/older writable schemas bootstrap once; a read-only 
 reports typed `InitializationRequired`. The lazy writer uses `BEGIN IMMEDIATE`, WAL,
 `synchronous=FULL`, foreign keys, and a 5 s busy timeout. Waiters release connections and locks
 before waiting. Inbox waits at most `min(15 s, remaining query deadline - 2 s)`, waking on
-writes and polling the database once per second for fallback writers. Timeout or temporary poll
-lock/deadline returns an empty inbox without cursor acknowledgement; read-only polling checks
-persisted max-seq once per second, reading inbox only on change. Four waiters may each hold a worker of the 8-worker
-router board lane, leaving half for writes and reads; a fifth returns `wait: busy`. Read-only Board work caps local execution
+writes and polling the database once per second for fallback writers. A poll may spend the rest of
+the wait, so a slow read still delivers a stored event. Timeout or a lingering lock returns an
+empty inbox without cursor acknowledgement; read-only polling checks persisted max-seq once per
+second, reading inbox only on change. Four waiters may each hold a worker of the 8-worker router board lane, leaving half for writes and reads; a fifth returns `wait: busy`. Read-only Board work caps local execution
 at 20 s after parsing; writes and `ingest` keep the incoming deadline (see [runtime contract](runtime-contract.md)).
 
 Read-only Board calls (`show`, `review`, explicit-cursor inbox, feedback listing) use
