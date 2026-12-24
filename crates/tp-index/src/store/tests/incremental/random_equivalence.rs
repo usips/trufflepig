@@ -3,9 +3,10 @@
 //! a run; a failure prints its smallest sequence.
 use super::Tree;
 use super::canonical_index::index_difference;
-use super::edit_model::{Edit, EditGenerator, apply, simpler};
+use super::edit_model::{Edit, EditGenerator, PathSlot, apply, fitting_tree, simpler};
 use super::edit_shrink::shrink;
 use crate::store::Store;
+use crate::store::scan::{ResolverInput, ScopeRule, TEST_DISABLED_RULE, TEST_UNSTAGED_INPUT};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -106,4 +107,73 @@ fn random_edits_match_full_rebuilds() {
         .filter(|fact| !facts.contains(**fact))
         .collect();
     assert!(missing.is_empty(), "no edit produced {missing:?}");
+}
+
+/// A single edit whose effect on unchanged files only `rule` announces.
+fn edit_needing(rule: ScopeRule) -> Edit {
+    match rule {
+        ScopeRule::PhpSet => Edit::Delete(PathSlot::of("php/Base.php")),
+        ScopeRule::ModulePaths => Edit::Delete(PathSlot::of("web/a.ts")),
+        ScopeRule::ModuleConfigs => Edit::Delete(PathSlot::of("lua/.luaurc")),
+        ScopeRule::RojoProject => Edit::Write {
+            slot: PathSlot::of("default.project.json"),
+            variant: 2,
+        },
+    }
+}
+
+#[test]
+fn every_scope_rule_is_needed() {
+    for rule in [
+        ScopeRule::PhpSet,
+        ScopeRule::ModulePaths,
+        ScopeRule::ModuleConfigs,
+        ScopeRule::RojoProject,
+    ] {
+        let mut edits = fitting_tree();
+        edits.extend([Edit::Publish, edit_needing(rule)]);
+        let difference = || first_difference(&edits, true, &mut BTreeSet::new());
+        assert_eq!(difference(), None, "{rule:?} enabled");
+        TEST_DISABLED_RULE.set(Some(rule));
+        let missed = difference();
+        TEST_DISABLED_RULE.set(None);
+        assert!(missed.is_some(), "nothing notices the loss of {rule:?}");
+    }
+}
+
+/// The rebuild stages everything; only the compared index lacks one input.
+#[test]
+fn every_staged_occurrence_kind_is_needed() {
+    for input in [
+        ResolverInput::ModulePath,
+        ResolverInput::PhpType,
+        ResolverInput::PhpImport,
+        ResolverInput::PhpParentCall,
+    ] {
+        let mut tree = Tree::new(true);
+        for edit in fitting_tree() {
+            apply(&mut tree, edit);
+        }
+        let mut rebuilt =
+            Store::open(&tree.store.root, &tree.directory.path().join("full")).unwrap();
+        rebuilt.index().unwrap();
+        TEST_UNSTAGED_INPUT.set(Some(input));
+        let indexed = tree.store.index();
+        TEST_UNSTAGED_INPUT.set(None);
+        let noticed =
+            indexed.is_err() || index_difference(&tree.store.conn, &rebuilt.conn).is_some();
+        assert!(noticed, "nothing notices the loss of {input:?}");
+        // The next complete pass must not depend on what that one missed.
+        tree.store
+            .conn
+            .execute(
+                "UPDATE meta SET value='stale' WHERE key='rows_contract'",
+                [],
+            )
+            .unwrap();
+        tree.write("extra.rs", "pub fn extra() {}\n");
+        tree.store.index().unwrap();
+        rebuilt.index().unwrap();
+        assert_eq!(index_difference(&tree.store.conn, &rebuilt.conn), None);
+    }
 }

@@ -5,7 +5,8 @@
 mod quarantine;
 mod space_reclamation;
 
-pub(super) use space_reclamation::reclaim_after_publish;
+pub(crate) use space_reclamation::keep_wal_on_close;
+pub(super) use space_reclamation::{reclaim_after_publish, reclaim_leftover_wal};
 
 use super::{cache_access, index_deadline, publish, schema};
 use crate::index_error::{IndexError, Result};
@@ -84,6 +85,7 @@ fn initialize(
         Some(deadline) => index_deadline::install(conn, deadline)?,
         None => conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?,
     }
+    keep_wal_on_close(conn)?;
     conn.execute_batch(WRITER_PRAGMAS)?;
     if !is_initialized(conn)? {
         let replaces_tables = holds_schema(conn)?;

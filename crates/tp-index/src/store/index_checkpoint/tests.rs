@@ -433,7 +433,11 @@ fn slices_that_end_while_looking_for_changes_still_require_maintenance() {
     fs::write(root.join("sample.rs"), "pub fn settled() {}\n").unwrap();
     store.index().unwrap();
     let expired = QueryDeadline::after(Duration::ZERO);
-    assert!(store.observe_before_preparing(&expired).is_err());
+    assert!(
+        store
+            .observe_before_preparing(&Default::default(), &expired)
+            .is_err()
+    );
     assert!(
         has_retained_stage(&cache),
         "the next slice counts its stalls"

@@ -52,11 +52,13 @@ const DOCUMENTS_FTS: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS main.documents U
 /// Plain rows for resolvers. `occurrences` holds only what one of them reads
 /// ([`super::stage_rows`]); `ordinal` is NULL on rows a resolver inserts.
 /// `restaged` lists the files whose bytes, extraction cache rows, and regions
-/// were staged because their published revision does not stand.
+/// were staged because their published revision does not stand; `standing` lists
+/// those whose published rows all stay, staged as a file and a module only.
 const STAGED_TABLES: &str = "CREATE TABLE IF NOT EXISTS definitions(id INTEGER PRIMARY KEY,file_id INTEGER NOT NULL REFERENCES files(id),name TEXT NOT NULL,kind TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,container TEXT);
      CREATE TABLE IF NOT EXISTS occurrences(id INTEGER PRIMARY KEY,file_id INTEGER NOT NULL REFERENCES files(id),ordinal INTEGER,name TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,role TEXT NOT NULL,target INTEGER,candidates TEXT NOT NULL,provenance TEXT NOT NULL);
      CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,name TEXT NOT NULL,expanded TEXT NOT NULL,body TEXT NOT NULL,path TEXT NOT NULL);
-     CREATE TABLE IF NOT EXISTS restaged(file_id INTEGER PRIMARY KEY);";
+     CREATE TABLE IF NOT EXISTS restaged(file_id INTEGER PRIMARY KEY);
+     CREATE TABLE IF NOT EXISTS standing(file_id INTEGER PRIMARY KEY);";
 
 const STAGED_INDEXES: &str =
     "CREATE INDEX IF NOT EXISTS definition_file_kind_span ON definitions(file_id,kind,start,end);

@@ -74,6 +74,7 @@ impl Store {
             results_cache: cache.clone(),
             cache,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Reader,
             query_deadline: Some(deadline),
         })
@@ -104,6 +105,7 @@ impl Store {
             results_cache: cache.clone(),
             cache,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Reader,
             query_deadline: None,
         })
@@ -141,7 +143,7 @@ pub fn needs_full_build(cache: &Path) -> bool {
         )?;
         conn.busy_timeout(READ_BUSY_TIMEOUT)?;
         let (_, generation) = published_state(&conn)?;
-        Ok(generation <= 0 || !super::index_pass::regions_current(&conn)?)
+        Ok(generation <= 0 || !super::published_contract::rows_current(&conn)?)
     })();
     examined.unwrap_or_else(|error| is_index_warming(&error))
 }

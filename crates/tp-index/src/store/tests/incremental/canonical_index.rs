@@ -58,7 +58,7 @@ pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<S
         ),
         (
             "regions",
-            "SELECT f.path||'|'||r.start||'|'||r.end||'|'||r.name||'|'||r.kind
+            "SELECT f.path||'|'||r.start||'|'||r.end||'|'||r.name||'|'||r.kind||'|'||coalesce(hex(r.content_key),'-')
              FROM regions r JOIN files f ON f.id=r.file_id"
                 .into(),
         ),

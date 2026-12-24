@@ -8,7 +8,7 @@ use super::scan_tally::ScanTally;
 use crate::index_error::Result;
 use crate::store::{Coverage, index_deadline};
 use rusqlite::{Connection, params};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -22,8 +22,16 @@ pub(in crate::store) struct PublishedFileRecord {
     pub(in crate::store) revision: Option<String>,
     pub(in crate::store) status: String,
     pub(in crate::store) bytes: u64,
+    /// Its facts hold a module path that the module resolver reads.
+    pub(super) module_references: bool,
     stat: Option<FileStat>,
     has_contents: bool,
+}
+
+/// A published file the walk no longer finds.
+pub(super) struct RemovedFile {
+    pub(super) path: String,
+    pub(super) had_source: bool,
 }
 
 /// How a pass obtains a file's bytes.
@@ -48,20 +56,24 @@ pub(in crate::store) struct ObservedFile {
     /// The stat to record; absent when racy or unreadable.
     pub(in crate::store) stat: Option<FileStat>,
     pub(in crate::store) published: Option<PublishedFileRecord>,
+    /// A reader found the stored rows of the published revision damaged.
+    pub(super) damaged: bool,
 }
 
 pub(in crate::store) struct TreeObservation {
     pub(in crate::store) files: Vec<ObservedFile>,
     pub(in crate::store) walk_failures: usize,
-    removed_paths: usize,
+    pub(super) removed: Vec<RemovedFile>,
 }
 
 impl TreeObservation {
     /// Walks `root` in path order, skipping `cache` and pruned build/VCS trees.
+    /// Files whose published revision is `damaged` are read again.
     pub(in crate::store) fn observe(
         previous: &Connection,
         root: &Path,
         cache: &Path,
+        damaged: &BTreeSet<String>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Self> {
         let pass_start = PassStart::now();
@@ -95,12 +107,16 @@ impl TreeObservation {
                 revision: None,
                 source: FileSource::Unreadable,
                 stat: None,
+                damaged: previous
+                    .as_ref()
+                    .and_then(|record| record.revision.as_ref())
+                    .is_some_and(|revision| damaged.contains(revision)),
                 published: previous,
             };
             match root.join(&file.relative).symlink_metadata() {
                 Ok(metadata) => {
                     let stat = FileStat::of(&metadata);
-                    if !file.reuse_published(&stat) {
+                    if file.damaged || !file.reuse_published(&stat) {
                         file.stat = (!stat.is_racy(pass_start)).then_some(stat);
                         file.length = metadata.len();
                         file.source = FileSource::Pending;
@@ -116,29 +132,31 @@ impl TreeObservation {
         Ok(Self {
             files,
             walk_failures,
-            removed_paths: published.len(),
+            removed: published
+                .into_iter()
+                .map(|(path, record)| RemovedFile {
+                    path,
+                    had_source: record.revision.is_some(),
+                })
+                .collect(),
         })
+    }
+
+    /// Whether the pass must publish even if the tree equals the publication.
+    pub(in crate::store) fn repairs_damage(&self) -> bool {
+        self.files.iter().any(|file| file.damaged)
     }
 
     /// The coverage and fingerprint the previous publication would record for
     /// this tree, when every file matches it; `None` when anything differs.
     pub(in crate::store) fn unchanged_tally(&self) -> Option<(Coverage, String)> {
-        if self.removed_paths > 0 {
+        if !self.removed.is_empty() {
             return None;
         }
         let mut tally = ScanTally::new();
         for file in &self.files {
             let published = file.published.as_ref()?;
-            let matches = match file.source {
-                FileSource::Published => true,
-                FileSource::Read(_) | FileSource::Unreadable => {
-                    published.revision == file.revision
-                        && published.bytes == file.length
-                        && (file.revision.is_some() || published.status == file.read_status)
-                }
-                FileSource::Pending => false,
-            };
-            if !matches || published.status == "cancelled" {
+            if !file.stands() {
                 return None;
             }
             tally.file(
@@ -201,6 +219,22 @@ impl StatRefresh {
 }
 
 impl ObservedFile {
+    /// Whether the published row, with a finished extraction, describes this file.
+    pub(super) fn stands(&self) -> bool {
+        self.published.as_ref().is_some_and(|published| {
+            let same = match self.source {
+                FileSource::Published => true,
+                FileSource::Read(_) | FileSource::Unreadable => {
+                    published.revision == self.revision
+                        && published.bytes == self.length
+                        && (self.revision.is_some() || published.status == self.read_status)
+                }
+                FileSource::Pending => false,
+            };
+            same && !self.damaged && published.status != "cancelled"
+        })
+    }
+
     /// Takes the published revision when the recorded stat still matches.
     fn reuse_published(&mut self, stat: &FileStat) -> bool {
         let Some(published) = self.published.as_ref() else {
@@ -233,10 +267,9 @@ impl ObservedFile {
         let FileSource::Read(source) = &self.source else {
             return;
         };
-        let stands = self
-            .published
-            .as_ref()
-            .is_some_and(|published| published.has_contents && published.revision == self.revision);
+        let stands = self.published.as_ref().is_some_and(|published| {
+            !self.damaged && published.has_contents && published.revision == self.revision
+        });
         if stands {
             self.source = FileSource::Published;
         } else if source.len() <= *budget {
@@ -284,7 +317,7 @@ fn published_records(previous: &Connection) -> Result<HashMap<String, PublishedF
     let mut records = HashMap::with_capacity(count.try_into()?);
     let mut statement = previous.prepare(
         "SELECT f.path,f.revision,f.status,f.bytes,f.stat_size,f.stat_mtime_ns,f.stat_ctime_ns,
-                f.stat_inode,f.stat_device,c.revision IS NOT NULL
+                f.stat_inode,f.stat_device,c.revision IS NOT NULL,f.module_references
          FROM files f LEFT JOIN contents c ON c.revision=f.revision",
     )?;
     let mut rows = statement.query([])?;
@@ -297,6 +330,7 @@ fn published_records(previous: &Connection) -> Result<HashMap<String, PublishedF
                 bytes: row.get::<_, i64>(3)?.try_into()?,
                 stat: FileStat::from_row(row, 4)?,
                 has_contents: row.get(9)?,
+                module_references: row.get(10)?,
             },
         );
     }

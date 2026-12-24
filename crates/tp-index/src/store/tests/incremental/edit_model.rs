@@ -3,6 +3,7 @@
 //! subsequence of an edit sequence is an edit sequence too.
 use super::Tree;
 use super::edit_templates::{NAMES, flood, template};
+use super::edit_upkeep;
 use std::fmt;
 
 /// Files a sequence may touch; sibling names straddle `/` so component order
@@ -53,6 +54,11 @@ impl fmt::Debug for PathSlot {
 }
 
 impl PathSlot {
+    pub(super) fn of(path: &str) -> Self {
+        let slot = PATHS.iter().position(|known| *known == path);
+        Self(slot.expect("a path of the tree") as u8)
+    }
+
     fn path(self) -> &'static str {
         PATHS[usize::from(self.0)]
     }
@@ -89,8 +95,27 @@ pub(super) enum Edit {
     },
     /// Ignores one path, or none when it already is.
     ToggleIgnore(PathSlot),
+    /// Leaves the facts an older extractor would have published.
+    AgeExtraction,
+    /// Runs a slice that ends after retaining this many extractions.
+    Interrupt(u8),
+    /// Damages stored rows of the file and reports it, as a query does.
+    Damage {
+        slot: PathSlot,
+        facts: bool,
+    },
     /// Ends a batch: index incrementally and compare with a rebuild.
     Publish,
+}
+
+/// Every file in the variant that fits the others.
+pub(super) fn fitting_tree() -> Vec<Edit> {
+    (0..PATHS.len() as u8)
+        .map(|slot| Edit::Write {
+            slot: PathSlot(slot),
+            variant: 0,
+        })
+        .collect()
 }
 
 /// SplitMix64: a seed names one sequence on every platform.
@@ -123,7 +148,7 @@ impl EditGenerator {
     }
 
     fn edit(&mut self) -> Edit {
-        match self.next(24) {
+        match self.next(28) {
             0..=8 => Edit::Write {
                 slot: self.slot(),
                 variant: self.variant(),
@@ -149,6 +174,12 @@ impl EditGenerator {
                 name: self.next(NAMES.len()) as u8,
             },
             20 => Edit::ToggleIgnore(self.slot()),
+            21 => Edit::AgeExtraction,
+            22 => Edit::Interrupt(self.next(6) as u8),
+            23..=24 => Edit::Damage {
+                slot: self.slot(),
+                facts: self.next(2) == 0,
+            },
             _ => Edit::Publish,
         }
     }
@@ -222,6 +253,9 @@ pub(super) fn apply(tree: &mut Tree, edit: Edit) {
             };
             tree.write(IGNORE_FILE, next.as_bytes());
         }
+        Edit::AgeExtraction => edit_upkeep::age_extraction(tree),
+        Edit::Interrupt(files) => edit_upkeep::interrupted_slice(tree, usize::from(files)),
+        Edit::Damage { slot, facts } => edit_upkeep::damage(tree, slot.path(), facts),
         Edit::Publish => {}
     }
 }

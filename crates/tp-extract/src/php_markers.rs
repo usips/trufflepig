@@ -79,6 +79,12 @@ pub(crate) fn encode(
     }
 }
 
+/// Whether `relationship` marks a literal `parent::method()` call.
+pub fn is_parent_call(relationship: &Relationship) -> bool {
+    relationship.kind == RelationshipKind::PhpMarker
+        && decode_payload(&relationship.provenance) == Some(Marker::ParentCall)
+}
+
 #[cfg(test)]
 pub(crate) fn is_marker(relationship: &Relationship) -> bool {
     relationship.kind == MARKER_KIND

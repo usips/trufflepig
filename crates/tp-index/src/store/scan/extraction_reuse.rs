@@ -15,8 +15,8 @@ pub(in crate::store) const EXTRACTION_CONTRACT_REVISION: u32 = 7;
 /// Locked `tree-sitter*` package versions, extracted from `Cargo.lock` by `build.rs`.
 const GRAMMAR_VERSIONS: &str = env!("TRUFFLEPIG_GRAMMAR_VERSIONS");
 
-/// Keys durable extractions on the extraction contract and grammar crate
-/// versions only, so unrelated dependency changes keep cached facts.
+/// Keys durable extractions on the extraction contract, their encoding, and
+/// grammar crate versions only, so unrelated dependency changes keep cached facts.
 pub(crate) fn extraction_cache_version() -> i64 {
     let mut version = blake3::Hasher::new();
     version.update(b"trufflepig-extraction-cache-v2");

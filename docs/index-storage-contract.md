@@ -45,9 +45,15 @@ quarantine, never by repair:
   previous one, so at most one corrupt copy is retained.
 - When an unbounded pass fails this way and `PRAGMA quick_check` confirms the
   live index is damaged, the pass quarantines it under its lease and returns the
-  error; the next pass rebuilds. Bounded slices only report the error. A pass that
-  reads damaged `contents` does the same, because no other copy of those bytes exists.
+  error; the next pass rebuilds. Bounded slices only report the error. A pass that needs
+  damaged `contents` which no file on disk still matches does the same.
 - A held lease leaves a corrupt file in place; its writer recovers it.
+
+One damaged row does not cost the index. A reader extracts again from damaged facts, and takes
+damaged `contents` from the file on disk while its hash matches; otherwise it drops that file's
+hits and names it in `unsearched_paths` and `damaged_files`. Either way it records the revision
+and asks for a pass (`crates/tp-index/src/store/republish_request.rs`). A pass replaces the rows of recorded
+revisions and forgets them once it has published, so a failed or killed pass repairs nothing but loses nothing.
 
 Selected-cache refusals (read-only or unopenable caches) are separate; see
 `crates/tp-index/src/store/cache_access.rs`. Retained checkpoint corruption follows
@@ -73,31 +79,36 @@ index content.
 
 ## Staged build
 
-Each pass stages into `stage-*/index.sqlite3` with `journal_mode=OFF` and
-`synchronous=OFF`; any failure discards the directory. Staged tables are loaded
-without secondary indexes, and staged documents are plain rows rather than FTS.
-Staged file ids follow walk order exactly as in a full rebuild, because the PHP
-resolvers order by row id. Module candidates follow paths, and provenance names
-classes and add-ons by content, so neither depends on row ids. Every file's definitions
-are staged, but only the occurrences a resolver reads: whole PHP files, and `require`,
-`import_path`, and `include` elsewhere (`crates/tp-index/src/store/scan/fact_rows.rs`). Calls are
-not staged. Bytes, extraction cache rows, and regions are staged
-only for files listed in the staged-only `restaged` table: a new or changed
-revision, or every file when the live `regions_contract` meta differs from
-`crates/tp-index/src/store/regions.rs:contract`. Published bytes of the other revisions are then
-copied from the live index, so resolvers read the complete tree. The pass creates
-the secondary indexes after the scan and before resolution. Inserts reuse
-statements compiled once per connection.
+Each pass stages into `stage-*/index.sqlite3` with `journal_mode=OFF` and `synchronous=OFF`; any failure discards the
+directory. Staged tables are loaded without secondary indexes, and staged documents are plain rows rather than FTS.
+Staged file ids follow walk order exactly as in a full rebuild, because the PHP resolvers order by row id. Module
+candidates follow paths, and provenance names classes and add-ons by content, so neither depends on row ids. Files
+outside the [update scope](#update-scope) are staged as a `files` row and a module definition only, and listed in
+`standing`. The others stage their definitions and the occurrences a resolver reads: PHP types, imports, and `parent::` calls, and `require`,
+`import_path`, and `include` elsewhere (`crates/tp-index/src/store/scan/fact_rows.rs`). Calls are not staged. Bytes,
+extraction cache rows, and regions are staged only for files listed in `restaged`: a new or changed revision, or every
+file when the live `regions_contract` meta differs from `crates/tp-index/src/store/regions.rs:contract`. Published
+bytes that resolvers read, module configuration and staged PHP input, are copied from the live index
+(`scan/resolver_sources.rs`). The pass creates the secondary indexes after the scan and before resolution. Inserts
+reuse statements compiled once per connection.
 
-## Cross-file resolution
+## Update scope
 
-Resolution is global: module and include targets, and PHP inheritance, XenForo
-extensions, and parent projections read other files' definitions and bytes, and the PHP
-resolvers share one derived-fact budget, so an
-edit to one file can change rows stored for any other. Each staged pass therefore
-runs every resolver over the complete staged tree, exactly as a full rebuild does,
-and publication compares results instead of predicting dependents. Tracking
-dependents would duplicate each resolver's lookup rules and drift with them.
+A row stored for one file can depend on others only through a resolver, so a pass stages the files that changed and
+the sets their changes reach (`crates/tp-index/src/store/scan/update_scope.rs`):
+
+- Module rows depend on which paths hold a readable source file and on configuration. When a path gains or loses its
+  module, or a `tsconfig.json`, `jsconfig.json`, `.luaurc`, `trufflepig.json`, or the Rojo project it names changes,
+  every file with `files.module_references` is in scope. A module keeps its id while its path stands.
+- PHP and XenForo rows depend on the whole set of PHP files and add-on metadata, which share one derived-fact budget.
+  A change to any member puts all of them in scope.
+- Global name candidates are derived when read, so they need nothing here.
+- Every file is in scope when nothing is published, when `regions_contract` or `rows_contract` differs from this
+  build's (`published_contract.rs`), or when the fingerprint differs without a visible change.
+
+Resolvers run over the staged files exactly as in a full rebuild. Another input to a resolver needs another rule:
+`tests/incremental/random_equivalence.rs` compares random edits with rebuilds and shows that each rule is needed.
+A file whose rows a reader [reported as damaged](#corruption-recovery) counts as changed.
 
 ## Publication storage
 
@@ -113,7 +124,8 @@ Publication writes the difference between staged and live rows
 - Regions and their FTS documents of restaged and removed files are deleted by
   rowid and reinserted under fresh ids.
 - Bytes are added for restaged revisions and dropped once no file references them;
-  extraction cache rows keep exactly the current version's rows for current files.
+  facts of superseded files go once no file shares them, and a pass over every file
+  keeps exactly the current version's rows for current files.
 
 The result is the full rebuild's rows up to row ids, stat columns, and row order.
 Foreign keys are off inside the transaction, which writes files and their rows
@@ -126,8 +138,8 @@ automerge bounds segment counts in between.
 After a committed publication the writer reclaims space, best effort:
 `PRAGMA incremental_vacuum` returns free pages to the filesystem, then
 `wal_checkpoint(TRUNCATE)` runs without waiting on its busy handler. A reader on
-an older snapshot leaves the WAL in place; `journal_size_limit` (64 MiB) trims it
-at a later reset. A bounded slice skips reclamation once its deadline expires.
+an older snapshot leaves the WAL in place; the next pass truncates it, because closing a
+writer never does: that would refuse readers until it ends. A bounded slice skips reclamation once its deadline expires.
 
 ## Connections
 

@@ -2,12 +2,11 @@
 //! resumes must publish those files as a pass without an interruption would.
 use super::Tree;
 use super::canonical_index::index_difference;
-use crate::store::facts::encode_extraction;
+use super::edit_upkeep::age_extraction;
 use crate::store::index_checkpoint::TEST_SAVE_BUDGET;
 use crate::store::{Store, is_index_warming};
 use rusqlite::params;
 use std::time::Duration;
-use tp_extract::{Extraction, ExtractionStatus, SourceLanguage};
 use tp_kernel::coded_error::{ErrorChain, ErrorCode};
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -21,31 +20,6 @@ fn published() -> Tree {
     tree.write("c.rs", "fn other() { first(); }\n");
     tree.store.index().unwrap();
     tree
-}
-
-/// Leaves every facts row as an older extractor would have: another version,
-/// and no occurrences or definitions.
-fn age_extraction(store: &Store) {
-    let older = encode_extraction(&Extraction {
-        language: SourceLanguage::TypeScript,
-        status: ExtractionStatus::Complete,
-        ..Extraction::default()
-    });
-    store
-        .conn
-        .execute(
-            "UPDATE extraction_cache SET version=version-1,facts=?1",
-            [older],
-        )
-        .unwrap();
-    store
-        .conn
-        .execute_batch(
-            "DELETE FROM name_files;
-             DELETE FROM definition_rows WHERE id<>(id|131071);",
-        )
-        .unwrap();
-    expect_staged_pass(store);
 }
 
 /// The next pass cannot take the unchanged-tree shortcut.
@@ -113,7 +87,7 @@ fn a_pass_that_runs_out_of_time_preserves_the_previous_publication() {
 fn a_resumed_extractor_upgrade_publishes_every_file_it_had_extracted() {
     for retained in 1..3 {
         let mut tree = published();
-        age_extraction(&tree.store);
+        age_extraction(&tree);
         interrupt_after(&mut tree, retained);
         tree.store.index().unwrap();
         assert_like_a_rebuild(&tree);
@@ -139,7 +113,7 @@ fn a_resumed_pass_repairs_the_damaged_facts_it_had_extracted() {
 #[test]
 fn a_pass_after_publication_restages_no_unchanged_file() {
     let mut tree = published();
-    age_extraction(&tree.store);
+    age_extraction(&tree);
     interrupt_after(&mut tree, 1);
     tree.store.index().unwrap();
     // Restaged regions get fresh ids.

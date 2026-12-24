@@ -40,7 +40,7 @@ struct ResolvedOccurrences {
 pub(super) fn write(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
     let staged = file_ids(tx, "SELECT DISTINCT file_id FROM staged.relationships")?;
     let live = file_ids(tx, "SELECT DISTINCT file_id FROM main.relationships")?;
-    for file in &diff.files {
+    for file in diff.files.iter().filter(|file| !file.standing) {
         if staged.contains(&file.id) || live.contains(&file.live_id) {
             write_relationships(tx, file.live_id, staged_relationships(tx, diff, file)?)?;
         }
@@ -50,7 +50,7 @@ pub(super) fn write(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
         tx,
         "SELECT DISTINCT file_id FROM main.occurrence_resolutions",
     )?;
-    for file in &diff.files {
+    for file in diff.files.iter().filter(|file| !file.standing) {
         if !staged.contains(&file.id) && !live.contains(&file.live_id) {
             continue;
         }

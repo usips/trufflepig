@@ -115,6 +115,9 @@ fn connection(cache: &Path, filename: &str, writable: bool) -> Result<Connection
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let conn = Connection::open_with_flags(cache.join(filename), flags)?;
+    if writable {
+        crate::store::keep_wal_on_close(&conn)?;
+    }
     conn.busy_timeout(Duration::from_millis(10))?;
     let deadline = Instant::now() + SQL_BUDGET;
     conn.progress_handler(1000, Some(move || Instant::now() >= deadline))?;

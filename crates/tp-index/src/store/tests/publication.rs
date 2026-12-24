@@ -334,6 +334,7 @@ fn publication_copies_staged_columns_by_name() {
              CREATE TABLE documents(path TEXT,body TEXT,expanded TEXT,name TEXT,id INTEGER PRIMARY KEY);
              CREATE TABLE extraction_cache(facts BLOB,version INTEGER,grammar TEXT,revision TEXT);
              CREATE TABLE restaged(file_id INTEGER PRIMARY KEY);
+             CREATE TABLE standing(file_id INTEGER PRIMARY KEY);
              INSERT INTO contents VALUES(x'6162',4,3,'REVISION');
              INSERT INTO files VALUES(9,8,7,6,2,2,'read','rust','REVISION','lib.rs',1);
              INSERT INTO definitions VALUES(NULL,2,0,'function','a',1,131072);

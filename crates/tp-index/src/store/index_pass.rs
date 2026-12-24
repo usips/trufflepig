@@ -6,20 +6,19 @@ mod change_check;
 
 use super::index_checkpoint::IndexCheckpoint;
 use super::live_index::WriterLease;
+use super::published_contract::{regions_current, rows_current};
+use super::staged_build::open_staged;
 use super::{
     Coverage, Publication, Store, index_checkpoint, index_deadline, live_index, php_resolver,
-    publish, regions, scan, schema,
+    publish, republish_request, scan, schema,
 };
 use crate::index_error::{IndexContext, IndexError, Result};
 use change_check::{ObservedTree, PreparationNeed};
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::BTreeSet;
 use std::time::Instant;
 use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
-
-/// The staged build is discarded on failure, so it keeps no journal and never syncs.
-const STAGED_PRAGMAS: &str =
-    "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-4096;";
 
 impl Store {
     /// Stages and publishes while `writer_lock` holds the writer lease. A
@@ -32,7 +31,11 @@ impl Store {
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
         let _lease = WriterLease::locked(writer_lock);
-        let result = self.index_pass(resolve_staged, deadline);
+        let damaged = republish_request::damaged_revisions(&self.cache);
+        let result = self.index_pass(resolve_staged, &damaged, deadline);
+        if matches!(result, Ok(Some(_))) {
+            republish_request::clear_repaired(&self.cache, &damaged);
+        }
         if let Err(error) = &result
             && deadline.is_none()
             && (error.is_damaged_contents()
@@ -57,12 +60,13 @@ impl Store {
     fn index_pass(
         &mut self,
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
+        damaged: &BTreeSet<String>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
         let slice_started = Instant::now();
         let observed = match deadline {
             Some(deadline) if !index_checkpoint::has_retained_stage(&self.cache) => {
-                match self.observe_before_preparing(deadline)? {
+                match self.observe_before_preparing(damaged, deadline)? {
                     PreparationNeed::Unchanged(coverage) => return Ok(Some(coverage)),
                     PreparationNeed::Changed(observed) => Some(*observed),
                 }
@@ -91,7 +95,7 @@ impl Store {
         } = match observed {
             Some(observed) => observed,
             None => self
-                .observe_tree(deadline)
+                .observe_tree(damaged, deadline)
                 .map_err(|error| interrupted(&mut checkpoint, deadline, error))?,
         };
         if let Some((coverage, scan_fingerprint)) = observation.unchanged_tally()
@@ -100,6 +104,7 @@ impl Store {
                 .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
         {
             checkpoint.mark_complete()?;
+            live_index::reclaim_leftover_wal(&self.conn, &self.cache, deadline)?;
             return Ok(Some(coverage));
         }
         let use_checkpoint = deadline.is_some() || checkpoint.has_retained_facts();
@@ -114,11 +119,14 @@ impl Store {
         let staged_path = directory.path().join(live_index::INDEX_NAME);
         let regions_current = regions_current(&self.conn)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-        let live_index = self.cache.join(live_index::INDEX_NAME);
+        let published = self
+            .published_state()
+            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+        let repairs_damage = observation.repairs_damage();
         let inputs = scan::StageInputs {
             root: &self.index_root,
-            live_index: &live_index,
             regions_current,
+            published,
         };
         let (coverage, scan_fingerprint, stat_refresh) = if use_checkpoint {
             index_checkpoint::stage(
@@ -136,9 +144,10 @@ impl Store {
         let fingerprint =
             scan::resolved_fingerprint(&scan_fingerprint, php_resolver::SHARED_RESOLVER_REVISION);
         let capture_completed_ms = publish::timestamp_ms()?.max(capture_started_ms);
-        if self
-            .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &stat_refresh)
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
+        if !repairs_damage
+            && self
+                .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &stat_refresh)
+                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
         {
             checkpoint.mark_complete()?;
             return Ok(Some(coverage));
@@ -211,6 +220,13 @@ impl Store {
             .context("index published; clearing its preparation failed")
     }
 
+    fn published_state(&self) -> Result<scan::PublishedState> {
+        Ok(scan::PublishedState {
+            rows_current: rows_current(&self.conn)?,
+            walk_failures: self.coverage()?.walk_failures,
+        })
+    }
+
     fn next_publication_identity(&self) -> Result<(String, i64)> {
         let index_epoch = self.conn.query_row(
             "SELECT value FROM meta WHERE key='index_epoch'",
@@ -219,38 +235,6 @@ impl Store {
         )?;
         Ok((index_epoch, self.generation()? + 1))
     }
-}
-
-/// Whether the live regions were built by this binary's region construction.
-pub(super) fn regions_current(conn: &Connection) -> Result<bool> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key='regions_contract'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(stored.is_some_and(|stored| stored == regions::contract()))
-}
-
-/// Creates the disposable staged database inside a fresh `stage-*` directory.
-fn open_staged(
-    cache: &std::path::Path,
-    deadline: Option<&QueryDeadline>,
-) -> Result<(tempfile::TempDir, Connection)> {
-    let directory = tempfile::Builder::new()
-        .prefix("stage-")
-        .tempdir_in(cache)?;
-    let staged = Connection::open(directory.path().join(live_index::INDEX_NAME))?;
-    if let Some(deadline) = deadline {
-        index_deadline::install(&staged, deadline)?;
-    }
-    staged.execute_batch(STAGED_PRAGMAS)?;
-    schema::create_staged(&staged)?;
-    if let Some(deadline) = deadline {
-        index_deadline::check(deadline)?;
-    }
-    Ok((directory, staged))
 }
 
 /// Fails the pass once a bounded slice's deadline has expired.

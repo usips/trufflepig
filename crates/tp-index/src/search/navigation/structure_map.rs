@@ -6,7 +6,7 @@
 use crate::{
     index_error::Result,
     results::{Hit, MAX_HITS, ResultSet},
-    search::{BoundPathFilter, HitRowReader, PathFilter, snippets},
+    search::{BoundPathFilter, HitRowReader, PathFilter, leave_out_unreadable, snippets},
     store::Store,
 };
 use rusqlite::params;
@@ -40,7 +40,8 @@ pub fn map(store: &Store, path: &str) -> Result<ResultSet> {
         )
         .into();
     }
-    let truncated = hits.len() > MAX_HITS;
+    let mut truncated = hits.len() > MAX_HITS;
+    truncated |= leave_out_unreadable(store, &mut hits, &mut coverage);
     hits.truncate(MAX_HITS);
     snippets::attach(store, &[], &mut hits)?;
     snapshot.commit()?;

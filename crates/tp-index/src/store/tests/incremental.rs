@@ -5,11 +5,12 @@ mod cut_parent_lists;
 mod edit_model;
 mod edit_shrink;
 mod edit_templates;
+mod edit_upkeep;
 mod interrupted_passes;
 mod random_equivalence;
 
 use super::*;
-use crate::store::scan::{TEST_PASS_START_SKEW_NS, TEST_SOURCE_READS};
+use crate::store::scan::{TEST_PASS_START_SKEW_NS, TEST_SCOPED_FILES, TEST_SOURCE_READS};
 use canonical_index::assert_same_index;
 use std::time::{Duration, SystemTime};
 
@@ -529,4 +530,36 @@ fn an_unrelated_file_does_not_rewrite_inheritance_rows() {
     tree.write("a.rs", "pub fn first() {}\npub fn second() {}\n");
     tree.store.index().unwrap();
     assert_eq!(rows(&tree), before);
+}
+
+#[test]
+fn a_pass_stages_only_files_its_changes_can_reach() {
+    let mut tree = Tree::new(true);
+    tree.write("a.rs", "pub fn alpha() {}\n");
+    tree.write("b.rs", "pub fn beta() { alpha(); }\n");
+    tree.write("web/main.ts", "import { helper } from './util';\n");
+    tree.write("web/util.ts", "export function helper() {}\n");
+    tree.write("php/Base.php", BASE_PHP);
+    tree.write("php/Child.php", CHILD_PHP);
+    tree.write("notes.txt", "free text\n");
+    tree.check("initial");
+    let staged = |tree: &mut Tree, step: &str| -> usize {
+        TEST_SCOPED_FILES.set(0);
+        tree.store.index().unwrap();
+        let staged = TEST_SCOPED_FILES.get();
+        tree.check(step);
+        staged
+    };
+    tree.write("a.rs", "// moved\npub fn renamed() {}\n");
+    assert_eq!(staged(&mut tree, "rust edit"), 1);
+    tree.write("web/util.ts", "// moved\nexport function other() {}\n");
+    assert_eq!(staged(&mut tree, "module edit"), 1);
+    tree.write("c.rs", "pub fn gamma() {}\n");
+    assert_eq!(staged(&mut tree, "new module path and its importers"), 2);
+    tree.write("tsconfig.json", "{}");
+    assert_eq!(staged(&mut tree, "new configuration and importers"), 2);
+    tree.write("php/Base.php", BASE_PHP.replace("run()", "execute()"));
+    assert_eq!(staged(&mut tree, "PHP set"), 2);
+    tree.remove("notes.txt");
+    assert_eq!(staged(&mut tree, "text removal"), 0);
 }

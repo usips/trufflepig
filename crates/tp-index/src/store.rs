@@ -22,6 +22,7 @@ mod module_resolver;
 mod occurrence_lookup;
 mod php_resolver;
 mod publish;
+mod published_contract;
 mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
@@ -32,6 +33,7 @@ mod republish_request;
 mod scan;
 mod schema;
 pub mod seed;
+mod staged_build;
 #[cfg(test)]
 mod tests;
 mod worktree_seed_source;
@@ -46,6 +48,7 @@ pub(crate) use contents::ContentReader;
 #[cfg(all(test, feature = "semantic"))]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
+pub(crate) use contents::undamaged;
 #[cfg(test)]
 pub(crate) use facts::MAX_CANDIDATES;
 pub(crate) use file_facts::call_edges;
@@ -70,6 +73,7 @@ use tp_runtime::query_deadline::QueryDeadline;
 pub use worktree_seed_source::linked_worktree_main_checkout;
 
 pub use index_deadline::{INLINE_MAINTENANCE_MAX, inline_maintenance_deadline};
+pub(crate) use live_index::keep_wal_on_close;
 
 const INDEX_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -144,7 +148,17 @@ pub struct Store {
     results_cache: PathBuf,
     query_deadline: Option<QueryDeadline>,
     result_sets: std::cell::OnceCell<ResultSetStore>,
+    /// Files whose stored bytes a query could not read, until it reports them.
+    unreadable: std::cell::RefCell<Vec<UnreadableFile>>,
     access: StoreAccess,
+}
+
+/// A published file whose stored bytes are damaged and not on disk either.
+pub(crate) struct UnreadableFile {
+    pub(crate) path: Box<str>,
+    pub(crate) revision: Box<str>,
+    /// Its facts are lost too, so the query produced no hit for it.
+    pub(crate) skipped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,8 +207,26 @@ impl Store {
             cache,
             query_deadline: deadline,
             result_sets: std::cell::OnceCell::new(),
+            unreadable: std::cell::RefCell::default(),
             access: StoreAccess::Writer,
         })
+    }
+
+    pub(crate) fn note_unreadable(&self, path: &str, revision: &str, skipped: bool) {
+        let mut unreadable = self.unreadable.borrow_mut();
+        let known = |file: &&mut UnreadableFile| &*file.path == path && &*file.revision == revision;
+        match unreadable.iter_mut().find(known) {
+            Some(file) => file.skipped |= skipped,
+            None => unreadable.push(UnreadableFile {
+                path: path.into(),
+                revision: revision.into(),
+                skipped,
+            }),
+        }
+    }
+
+    pub(crate) fn take_unreadable(&self) -> Vec<UnreadableFile> {
+        self.unreadable.take()
     }
 
     /// The root this index describes; differs from `root` for a worktree view.

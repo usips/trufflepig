@@ -10,7 +10,7 @@ use super::{
 use crate::{
     index_error::Result,
     results::Hit,
-    store::{Store, read_content},
+    store::{Store, read_content, undamaged},
 };
 use rusqlite::params;
 use std::collections::HashSet;
@@ -118,7 +118,7 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
     let Some(revision) = import.revision() else {
         return Ok(None);
     };
-    let bytes = read_content(&store.conn, revision)?;
+    let bytes = undamaged(read_content(&store.conn, revision))?;
     let Some(bytes) = bytes.filter(|bytes| import.end_usize() <= bytes.len()) else {
         return Ok(None);
     };

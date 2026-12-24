@@ -2,6 +2,7 @@
 use crate::index_error::Result;
 use crate::store::{Coverage, Store, index_checkpoint, php_resolver, publish, scan};
 use rusqlite::OptionalExtension;
+use std::collections::BTreeSet;
 use tp_runtime::query_deadline::QueryDeadline;
 
 pub(in crate::store) struct ObservedTree {
@@ -15,28 +16,34 @@ pub(in crate::store) enum PreparationNeed {
 }
 
 impl Store {
-    pub(super) fn observe_tree(&self, deadline: Option<&QueryDeadline>) -> Result<ObservedTree> {
+    pub(super) fn observe_tree(
+        &self,
+        damaged: &BTreeSet<String>,
+        deadline: Option<&QueryDeadline>,
+    ) -> Result<ObservedTree> {
         Ok(ObservedTree {
             capture_started_ms: publish::timestamp_ms()?,
             observation: scan::TreeObservation::observe(
                 &self.conn,
                 &self.index_root,
                 &self.cache,
+                damaged,
                 deadline,
             )?,
         })
     }
 
     /// Looks for changes before creating a preparation database, which an unchanged
-    /// tree never uses. A slice that ends here leaves an empty stage, so the next
+    /// tree without `damaged` rows never uses. A slice that ends here leaves an empty stage, so the next
     /// one prepares first and counts toward required maintenance.
     pub(in crate::store) fn observe_before_preparing(
         &self,
+        damaged: &BTreeSet<String>,
         deadline: &QueryDeadline,
     ) -> Result<PreparationNeed> {
         let looked = (|| {
             index_checkpoint::cleanup_stale_stages(&self.cache, Some(deadline))?;
-            let observed = self.observe_tree(Some(deadline))?;
+            let observed = self.observe_tree(damaged, Some(deadline))?;
             if let Some((coverage, scan_fingerprint)) = observed.observation.unchanged_tally()
                 && self.is_unchanged_and_refresh(
                     &scan_fingerprint,

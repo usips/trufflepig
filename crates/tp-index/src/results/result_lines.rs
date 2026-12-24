@@ -217,6 +217,7 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
     }
     for (key, label) in [
         ("live_read_failures", "read_error"),
+        ("damaged_files", "damaged_contents"),
         ("live_walk_failures", "walk_error"),
         ("live_unscanned_files", "unread_at_deadline"),
     ] {

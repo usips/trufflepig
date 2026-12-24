@@ -181,6 +181,14 @@ struct AddonOwner {
     definition_id: i64,
 }
 
+/// The same paths as `metadata_file_count`'s patterns.
+pub(super) fn is_metadata_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.strip_prefix("src/addons/").is_some_and(|tail| {
+        tail.ends_with("/addon.json") || tail.ends_with("/_data/class_extensions.xml")
+    })
+}
+
 fn metadata_file_count(transaction: &Transaction<'_>) -> Result<usize> {
     let count: i64 = transaction.query_row(
         "SELECT count(*) FROM files WHERE path LIKE 'src/addons/%/addon.json' OR path LIKE 'src/addons/%/!_data/class_extensions.xml' ESCAPE '!'",

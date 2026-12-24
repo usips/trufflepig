@@ -9,8 +9,8 @@ use crate::{
     index_error::Result,
     results::{self, DefinitionTarget, MAX_HITS, ResultSet},
     search::{
-        BoundPathFilter, HitColumns, HitRowReader, Query, path_class::is_test_path,
-        qualified_name::QualifiedName, snippets,
+        BoundPathFilter, HitColumns, HitRowReader, Query, leave_out_unreadable,
+        path_class::is_test_path, qualified_name::QualifiedName, snippets, unless_unreadable,
     },
     store::{OccurrenceLookup, Store},
 };
@@ -142,6 +142,10 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         )?;
         update_reference_counts(&hits, &mut coverage);
     }
+    if leave_out_unreadable(store, &mut hits, &mut coverage) {
+        truncated = true;
+        update_reference_counts(&hits, &mut coverage);
+    }
     snapshot.commit()?;
     Ok(ResultSet {
         generation,
@@ -178,12 +182,17 @@ fn collect_priority_sites(
     let mut files = 0usize;
     for file in lookup.files(&paths.sql_clause("f.path"), &query.language)? {
         let counted = total;
-        for occurrence in lookup.sites(&file)? {
+        let Some(sites) = unless_unreadable(store, &file, lookup.sites(&file))? else {
+            continue;
+        };
+        for occurrence in sites {
             if !filter.accepts(&occurrence)? {
                 continue;
             }
             if name.is_qualified() {
-                match owners.judge(&file, &occurrence, || hit_rows.source(&file.revision))? {
+                match owners.judge(&file, &occurrence, || {
+                    hit_rows.source(&file.path, &file.revision)
+                })? {
                     SiteOwner::Named => {}
                     SiteOwner::Other => continue,
                     SiteOwner::Unknown => {
