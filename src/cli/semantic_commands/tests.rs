@@ -27,7 +27,10 @@ fn preparation_wait_checks_for_a_listening_daemon() -> Result<()> {
     let cache = tp_test_support::try_scratch_dir()?;
     let listener = std::os::unix::net::UnixListener::bind(cache.path().join("daemon.sock"))?;
     assert!(tp_runtime::daemon_transport::running(cache.path()));
-    drop(listener);
+    // A child between fork and exec holds a copy of the descriptor.
+    let inherited = listener.try_clone()?;
+    tp_test_support::abandon_listener(listener);
     assert!(!tp_runtime::daemon_transport::running(cache.path()));
+    drop(inherited);
     Ok(())
 }

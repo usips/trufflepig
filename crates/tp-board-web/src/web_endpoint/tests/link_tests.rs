@@ -48,7 +48,7 @@ fn web_link_refuses_stale_endpoint_and_database_mismatch() {
     let address = listener.local_addr().unwrap();
     publish(&runtime, address, &config.db_path).unwrap();
     BoardWebToken::rotate_at(&runtime.join("board-web.token")).unwrap();
-    drop(listener);
+    tp_test_support::abandon_listener(listener);
     let stale = link_at(&runtime, &config, None).unwrap_err();
     assert!(
         stale
