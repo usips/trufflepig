@@ -7,7 +7,7 @@ mod tests;
 use super::super::{
     BoardHost,
     board_wait::{inbox_has_events, waiter_transient},
-    board_writer::{BoardHostBackendAccess, check_deadline, lock_before},
+    board_writer::{BoardHostBackendAccess, check_deadline},
 };
 use super::scope_read_repo_key;
 use crate::{

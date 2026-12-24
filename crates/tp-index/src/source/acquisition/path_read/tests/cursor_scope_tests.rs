@@ -1,4 +1,4 @@
-use super::{blocked_cache, page, source_bytes, test_directory};
+use super::{blocked_cache, cut_page, page, source_bytes, test_directory};
 use crate::{source::show, store::Store};
 use serde_json::Value;
 use std::{
@@ -17,7 +17,7 @@ fn stateless_cursor_accepts_canonical_root_alias_and_rejects_another_root() {
     fs::write(root.join("src.rs"), &bytes).unwrap();
     let cache = blocked_cache(directory.path());
     let first_store = Store::unpublished(&root, &cache).unwrap();
-    let cursor = page(&first_store, "path:src.rs")["next"]
+    let cursor = cut_page(&first_store, "path:src.rs")["next"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -52,7 +52,7 @@ fn raw_spaced_path_keeps_one_canonical_display_in_saved_and_stateless_pages() {
 
     let saved_cache = directory.path().join("saved-cache");
     let saved_store = Store::unpublished(&root, &saved_cache).unwrap();
-    let saved_first = page(&saved_store, "path:src file.rs");
+    let saved_first = cut_page(&saved_store, "path:src file.rs");
     assert_eq!(saved_first["path"], expected_path);
     let saved_cursor = saved_first["next"].as_str().unwrap();
     assert!(!saved_cursor.starts_with("read:path:"));
@@ -64,7 +64,7 @@ fn raw_spaced_path_keeps_one_canonical_display_in_saved_and_stateless_pages() {
 
     let stateless_cache = blocked_cache(directory.path());
     let stateless_store = Store::unpublished(&root, &stateless_cache).unwrap();
-    let stateless_first = page(&stateless_store, "path:src file.rs");
+    let stateless_first = cut_page(&stateless_store, "path:src file.rs");
     assert_eq!(stateless_first["path"], expected_path);
     let stateless_cursor = stateless_first["next"].as_str().unwrap();
     assert!(stateless_cursor.starts_with(&format!(
@@ -87,7 +87,7 @@ fn stateless_continuation_preserves_missing_and_over_limit_source_errors() {
     fs::write(root.join("src.rs"), &bytes).unwrap();
     let cache = blocked_cache(directory.path());
     let store = Store::unpublished(&root, &cache).unwrap();
-    let cursor = page(&store, "path:src.rs")["next"]
+    let cursor = cut_page(&store, "path:src.rs")["next"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -131,7 +131,7 @@ fn stateless_continuation_preserves_permission_refusal_and_io_cause() {
     fs::write(root.join("src.rs"), source_bytes(205)).unwrap();
     let cache = blocked_cache(directory.path());
     let store = Store::unpublished(&root, &cache).unwrap();
-    let cursor = page(&store, "path:src.rs")["next"]
+    let cursor = cut_page(&store, "path:src.rs")["next"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -160,7 +160,7 @@ fn more_with_stateless_path_cursor_points_to_show() {
     fs::write(root.join("src.rs"), source_bytes(205)).unwrap();
     let cache = blocked_cache(directory.path());
     let store = Store::unpublished(&root, &cache).unwrap();
-    let cursor = page(&store, "path:src.rs")["next"]
+    let cursor = cut_page(&store, "path:src.rs")["next"]
         .as_str()
         .unwrap()
         .to_owned();

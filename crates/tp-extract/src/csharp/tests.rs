@@ -1,9 +1,11 @@
 use super::extract;
 
 #[test]
-fn grammar_query_compiles() {
+fn pinned_grammar_defines_every_reference_kind() {
     let language: tree_sitter::Language = tree_sitter_c_sharp::LANGUAGE.into();
-    tree_sitter::Query::new(&language, super::REFERENCES).unwrap();
+    for kind in ["identifier", "implicit_parameter"] {
+        assert_ne!(language.id_for_node_kind(kind, true), 0, "{kind}");
+    }
 }
 
 #[test]

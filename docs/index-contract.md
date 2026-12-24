@@ -194,7 +194,7 @@ that cutoff. Semantic checks sample at most sixteen vectors without loading a mo
 
 Outcomes distinguish passed, failed, incomplete, and unavailable checks. Source drift is
 reported separately from corruption; unverified cached facts are not silently treated as
-valid. The daemon attempts these checks on idle ticks after thirty seconds. FTS verification
-runs its integrity command inside a rolled-back savepoint. Probes repair nothing and make no
+valid. The daemon runs these checks once per published generation, first after start-up and at least thirty seconds
+apart; `doctor` covers later damage to an idle index. FTS verification runs inside a rolled-back savepoint. Probes repair nothing and make no
 exhaustive integrity claim; writers quarantine a corrupt index
 ([recovery](index-storage-contract.md#corruption-recovery)).

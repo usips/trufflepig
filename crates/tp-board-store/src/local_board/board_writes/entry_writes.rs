@@ -20,7 +20,9 @@ mod repository_writes;
 pub(in crate::local_board) use commit_link_writes::backfill_commit_claim_links;
 pub(in crate::local_board) use commit_link_writes::{link_commit, link_commits};
 pub(in crate::local_board) use commit_unlink_writes::unlink_commit;
-pub(in crate::local_board) use repository_writes::{forget_repo_path, record_scan, register_repo};
+pub(in crate::local_board) use repository_writes::{
+    forget_repo_path, record_scan, register_repo, settled_registration,
+};
 use tp_board_domain::board_actor::BoardRecipient;
 use tp_board_domain::board_ids::TaskId;
 use tp_board_domain::board_vocabulary::EntryText;

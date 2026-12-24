@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 serde.workspace = true
-streaming-iterator.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true

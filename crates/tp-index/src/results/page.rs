@@ -3,11 +3,14 @@
 //! lines. Snippets stay while `SNIPPET_PAGE_FLOOR` hits fit; then names are
 //! dropped first and a lone ambiguous JSON hit trims candidates.
 
+mod page_window;
 mod stateless_page;
 #[cfg(test)]
 mod tests;
 
-use super::{HitDetail, StoredResultSet, compact_entry_for_page, load_entries};
+use page_window::load_window;
+
+use super::{HitDetail, StoredResultSet, compact_entry_for_page};
 use crate::index_error::Result;
 use crate::results::result_lines;
 use crate::store::Store;
@@ -68,24 +71,38 @@ pub fn page(
     limit: usize,
     budget: &OutputBudget,
 ) -> Result<String> {
-    let mut set = load_entries(store, id)?;
-    refresh_index_progress(store, &mut set)?;
-    if offset > set.hits.len() {
-        return Err(coded!(InvalidCursor, "offset outside result set").into());
+    let (set, total) = load_window(store, id, offset, limit.min(budget.limit))?;
+    let mut text = fit_page(store, &set, total, id, offset, limit, budget)?;
+    if budget.format == OutputFormat::Lines {
+        result_lines::append_lanes(&mut text, &set.coverage);
     }
-    let available = set.hits.len() - offset;
-    let max_count = available.min(limit).min(budget.limit);
+    Ok(text)
+}
+
+/// Fits the leading hits of `set`, the window at `offset` of a set of `total`.
+fn fit_page(
+    store: &Store,
+    set: &StoredResultSet,
+    total: usize,
+    id: &str,
+    offset: usize,
+    limit: usize,
+    budget: &OutputBudget,
+) -> Result<String> {
+    let available = total - offset;
+    let max_count = set.hits.len();
     let compact_live = set.coverage["endpoint"] != "published_working_tree";
     let coverage_line = result_lines::single_repo_coverage(&set.coverage);
     let render_detail =
         |count: usize, detail: HitDetail, candidate_limit: Option<usize>| -> Result<String> {
             match budget.format {
                 OutputFormat::Json => Ok(budget.encode(&page_value(
-                    &set,
+                    set,
                     id,
                     store.root.as_path(),
                     &PageSlice {
                         offset,
+                        total,
                         count,
                         detail,
                         candidate_limit,
@@ -93,14 +110,12 @@ pub fn page(
                     },
                 )?)?),
                 OutputFormat::Lines => {
-                    let cursor = result_lines::next_cursor(id, offset, count, set.hits.len());
+                    let cursor = result_lines::next_cursor(id, offset, count, total);
                     let next = cursor
                         .as_deref()
                         .map(|cursor| result_lines::more_command(cursor, offset, count, limit));
                     Ok(result_lines::page_text(
-                        set.hits[offset..offset + count]
-                            .iter()
-                            .map(|entry| (None, entry)),
+                        set.hits[..count].iter().map(|entry| (None, entry)),
                         detail,
                         &coverage_line,
                         next.as_ref(),
@@ -139,11 +154,12 @@ pub fn page(
         if max_count > 0
             && budget.format == OutputFormat::Json
             && let Some(text) = fit_trimmed_single_hit(
-                &set,
+                set,
                 id,
                 store.root.as_path(),
                 &PageSlice {
                     offset,
+                    total,
                     count: 1,
                     detail: HitDetail {
                         names,
@@ -173,31 +189,9 @@ pub fn page(
     .into())
 }
 
-fn refresh_index_progress(store: &Store, set: &mut StoredResultSet) -> Result<()> {
-    if store
-        .query_deadline()
-        .is_some_and(|deadline| deadline.expired())
-    {
-        return Err(coded!(TimedOut, "query deadline expired").into());
-    }
-    if let Some(coverage) = set.coverage.as_object_mut() {
-        coverage.remove("index_progress");
-    }
-    let progress = crate::store::read_index_progress(&store.root, store.results_cache());
-    if store
-        .query_deadline()
-        .is_some_and(|deadline| deadline.expired())
-    {
-        return Err(coded!(TimedOut, "query deadline expired").into());
-    }
-    if let (Some(progress), Some(coverage)) = (progress, set.coverage.as_object_mut()) {
-        coverage.insert("index_progress".into(), serde_json::to_value(progress)?);
-    }
-    Ok(())
-}
-
 struct PageSlice {
     offset: usize,
+    total: usize,
     count: usize,
     detail: HitDetail,
     candidate_limit: Option<usize>,
@@ -237,12 +231,13 @@ fn fit_trimmed_single_hit(
 fn page_value(set: &StoredResultSet, id: &str, root: &Path, slice: &PageSlice) -> Result<Value> {
     let &PageSlice {
         offset,
+        total,
         count,
         detail,
         candidate_limit,
         compact_live,
     } = slice;
-    let mut hits = set.hits[offset..offset + count]
+    let mut hits = set.hits[..count]
         .iter()
         .map(|entry| compact_entry_for_page(entry, root, None, detail, compact_live))
         .collect::<Result<Vec<_>>>()?;
@@ -259,7 +254,7 @@ fn page_value(set: &StoredResultSet, id: &str, root: &Path, slice: &PageSlice) -
             }
         }
     }
-    let next = (offset + count < set.hits.len()).then(|| format!("{id}@{}", offset + count));
+    let next = (offset + count < total).then(|| format!("{id}@{}", offset + count));
     Ok(serde_json::json!({
         "generation": set.generation,
         "coverage": set.coverage,

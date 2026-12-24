@@ -38,14 +38,13 @@ tab-separated lines for agents that read output directly: one
 an indented `LINE: TEXT` snippet, then `coverage:`. Continuing pages print
 `next: more CURSOR`; the first adds a `hint:` line for `-n N` or `-b N`.
 `truncated: true` appears when present. `show` prints a `PATH [(MEMBER)] lines FIRST-LAST` header,
-`LINE<TAB>text` rows, `next: show CURSOR` when the budget cut the read, and a
-`verified:` footer (`verified: current file` for explicit path reads, which JSON
+`LINE<TAB>text` rows, `next: show CURSOR` when the budget cut the read (explicit path reads print the
+remaining range, `next: show [--member M] path:FILE:N-M`), and a `verified:` footer (`verified: current file` for explicit path reads, which JSON
 marks `"source": "current_file"`) that flags `encoding: byte-escaped` once.
-Other source verbs and errors stay JSON. Source `show` defaults to a 1500-token budget,
+Other source verbs stay JSON. A failure is a JSON `error` object on stdout and plain text on stderr; with `--format lines` it prints
+once, on stderr. A refused option or command names the working command. Source `show` defaults to a 2500-token budget,
 never below a workspace's `[output].budget`; `-b/--budget` otherwise defaults to
-600 `o200k_base` tokens for the serialized stdout response, measured on the
-rendered text of the selected format, or to the workspace's `[output].budget`
-when one is set. Search ranks files first and emits one compact representative
+600 `o200k_base` tokens of rendered stdout, or to the workspace's `[output].budget` when one is set. Search ranks files first and emits one compact representative
 per file before the `-n/--limit` page cap (20 files by default); the budget may
 fit fewer. Each hit includes a `file` URI, line span, and immutable handle, and
 a `snippet` (`line`, `text` of at most 120 characters): the line in the span
@@ -56,7 +55,7 @@ otherwise it drops them for more locators. Snippets locate evidence; `show`
 remains the verified read. Increase the budget when a hit or source line cannot fit.
 Budget failures include a retry hint on stderr even when no JSON error fits.
 `--help`, `--version`, and option parsing errors print plain, unbudgeted text
-(parsing errors also on stderr); help ends with a query, navigation, and page summary.
+(parsing errors also on stderr, or only there with `--format lines`); help ends with a query, navigation, and page summary.
 
 ## Workspace search
 
@@ -124,9 +123,9 @@ the definition from the current bytes, marked `verified: false` and
 `stale_result` means the graph generation changed and `ctx` needs a fresh handle.
 
 Paths are percent-encoded; paste them unchanged into `show` (`%20`, `%25`, `%3A`). `file:` and `path:` accept root-relative paths; absolute paths report `invalid_path`.
-`show path:FILE[:START-END]` reads contained current bytes, including unindexed Markdown, without an index, writable cache, or saved result set; `--no-daemon` bypasses the daemon.
-JSON marks `source:"current_file"` and `verified:false`. Reads show at most 200 rows. Opaque stateless `read:path:` cursors bind the selected root/member, range, and revision across processes; revision changes return `stale_source`.
-Parent components and symlinks are rejected. Persistent `daemon_busy` retries and current-path fallback are bounded; see the [runtime contract](runtime-contract.md#cache-and-daemon). Use the harness file reader for external inputs.
+`show path:FILE[:START-END]` (`:N` is one line) reads contained current bytes, including unindexed Markdown, without an index, writable cache, or saved result set; `--no-daemon` bypasses the daemon.
+JSON marks `source:"current_file"` and `verified:false`. The token budget alone bounds a read's rows, at most 16 source bytes per token; a longer single line is `budget_too_small`, naming the line and the `show` command that continues after it. Opaque stateless `read:path:` cursors bind the selected root/member, range, and revision across processes; revision changes return `stale_source`.
+`.` and `..` resolve by text inside the root; paths that leave it, absolute paths, and symlinks are rejected. A missing path names the closest reads: an indexed file of that name, a member, a symbol, or `map DIR`. Persistent `daemon_busy` retries and current-path fallback are bounded; see the [runtime contract](runtime-contract.md#cache-and-daemon). Use the harness file reader for external inputs.
 
 ## Historical navigation
 

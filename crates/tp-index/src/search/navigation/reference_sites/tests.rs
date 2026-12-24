@@ -1,3 +1,5 @@
+mod paging_tests;
+
 use super::*;
 use crate::search::tests::fixture;
 
@@ -106,12 +108,11 @@ fn refs_prioritize_declarations_before_the_site_cap() {
     assert_eq!(found.hits[0].kind.as_ref(), "declaration");
     assert_eq!(found.hits[0].start_line, 2);
     assert!(found.truncated);
-    assert_eq!(found.coverage["reference_sites"], 1);
+    assert_eq!(found.coverage["reference_sites"], 2);
     assert_eq!(found.coverage["reference_files"], 1);
-    assert_eq!(found.coverage["reference_sites_truncated"], true);
     assert_eq!(
-        reference_summary(&found.coverage).as_deref(),
-        Some("refs 1+ site in 1 file")
+        crate::results::result_lines::single_repo_coverage(&found.coverage),
+        "indexed 1/1; refs 2 sites in 1 file; 1 hit omitted, narrow with file:PREFIX, lang:LANG or kind:KIND"
     );
 }
 

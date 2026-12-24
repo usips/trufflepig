@@ -14,6 +14,24 @@ use std::{
 
 const BUSY_READ_ATTEMPTS: usize = 5;
 
+fn last_line(read: &Value) -> u64 {
+    read["lines"].as_array().unwrap().last().unwrap()["line"]
+        .as_u64()
+        .unwrap()
+}
+
+/// Row count of a page the budget cut inside the requested lines `first..=last`.
+fn shown_rows(read: &Value, first: u64, last: u64) -> u64 {
+    let shown = last_line(read);
+    assert!(
+        shown > first && shown < last,
+        "budget cuts the read: {shown}"
+    );
+    let rows = read["lines"].as_array().unwrap().len() as u64;
+    assert_eq!(rows, shown - first + 1);
+    rows
+}
+
 #[test]
 fn no_daemon_reads_current_markdown_without_writing_the_cache() {
     let fixture = Fixture::new();
@@ -31,7 +49,7 @@ fn no_daemon_reads_current_markdown_without_writing_the_cache() {
     assert_current_path(&whole, "docs/guide.md");
     assert_eq!(whole["start"], 0);
     assert_eq!(whole["end"], source.len());
-    assert_eq!(whole["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&whole, 1, 240);
     assert_eq!(whole["truncated"], true);
     assert!(whole["next"].as_str().is_some());
 
@@ -42,7 +60,7 @@ fn no_daemon_reads_current_markdown_without_writing_the_cache() {
         Duration::from_secs(10),
     );
     assert_current_path(&ranged, "docs/guide.md");
-    assert_eq!(ranged["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&ranged, 10, 235);
     assert_eq!(ranged["lines"][0]["line"], 10);
     assert_eq!(ranged["truncated"], true);
     assert!(ranged["next"].as_str().is_some());
@@ -92,7 +110,7 @@ fn isolated_router_reads_current_path_with_a_blocked_cache_file() {
         Duration::from_secs(25),
     );
     assert_current_path(&read, "docs/guide.md");
-    assert_eq!(read["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&read, 1, 240);
     assert_eq!(read["truncated"], true);
     router.assert_running();
     let cursor = read["next"]
@@ -102,9 +120,8 @@ fn isolated_router_reads_current_path_with_a_blocked_cache_file() {
 
     let continued = fixture.run_show(cursor, &blocked_cache, false, Duration::from_secs(25));
     assert_current_path(&continued, "docs/guide.md");
-    assert_eq!(continued["lines"].as_array().unwrap().len(), 40);
-    assert_eq!(continued["lines"][0]["line"], 201);
-    assert_eq!(continued["lines"][39]["line"], 240);
+    assert_eq!(continued["lines"][0]["line"], shown_rows(&read, 1, 240) + 1);
+    assert_eq!(last_line(&continued), 240);
     router.assert_running();
 
     let ranged = fixture.run_show(
@@ -253,15 +270,14 @@ fn stateless_path_continuations_keep_revision_and_original_end() {
         "the requested range ends before EOF"
     );
     assert_eq!(first["lines"][0]["line"], 10);
-    assert_eq!(first["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&first, 10, 220);
 
     let continued = fixture.run_show(cursor, &blocked_cache, true, Duration::from_secs(10));
     assert_current_path(&continued, "docs/guide.md");
     assert_eq!(continued["revision"], first["revision"]);
     assert_eq!(continued["end"], first["end"]);
-    assert_eq!(continued["lines"].as_array().unwrap().len(), 11);
-    assert_eq!(continued["lines"][0]["line"], 210);
-    assert_eq!(continued["lines"][10]["line"], 220);
+    assert_eq!(continued["lines"][0]["line"], last_line(&first) + 1);
+    assert_eq!(last_line(&continued), 220);
     assert_eq!(continued["truncated"], false);
     assert!(continued["next"].is_null());
 
@@ -337,7 +353,7 @@ fn persistent_busy_falls_back_for_whole_ranged_and_continued_current_paths() {
     );
     assert_current_path(&whole, "docs/guide.md");
     assert_eq!(whole["end"], original.len());
-    assert_eq!(whole["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&whole, 1, 240);
     assert_eq!(whole["truncated"], true);
     assert_request_attempts(&busy, "path:docs/guide.md", BUSY_READ_ATTEMPTS);
 
@@ -348,7 +364,7 @@ fn persistent_busy_falls_back_for_whole_ranged_and_continued_current_paths() {
         Duration::from_secs(25),
     );
     assert_current_path(&ranged, "docs/guide.md");
-    assert_eq!(ranged["lines"].as_array().unwrap().len(), 200);
+    shown_rows(&ranged, 10, 235);
     assert_eq!(ranged["lines"][0]["line"], 10);
     assert_eq!(ranged["truncated"], true);
     let cursor = ranged["next"].as_str().expect("ranged read is truncated");
@@ -360,9 +376,8 @@ fn persistent_busy_falls_back_for_whole_ranged_and_continued_current_paths() {
     assert_current_path(&continued, "docs/guide.md");
     assert_eq!(continued["revision"], whole["revision"]);
     assert_eq!(continued["end"], ranged["end"]);
-    assert_eq!(continued["lines"].as_array().unwrap().len(), 26);
-    assert_eq!(continued["lines"][0]["line"], 210);
-    assert_eq!(continued["lines"][25]["line"], 235);
+    assert_eq!(continued["lines"][0]["line"], last_line(&ranged) + 1);
+    assert_eq!(last_line(&continued), 235);
     assert_eq!(continued["truncated"], false);
     assert_request_attempts(&busy, cursor, BUSY_READ_ATTEMPTS);
 

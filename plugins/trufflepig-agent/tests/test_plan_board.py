@@ -18,7 +18,8 @@ sys.path.insert(0, str(PLUGIN / "bin"))
 from trufflepig_board_audit import AUDIT_TAIL_BYTES, recent_calls, tail_records
 from trufflepig_board_notices import (claim_pending_notices, pending_after,
                                      pending_reply_from_json, render_pending_context,
-                                     should_poll_pending, MAX_SEEN_NOTICES)
+                                     remember_board_session, should_poll_pending,
+                                     MAX_SEEN_NOTICES)
 
 
 class BoardNoticeStateTests(unittest.TestCase):
@@ -37,6 +38,8 @@ class BoardNoticeStateTests(unittest.TestCase):
                                        "model": "gpt-6-luna", "created_at": 9_000}}]}
 
     def test_poll_rate_limit_is_per_actor(self):
+        for actor in (self.actor, "claude/other-session"):
+            remember_board_session(actor=actor, state_dir=self.state, now=99)
         self.assertTrue(should_poll_pending(actor=self.actor, state_dir=self.state, now=100))
         self.assertFalse(should_poll_pending(actor=self.actor, state_dir=self.state, now=159))
         self.assertTrue(should_poll_pending(actor=self.actor, state_dir=self.state, now=160))

@@ -158,6 +158,11 @@ fn container_scopes(container: Option<&str>) -> Vec<Vec<String>> {
     ]
 }
 
+/// The type or scope that owns a definition, as `sym:OWNER::NAME` spells it.
+pub(crate) fn owner_name(container: Option<&str>) -> Option<String> {
+    container_scopes(container).into_iter().next()?.pop()
+}
+
 /// The text after `impl` and its generic parameters, or `None` for other containers.
 fn impl_header(container: &str) -> Option<&str> {
     let rest = container

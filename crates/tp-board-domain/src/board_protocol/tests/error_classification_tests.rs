@@ -11,7 +11,7 @@ fn relayed(text: &str) -> BoardDomainError {
 #[test]
 fn leading_error_codes_ignore_untrusted_diagnostic_segments() {
     for message in [
-        "daemon: daemon: invalid_body: text mentions : invalid_actor: nope",
+        "invalid_body: text mentions : invalid_actor: nope",
         "invalid_body: text mentions : database is locked: nope",
     ] {
         let error = relayed(message).context("route request");
@@ -27,7 +27,7 @@ fn leading_error_codes_ignore_untrusted_diagnostic_segments() {
     for message in [
         "failed transport: text mentions : invalid_body: nope",
         "board_unavailable_note: invalid_actor: nope",
-        "daemon: failure mentions database is locked",
+        "failure mentions database is locked",
     ] {
         let error = relayed(message);
         assert_eq!(BoardErrorCode::from_failure(&error), None);
@@ -62,16 +62,10 @@ fn typed_errors_win_over_conflicting_textual_contexts() {
         Some(BoardErrorCode::ClaimConflict)
     );
     assert_eq!(BoardError::from(error).code, BoardErrorCode::ClaimConflict);
-    for message in [
-        "database is locked",
-        "daemon: database is locked",
-        "daemon: daemon: database is locked",
-    ] {
-        assert_eq!(
-            BoardErrorCode::from_failure(&relayed(message)),
-            Some(BoardErrorCode::DatabaseLocked)
-        );
-    }
+    assert_eq!(
+        BoardErrorCode::from_failure(&relayed("database is locked")),
+        Some(BoardErrorCode::DatabaseLocked)
+    );
 }
 
 #[test]

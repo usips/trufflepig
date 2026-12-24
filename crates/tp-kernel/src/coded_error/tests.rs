@@ -41,8 +41,7 @@ fn every_code_renders_as_the_text_it_replaced() {
         assert_eq!(format_chain(&coded), format!("{text}: cause"), "{code}");
         assert_eq!(coded.to_string(), text, "{code}");
         assert_eq!(
-            CodedError::from_relayed(format!("daemon: {}", format_chain(&raised)))
-                .map(|relayed| relayed.code()),
+            CodedError::from_relayed(format_chain(&raised)).map(|relayed| relayed.code()),
             Ok(code),
             "relayed {code}"
         );
@@ -130,27 +129,19 @@ fn details_and_appended_text_keep_the_code() {
 
 #[test]
 fn relayed_text_is_parsed_once_and_kept_verbatim() {
-    let relayed = CodedError::from_relayed("daemon: daemon: daemon_busy:  pool=query".into())
-        .expect("relayed code");
+    let relayed =
+        CodedError::from_relayed("daemon_busy:  pool=query".into()).expect("relayed code");
     assert_eq!(relayed.code(), ErrorCode::DaemonBusy);
-    assert!(relayed.is_relay_wrapped());
-    assert_eq!(
-        relayed.to_string(),
-        "daemon: daemon: daemon_busy:  pool=query"
-    );
+    assert!(relayed.is_relayed());
+    assert_eq!(relayed.to_string(), "daemon_busy:  pool=query");
     assert_eq!(relayed.message(), "pool=query");
-
-    let direct = CodedError::from_relayed("timed_out: phase=connecting".into()).unwrap();
-    assert!(!direct.is_relay_wrapped());
-    let wrapped = direct.relayed_by_daemon();
-    assert_eq!(wrapped.to_string(), "daemon: timed_out: phase=connecting");
-    assert_eq!(wrapped.message(), "phase=connecting");
 
     let locked = CodedError::from_relayed("database is locked".into()).unwrap();
     assert_eq!(locked.code(), ErrorCode::DatabaseLocked);
 
     for text in [
         "load page: timed_out: x",
+        "daemon: timed_out: x",
         "daemon response exceeds 4 MiB",
         "invalid_colour: x",
     ] {

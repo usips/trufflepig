@@ -1,5 +1,7 @@
-//! Caches holding only diagnostics.
-use super::*;
+use super::super::tests::{age, scratch, sweep_now};
+use super::super::{CACHE_IDLE_LIMIT, SWEEP_GRACE, acquire_daemon_lock};
+use fs2::FileExt;
+use std::{fs, time::Duration};
 
 #[test]
 fn sweep_removes_rootless_diagnostics_only_past_the_idle_limit() {
@@ -33,18 +35,4 @@ fn sweep_removes_rootless_diagnostics_only_past_the_idle_limit() {
     assert_eq!(sweep_now(&base).removed_diagnostics, vec![idle.clone()]);
     assert!(!idle.exists());
     assert!(recent.is_dir() && other.is_dir() && named.is_dir());
-}
-
-#[test]
-fn sweep_evicts_marked_diagnostics_whose_root_is_gone() {
-    let scratch = scratch();
-    let base = scratch.path().join("base");
-    let root = scratch.path().join("roots").join("gone");
-    let cache = marked_cache(&base, &root, &"d".repeat(64));
-    fs::create_dir_all(root.parent().unwrap()).unwrap();
-    fs::create_dir(cache.join("diagnostics")).unwrap();
-    age(&cache, 2 * SWEEP_GRACE);
-    let evicted = sweep_now(&base).evicted;
-    assert_eq!(evicted.len(), 1, "{evicted:?}");
-    assert_eq!(evicted[0].reason, EvictionReason::RootDeleted);
 }

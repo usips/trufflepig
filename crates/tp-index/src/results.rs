@@ -1,26 +1,33 @@
 //! Immutable, persisted query snapshots. Missing IDs never resolve through newer sets.
 use crate::index_error::Result;
 use crate::store::Store;
-use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::ResultHandle;
 mod entries;
 mod hit;
+mod packed_entries;
 mod page;
 pub mod result_lines;
 mod result_set_store;
+mod stored_payload;
 pub use entries::*;
 pub use hit::{DefinitionTarget, Hit, HitExtras, Snippet};
+pub use packed_entries::PackedEntries;
 pub use page::{largest_fitting, snippet_page};
 pub use page::{more, page};
 pub(crate) use page::{stateless_page, stateless_page_members};
-pub use result_set_store::{RESULTS_DATABASE, ResultSetStore};
+pub use result_set_store::{PackedResultSet, RESULTS_DATABASE, ResultSetStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     path::{Component, Path},
     time::{SystemTime, UNIX_EPOCH},
 };
+pub use stored_payload::{
+    MAX_SET_BYTES, MAX_SETS, OMITTED_HITS_KEY, decode, encode_bounded, matched_hits, omitted_hits,
+    omitted_hits_summary, record_omitted_hits,
+};
 
+/// Most bytes one set may take before compression.
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_HITS: usize = 10_000;
 
@@ -225,12 +232,9 @@ pub fn handle(store: &Store, handle: &str) -> Result<(i64, Hit)> {
 
 pub fn entry(store: &Store, handle: &str) -> Result<(i64, ResultEntry)> {
     let handle: ResultHandle = handle.parse()?;
-    let set = load_entries(store, &handle.set.to_string())?;
-    let entry = set
-        .hits
-        .get(handle.ordinal_usize() - 1)
-        .with_coded_context(|| coded!(InvalidHandle, "ordinal outside result set"))?;
-    Ok((set.generation, entry.clone()))
+    let set = store.result_sets()?.load_packed(&handle.set.to_string())?;
+    let entry = set.entry(handle)?;
+    Ok((set.generation, entry))
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@ mod inbox_planless_tests;
 mod inbox_reminder_cap_tests;
 mod inbox_scope_tests;
 mod inbox_watermark_tests;
+mod pending_first_poll_tests;
 mod pending_query_plan_tests;
 mod pending_task_question_tests;
+mod plan_events_tests;
 
 use super::*;
 use crate::local_board::LocalBoard;

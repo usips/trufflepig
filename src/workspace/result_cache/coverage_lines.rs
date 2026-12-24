@@ -69,6 +69,9 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
         if let Some(refs) = tp_index::search::reference_summary(value) {
             part.push_str(&format!(" ({refs})"));
         }
+        if let Some(omitted) = tp_index::results::omitted_hits_summary(value) {
+            part.push_str(&format!(" ({omitted})"));
+        }
         parts.push(part);
         let issues = &value["issues"];
         if let Some(status) = issues["semantic_status"].as_str()
@@ -91,7 +94,8 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
     parts.join("; ")
 }
 
-/// `partial (N unsearched: KIND[, KIND][; paths: ...])`, naming why files went unsearched.
+/// `partial (N unsearched: KIND[, KIND])`, naming why files went unsearched; JSON
+/// coverage samples the paths.
 fn partial_text(value: &Value) -> String {
     let kinds: Vec<&str> = value["unsearched_kinds"]
         .as_array()
@@ -104,10 +108,6 @@ fn partial_text(value: &Value) -> String {
         }
         Some(count) if count > 0 => detail.push(format!("{count} unsearched")),
         _ => {}
-    }
-    if let Some(paths) = tp_index::results::result_lines::format_unsearched_paths(&value["issues"])
-    {
-        detail.push(format!("paths: {paths}"));
     }
     if detail.is_empty() {
         "partial".to_owned()
@@ -198,6 +198,7 @@ pub(crate) fn compact_coverage(values: &[Value]) -> Vec<Value> {
             ]
             .into_iter()
             .chain(tp_index::search::REFERENCE_COVERAGE_KEYS)
+            .chain([tp_index::results::OMITTED_HITS_KEY])
             {
                 if let Some(value) = object.get(key) {
                     compact.insert(key.into(), value.clone());

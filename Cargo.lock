@@ -1644,7 +1644,6 @@ name = "tp-extract"
 version = "0.1.0"
 dependencies = [
  "serde",
- "streaming-iterator",
  "tree-sitter",
  "tree-sitter-c-sharp",
  "tree-sitter-javascript",
@@ -1722,6 +1721,7 @@ dependencies = [
  "crossbeam-utils",
  "imara-diff",
  "libc",
+ "regex-syntax",
  "rusqlite",
  "serde",
  "serde_json",

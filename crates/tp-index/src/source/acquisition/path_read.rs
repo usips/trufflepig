@@ -1,25 +1,27 @@
 //! Current-file reads use result handles when available and stateless cursors otherwise.
 
-use super::super::current_span;
+use super::super::{current_span, normalize_relative};
 use super::{AcquiredSource, MAX_READ_BYTES, read_contained};
 use crate::{
-    index_error::{IndexError, Result},
+    index_error::Result,
     results::{self, Hit, ResultEntry},
     search::InvocationDirectory,
     store::Store,
 };
 use std::{
     os::unix::ffi::OsStrExt,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 use tp_kernel::{
-    coded_error::{CodeDetail, CodedContext, CodedFailure, ErrorCode},
-    identity::{ByteSpan, ContentRevision, ResultSetId},
+    coded_error::{CodedContext, ErrorCode},
+    identity::{ByteSpan, ContentRevision},
 };
 
+mod missing_path;
 mod stateless_path_read;
 #[cfg(test)]
 mod tests;
+use missing_path::{LineRange, diagnose_missing_path, past_end_advice, single_line_target};
 pub use stateless_path_read::{cursor_matches_root, stateless_hit_handle};
 
 #[derive(Clone, Copy)]
@@ -44,12 +46,20 @@ pub(super) fn acquire_path_without_result_storage(
     acquire_path_with_storage(store, target, origin, PathResultStorage::Disabled)
 }
 
-fn acquire_path_with_storage(
+/// An explicit path read's file and the whole lines it asked for.
+struct RequestedLines {
+    relative: PathBuf,
+    encoded: String,
+    bytes: Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+fn read_requested(
     store: &Store,
     target: &str,
     origin: &InvocationDirectory,
-    result_storage: PathResultStorage,
-) -> Result<AcquiredSource> {
+) -> Result<RequestedLines> {
     let has_path_prefix = target.starts_with("path:");
     let target = target.strip_prefix("path:").unwrap_or(target);
     let (path, lines, range) = match target.rsplit_once(':').and_then(|(path, range)| {
@@ -59,15 +69,51 @@ fn acquire_path_with_storage(
     }) {
         Some((path, first, last, range)) => (
             path,
-            (first.parse::<usize>()?, last.parse::<usize>()?),
+            LineRange {
+                first: first.parse()?,
+                last: last.parse()?,
+            },
             Some(range),
         ),
-        None => (target, (1, usize::MAX), None),
+        None => (
+            target,
+            LineRange {
+                first: 1,
+                last: usize::MAX,
+            },
+            None,
+        ),
     };
-    let relative = tp_kernel::path_codec::decode_path(path)?;
-    let encoded_path = tp_kernel::path_codec::encode_path(&relative);
-    let bytes = match read_contained(&store.root, &relative, MAX_READ_BYTES) {
+    let requested = tp_kernel::path_codec::decode_path(path)?;
+    let mut relative = match normalize_relative(&requested) {
+        Some(relative) => relative,
+        None if requested.is_absolute() => requested,
+        None => {
+            return Err(coded!(
+                InvalidPath,
+                "`{path}` leaves the selected root; use a root-relative path, or `--member NAME` for another member"
+            )
+            .into());
+        }
+    };
+    let mut lines = lines;
+    let read = |relative: &Path| read_contained(&store.root, relative, MAX_READ_BYTES);
+    let bytes = match read(&relative) {
         Ok(bytes) => bytes,
+        // `PATH:N` names one line unless a file really has that name.
+        Err(error)
+            if ErrorCode::SourceUnavailable.matches(&error)
+                && range.is_none()
+                && let Some((file, line)) = single_line_target(path)
+                && let Ok(bytes) = read(&file) =>
+        {
+            relative = file;
+            lines = LineRange {
+                first: line,
+                last: line,
+            };
+            bytes
+        }
         Err(error) if ErrorCode::SourceUnavailable.matches(&error) => {
             return Err(diagnose_missing_path(
                 store,
@@ -81,9 +127,33 @@ fn acquire_path_with_storage(
         }
         Err(error) => return Err(error),
     };
+    let encoded = tp_kernel::path_codec::encode_path(&relative);
+    let (start, end) = current_span(&bytes, lines.first, lines.last)
+        .map_err(|error| past_end_advice(error, &encoded, &bytes, lines))?;
+    Ok(RequestedLines {
+        relative,
+        encoded,
+        bytes,
+        start,
+        end,
+    })
+}
+
+fn acquire_path_with_storage(
+    store: &Store,
+    target: &str,
+    origin: &InvocationDirectory,
+    result_storage: PathResultStorage,
+) -> Result<AcquiredSource> {
+    let RequestedLines {
+        relative,
+        encoded: encoded_path,
+        bytes,
+        start,
+        end,
+    } = read_requested(store, target, origin)?;
     let revision = ContentRevision::of(&bytes);
     let revision_text = revision.to_string();
-    let (start, end) = current_span(&bytes, lines.0, lines.1)?;
     let handle = match result_storage {
         PathResultStorage::Disabled => {
             stateless_handle(&store.root, &relative, start, end, &revision_text)
@@ -131,96 +201,6 @@ fn acquire_path_with_storage(
         historical: None,
         definitions: None,
         freshness: None,
-    })
-}
-
-fn diagnose_missing_path(
-    store: &Store,
-    origin: &InvocationDirectory,
-    has_path_prefix: bool,
-    path: &str,
-    relative: &Path,
-    range: Option<&str>,
-    error: IndexError,
-) -> Result<IndexError> {
-    if !has_path_prefix
-        && range.is_none()
-        && error.error_detail() == Some(CodeDetail::PathMissingOrUnsafe)
-        && let Some(invalid_handle) = malformed_handle_error(path)
-    {
-        return Ok(invalid_handle);
-    }
-    if range.is_none()
-        && let Some(hint) = result_set_hint(path)
-        && let Some(unavailable) = error.coded_error()
-    {
-        return Ok(unavailable.appended(&hint).into());
-    }
-    let invocation_relative = origin.member_relative_path()?.join(relative);
-    if invocation_relative != relative
-        && read_contained(&store.root, &invocation_relative, MAX_READ_BYTES).is_ok()
-        && let Some(unavailable) = error.coded_error()
-    {
-        let suggested = tp_kernel::path_codec::encode_path(&invocation_relative);
-        let range = range.map_or_else(String::new, |range| format!(":{range}"));
-        return Ok(unavailable
-            .appended(&format!(
-                "; path values are relative to the selected member root; use `path:{suggested}{range}`"
-            ))
-            .into());
-    }
-    Ok(error)
-}
-
-/// Diagnoses a missing bare `show` target that looks like a mistyped result handle
-/// (`SET:N` with a wrong hex length or a 1-2 char non-hex typo) as `invalid_handle`.
-fn malformed_handle_error(path: &str) -> Option<IndexError> {
-    if path.contains('/') {
-        return None;
-    }
-    let (id, ordinal) = path.rsplit_once(':')?;
-    if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let wrong_hex_len = (6..=64).contains(&id.len())
-        && id.len() != ResultSetId::HEX_LEN
-        && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let near_hex_typo = id.len() == ResultSetId::HEX_LEN
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        && id.bytes().filter(|byte| byte.is_ascii_hexdigit()).count() >= ResultSetId::HEX_LEN - 2
-        && !id.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !wrong_hex_len && !near_hex_typo {
-        return None;
-    }
-    Some(
-        coded!(
-            InvalidHandle,
-            "`{path}` looks like a mistyped result handle, not a path; result-set IDs are {} hex chars (`SET:N`, got {}); copy the handle verbatim from search output or search again",
-            ResultSetId::HEX_LEN,
-            if wrong_hex_len {
-                format!("{} chars", id.len())
-            } else {
-                "non-hex characters".to_owned()
-            }
-        )
-        .into(),
-    )
-}
-
-/// Explains a missing path that is a bare result-set ID or a `more` cursor.
-fn result_set_hint(path: &str) -> Option<String> {
-    let (set, offset) = match path.split_once('@') {
-        Some((set, offset)) => (set, offset.parse::<usize>().ok().map(Some)?),
-        None => (path, None),
-    };
-    let set = ResultSetId::parse(set).ok()?;
-    Some(match offset {
-        Some(_) => format!(
-            "; `{path}` is a result page cursor, not a path; continue the page with `more {path}`, or show one hit with `{set}:N`"
-        ),
-        None => format!(
-            "; `{set}` is a result-set ID, not a path; show one hit with `{set}:N` (for example `{set}:1`)"
-        ),
     })
 }
 

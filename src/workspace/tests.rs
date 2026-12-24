@@ -783,3 +783,12 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
     assert!(empty.contains("engine complete"), "{empty}");
     assert!(!empty.contains("no home hits"), "{empty}");
 }
+
+#[test]
+fn an_unknown_member_lists_the_members_and_the_path_filter() {
+    let message = super::unknown_member("crates/app/src", &["lunatic", "zed"]).to_string();
+    assert_eq!(
+        message,
+        "invalid_member: member `crates/app/src` is not configured; members: lunatic, zed; to filter by path use `file:crates/app/src`"
+    );
+}

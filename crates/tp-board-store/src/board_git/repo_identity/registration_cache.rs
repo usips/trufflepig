@@ -1,9 +1,10 @@
 //! Cached Git registration, invalidated by local HEAD and ref storage metadata.
 use super::{
     BTreeMap, Duration, Instant, Path, PathBuf, PlanId, RepoKey, RepoRegistration, Result,
-    output_path, register_repository_with_overrides,
+    output_path, register_repository_with_overrides, remaining,
 };
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 use tp_kernel::coded_error::{CodedContext, ErrorChain};
 
@@ -16,9 +17,20 @@ pub struct RegistrationProbe {
     pub status: Option<String>,
 }
 
+/// Shared by request threads. No lock is held while Git runs: a root's first
+/// caller probes it, callers for the same root wait for that answer, and other
+/// roots proceed.
 #[derive(Default)]
 pub struct RepoIdentityCache {
+    probes: Mutex<RegistrationProbes>,
+    probed: Condvar,
+}
+
+#[derive(Default)]
+struct RegistrationProbes {
     entries: HashMap<PathBuf, CachedRegistration>,
+    /// Roots some caller is probing now.
+    running: BTreeSet<PathBuf>,
     warned: BTreeSet<PathBuf>,
 }
 
@@ -30,48 +42,48 @@ struct CachedRegistration {
     status: Option<String>,
 }
 
+/// The registration a probe found, or why it found none.
+type RegistrationOutcome = (Option<RepoRegistration>, Option<String>);
+
 type HeadFingerprint = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
+
+enum ProbeTurn {
+    Cached(Box<RegistrationOutcome>),
+    /// This caller must probe the root, whose stamp was read before Git runs.
+    Claimed(HeadFingerprint),
+}
+
+/// Ends a probe on every exit, so a failed or panicking caller strands no waiter.
+struct RunningProbe<'a> {
+    cache: &'a RepoIdentityCache,
+    root: &'a Path,
+}
+
+impl Drop for RunningProbe<'_> {
+    fn drop(&mut self) {
+        self.cache.lock().running.remove(self.root);
+        self.cache.probed.notify_all();
+    }
+}
 
 impl RepoIdentityCache {
     pub fn register(
-        &mut self,
+        &self,
         directory: &Path,
         host: &str,
         plan_id: Option<PlanId>,
         overrides: &BTreeMap<String, RepoKey>,
         timeout: Duration,
     ) -> Result<RegistrationProbe> {
+        let deadline = Instant::now() + timeout;
         let root = directory
             .canonicalize()
             .with_coded_context(|| coded!(BoardScan, "canonicalize repository root"))?;
-        let fingerprint = head_fingerprint(&root);
-        let (mut registration, status) = if let Some(entry) =
-            self.entries.get(&root).filter(|entry| {
-                entry.expires > Instant::now()
-                    && entry.fingerprint == fingerprint
-                    && entry.overrides == *overrides
-            }) {
-            (entry.registration.clone(), entry.status.clone())
-        } else {
-            let (registration, status) =
-                match register_repository_with_overrides(&root, host, None, overrides, timeout) {
-                    Ok(registration) => (registration, None),
-                    Err(error) => (
-                        None,
-                        Some(format!("repository registration: {}", ErrorChain(&error))),
-                    ),
-                };
-            self.entries.insert(
-                root.clone(),
-                CachedRegistration {
-                    fingerprint,
-                    overrides: overrides.clone(),
-                    expires: Instant::now() + REGISTRATION_TTL,
-                    registration: registration.clone(),
-                    status: status.clone(),
-                },
-            );
-            (registration, status)
+        let (mut registration, status) = match self.cached_or_claimed(&root, overrides, deadline)? {
+            ProbeTurn::Cached(outcome) => *outcome,
+            ProbeTurn::Claimed(fingerprint) => {
+                self.probe(&root, fingerprint, host, overrides, deadline)?
+            }
         };
         if let Some(registration) = &mut registration {
             registration.host = host.to_owned();
@@ -79,13 +91,82 @@ impl RepoIdentityCache {
         }
         let warning = status
             .as_ref()
-            .filter(|_| self.warned.insert(root))
+            .filter(|_| self.lock().warned.insert(root))
             .cloned();
         Ok(RegistrationProbe {
             registration,
             warning,
             status,
         })
+    }
+
+    /// Waits for another caller's probe of the same root before claiming one.
+    fn cached_or_claimed(
+        &self,
+        root: &Path,
+        overrides: &BTreeMap<String, RepoKey>,
+        deadline: Instant,
+    ) -> Result<ProbeTurn> {
+        loop {
+            // Read again after a wait: HEAD may have moved during that probe. A
+            // commit made while Git runs leaves the older stamp, which misses later.
+            let fingerprint = head_fingerprint(root);
+            let mut probes = self.lock();
+            if let Some(entry) = probes.entries.get(root).filter(|entry| {
+                entry.expires > Instant::now()
+                    && entry.overrides == *overrides
+                    && entry.fingerprint == fingerprint
+            }) {
+                return Ok(ProbeTurn::Cached(Box::new((
+                    entry.registration.clone(),
+                    entry.status.clone(),
+                ))));
+            }
+            if probes.running.insert(root.to_owned()) {
+                return Ok(ProbeTurn::Claimed(fingerprint));
+            }
+            drop(
+                self.probed
+                    .wait_timeout(probes, remaining(deadline)?)
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+        }
+    }
+
+    /// Runs Git for a root this caller has claimed and publishes the answer.
+    fn probe(
+        &self,
+        root: &Path,
+        fingerprint: HeadFingerprint,
+        host: &str,
+        overrides: &BTreeMap<String, RepoKey>,
+        deadline: Instant,
+    ) -> Result<RegistrationOutcome> {
+        let _running = RunningProbe { cache: self, root };
+        let probed =
+            register_repository_with_overrides(root, host, None, overrides, remaining(deadline)?);
+        let (registration, status) = match probed {
+            Ok(registration) => (registration, None),
+            Err(error) => (
+                None,
+                Some(format!("repository registration: {}", ErrorChain(&error))),
+            ),
+        };
+        self.lock().entries.insert(
+            root.to_owned(),
+            CachedRegistration {
+                fingerprint,
+                overrides: overrides.clone(),
+                expires: Instant::now() + REGISTRATION_TTL,
+                registration: registration.clone(),
+                status: status.clone(),
+            },
+        );
+        Ok((registration, status))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, RegistrationProbes> {
+        self.probes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -155,117 +236,4 @@ fn bounded_metadata(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tp_test_support::GitFixture;
-
-    #[test]
-    fn oversized_head_metadata_has_bounded_cached_diagnostics() {
-        let fixture = GitFixture::new();
-        fixture.commit("root");
-        std::fs::write(fixture.root.join(".git/HEAD"), "a".repeat(8192)).unwrap();
-        assert!(bounded_metadata(&fixture.root.join(".git/HEAD")).is_none());
-        let mut cache = RepoIdentityCache::default();
-        let first = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(1),
-            )
-            .unwrap();
-        assert!(first.registration.is_none());
-        assert!(first.warning.is_some());
-        assert!(first.status.unwrap().len() < 4096);
-        let second = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(1),
-            )
-            .unwrap();
-        assert!(second.warning.is_none());
-        assert!(second.status.is_some());
-    }
-
-    #[test]
-    fn registration_cache_invalidates_head_and_accepts_shallow_origin_override() {
-        let fixture = GitFixture::new();
-        fixture.commit("root");
-        fixture.git(&["remote", "add", "origin", "https://example.test/repo.git"]);
-        let mut cache = RepoIdentityCache::default();
-        let initial = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(5),
-            )
-            .unwrap()
-            .registration
-            .unwrap();
-        fixture.git(&["switch", "--orphan", "other-root"]);
-        fixture.commit("other root");
-        let changed = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(5),
-            )
-            .unwrap()
-            .registration
-            .unwrap();
-        assert_ne!(initial.repo_key, changed.repo_key);
-        std::fs::write(
-            fixture.root.join(".git/shallow"),
-            format!("{}\n", changed.root_commits[0]),
-        )
-        .unwrap();
-        let first = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(5),
-            )
-            .unwrap();
-        assert!(first.registration.is_none());
-        assert!(first.warning.is_some());
-        let second = cache
-            .register(
-                &fixture.root,
-                "fixture-host",
-                None,
-                &BTreeMap::new(),
-                Duration::from_secs(5),
-            )
-            .unwrap();
-        assert!(second.warning.is_none());
-        assert_eq!(first.status, second.status);
-        let overrides = BTreeMap::from([(
-            "https://example.test/repo.git".into(),
-            initial.repo_key.clone(),
-        )]);
-        let recovered = cache
-            .register(
-                &fixture.root,
-                "other-host",
-                Some(PlanId::new(1).unwrap()),
-                &overrides,
-                Duration::from_secs(5),
-            )
-            .unwrap()
-            .registration
-            .unwrap();
-        assert_eq!(recovered.repo_key, initial.repo_key);
-        assert_eq!(recovered.host, "other-host");
-        assert_eq!(recovered.plan_id, Some(PlanId::new(1).unwrap()));
-    }
-}
+mod tests;

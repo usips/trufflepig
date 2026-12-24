@@ -2,7 +2,7 @@
 
 use super::{
     BoardArguments, BoardError, BoardErrorCode, BoardHost, BoardOp, BoardResult, Duration,
-    QueryDeadline, RequestContext, Result, lock_before, origin_request,
+    QueryDeadline, RequestContext, Result, origin_request,
 };
 use tp_board_domain::board_actor::BoardActor;
 use tp_board_domain::board_protocol::RepoRegistration;
@@ -56,22 +56,16 @@ impl BoardHost {
                 status: None,
             })
         } else {
-            lock_before(
-                &self.inner.registrations,
-                reg.deadline,
-                "repository identity",
-            )
-            .and_then(|mut cache| {
-                cache
-                    .register(
-                        &reg.options.root,
-                        &reg.actor.host,
-                        op.plan_id(),
-                        &reg.config.repos,
-                        reg.deadline.cap(Duration::from_secs(5)),
-                    )
-                    .map_err(Into::into)
-            })
+            self.inner
+                .registrations
+                .register(
+                    &reg.options.root,
+                    &reg.actor.host,
+                    op.plan_id(),
+                    &reg.config.repos,
+                    reg.deadline.cap(Duration::from_secs(5)),
+                )
+                .map_err(crate::board_transport_error::BoardTransportError::from)
         };
         match probe {
             Ok(probe) => {

@@ -10,7 +10,7 @@ pub(super) fn collect(node: Node<'_>, source: &[u8], result: &mut Extraction) {
     if node.kind() == "import_statement"
         && let Some(module) = node.child_by_field_name("source")
     {
-        module_occurrence(module, OccurrenceRole::ImportPath, source, result);
+        module_occurrence(module, OccurrenceRole::ImportPath, None, source, result);
     }
     if matches!(node.kind(), "function_call" | "call_expression") {
         let callee = node
@@ -23,7 +23,8 @@ pub(super) fn collect(node: Node<'_>, source: &[u8], result: &mut Extraction) {
                 .named_child(0)
                 .filter(|child| matches!(child.kind(), "string" | "string_literal"))
             {
-                module_occurrence(module, OccurrenceRole::Require, source, result);
+                let start = callee.map(|name| byte_u32(name.start_byte()));
+                module_occurrence(module, OccurrenceRole::Require, start, source, result);
             }
             if result.language == SourceLanguage::Luau
                 && let Some(module) = args
@@ -93,7 +94,14 @@ pub(super) fn collect(node: Node<'_>, source: &[u8], result: &mut Extraction) {
     }
 }
 
-fn module_occurrence(node: Node<'_>, role: OccurrenceRole, source: &[u8], result: &mut Extraction) {
+/// `require_start` locates the callee of a `require` call, which a local binding may shadow.
+fn module_occurrence(
+    node: Node<'_>,
+    role: OccurrenceRole,
+    require_start: Option<u32>,
+    source: &[u8],
+    result: &mut Extraction,
+) {
     let raw = text(node, source);
     let Some(name) = raw
         .strip_prefix(['\'', '"'])
@@ -101,21 +109,12 @@ fn module_occurrence(node: Node<'_>, role: OccurrenceRole, source: &[u8], result
     else {
         return;
     };
-    let shadowed = role == OccurrenceRole::Require
-        && node
-            .parent()
-            .and_then(|arguments| arguments.parent())
-            .and_then(|call| {
-                call.child_by_field_name("name")
-                    .or_else(|| call.child_by_field_name("function"))
-            })
-            .is_some_and(|callee| {
-                let start = byte_u32(callee.start_byte());
-                result
-                    .occurrences
-                    .iter()
-                    .any(|occurrence| occurrence.start == start && occurrence.target.is_some())
-            });
+    let shadowed = require_start.is_some_and(|start| {
+        result
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.start == start && occurrence.target.is_some())
+    });
     result.occurrences.push(Occurrence {
         name: name.into(),
         start: byte_u32(node.start_byte()),

@@ -68,7 +68,7 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
         &lines_budget,
     )?;
     assert!(
-        lines.contains("partial (7 unsearched: deadline; paths: src/deep/f00003.rs (deadline)"),
+        lines.contains("partial (7 unsearched: deadline)"),
         "{lines}"
     );
     let hint = result.coverage["hint"].as_str().unwrap();
@@ -382,7 +382,7 @@ fn binary_excluded_stays_complete_while_oversized_text_is_partial_and_named() ->
         &lines_budget,
     )?;
     assert!(
-        lines.contains("partial (1 unsearched: oversized; paths: huge.rs (oversized))"),
+        lines.contains("partial (1 unsearched: oversized)"),
         "{lines}"
     );
     assert!(!cache.exists());

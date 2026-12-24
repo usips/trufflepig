@@ -1,10 +1,12 @@
 """Extract audit metadata from compact CLI responses without changing delivery."""
+import json
 import re
 
 LANE_KEYS = {"semantic": "semantic_status", "rerank": "rerank_status"}
 SINGLE_REPO_KEYS = {"indexed", "excluded", "parse_failures", "walk_failures", "truncated", "endpoint"}
-# `next: SET@N`, `next: more SET@N (-n N raises the page size)`, `next: show read:H@B`.
-NEXT_FOOTER = re.compile(r"^next: (?:(?:more|show) )?(\S+)")
+# `next: SET@N`, `next: more SET@N (-n N raises the page size)`, `next: show read:H@B`,
+# `next: show [--member M] path:FILE:A-B`.
+NEXT_FOOTER = re.compile(r"^next: (?:(?:more|show) )?(?:--member \S+ )?(\S+)")
 
 
 # `NAME[@WORKTREE] STATE[ (detail)][ → served from M index (…)][ truncated]`, where the
@@ -94,7 +96,37 @@ def parse_lines_response(stdout: bytes) -> dict:
     return response
 
 
-def coverage_summary(response: dict) -> dict:
+def split_lanes(stdout: bytes) -> tuple[bytes, dict]:
+    """Separate a page from its final `lanes: {...}` line, which only the audit reads."""
+    body = stdout[:-1] if stdout.endswith(b"\n") else stdout
+    start = body.rfind(b"\n") + 1
+    if not body.startswith(b"lanes: {", start):
+        return stdout, {}
+    try:
+        lanes = json.loads(body[start + len(b"lanes: "):])
+    except (ValueError, UnicodeDecodeError):
+        return stdout, {}
+    return stdout[:start], lanes if isinstance(lanes, dict) else {}
+
+
+def coverage_summary(response: dict, lanes: dict | None = None) -> dict:
+    """Audited coverage per member. `lanes` adds exact lane states: `ready`,
+    `not_requested`, `unconfigured`, `skipped`, `partial`, `unavailable`."""
+    summary = _parsed_coverage(response)
+    for member, states in (lanes or {}).items():
+        if not isinstance(states, dict):
+            continue
+        fields = summary.setdefault(str(member), {})
+        for lane in ("semantic", "rerank"):
+            if isinstance(states.get(lane), str):
+                fields[f"{lane}_status"] = states[lane]
+                fields[f"{lane}_reason"] = states.get(f"{lane}_reason")
+        if isinstance(states.get("rerank_window"), int):
+            fields["rerank_window"] = states["rerank_window"]
+    return summary
+
+
+def _parsed_coverage(response: dict) -> dict:
     coverage = response.get("coverage")
     summary: dict = {}
     if isinstance(coverage, list):

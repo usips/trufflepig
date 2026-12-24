@@ -49,3 +49,6 @@ fn holds_only_diagnostics(cache: &Path) -> bool {
         })
     })
 }
+
+#[cfg(test)]
+mod tests;

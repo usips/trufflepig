@@ -125,7 +125,7 @@ impl<'de> Deserialize<'de> for Hit {
                         HitField::Resolution => extras.resolution = map.next_value()?,
                         HitField::Candidates => {
                             let list: Vec<DefinitionTarget> = map.next_value()?;
-                            extras.candidates = list.into_boxed_slice();
+                            extras.candidates = list.into();
                         }
                         HitField::Target => extras.target = map.next_value()?,
                         HitField::Snippet => extras.snippet = map.next_value()?,

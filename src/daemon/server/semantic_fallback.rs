@@ -3,7 +3,10 @@ use crate::cli_errors::CodedContext;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use tp_index::search::Query;
-use tp_kernel::output_format::{OutputFormat, lines_format::COVERAGE_KEY};
+use tp_kernel::output_format::{
+    OutputFormat,
+    lines_format::{COVERAGE_KEY, LANES_KEY, without_lanes},
+};
 use tp_runtime::output::OutputBudget;
 
 const FALLBACK_BUDGET_RESERVE: usize = 128;
@@ -159,6 +162,8 @@ impl SemanticAdmissionFallback {
                     annotated.push('\n');
                 }
                 found_coverage = true;
+            } else if line.starts_with(LANES_KEY) {
+                annotated.push_str(&skipped_lanes(line));
             } else {
                 annotated.push_str(line);
             }
@@ -171,7 +176,7 @@ impl SemanticAdmissionFallback {
             )
         );
         ensure!(
-            budget.fits(&annotated),
+            budget.fits(without_lanes(&annotated)),
             coded!(
                 SemanticFallbackOutputTooLarge,
                 "fallback coverage does not fit --budget {}",
@@ -182,9 +187,38 @@ impl SemanticAdmissionFallback {
     }
 }
 
+/// A page's lane line with every lane skipped for root admission.
+fn skipped_lanes(line: &str) -> String {
+    let label = LANES_KEY.trim_end_matches('{');
+    let Some(Value::Object(members)) = line
+        .strip_prefix(label)
+        .and_then(|states| serde_json::from_str(states).ok())
+    else {
+        return line.to_owned();
+    };
+    let skipped: serde_json::Map<String, Value> = members
+        .into_iter()
+        .map(|(member, _)| {
+            let states = json!({"semantic":"skipped","semantic_reason":"root_limit",
+                                "rerank":"skipped","rerank_reason":"root_limit"});
+            (member, states)
+        })
+        .collect();
+    format!("{label}{}\n", Value::Object(skipped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_admission_skip_is_recorded_in_the_lane_line() {
+        let line = "lanes: {\"a\":{\"semantic\":\"not_requested\",\"rerank\":\"not_requested\"}}\n";
+        let skipped = skipped_lanes(line);
+        assert!(skipped.starts_with("lanes: {\"a\":"), "{skipped}");
+        assert!(skipped.contains("\"semantic\":\"skipped\""), "{skipped}");
+        assert!(!skipped.contains("not_requested"), "{skipped}");
+    }
 
     fn request_args(root: &std::path::Path, format: &str, budget: usize) -> Vec<String> {
         vec![
@@ -355,7 +389,7 @@ mod tests {
         };
         let output = r#"{"coverage":{"indexed_files":3},"hits":[],"next":null}"#;
         let local = fallback.annotate(output).unwrap_err();
-        let relayed = crate::cli_errors::relayed_error(format!("daemon: {local:#}"));
+        let relayed = crate::cli_errors::relayed_error(format!("{local:#}"));
         (local, relayed)
     }
 

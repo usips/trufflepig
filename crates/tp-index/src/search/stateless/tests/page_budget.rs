@@ -66,7 +66,7 @@ fn one_file_regex_fits_the_default_budget_alone_and_across_six_members() -> Resu
             .collect();
         let page = render_members(&parts, &metadata, 10, &budget)?;
         assert!(page.contains("src/keys.rs"), "{format:?}: {page}");
-        assert!(budget.fits(&page));
+        assert!(budget.fits(tp_kernel::output_format::lines_format::without_lanes(&page)));
     }
     assert!(!cache.exists());
     Ok(())

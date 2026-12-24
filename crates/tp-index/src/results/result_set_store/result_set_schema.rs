@@ -9,17 +9,15 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// Bump on any change to the `result_sets` layout or identifier format.
-pub(super) const RESULT_SCHEMA_VERSION: i64 = 2;
+pub(super) const RESULT_SCHEMA_VERSION: i64 = 3;
 /// `PRAGMA auto_vacuum` value for incremental mode.
 const INCREMENTAL_AUTO_VACUUM: i64 = 2;
 
-/// `bytes` precedes `payload` so byte accounting never reads payload overflow pages.
 const CREATE_RESULT_SETS: &str = "CREATE TABLE result_sets(
     id TEXT PRIMARY KEY,
     created INTEGER NOT NULL,
     expires INTEGER NOT NULL,
-    bytes INTEGER NOT NULL,
-    payload TEXT NOT NULL
+    payload BLOB NOT NULL
 )";
 
 /// Applies per-connection settings; a current file needs nothing else.

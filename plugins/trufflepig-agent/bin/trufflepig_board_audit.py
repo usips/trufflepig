@@ -41,6 +41,8 @@ def audit_arguments(verb: str, args: list[str]) -> list[str]:
         return args
     if not args:
         return []
+    if verb == "board" and len(args) == 1 and BOARD_REFERENCE.fullmatch(args[0]):
+        return [args[0]]  # `board P7` reads as `board show P7`
     # Retain the subverb/kind and an ID, never titles, summaries, or body text.
     accepted = BOARD_SUBVERBS if verb == "board" else FEEDBACK_SUBVERBS
     structural = [args[0]] if args[0] in accepted else []
