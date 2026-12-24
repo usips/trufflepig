@@ -1,6 +1,7 @@
 //! Explicit observational sessions retain fingerprint baselines independently of the live index.
 
 mod session_snapshot;
+mod snapshot_facts;
 #[cfg(test)]
 mod tests;
 

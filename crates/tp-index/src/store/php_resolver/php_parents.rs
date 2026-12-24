@@ -3,6 +3,7 @@ use super::hierarchy_index::{
     PhpParentKind, PhpParentStatus, PhpVisibility,
 };
 use crate::index_error::Result;
+use crate::store::contents::ContentReader;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use tp_extract::php_markers::{self, ClassRole, DecodedMarker, Marker, ParentKind, Visibility};
@@ -332,8 +333,9 @@ fn definitions(conn: &Connection) -> Result<Vec<PhpDefinitionRow>> {
 
 fn markers(conn: &Connection) -> Result<Vec<StoredMarker>> {
     let mut statement = conn.prepare(
-        "SELECT r.source,r.target,r.start,r.end,r.provenance,f.status,CASE WHEN instr(r.provenance,'php_fact_v1:parent:')=1 THEN substr(c.bytes,r.start+1,r.end-r.start) END FROM relationships r JOIN files f ON f.id=r.file_id LEFT JOIN contents c ON c.revision=f.revision WHERE f.language='php' AND r.kind=?1 ORDER BY r.file_id,r.source,r.start",
+        "SELECT r.source,r.target,r.start,r.end,r.provenance,f.status,CASE WHEN instr(r.provenance,'php_fact_v1:parent:')=1 THEN f.revision END FROM relationships r JOIN files f ON f.id=r.file_id WHERE f.language='php' AND r.kind=?1 ORDER BY r.file_id,r.source,r.start",
     )?;
+    let mut sources = ContentReader::new(conn)?;
     let mut rows = statement.query(params![php_markers::MARKER_KIND])?;
     let mut markers = Vec::new();
     while let Some(row) = rows.next()? {
@@ -352,10 +354,17 @@ fn markers(conn: &Connection) -> Result<Vec<StoredMarker>> {
         ) else {
             continue;
         };
+        let raw_evidence = match row.get_ref(6)?.as_str_or_null()? {
+            Some(revision) => sources.find(revision)?.and_then(|source| {
+                let span = usize::try_from(start).ok()?..usize::try_from(end).ok()?;
+                source.get(span).map(<[u8]>::to_vec)
+            }),
+            None => None,
+        };
         markers.push(StoredMarker {
             file_complete: row.get::<_, String>(5)? == "complete",
             decoded,
-            raw_evidence: row.get(6)?,
+            raw_evidence,
         });
     }
     Ok(markers)

@@ -5,18 +5,13 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 fn fixture() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
-    crate::store::schema::create_in_memory(&connection).unwrap();
+    crate::store::schema::create_staged(&connection).unwrap();
     connection
 }
 
 fn add_file(connection: &Connection, path: &str, source: &str) -> i64 {
     let revision = format!("fixture:{path}");
-    connection
-        .execute(
-            "INSERT INTO contents(revision,bytes) VALUES(?1,?2)",
-            params![revision, source.as_bytes()],
-        )
-        .unwrap();
+    crate::store::contents::insert_content(connection, &revision, source.as_bytes()).unwrap();
     connection
         .execute(
             "INSERT INTO files(path,revision,language,status,bytes) VALUES(?1,?2,?3,'complete',?4)",
@@ -46,7 +41,7 @@ fn add_class(connection: &Connection, path: &str, namespace: &str, name: &str) -
     let end = source.find("}\n").unwrap() as i64 + 1;
     let file_id = add_file(connection, path, &source);
     connection.execute(
-        "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,?2,'class',?3,?4,?5)",
+        "INSERT INTO definitions(id,file_id,name,kind,start,end,container) VALUES(?1<<17,?1,?2,'class',?3,?4,?5)",
         params![file_id, name, start, end, namespace],
     ).unwrap();
     connection.last_insert_rowid()

@@ -171,9 +171,11 @@ fn insert_addressed_question(board: &LocalBoard, target: TaskId, id: i64, body: 
     let seq = crate::local_board::max_seq(&board.conn).unwrap().get() + 1;
     let created_at: i64 = board
         .conn
-        .query_row("SELECT coalesce(max(created_at),0)+10 FROM entries", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT coalesce(max(created_at),0)+10 FROM entries",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     board
         .conn
@@ -194,9 +196,25 @@ fn insert_addressed_question(board: &LocalBoard, target: TaskId, id: i64, body: 
     EventSeq::new(seq)
 }
 
-fn seed_lineage_entries(board: &mut LocalBoard, task_a: TaskId, task_b: TaskId) -> (EntryId, Vec<EntryId>) {
-    let open_q = post_task(board, "claude", task_a, EntryKind::Question, "still open question");
-    let answered_q = post_task(board, "claude", task_b, EntryKind::Question, "answered question");
+fn seed_lineage_entries(
+    board: &mut LocalBoard,
+    task_a: TaskId,
+    task_b: TaskId,
+) -> (EntryId, Vec<EntryId>) {
+    let open_q = post_task(
+        board,
+        "claude",
+        task_a,
+        EntryKind::Question,
+        "still open question",
+    );
+    let answered_q = post_task(
+        board,
+        "claude",
+        task_b,
+        EntryKind::Question,
+        "answered question",
+    );
     let reply = post(
         board,
         "codex",
@@ -220,7 +238,13 @@ fn seed_lineage_entries(board: &mut LocalBoard, task_a: TaskId, task_b: TaskId) 
     );
     insert_addressed_question(board, task_a, 9000, "addressed only");
     for index in 0..55 {
-        post_task(board, "codex", task_b, EntryKind::Note, &format!("note {index}"));
+        post_task(
+            board,
+            "codex",
+            task_b,
+            EntryKind::Note,
+            &format!("note {index}"),
+        );
     }
     (open_q, vec![open_q, answered_q, reply])
 }
@@ -270,7 +294,10 @@ fn task_lineage_entries_and_questions_match_refs_addressed_replies_and_through()
     assert_eq!(view.open_questions, 2);
     assert_eq!(view.oldest_open_question, Some(open_q));
 
-    let mut statement = board.conn.prepare(task_lineage::TASK_ENTRIES_QUERY).unwrap();
+    let mut statement = board
+        .conn
+        .prepare(task_lineage::TASK_ENTRIES_QUERY)
+        .unwrap();
     let all_ids = statement
         .query_map(
             params![

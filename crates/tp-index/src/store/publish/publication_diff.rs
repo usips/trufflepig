@@ -1,10 +1,7 @@
-//! Plans a diff publication: pairs staged and live files by path, maps every
-//! staged definition id to a live id, and finds the files whose definitions,
-//! occurrences, or relationships differ from the live index.
-use super::definition_matching::{DefinitionRewrite, map_definitions};
-use super::fact_digest::{RowEncoder, RowSetDigest, StagedIdMap, translate_candidates};
-use super::occurrence_interning::InternedOccurrenceValues;
-use crate::index_error::Result;
+//! Plans a publication: pairs staged and live files by path and maps staged
+//! definition ids into live files.
+use crate::index_error::{IndexContext, Result};
+use crate::store::definition_id::{definition_file, definition_id, definition_ordinal};
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
 
@@ -16,6 +13,7 @@ pub(super) struct LiveFile {
     status: String,
     bytes: i64,
     stat: [Option<i64>; 5],
+    pub(super) facts_id: Option<i64>,
 }
 
 /// One staged `files` row paired with its live counterpart by path.
@@ -45,83 +43,68 @@ impl StagedFile {
                 && live.stat == self.stat
         })
     }
+
+    /// Whether the live rows extracted from this file still stand.
+    pub(super) fn facts_stand(&self) -> bool {
+        !self.restaged
+            && self
+                .previous
+                .as_ref()
+                .is_some_and(|live| live.revision == self.revision && live.facts_id.is_some())
+    }
+
+    /// Whether resolvers may add definitions to this file: XenForo metadata is
+    /// text, and only PHP and path rows are rewritten elsewhere.
+    pub(super) fn takes_synthetic_definitions(&self) -> bool {
+        self.language == "text" && self.revision.is_some()
+    }
 }
 
+/// Staged files with their live counterparts, and live files no longer staged.
 pub(super) struct PublicationDiff {
     pub(super) files: Vec<StagedFile>,
     pub(super) removed: Vec<LiveFile>,
-    pub(super) definitions: StagedIdMap,
-    pub(super) definition_rewrites: Vec<(usize, DefinitionRewrite)>,
-    pub(super) dirty_occurrences: Vec<usize>,
-    pub(super) dirty_relationships: Vec<usize>,
+    /// Live file ids by staged file id; staged ids are dense.
+    live_ids: Vec<i64>,
+}
+
+impl PublicationDiff {
+    /// Whether the live index held no files before this publication.
+    pub(super) fn is_first_load(&self) -> bool {
+        self.removed.is_empty() && self.files.iter().all(|file| file.previous.is_none())
+    }
+
+    /// The live id of a staged definition: its file changes, its ordinal stands.
+    pub(super) fn live_definition(&self, staged: i64) -> Result<i64> {
+        usize::try_from(definition_file(staged))
+            .ok()
+            .and_then(|file| self.live_ids.get(file))
+            .filter(|live| **live != 0)
+            .map(|live| definition_id(*live, definition_ordinal(staged)))
+            .with_context(|| format!("staged definition {staged} belongs to no staged file"))
+    }
 }
 
 pub(super) fn plan(conn: &Connection) -> Result<PublicationDiff> {
     let (files, removed) = pair_files(conn)?;
-    let (definitions, definition_rewrites) = map_definitions(conn, &files)?;
-    let mut encoder = RowEncoder::default();
-    let mut candidates = String::new();
-    let interned = InternedOccurrenceValues::load(conn)?;
-    let live = row_sets(
-        conn,
-        "SELECT file_id,name,start,end,role,target,candidate_set,provenance_id FROM main.occurrences",
-        |row, encoder| {
-            encode_occurrence(
-                row,
-                encoder,
-                row.get(5)?,
-                interned.candidates(row.get(6)?)?,
-                interned.provenance(row.get(7)?)?,
-            )
-        },
-        &mut encoder,
-    )?;
-    let staged = row_sets(
-        conn,
-        "SELECT file_id,name,start,end,role,target,candidates,provenance FROM staged.occurrences",
-        |row, encoder| {
-            translate_candidates(&row.get::<_, String>(6)?, &definitions, &mut candidates)?;
-            encode_occurrence(
-                row,
-                encoder,
-                definitions.get_optional(row.get(5)?)?,
-                &candidates,
-                &row.get::<_, String>(7)?,
-            )
-        },
-        &mut encoder,
-    )?;
-    let dirty_occurrences = dirty_files(&files, &staged, &live);
-    let live = row_sets(
-        conn,
-        "SELECT file_id,source,target,kind,start,end,provenance FROM main.relationships",
-        |row, encoder| encode_relationship(row, encoder, row.get(1)?, row.get(2)?),
-        &mut encoder,
-    )?;
-    let staged = row_sets(
-        conn,
-        "SELECT file_id,source,target,kind,start,end,provenance FROM staged.relationships",
-        |row, encoder| {
-            let source = definitions.get(row.get(1)?)?;
-            encode_relationship(row, encoder, source, definitions.get_optional(row.get(2)?)?)
-        },
-        &mut encoder,
-    )?;
-    let dirty_relationships = dirty_files(&files, &staged, &live);
+    let last = files.iter().map(|file| file.id).max().unwrap_or(0);
+    let mut live_ids = vec![0; usize::try_from(last)? + 1];
+    for file in &files {
+        if let Some(slot) = live_ids.get_mut(usize::try_from(file.id)?) {
+            *slot = file.live_id;
+        }
+    }
     Ok(PublicationDiff {
         files,
         removed,
-        definitions,
-        definition_rewrites,
-        dirty_occurrences,
-        dirty_relationships,
+        live_ids,
     })
 }
 
 fn pair_files(conn: &Connection) -> Result<(Vec<StagedFile>, Vec<LiveFile>)> {
     let mut live = HashMap::new();
     let mut statement = conn.prepare(
-        "SELECT id,path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device FROM main.files",
+        "SELECT id,path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device,facts_id FROM main.files",
     )?;
     let mut rows = statement.query([])?;
     let mut next_id = 1;
@@ -133,6 +116,7 @@ fn pair_files(conn: &Connection) -> Result<(Vec<StagedFile>, Vec<LiveFile>)> {
             status: row.get(4)?,
             bytes: row.get(5)?,
             stat: stat_columns(row, 6)?,
+            facts_id: row.get(11)?,
         };
         next_id = next_id.max(file.id + 1);
         live.insert(row.get::<_, String>(1)?, file);
@@ -178,79 +162,4 @@ fn stat_columns(row: &Row<'_>, first: usize) -> rusqlite::Result<[Option<i64>; 5
         row.get(first + 3)?,
         row.get(first + 4)?,
     ])
-}
-
-fn encode_occurrence(
-    row: &Row<'_>,
-    encoder: &mut RowEncoder,
-    target: Option<i64>,
-    candidates: &str,
-    provenance: &str,
-) -> Result<()> {
-    encoder
-        .begin()
-        .text(Some(&row.get::<_, String>(1)?))
-        .integer(Some(row.get(2)?))
-        .integer(Some(row.get(3)?))
-        .text(Some(&row.get::<_, String>(4)?))
-        .integer(target)
-        .text(Some(candidates))
-        .text(Some(provenance));
-    Ok(())
-}
-
-fn encode_relationship(
-    row: &Row<'_>,
-    encoder: &mut RowEncoder,
-    source: i64,
-    target: Option<i64>,
-) -> Result<()> {
-    encoder
-        .begin()
-        .integer(Some(source))
-        .integer(target)
-        .text(Some(&row.get::<_, String>(3)?))
-        .integer(Some(row.get(4)?))
-        .integer(Some(row.get(5)?))
-        .text(Some(&row.get::<_, String>(6)?));
-    Ok(())
-}
-
-/// Per-file row-set digests of one table; column 0 is `file_id`.
-fn row_sets(
-    conn: &Connection,
-    query: &str,
-    mut encode: impl FnMut(&Row<'_>, &mut RowEncoder) -> Result<()>,
-    encoder: &mut RowEncoder,
-) -> Result<HashMap<i64, RowSetDigest>> {
-    let mut digests: HashMap<i64, RowSetDigest> = HashMap::new();
-    let mut statement = conn.prepare(query)?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        encode(row, encoder)?;
-        digests.entry(row.get(0)?).or_default().add(encoder.hash());
-    }
-    Ok(digests)
-}
-
-/// Indexes of staged files whose rows differ from their live counterpart's.
-fn dirty_files(
-    files: &[StagedFile],
-    staged: &HashMap<i64, RowSetDigest>,
-    live: &HashMap<i64, RowSetDigest>,
-) -> Vec<usize> {
-    let empty = RowSetDigest::default();
-    files
-        .iter()
-        .enumerate()
-        .filter(|(_, file)| {
-            let live = file
-                .previous
-                .as_ref()
-                .and_then(|previous| live.get(&previous.id))
-                .unwrap_or(&empty);
-            staged.get(&file.id).unwrap_or(&empty) != live
-        })
-        .map(|(index, _)| index)
-        .collect()
 }

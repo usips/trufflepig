@@ -1,11 +1,15 @@
 //! Durable extraction facts keyed by revision, grammar, and
 //! [`extraction_cache_version`] ([cache identity](../../../docs/index-storage-contract.md#extraction-cache-identity)).
 use crate::index_error::Result;
-use crate::store::extraction_blob::{decode_extraction, encode_extraction};
+use crate::store::facts::{decode_extraction, encode_extraction};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use tp_extract::Extraction;
+use tp_extract::{
+    DefinitionKind, Extraction, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
+    SourceLanguage,
+};
 
-const MAX_FACTS: usize = 50_000;
+/// A file with more facts than this keeps none and reports `fact_limit`.
+pub(in crate::store) const MAX_FACTS: usize = 50_000;
 pub(in crate::store) const EXTRACTION_CONTRACT_REVISION: u32 = 6;
 
 /// Locked `tree-sitter*` package versions, extracted from `Cargo.lock` by `build.rs`.
@@ -18,8 +22,29 @@ pub(crate) fn extraction_cache_version() -> i64 {
     version.update(b"trufflepig-extraction-cache-v2");
     version.update(&EXTRACTION_CONTRACT_REVISION.to_le_bytes());
     version.update(GRAMMAR_VERSIONS.as_bytes());
+    // Stored facts hold vocabulary positions, so any change to a list is another version.
+    for word in fact_vocabulary() {
+        version.update(word.as_bytes());
+        version.update(b"\0");
+    }
     let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = *version.finalize().as_bytes();
     i64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+}
+
+/// Every word whose list position the facts encoding stores.
+fn fact_vocabulary() -> impl Iterator<Item = &'static str> {
+    let languages = SourceLanguage::ALL.iter().map(|word| word.as_str());
+    let statuses = ExtractionStatus::ALL.iter().map(|word| word.as_str());
+    let definitions = DefinitionKind::ALL.iter().map(|word| word.as_str());
+    let roles = OccurrenceRole::ALL.iter().map(|word| word.as_str());
+    let relationships = RelationshipKind::ALL.iter().map(|word| word.as_str());
+    let provenances = Provenance::STATIC.iter().map(Provenance::as_str);
+    languages
+        .chain(statuses)
+        .chain(definitions)
+        .chain(roles)
+        .chain(relationships)
+        .chain(provenances)
 }
 
 /// The cache grammar key: the path's final extension.
@@ -27,7 +52,8 @@ pub(in crate::store) fn grammar(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or("")
 }
 
-/// The previous publication's completed extraction for `revision`, if it holds one.
+/// The previous publication's completed extraction for `revision`, if it holds
+/// one. Facts that fail their checks are a miss, so the file is extracted again.
 pub(in crate::store) fn published_extraction(
     previous: &Connection,
     path: &str,
@@ -45,7 +71,9 @@ pub(in crate::store) fn published_extraction(
     let Some(facts) = cached else {
         return Ok(None);
     };
-    let mut extraction = decode_extraction(&facts)?;
+    let Ok(mut extraction) = decode_extraction(&facts) else {
+        return Ok(None);
+    };
     if extraction.status == "cancelled" {
         return Ok(None);
     }
@@ -69,7 +97,7 @@ pub(in crate::store) fn cached_extraction(
     Ok((extraction, false))
 }
 
-fn limit_facts(extraction: &mut Extraction) {
+pub(in crate::store) fn limit_facts(extraction: &mut Extraction) {
     if extraction.definitions.len() + extraction.occurrences.len() + extraction.relationships.len()
         > MAX_FACTS
     {
@@ -95,7 +123,7 @@ pub(in crate::store) fn insert_extraction_cache(
             revision,
             grammar(path),
             cache_version,
-            encode_extraction(extraction)?
+            encode_extraction(extraction)
         ])?;
     Ok(())
 }

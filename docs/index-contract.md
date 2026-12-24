@@ -145,15 +145,15 @@ active or every 30 seconds without one. Watch events are hints that accelerate
 reconciliation; events only inside `.git`, `target`, `node_modules`, or
 `.trufflepig` are ignored, and overflow, watch exhaustion, and missed events
 trigger recovery. After the initial reconcile, a watching daemon's maintenance
-thread runs at nice 10 with idle I/O priority; its request workers do not. Events use a 75 ms quiet period with a one-second maximum debounce, and wait
-three times the last pass's duration (at most 10 s) after it ends, unless a stale `sym:` read asks for a republish
-(`crates/tp-index/src/store/republish_request.rs`); no sub-debounce visibility promise applies. The recursive watcher covers the root
-and filters cache events, while the indexing walk prunes ignored/build directories. Ignored trees may still consume operating-system watches.
+thread runs at nice 10 with idle I/O priority; its request workers do not. Events use a
+75 ms quiet period with a one-second maximum debounce, and wait three times the last pass's duration (at most 10 s) after it
+ends, unless a stale `sym:` read asks for a republish (`crates/tp-index/src/store/republish_request.rs`). The recursive watcher filters cache events; the indexing walk prunes ignored/build directories, which may still be watched.
 
 Reconciliation observes ignore rules and relevant configuration/include bytes; module
 candidate resolution runs against the staged files. Cached facts follow the [extraction
 cache identity](index-storage-contract.md#extraction-cache-identity). Each staged pass
-re-resolves the full reference universe ([why](index-storage-contract.md#cross-file-resolution)); only publication writes are proportional to changed rows.
+re-resolves [every module and PHP reference](index-storage-contract.md#cross-file-resolution);
+[reads derive](index-storage-contract.md#occurrence-reads) global name candidates.
 
 Keep only the current graph. `refs`, `ctx`, and `map` expose structural facts;
 a module map does not require PageRank. Readers do not join old result identities

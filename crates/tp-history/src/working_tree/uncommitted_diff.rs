@@ -211,7 +211,7 @@ fn read_published_bytes(
         .and_then(|(revision, _)| revision.as_ref())
         .map(|revision| {
             let length: i64 = conn.query_row(
-                "SELECT length(bytes) FROM contents WHERE revision=?1",
+                "SELECT length FROM contents WHERE revision=?1",
                 [revision],
                 |row| row.get(0),
             )?;
@@ -222,11 +222,23 @@ fn read_published_bytes(
                 )
                 .into());
             }
-            let bytes: Vec<u8> = conn.query_row(
-                "SELECT bytes FROM contents WHERE revision=?1",
-                [revision],
-                |row| row.get(0),
-            )?;
+            let stored = tp_index::store::read_content(conn, revision).map_err(|error| {
+                if error.is_damaged_contents() {
+                    coded!(
+                        WorkingTreeUnavailable,
+                        "published content identity mismatch"
+                    )
+                    .into()
+                } else {
+                    crate::HistoryError::from(error)
+                }
+            })?;
+            let bytes = stored.ok_or_else(|| {
+                HistoryError::from(coded!(
+                    WorkingTreeUnavailable,
+                    "published content is missing"
+                ))
+            })?;
             if ContentRevision::of(&bytes) != ContentRevision::parse(revision)? {
                 return Err(coded!(
                     WorkingTreeUnavailable,

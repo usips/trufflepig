@@ -156,7 +156,8 @@ fn assert_has_index(plan: &[String], index: &str, forbidden: &[&str]) {
         "expected {index} in {plan:?}"
     );
     assert!(
-        !plan.iter()
+        !plan
+            .iter()
             .any(|detail| forbidden.iter().any(|bad| detail.contains(bad))),
         "unexpected scan in {plan:?}"
     );
@@ -174,7 +175,12 @@ fn task_view_queries_use_v14_indexes_without_table_scans() {
     assert_has_index(
         &entries_plan,
         "entry_refs_target",
-        &["SCAN entries", "SCAN addressed", "SCAN e", "entries_sequence"],
+        &[
+            "SCAN entries",
+            "SCAN addressed",
+            "SCAN e",
+            "entries_sequence",
+        ],
     );
     assert_has_index(&entries_plan, "entries_to_whom", &[]);
 

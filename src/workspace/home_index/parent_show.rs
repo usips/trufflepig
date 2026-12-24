@@ -15,7 +15,7 @@ use tp_index::{
     results::{Hit, ResultEntry},
     search::{InvocationDirectory, Query},
     source::{self, AcquiredSource, SourceSide, acquisition},
-    store::Store,
+    store::{Store, read_content},
 };
 use tp_kernel::{
     coded_error::{CodedFailure, ErrorCode},
@@ -300,19 +300,20 @@ fn names_whole_file(hit: &Hit) -> bool {
 
 /// The parent index's stored bytes for `hit`, unverified against the worktree.
 fn indexed_source(store: &Store, handle: &str, hit: &Hit) -> Result<AcquiredSource> {
-    let (revision, bytes): (String, Vec<u8>) = store.conn.query_row(
-        "SELECT f.revision,c.bytes FROM files f JOIN contents c ON c.revision=f.revision
-         WHERE f.path=?1 AND f.revision IS NOT NULL",
+    let revision: String = store.conn.query_row(
+        "SELECT revision FROM files WHERE path=?1 AND revision IS NOT NULL",
         [hit.path.as_ref()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
+    let bytes = read_content(&store.conn, &revision)?
+        .ok_or_else(|| anyhow::anyhow!("published contents missing for {}", hit.path))?;
     let span = if hit.revision() == Some(revision.as_str()) {
         ByteSpan::new(hit.start_usize(), hit.end_usize())?.validate(bytes.len())?
     } else {
         let definition = store
             .conn
             .query_row(
-                "SELECT d.start,d.end FROM definitions d JOIN files f ON f.id=d.file_id
+                "SELECT d.start,d.end FROM definitions d JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition
                  WHERE f.path=?1 AND d.name=?2 AND d.kind=?3
                  ORDER BY ABS(d.start-?4),d.start LIMIT 1",
                 params![

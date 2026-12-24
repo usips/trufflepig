@@ -1,3 +1,4 @@
+use super::contents::read_content;
 use crate::index_error::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -22,13 +23,17 @@ pub(super) fn normalized(path: &Path) -> Option<PathBuf> {
 }
 
 pub(super) fn read(conn: &Connection, path: &Path) -> Result<Option<Value>> {
-    let bytes: Option<Vec<u8>> = conn
+    let revision: Option<String> = conn
         .query_row(
-            "SELECT contents.bytes FROM files JOIN contents USING(revision) WHERE path=?1",
+            "SELECT revision FROM files WHERE path=?1 AND revision IS NOT NULL",
             [encode_path(path)],
             |row| row.get(0),
         )
         .optional()?;
+    let bytes = match revision {
+        Some(revision) => read_content(conn, &revision)?,
+        None => None,
+    };
     Ok(bytes.and_then(|bytes| json_with_comments(&bytes)))
 }
 

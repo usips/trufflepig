@@ -95,7 +95,7 @@ impl Store {
                 .join(cache),
         };
         let conn = Connection::open_in_memory()?;
-        super::schema::create_in_memory(&conn)?;
+        super::schema::create_live(&conn)?;
         super::publish::create_journal(&conn)?;
         Ok(Self {
             conn,

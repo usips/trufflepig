@@ -7,8 +7,12 @@ use super::{
     declarations::{InvocationDirectory, qualified_hits, rank_declarations, rank_key},
     qualified_name::{QualifiedName, crate_root_segments, import_spelling, module_segments},
 };
-use crate::{index_error::Result, results::Hit, store::Store};
-use rusqlite::{OptionalExtension, params};
+use crate::{
+    index_error::Result,
+    results::Hit,
+    store::{Store, read_content},
+};
+use rusqlite::params;
 use std::collections::HashSet;
 
 /// Import rows followed before a trail stops as unresolved.
@@ -114,14 +118,7 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
     let Some(revision) = import.revision() else {
         return Ok(None);
     };
-    let bytes: Option<Vec<u8>> = store
-        .conn
-        .query_row(
-            "SELECT bytes FROM contents WHERE revision=?1",
-            [revision],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let bytes = read_content(&store.conn, revision)?;
     let Some(bytes) = bytes.filter(|bytes| import.end_usize() <= bytes.len()) else {
         return Ok(None);
     };
@@ -131,7 +128,7 @@ fn read_hop(store: &Store, import: &Hit) -> Result<Option<(ImportHop, QualifiedN
     };
     let mut module = module_segments(&import.path);
     let mut statement = store.conn.prepare(
-        "SELECT d.name FROM definitions d JOIN files f ON f.id=d.file_id
+        "SELECT d.name FROM definitions d JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition
          WHERE f.path=?1 AND d.kind='module' AND d.start<=?2 AND d.end>=?3
            AND NOT (d.start=0 AND d.name=f.path)
          ORDER BY d.start,d.id",

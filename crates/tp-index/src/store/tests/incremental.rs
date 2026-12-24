@@ -270,7 +270,7 @@ fn one_file_edit_rewrites_only_that_file() {
     let ids = |store: &Store| -> Vec<(String, i64)> {
         let mut statement = store
             .conn
-            .prepare("SELECT f.path||':'||o.name||':'||o.start,o.id FROM occurrences o JOIN files f ON f.id=o.file_id ORDER BY 1")
+            .prepare("SELECT f.path||':'||c.revision,c.id FROM files f JOIN extraction_cache c ON c.id=f.facts_id ORDER BY 1")
             .unwrap();
         statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -402,30 +402,28 @@ fn lexical_documents_follow_edits_between_optimizations() {
 }
 
 #[test]
-fn candidate_lists_are_shared_and_pruned_when_documents_compact() {
+fn interned_text_is_pruned_when_documents_compact() {
     let mut tree = Tree::new(true);
     tree.write("a.rs", "pub fn shared_target() {}\n");
-    tree.write("b.rs", "pub fn shared_target() {}\n");
     tree.write(
         "calls.rs",
-        "fn one() { shared_target(); }\nfn two() { shared_target(); }\n",
+        "fn one() { shared_target(); }\nfn two() { only_here(); }\n",
     );
     tree.store.index().unwrap();
-    let count = |tree: &Tree, sql: &str| -> i64 {
+    let names = |tree: &Tree, name: &str| -> i64 {
         tree.store
             .conn
-            .query_row(sql, [], |row| row.get(0))
+            .query_row("SELECT count(*) FROM names WHERE name=?1", [name], |row| {
+                row.get(0)
+            })
             .unwrap()
     };
-    const AMBIGUOUS: &str =
-        "SELECT count(*) FROM occurrence_facts WHERE json_array_length(candidates)=2";
-    const LISTS: &str = "SELECT count(*) FROM candidate_sets WHERE json_array_length(ids)=2";
-    assert!(count(&tree, AMBIGUOUS) >= 2);
-    assert_eq!(count(&tree, LISTS), 1);
+    assert_eq!(names(&tree, "shared_target"), 1);
+    assert_eq!(names(&tree, "only_here"), 1);
     tree.write("calls.rs", "fn one() {}\n");
     tree.store.index().unwrap();
-    assert_eq!(count(&tree, AMBIGUOUS), 0);
-    assert_eq!(count(&tree, LISTS), 0);
+    assert_eq!(names(&tree, "shared_target"), 1);
+    assert_eq!(names(&tree, "only_here"), 0);
 }
 
 #[test]

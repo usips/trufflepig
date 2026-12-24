@@ -3,7 +3,7 @@ use rusqlite::{Connection, params};
 
 fn fixture() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
-    crate::store::schema::create_in_memory(&connection).unwrap();
+    crate::store::schema::create_staged(&connection).unwrap();
     connection
 }
 
@@ -21,7 +21,7 @@ fn add_class(connection: &Connection, path: &str, namespace: &str, name: &str) -
     let file_id = add_file(connection, path);
     connection
         .execute(
-            "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,?2,'class',0,128,?3)",
+            "INSERT INTO definitions(id,file_id,name,kind,start,end,container) VALUES(?1<<17,?1,?2,'class',0,128,?3)",
             params![file_id, name, namespace],
         )
         .unwrap();
@@ -40,7 +40,7 @@ fn add_owned_occurrence(
     let file_id = add_file(connection, path);
     connection
         .execute(
-            "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,'Source','class',0,128,'Fixture')",
+            "INSERT INTO definitions(id,file_id,name,kind,start,end,container) VALUES(?1<<17,?1,'Source','class',0,128,'Fixture')",
             [file_id],
         )
         .unwrap();
