@@ -9,14 +9,27 @@ use crate::{
     results::Hit,
     store::{Store, region_bodies::RegionBodies},
 };
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use tp_kernel::coded_error::format_chain;
+use tp_runtime::query_deadline::QueryDeadline;
 use tp_semantic::{Embedding, embedding_store::StoreLocation};
 
 #[cfg(test)]
 mod tests;
 
-/// Fuses cached-vector hits after the lexical order under `policy`.
+/// Longest scan of a root's vectors; a scan of 32,000 regions takes about 0.3 s once
+/// its pages are cached.
+const SCAN_BUDGET: Duration = Duration::from_secs(2);
+
+/// The scan's share of a query: at most half of what is left, so a slow disk or store
+/// never costs the lexical answer.
+pub(super) fn scan_deadline(query: &QueryDeadline) -> QueryDeadline {
+    query.capped(SCAN_BUDGET.min(query.remaining() / 2))
+}
+
+/// Fuses cached-vector hits after the lexical order under `policy`. When `deadline`
+/// ends the scan the lexical hits stand alone: the regions read so far follow file
+/// order, not relevance.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal search pipeline stage takes borrowed store, query, vector, policy, and output buffers"
@@ -31,6 +44,7 @@ pub(super) fn append(
     hits: &mut Vec<Hit>,
     coverage: &mut serde_json::Value,
     trace: &mut RetrievalTrace,
+    deadline: &QueryDeadline,
 ) -> Result<bool> {
     let started = std::time::Instant::now();
     let mut semantic_hits = Vec::new();
@@ -45,6 +59,7 @@ pub(super) fn append(
         vector,
         &mut semantic_hits,
         &mut semantic_coverage,
+        deadline,
     );
     match outcome {
         Ok(truncated) => {
@@ -92,6 +107,10 @@ fn vector_store(store: &Store, cache: &Path) -> Result<StoreLocation> {
     Ok(StoreLocation::resolve(root, cache)?)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal scan takes the borrowed state of its search stage"
+)]
 fn retrieve(
     store: &Store,
     query: &Query,
@@ -100,6 +119,7 @@ fn retrieve(
     vector: &Embedding,
     hits: &mut Vec<Hit>,
     coverage: &mut serde_json::Value,
+    deadline: &QueryDeadline,
 ) -> Result<bool> {
     use std::collections::BinaryHeap;
     use tp_semantic::{SemanticHit, content_key, embedding_store::EmbeddingSnapshot};
@@ -128,6 +148,13 @@ fn retrieve(
         }
     };
     while let Some(row) = rows.next()? {
+        if deadline.time_expired() {
+            return Err(coded!(
+                SemanticTimeout,
+                "reading vectors took too long; lexical results only"
+            )
+            .into());
+        }
         let id = row.get::<_, i64>(0)? as u64;
         let file: i64 = row.get(1)?;
         let body = bodies.read(
