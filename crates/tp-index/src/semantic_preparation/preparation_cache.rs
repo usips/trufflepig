@@ -20,6 +20,26 @@ const PREPARATION_DATABASE: &str = "preparation.sqlite3";
 /// Held by the process whose preparation may write for a root.
 pub(crate) const LEASE_FILE: &str = "preparation.lock";
 
+#[cfg(test)]
+thread_local! {
+    static BETWEEN_FILE_AND_TABLES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `action` once inside the next [`PreparationCache::open`] of this thread, at
+/// the point where the file exists without its tables.
+#[cfg(test)]
+pub(super) fn run_between_file_and_tables(action: impl FnOnce() + 'static) {
+    BETWEEN_FILE_AND_TABLES.set(Some(Box::new(action)));
+}
+
+#[cfg(test)]
+fn between_file_and_tables() {
+    if let Some(action) = BETWEEN_FILE_AND_TABLES.take() {
+        action();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct RunRecord {
     pub state: PreparationState,
@@ -54,9 +74,12 @@ impl PreparationCache {
         fs::create_dir_all(directory).context("create preparation cache directory")?;
         let db = Connection::open(directory.join(PREPARATION_DATABASE))?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        #[cfg(test)]
+        between_file_and_tables();
+        // One transaction: a reader that finds the file sees every table or none.
         db.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA synchronous=FULL;
+            "BEGIN IMMEDIATE;
              CREATE TABLE IF NOT EXISTS preparation_epoch(
                  id INTEGER PRIMARY KEY CHECK(id=1),
                  index_epoch TEXT NOT NULL);
@@ -80,7 +103,8 @@ impl PreparationCache {
                  error TEXT,
                  completed_ms INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS preparation_runs_updated
-                 ON preparation_runs(updated_ms,generation);",
+                 ON preparation_runs(updated_ms,generation);
+             COMMIT;",
         )?;
         #[cfg(feature = "semantic")]
         let location = StoreLocation::resolve(root, directory)?;
@@ -145,10 +169,13 @@ impl PreparationCache {
         )?)
     }
 
+    /// Records a request made before any generation exists. The first publication
+    /// answers it, because a sweep always takes the published generation.
+    pub(super) fn request_first_generation(&mut self) -> Result<bool> {
+        self.request(1)
+    }
+
     pub(super) fn request(&mut self, generation: i64) -> Result<bool> {
-        if generation <= 0 {
-            return Err(coded!(PreparationUnavailable, "no published source generation").into());
-        }
         let previous = self.requested_generation()?;
         self.db.execute(
             "UPDATE preparation_requests SET requested_generation=max(requested_generation,?1) WHERE id=1",
@@ -545,6 +572,16 @@ pub(super) fn has_pending_sweep(
     }
     let db = Connection::open(directory.join(PREPARATION_DATABASE))?;
     db.busy_timeout(std::time::Duration::from_secs(1))?;
+    // Another process may have created the file and not its tables yet.
+    let created: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                       WHERE type='table' AND name='preparation_requests')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !created {
+        return Ok(false);
+    }
     let requested: Option<i64> = db
         .query_row(
             "SELECT requested_generation FROM preparation_requests WHERE id=1",

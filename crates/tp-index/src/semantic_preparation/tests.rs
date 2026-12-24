@@ -1,3 +1,5 @@
+mod early_request_tests;
+
 use super::*;
 use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::Store;
@@ -79,7 +81,7 @@ fn manager_coalesces_repeated_schedules_and_waits_for_generation() -> Result<()>
     let completed = manager.wait_timeout(
         _root.path(),
         _cache.path(),
-        first.captured_generation,
+        first.captured_generation.unwrap(),
         Duration::from_secs(2),
     )?;
     assert_eq!(completed.state, PreparationState::Completed);
@@ -181,11 +183,14 @@ fn wait_reports_a_captured_generation_as_superseded() -> Result<()> {
     let waited = wait_timeout(
         root.path(),
         cache.path(),
-        receipt.captured_generation,
+        receipt.captured_generation.unwrap(),
         Duration::from_millis(100),
     )?;
     assert_eq!(waited.state, PreparationState::Superseded);
-    assert_eq!(waited.captured_generation, receipt.captured_generation);
+    assert_eq!(
+        Some(waited.captured_generation),
+        receipt.captured_generation
+    );
     Ok(())
 }
 
@@ -373,7 +378,7 @@ fn recreated_index_prepares_despite_a_full_prior_epoch_window() -> Result<()> {
     let waited = manager.wait_timeout(
         root.path(),
         cache.path(),
-        receipt.captured_generation,
+        receipt.captured_generation.unwrap(),
         Duration::from_secs(3),
     )?;
     assert_eq!(waited.state, PreparationState::Completed);
@@ -389,7 +394,7 @@ fn recreated_index_prepares_despite_a_full_prior_epoch_window() -> Result<()> {
     )?;
     assert_eq!(stale, 0);
     assert_eq!(
-        preparation.requested_generation()?,
+        Some(preparation.requested_generation()?),
         receipt.captured_generation
     );
     Ok(())
@@ -405,7 +410,7 @@ fn prior_epoch_terminal_run_does_not_skip_the_recreated_index() -> Result<()> {
     manager.wait_timeout(
         root.path(),
         cache.path(),
-        receipt.captured_generation,
+        receipt.captured_generation.unwrap(),
         Duration::from_secs(3),
     )?;
     let current = status(root.path(), cache.path())?;
@@ -522,7 +527,7 @@ fn retry_during_running_preparation_coalesces_after_completion() -> Result<()> {
     manager.wait_timeout(
         root.path(),
         cache.path(),
-        initial.captured_generation,
+        initial.captured_generation.unwrap(),
         Duration::from_secs(5),
     )?;
     manager.stop_and_join();

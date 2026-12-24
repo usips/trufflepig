@@ -29,7 +29,7 @@ fn reconciliation_resumes_preparation_and_new_generations() -> anyhow::Result<()
     let done = semantic_preparation::wait_timeout(
         root.path(),
         cache.path(),
-        receipt.captured_generation,
+        receipt.captured_generation.unwrap(),
         Duration::from_secs(3),
     )?;
     assert_eq!(
@@ -85,7 +85,7 @@ fn reconciliation_reschedules_runs_left_by_a_recreated_index() -> anyhow::Result
     semantic_preparation::wait_timeout(
         root.path(),
         cache.path(),
-        receipt.captured_generation,
+        receipt.captured_generation.unwrap(),
         Duration::from_secs(3),
     )?;
     let status = semantic_preparation::status(root.path(), cache.path())?;

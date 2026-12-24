@@ -127,8 +127,9 @@ only missing keys to the shared worker. A content key includes model and tokeniz
 normalization, dimensions, input version, and source bytes. A rename can reuse a content vector while source
 occurrences are updated separately.
 
-Preparation resumes after root-daemon restarts and retries transient worker failures. An explicit `semantic
-prepare` reconciles terminal `completed` and `capacity` runs against the current cache and retries failed
+Preparation resumes after root-daemon restarts and retries transient worker failures. A request made before the
+first publication is stored and answers `waiting_for_index`; the first published generation starts it, and `--wait`
+waits for both. A preparation error never ends the root daemon. An explicit `semantic prepare` reconciles terminal `completed` and `capacity` runs against the current cache and retries failed
 content. Ordinary scheduling does not reopen terminal runs or repeatedly retry failed content. Run state is
 bound to the index epoch. A recreated index restarts generations, so the first request, sweep, or status read
 against it discards prior runs and clamps the persisted request to the new generation; the root stays opted in

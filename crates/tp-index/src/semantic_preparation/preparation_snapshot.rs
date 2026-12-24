@@ -6,7 +6,7 @@ use super::{
 };
 use crate::index_error::{IndexContext, Result};
 use crate::store::{region_bodies::RegionBodies, region_keys::RegionKeys};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{collections::HashSet, path::Path, time::Duration};
 use tp_semantic::content_key;
 
@@ -111,7 +111,10 @@ pub(super) fn snapshot_content_keys(
     Ok((observed, keys))
 }
 
-pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Connection> {
+/// Opens the published index read-only, so a request that arrives before the first
+/// publication neither creates the file nor writes it back on close. `None` while
+/// there is no generation to prepare, however far a writer has got creating it.
+pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Option<Connection>> {
     let root = root
         .canonicalize()
         .context("canonicalize preparation repository root")?;
@@ -129,22 +132,48 @@ pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Connection> {
         )
         .into());
     }
-    let connection = Connection::open(cache.join("index.sqlite3"))?;
+    let database = cache.join("index.sqlite3");
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(
+        &database,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
     connection.busy_timeout(Duration::from_secs(10))?;
-    let stored_root: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE key='root'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
+    let created: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !created {
+        return Ok(None);
+    }
+    let Some(stored_root) = meta_value(&connection, "root")? else {
+        return Ok(None);
+    };
     let expected_root = tp_kernel::path_codec::encode_path(&root);
-    if stored_root.as_deref() != Some(expected_root.as_str()) {
+    if stored_root != expected_root {
         return Err(coded!(
             PreparationCacheMismatch,
             "cache belongs to another repository root"
         )
         .into());
     }
-    Ok(connection)
+    let published = meta_value(&connection, "index_epoch")?.is_some()
+        && match meta_value(&connection, "generation")? {
+            Some(generation) => generation.parse::<i64>()? > 0,
+            None => false,
+        };
+    Ok(published.then_some(connection))
+}
+
+fn meta_value(connection: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(connection
+        .query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?)
 }
 
 pub(super) fn read_generation(connection: &Connection) -> Result<i64> {

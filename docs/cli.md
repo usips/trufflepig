@@ -186,7 +186,8 @@ library, provider, GPU UUID, and ORT arena in `$HOME/.config/trufflepig/inferenc
 model and runtime paths may also use `TRUFFLEPIG_MODEL_DIR` and `ORT_DYLIB_PATH`. Run
 `semantic-check MODEL_DIRECTORY` to verify assets and provider execution before
 preparing a root. `semantic prepare` schedules missing source-region vectors for
-background preparation; `semantic prepare --wait` waits for the requested generation.
+background preparation; `semantic prepare --wait` waits for the requested generation, and first for the index if a new
+root has none.
 `semantic status` reports preparation coverage. `semantic worker status` and
 `semantic worker stop` inspect or stop the shared per-user worker. Missing assets,
 provider failures, pending vectors, and query timeouts remain explicit statuses
