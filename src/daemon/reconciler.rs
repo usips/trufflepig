@@ -427,18 +427,7 @@ pub(super) fn run<H: DaemonHandler>(
             }
             Some(None) => {}
         }
-        if let Some(limit) = maintenance.idle_timeout
-            && state.idle_elapsed() >= limit
-            && state.pending_frames() == 0
-            && admission.is_idle()
-            && handler.can_idle_exit()
-        {
-            eprintln!(
-                "trufflepig: root {} idle for {}s; daemon exiting",
-                maintenance.root.display(),
-                limit.as_secs()
-            );
-            state.stop();
+        if exits_when_idle(&maintenance, handler, admission, state) {
             return;
         }
         match schedule.pending_wait(Instant::now()) {
@@ -447,6 +436,31 @@ pub(super) fn run<H: DaemonHandler>(
             None => state.wake.wait_maintenance(idle_wait),
         }
     }
+}
+
+/// Stops a server that has been idle for its whole timeout.
+#[expect(clippy::print_stderr, reason = "daemon exit diagnostic on stderr")]
+fn exits_when_idle<H: DaemonHandler>(
+    maintenance: &Maintenance,
+    handler: &Arc<H>,
+    admission: &RequestAdmission,
+    state: &ServerState,
+) -> bool {
+    let Some(limit) = maintenance.idle_timeout.filter(|limit| {
+        state.idle_elapsed() >= *limit
+            && state.pending_frames() == 0
+            && admission.is_idle()
+            && handler.can_idle_exit()
+    }) else {
+        return false;
+    };
+    eprintln!(
+        "trufflepig: root {} idle for {}s; daemon exiting",
+        maintenance.root.display(),
+        limit.as_secs()
+    );
+    state.stop();
+    true
 }
 
 /// Waits until the handler may run its first reconcile; false when the server
