@@ -19,7 +19,7 @@ fn source_text(value: &Value) -> String {
 
 #[test]
 fn default_budget_has_fair_order_and_complete_member_provenance() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let budget = OutputBudget::new(600).unwrap();
     let output = fixture
         .run("pack", &["search", "sym:SharedThing", "ws:all"])
@@ -56,7 +56,7 @@ fn default_budget_has_fair_order_and_complete_member_provenance() {
 
 #[test]
 fn unselected_queries_search_home_and_widen_without_home_hits() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let home = fixture.json("engine", &["search", "sym:SharedThing"]);
     let members: Vec<_> = home["hits"]
         .as_array()
@@ -125,7 +125,7 @@ fn duplicate_paths_route_show_and_context_to_the_recorded_member() {
 
 #[test]
 fn pagination_keeps_original_order_when_the_home_member_changes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let first = fixture.json(
         "upstream",
         &["--limit", "1", "search", "sym:SharedThing", "ws:all"],
@@ -147,7 +147,7 @@ fn pagination_keeps_original_order_when_the_home_member_changes() {
 
 #[test]
 fn explicit_scopes_limit_members_and_unavailable_members_remain_visible() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let scoped = fixture.json("engine", &["search", "sym:SharedThing", "in:upstream"]);
     assert_eq!(scoped["hits"].as_array().unwrap().len(), 1);
     assert_eq!(scoped["hits"][0]["member"], "upstream");
@@ -496,7 +496,7 @@ fn selector_only_queries_and_cache_root_boundaries_are_safe() -> anyhow::Result<
 
 #[test]
 fn lines_format_prefixes_member_and_summarizes_coverage() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let output = fixture
         .run(
             "pack",
@@ -704,7 +704,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
         "pub fn run_here() {}\nfn call() { run_here(); }\n",
     )
     .unwrap();
-    // `--no-daemon` `show` reads the published index, which `refs` builds first.
+    fixture.publish(&["engine"]);
     let refs = fixture
         .run(
             "engine",
@@ -765,6 +765,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
         "pub fn packed() {}\n",
     )
     .unwrap();
+    fixture.publish(&["pack", "upstream"]);
     let widened = fixture
         .run("engine", &["--format", "lines", "map", "only_pack.rs"])
         .unwrap();
@@ -772,6 +773,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
     assert!(widened.contains("engine complete"), "{widened}");
     assert!(widened.contains("no home hits"), "{widened}");
     fs::write(engine.join("no_items.rs"), "// no outline items\n").unwrap();
+    fixture.publish(&["engine"]);
     let empty = fixture
         .run("engine", &["--format", "lines", "map", "no_items.rs"])
         .unwrap();
