@@ -55,9 +55,9 @@ resolves: when its candidates are only its own file's definitions, they can name
 `A` but not rule it out, so other owners count it as undecided. Rows order the
 declaration, other code, imports (including `use` bindings), then every test
 site whatever its role, each tier in path order. For `A::b`, sites that resolve
-to `A` or write its name come before all sites that only may refer to it. Sites on one line with the same
-role and resolution collapse into one row whose `repeats` field holds the count
-(lines output appends `×N`). Coverage adds the exact totals `reference_sites` and
+to `A` or write its name come before all sites that only may refer to it. Sites
+on one line with the same role and resolution collapse into one row whose
+`repeats` field holds the count (lines output appends `×N`). Coverage adds the exact totals `reference_sites` and
 `reference_files`, and [`omitted_hits`](retrieval-contract.md#immutable-handles-and-pagination)
 past the 10,000-site cap; the coverage summary reads `refs T sites in F files`.
 
