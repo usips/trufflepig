@@ -50,6 +50,49 @@ pub enum Provenance {
 const _: () = assert!(size_of::<Provenance>() == 16);
 
 impl Provenance {
+    /// Every tag without a payload, in [`Self::static_code`] order.
+    pub const STATIC: &'static [Self] = &[
+        Self::SyntaxDeclaration,
+        Self::LexicalBinding,
+        Self::DirectLexicalCall,
+        Self::CandidateName,
+        Self::CandidateNameTruncated,
+        Self::ObservedSyntax,
+        Self::LiteralModulePath,
+        Self::RojoInstancePath,
+        Self::ShadowedRequirePath,
+        Self::ObservedReturnOrExport,
+        Self::PhpImport,
+        Self::PhpFunctionImport,
+        Self::PhpConstImport,
+        Self::PhpCall,
+        Self::PhpParentCall,
+        Self::PhpParentCallUnresolved,
+        Self::PhpMemberName,
+        Self::PhpConstant,
+        Self::PhpFqcn,
+        Self::PhpLocalBinding,
+        Self::PhpAmbiguousImport,
+        Self::UnresolvedInheritance,
+        Self::UnresolvedTraitUse,
+        Self::XenforoGeneratedPlaceholder,
+        Self::DmInclude,
+        Self::DmExplicitParentType,
+        Self::DmExplicitParentTypeNoPreproc,
+        Self::DmSameTypeOverrideOrder,
+        Self::DmParentUnverified,
+        Self::DmLexicalBinding,
+        Self::DmObservedSignalPattern,
+        Self::DmNameCandidatesNoPreproc,
+        Self::DmObservedSignalArgument,
+    ];
+
+    /// The tag's position in [`Self::STATIC`], or `None` for a dynamic payload.
+    pub fn static_code(&self) -> Option<u8> {
+        let position = Self::STATIC.iter().position(|tag| tag == self)?;
+        u8::try_from(position).ok()
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::SyntaxDeclaration => "syntax_declaration",
