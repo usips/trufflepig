@@ -171,6 +171,37 @@ fn corrupt_index_is_quarantined_and_rebuilt() {
     assert_eq!(store.generation().unwrap(), 1);
 }
 
+/// Creation never syncs, so a power loss can keep any subset of its writes.
+#[test]
+fn an_index_damaged_before_its_first_publication_is_rebuilt() {
+    // Everything after the header page, the tail of the file, or every page.
+    let losses: [fn(&mut Vec<u8>); 3] = [
+        |file| file[4_096..].fill(0),
+        |file| file.truncate(4_096),
+        |file| file.fill(0),
+    ];
+    for (case, lose) in losses.into_iter().enumerate() {
+        let directory = tp_test_support::scratch_dir();
+        let root = directory.path().join("root");
+        let cache = directory.path().join("cache");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("lib.rs"), "pub fn alpha() {}\n").unwrap();
+        drop(Store::open(&root, &cache).unwrap());
+        let path = cache.join(INDEX_NAME);
+        let mut file = std::fs::read(&path).unwrap();
+        lose(&mut file);
+        std::fs::write(&path, file).unwrap();
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(cache.join(format!("{INDEX_NAME}{suffix}")));
+        }
+
+        let mut store = Store::open(&root, &cache).unwrap();
+        store.index().unwrap();
+        assert_eq!(store.generation().unwrap(), 1, "case {case}");
+        assert_eq!(store.coverage().unwrap().total_files, 1, "case {case}");
+    }
+}
+
 #[test]
 fn corrupt_index_is_left_alone_while_another_writer_holds_the_lease() {
     let (_directory, root, cache) = indexed_fixture();

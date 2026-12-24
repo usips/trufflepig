@@ -153,6 +153,8 @@ pub(super) fn read_record(cache: &Path) -> Option<ProgressRecord> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Replaces the record by rename, without syncs: a record that a power loss emptied
+/// or lost reads as no progress, and the next slice writes another.
 pub(super) fn write(cache: &Path, record: &ProgressRecord) -> Result<()> {
     let bytes = serde_json::to_vec(record).context("serialize index progress")?;
     IndexError::ensure(
@@ -161,20 +163,16 @@ pub(super) fn write(cache: &Path, record: &ProgressRecord) -> Result<()> {
     )?;
     let mut temporary = tempfile::NamedTempFile::new_in(cache)?;
     std::io::Write::write_all(&mut temporary, &bytes)?;
-    temporary.as_file().sync_all()?;
     temporary
         .persist(cache.join(PROGRESS_FILE))
         .map_err(|error| error.error)?;
-    std::fs::File::open(cache)?.sync_all()?;
     Ok(())
 }
 
 pub(super) fn clear(cache: &Path) -> Result<()> {
     let path = cache.join(PROGRESS_FILE);
     match std::fs::remove_file(path) {
-        Ok(()) => std::fs::File::open(cache)?.sync_all()?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
     }
-    Ok(())
 }

@@ -15,13 +15,15 @@ use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
 
 use quarantine::quarantine_unless_leased;
-pub(super) use quarantine::{quarantine, remove_if_present, try_writer_lease};
+pub(super) use quarantine::{WriterLease, quarantine, remove_if_present, try_writer_lease};
 
 pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.
 const QUARANTINE_NAME: &str = "index.corrupt.sqlite3";
-/// Auto-vacuum applies only before an empty file's first write, so it precedes
-/// WAL; its header write needs no sync.
+/// Auto-vacuum applies only before an empty file's first write, so it precedes WAL.
+/// Nothing in an empty file needs protecting, so creating the index never syncs;
+/// the checkpoint after the first publication syncs the whole file. A power loss
+/// before that leaves at worst a corrupt file, which [`open`] replaces.
 const CREATION_PRAGMAS: &str = "PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
      PRAGMA journal_mode=WAL;";
 /// Settings of this connection only: sync, the writer page cache, and the WAL
@@ -83,15 +85,15 @@ fn initialize(
         None => conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?,
     }
     conn.execute_batch(WRITER_PRAGMAS)?;
-    let current = is_initialized(conn)?;
-    if !current {
+    if !is_initialized(conn)? {
+        let replaces_tables = holds_schema(conn)?;
         conn.execute_batch(CREATION_PRAGMAS)?;
+        if replaces_tables {
+            // Pages of the old tables would stay readable after a partial write.
+            conn.execute_batch(WRITER_PRAGMAS)?;
+        }
+        create_identified(conn, cache, root)?;
         conn.execute_batch(WRITER_PRAGMAS)?;
-        ensure_schema_revision(conn, cache)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1)",
-            [uuid::Uuid::new_v4().to_string()],
-        )?;
     }
     let stored_root = meta_value(conn, "root")?;
     let encoded_root = encode_path(root);
@@ -132,13 +134,27 @@ fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Creates the schema in an empty database. A database stamped with another
+/// Creates the schema, epoch and root in one transaction. A database stamped with another
 /// revision is emptied first, only while the writer lease is free so no pass
 /// of another writer loses its tables; concurrent openers re-check under lock.
-fn ensure_schema_revision(conn: &Connection, cache: &Path) -> Result<()> {
-    if stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION {
-        return Ok(());
+fn create_identified(conn: &Connection, cache: &Path, root: &Path) -> Result<()> {
+    if stored_revision(conn)? != schema::INDEX_SCHEMA_REVISION {
+        prepare_empty(conn, cache)?;
     }
+    let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if stored_revision(&transaction)? != schema::INDEX_SCHEMA_REVISION {
+        create_fresh(&transaction)?;
+    }
+    transaction.execute(
+        "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1),('root',?2)",
+        [uuid::Uuid::new_v4().to_string(), encode_path(root)],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Discards the tables of another revision and enables incremental auto-vacuum.
+fn prepare_empty(conn: &Connection, cache: &Path) -> Result<()> {
     if holds_schema(conn)? {
         let Some(_lease) = try_writer_lease(cache)? else {
             return Err(coded!(
@@ -149,13 +165,7 @@ fn ensure_schema_revision(conn: &Connection, cache: &Path) -> Result<()> {
         };
         discard_tables(conn)?;
     }
-    enable_incremental_vacuum(conn)?;
-    let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    if stored_revision(&transaction)? != schema::INDEX_SCHEMA_REVISION {
-        create_fresh(&transaction)?;
-    }
-    transaction.commit()?;
-    Ok(())
+    enable_incremental_vacuum(conn)
 }
 
 /// Creates every table and stamps the revision; the caller opens the transaction.

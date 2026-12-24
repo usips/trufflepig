@@ -8,7 +8,7 @@ pub use checkpoint_progress::read as read_index_progress;
 pub use checkpoint_progress::{IndexProgress, IndexProgressPhase};
 
 use crate::index_error::{IndexContext, IndexError, Result};
-use crate::store::{Coverage, index_deadline, php_resolver, scan};
+use crate::store::{Coverage, index_deadline, live_index, php_resolver, scan};
 use checkpoint_progress::{self as progress_io, ProgressRecord};
 use checkpoint_storage::CheckpointStorage;
 use rusqlite::Connection;
@@ -143,6 +143,13 @@ impl IndexCheckpoint {
             bounded_slice_started,
             bounded_slice_eligible,
         })
+    }
+
+    /// Counts work done since `started`, before this checkpoint opened, against the slice.
+    pub(super) fn count_slice_from(&mut self, started: Instant, deadline: &QueryDeadline) {
+        self.bounded_slice_started = Some(started);
+        self.bounded_slice_eligible = deadline.remaining() + started.elapsed()
+            >= index_deadline::inline_maintenance_eligibility();
     }
 
     pub(super) fn maintenance_required(&self) -> bool {
@@ -333,7 +340,9 @@ impl IndexCheckpoint {
 
     pub(super) fn mark_complete(&mut self) -> Result<()> {
         // Close the database first; an uncommitted batch is discarded with its directory.
-        self.storage = None;
+        if let Some(storage) = self.storage.take() {
+            storage.discard()?;
+        }
         let directory = self.cache.join(CHECKPOINT_DIRECTORY);
         if directory.exists() {
             std::fs::remove_dir_all(directory).context("remove completed index preparation")?;
@@ -384,6 +393,17 @@ impl IndexCheckpoint {
         }
         Ok(())
     }
+}
+
+/// Whether an earlier slice left a preparation, or reserved one.
+pub(super) fn has_retained_stage(cache: &Path) -> bool {
+    cache.join(CHECKPOINT_DIRECTORY).exists()
+}
+
+/// Makes the next bounded slice open a preparation before it looks for changes.
+pub(super) fn reserve_stage(cache: &Path) -> Result<()> {
+    std::fs::create_dir_all(cache.join(CHECKPOINT_DIRECTORY))?;
+    Ok(())
 }
 
 /// Opens the retained preparation in `cache`. The flag is true when its metadata matches
@@ -475,7 +495,10 @@ pub fn sweep_stale_stages(cache: &Path) -> Result<Option<Vec<PathBuf>>> {
         .write(true)
         .open(cache.join(WRITER_LEASE_FILE))?;
     match fs2::FileExt::try_lock_exclusive(&lease) {
-        Ok(()) => cleanup_stale_stages(cache, None).map(Some),
+        Ok(()) => {
+            let _lease = live_index::WriterLease::locked(lease);
+            cleanup_stale_stages(cache, None).map(Some)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error.into()),
     }

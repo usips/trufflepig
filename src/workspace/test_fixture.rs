@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+use tp_index::store::Store;
 
 pub(in crate::workspace) fn git(root: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -49,6 +50,24 @@ impl Fixture {
         };
         fixture.configure(&["engine", "pack", "upstream"]);
         fixture
+    }
+
+    /// A fixture whose members are already indexed, for tests about answers
+    /// rather than warming: no request then has to index within its slice.
+    pub fn published() -> Self {
+        let fixture = Self::new();
+        fixture.publish(&["engine", "pack", "upstream"]);
+        fixture
+    }
+
+    /// Indexes the current files of `members` without a deadline.
+    pub fn publish(&self, members: &[&str]) {
+        for member in members {
+            Store::open(&self.root.path().join(member), &self.member_cache(member))
+                .unwrap()
+                .index()
+                .unwrap();
+        }
     }
 
     /// Members become Git repositories with one commit each, so linked

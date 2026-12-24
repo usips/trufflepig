@@ -88,12 +88,11 @@ fn index_until_polls_released_lease_but_available_attempt_returns_promptly() {
 
     let held = lease(&cache);
     held.lock_exclusive().unwrap();
-    let started = Instant::now();
-    let skipped = store
-        .index_available_until(QueryDeadline::after(Duration::from_secs(1)))
-        .unwrap();
+    // Waiting for the lease would last until this deadline and report `timed_out`.
+    let deadline = QueryDeadline::start();
+    let skipped = store.index_available_until(deadline.clone()).unwrap();
     assert!(skipped.is_none());
-    assert!(started.elapsed() < Duration::from_millis(100));
+    assert!(!deadline.expired());
     assert_eq!(store.publication().unwrap().unwrap(), original);
     drop(held);
 
@@ -104,9 +103,7 @@ fn index_until_polls_released_lease_but_available_attempt_returns_promptly() {
         drop(held);
     });
     let started = Instant::now();
-    let indexed = store
-        .index_until(QueryDeadline::after(Duration::from_secs(2)))
-        .unwrap();
+    let indexed = store.index_until(QueryDeadline::start()).unwrap();
     assert!(indexed.is_some());
     assert!(started.elapsed() >= Duration::from_millis(50));
     assert_eq!(store.generation().unwrap(), original.generation + 1);
@@ -394,6 +391,64 @@ fn expired_resolver_records_maintenance_and_explicit_index_finishes_retained_wor
 }
 
 #[test]
+fn a_finished_pass_frees_the_lease_a_spawning_child_still_shares() {
+    let (_directory, root, cache, mut store) = fixture();
+    fs::write(root.join("sample.rs"), "pub fn published() {}\n").unwrap();
+    let writer_lock = lease(&cache);
+    writer_lock.lock_exclusive().unwrap();
+    // A child between fork and exec holds this same open file.
+    let inherited = writer_lock.try_clone().unwrap();
+    store
+        .index_leased(writer_lock, |_| Ok(()), None)
+        .unwrap()
+        .unwrap();
+    lease(&cache)
+        .try_lock_exclusive()
+        .expect("the finished pass released its lease");
+    drop(inherited);
+}
+
+#[test]
+fn an_unchanged_bounded_pass_creates_no_preparation() {
+    let (_directory, root, cache, mut store) = fixture();
+    fs::write(root.join("sample.rs"), "pub fn settled() {}\n").unwrap();
+    store.index().unwrap();
+    let before = fs::metadata(&cache).unwrap().modified().unwrap();
+    let coverage = store
+        .index_available_until(QueryDeadline::start())
+        .unwrap()
+        .unwrap();
+    assert_eq!(coverage.total_files, 1);
+    assert_eq!(store.generation().unwrap(), 1);
+    assert_eq!(
+        fs::metadata(&cache).unwrap().modified().unwrap(),
+        before,
+        "no entry was created or removed in the cache"
+    );
+}
+
+#[test]
+fn slices_that_end_while_looking_for_changes_still_require_maintenance() {
+    let (_directory, root, cache, mut store) = fixture();
+    fs::write(root.join("sample.rs"), "pub fn settled() {}\n").unwrap();
+    store.index().unwrap();
+    let expired = QueryDeadline::after(Duration::ZERO);
+    assert!(store.observe_before_preparing(&expired).is_err());
+    assert!(
+        has_retained_stage(&cache),
+        "the next slice counts its stalls"
+    );
+    // The reserved stage is an ordinary empty preparation for the next pass.
+    fs::write(root.join("sample.rs"), "pub fn changed() {}\n").unwrap();
+    store
+        .index_available_until(QueryDeadline::start())
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.generation().unwrap(), 2);
+    assert!(!has_retained_stage(&cache));
+}
+
+#[test]
 fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     let (directory, root, cache, mut store) = fixture();
     fs::write(root.join("sample.rs"), "pub fn recoverable() {}\n").unwrap();
@@ -420,7 +475,7 @@ fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     assert!(!progress.maintenance_required);
 
     let coverage = store
-        .index_available_until(QueryDeadline::after(Duration::from_secs(1)))
+        .index_available_until(QueryDeadline::start())
         .unwrap()
         .expect("a caller cancellation does not suppress the next bounded attempt");
     assert_eq!(coverage.total_files, 1);
@@ -639,9 +694,9 @@ fn expired_setup_and_tiny_active_slices_do_not_poison_bounded_retries() {
 
         let mut retry = crate::store::Store::open(&root, &cache).unwrap();
         let coverage = retry
-            .index_available_until(QueryDeadline::after(Duration::from_secs(2)))
+            .index_available_until(QueryDeadline::start())
             .unwrap()
-            .expect("a fresh bounded two-second request publishes the small fixture");
+            .expect("a fresh bounded request publishes the small fixture");
         assert_eq!(coverage.total_files, FILES);
         assert_eq!(retry.generation().unwrap(), 1);
     }
@@ -657,7 +712,7 @@ fn bounded_attempt_removes_obsolete_stage_directories() {
 
     assert!(
         store
-            .index_available_until(QueryDeadline::after(Duration::from_secs(2)))
+            .index_available_until(QueryDeadline::start())
             .unwrap()
             .is_some()
     );

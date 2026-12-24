@@ -189,7 +189,7 @@ fn expired_workspace_search_identifies_the_unanswered_home() {
 
 #[test]
 fn no_daemon_rerank_reports_every_member_unavailable_and_keeps_fused_order() {
-    let fixture = crate::workspace::test_fixture::Fixture::new();
+    let fixture = crate::workspace::test_fixture::Fixture::published();
     let words = ["search", "SharedThing marker", "ws:all"];
     let plain = fixture.json("engine", &words);
     let reranked = fixture.json("engine", &[&["--rerank"][..], &words].concat());

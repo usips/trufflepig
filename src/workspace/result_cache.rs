@@ -2,6 +2,7 @@
 mod coverage_lines;
 mod index_progress_source;
 mod packed_workspace_set;
+mod store_recovery;
 use super::member_root::{GIT_PROBE_TIMEOUT, MemberRoot, linked_root_of_member};
 use crate::cli_errors::{CodedContext, ErrorCodeExt, classify_deadline};
 use anyhow::{Result, bail, ensure};
@@ -13,10 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::Duration,
 };
+pub(crate) use store_recovery::keep_wal_on_close;
+use store_recovery::{STORE_NAME, discard, is_damaged, scan_rows};
 use tp_index::{
     results::{self, HitDetail, ResultEntry},
     store::Store,
@@ -227,13 +230,20 @@ pub struct WorkspaceSet {
 }
 pub struct WorkspaceResults {
     pub(super) conn: Connection,
+    cache: PathBuf,
     deadline: QueryDeadline,
 }
 impl WorkspaceResults {
     /// Creates the private cache and its schema; runs once per coordinator start
-    /// (or local command), never per request.
+    /// (or local command), never per request. A damaged store is replaced.
     pub fn create(cache: &Path, deadline: &QueryDeadline) -> Result<()> {
-        Self::create_schema(cache, deadline).map_err(|error| {
+        let created = match Self::create_schema(cache, deadline) {
+            Err(error) if is_damaged(&error) => {
+                discard(cache).and_then(|()| Self::create_schema(cache, deadline))
+            }
+            created => created,
+        };
+        created.map_err(|error| {
             crate::cli_errors::index_cache_unavailable(cache, classify_db_error(deadline, error))
         })
     }
@@ -242,21 +252,35 @@ impl WorkspaceResults {
         check_deadline(deadline)?;
         std::fs::create_dir_all(cache)?;
         std::fs::set_permissions(cache, std::fs::Permissions::from_mode(0o700))?;
-        let conn = Connection::open(cache.join("workspace.sqlite3"))
+        let conn = Connection::open(cache.join(STORE_NAME))
             .map_err(|error| classify_db_error(deadline, error.into()))?;
         install_deadline(&conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
-            conn.execute_batch("PRAGMA journal_mode=WAL;")
+            conn.execute_batch(
+                "PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+            )
         })?;
         ensure_workspace_schema(&conn, deadline)?;
+        execute_workspace_sql(&conn, deadline, || scan_rows(&conn))?;
+        keep_wal_on_close(&conn)?;
         check_deadline(deadline)?;
         Ok(())
     }
     /// Opens the store [`Self::create`] made, running no DDL unless the schema version changed.
     pub fn open(cache: &Path, deadline: &QueryDeadline) -> Result<Self> {
+        match Self::open_existing(cache, deadline) {
+            Err(error) if is_damaged(&error) => {
+                Self::create(cache, deadline)?;
+                Self::open_existing(cache, deadline)
+            }
+            opened => opened,
+        }
+    }
+
+    fn open_existing(cache: &Path, deadline: &QueryDeadline) -> Result<Self> {
         check_deadline(deadline)?;
         let conn = Connection::open_with_flags(
-            cache.join("workspace.sqlite3"),
+            cache.join(STORE_NAME),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(|error| {
@@ -269,12 +293,14 @@ impl WorkspaceResults {
         })?;
         install_deadline(&conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
-            conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_size_limit=4194304;")
+            conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=4194304;")
         })?;
+        keep_wal_on_close(&conn)?;
         ensure_workspace_schema(&conn, deadline)?;
         check_deadline(deadline)?;
         Ok(Self {
             conn,
+            cache: cache.to_owned(),
             deadline: deadline.clone(),
         })
     }
@@ -292,6 +318,25 @@ impl WorkspaceResults {
                 Ok(PackedWorkspaceSet::pack(&set, keep))
             })?;
         drop(set);
+        self.insert(&payload).map_err(|error| {
+            if !is_damaged(&error) {
+                return error;
+            }
+            // This connection still reads the damaged file, so only the next query
+            // can use the replacement.
+            match Self::create(&self.cache, &self.deadline) {
+                Ok(()) => error.with_coded_context(|| {
+                    coded!(
+                        WorkspaceUnavailable,
+                        "the workspace result store was damaged and has been replaced; rerun the query"
+                    )
+                }),
+                Err(replacement) => replacement,
+            }
+        })
+    }
+
+    fn insert(&self, payload: &[u8]) -> Result<String> {
         check_deadline(&self.deadline)?;
         let tx = execute_workspace_sql(&self.conn, &self.deadline, || {
             rusqlite::Transaction::new_unchecked(
