@@ -2,8 +2,10 @@
 use crate::index_error::{IndexError, Result};
 use rusqlite::ErrorCode as SqliteCode;
 use std::{
+    ffi::CString,
     fs::{self, OpenOptions},
     io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -63,7 +65,7 @@ pub fn preflight_results_cache(cache: &Path, deadline: Option<&QueryDeadline>) -
             return Err(wrap_selected_cache_refusal(cache, error));
         }
         Ok(_) => {
-            if let Err(error) = OpenOptions::new().read(true).write(true).open(&database) {
+            if let Err(error) = probe_read_write(&database) {
                 return cache_io_error(cache, error, deadline);
             }
         }
@@ -82,6 +84,28 @@ pub fn preflight_results_cache(cache: &Path, deadline: Option<&QueryDeadline>) -
         return cache_io_error(cache, error, deadline);
     }
     check_deadline(deadline)
+}
+
+/// Checks read and write permission without opening `database`. Closing any
+/// descriptor of a file drops every POSIX lock this process holds on it, and with
+/// them the locks of `SQLite` connections serving other requests.
+#[expect(unsafe_code, reason = "std has no permission check without an open")]
+fn probe_read_write(database: &Path) -> io::Result<()> {
+    let path = CString::new(database.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    let answer = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::R_OK | libc::W_OK,
+            libc::AT_EACCESS,
+        )
+    };
+    if answer == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 fn create_probe(cache: &Path) -> io::Result<PathBuf> {
