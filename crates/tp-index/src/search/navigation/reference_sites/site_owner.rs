@@ -1,8 +1,9 @@
 //! Decides which unresolved sites of a qualified `refs A::b` belong to `A`.
+use super::owner_reach::OwnerReach;
 use crate::{
     index_error::Result,
     search::qualified_name::QualifiedName,
-    store::{OccurrenceSite, Store},
+    store::{NamedFile, OccurrenceSite, Store},
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -22,6 +23,8 @@ pub(super) struct SiteOwners<'a> {
     name: &'a QualifiedName,
     lists: HashMap<Rc<[i64]>, bool>,
     definitions: HashMap<i64, bool>,
+    /// Read once a site cannot be judged otherwise.
+    reach: Option<OwnerReach>,
 }
 
 impl<'a> SiteOwners<'a> {
@@ -31,11 +34,33 @@ impl<'a> SiteOwners<'a> {
             name,
             lists: HashMap::new(),
             definitions: HashMap::new(),
+            reach: None,
         }
     }
 
-    /// `source` loads the bytes of the site's file, which only unresolved sites need.
+    /// `source` loads the bytes of `file`, which only unresolved sites need.
     pub(super) fn judge<'s>(
+        &mut self,
+        file: &NamedFile,
+        site: &OccurrenceSite,
+        source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
+    ) -> Result<SiteOwner> {
+        let owner = self.judge_site(site, source)?;
+        if owner != SiteOwner::Unknown {
+            return Ok(owner);
+        }
+        let reach = match &mut self.reach {
+            Some(reach) => reach,
+            none => none.insert(OwnerReach::load(&self.store.conn, self.name)?),
+        };
+        Ok(if reach.admits(&file.language, &site.role) {
+            SiteOwner::Unknown
+        } else {
+            SiteOwner::Other
+        })
+    }
+
+    fn judge_site<'s>(
         &mut self,
         site: &OccurrenceSite,
         source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
