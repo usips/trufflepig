@@ -634,7 +634,7 @@ sys.exit(exit_code)
         handle = "0" * 12
         self.env["RESPONSE"] = (
             f"{handle}:1\tlunatic/src/a.rs:3-9\trun\n  4: fn run() {{\n"
-            "coverage: lunatic partial (2 unsearched); semantic unavailable; scope home (ws:all adds 2 members)\n"
+            "coverage: lunatic partial (2 unsearched); semantic unavailable (cannot start ONNX Runtime, no such file); scope home (ws:all adds 2 members)\n"
         )
         self.run_wrapper("search", "run")
         record = self.record()

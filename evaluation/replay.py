@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote_to_bytes, urlparse
 
 
 def source_path(root, relative):
@@ -86,6 +86,16 @@ def baseline_search(root, task, files):
                 tool_calls=1 + bool(hits), truncated=False, status="ok")
 
 
+def page_hit(root, hit):
+    """Span of one JSON page entry: a file URI and an inclusive line range."""
+    path = os.fsdecode(unquote_to_bytes(urlparse(hit["file"]).path))
+    relative = os.path.relpath(path, root)
+    lines = source_path(root, relative).read_bytes().splitlines(keepends=True)
+    start = sum(map(len, lines[:hit["start_line"] - 1]))
+    end = start + sum(map(len, lines[hit["start_line"] - 1:hit["end_line"]]))
+    return dict(path=relative, start=start, end=end)
+
+
 def trufflepig_search(binary, root, cache, task):
     command = [str(binary), "--root", str(root), "--cache", str(cache),
                "--no-daemon", "--json", "--budget", "10000", "--limit", "10",
@@ -99,10 +109,7 @@ def trufflepig_search(binary, root, cache, task):
         response = {"status": "invalid_response"}
     if not isinstance(response, dict):
         response = {"status": "invalid_response"}
-    hits = []
-    for hit in response.get("hits", []):
-        hits.append(dict(path=os.fsdecode(unquote_to_bytes(hit["path"])),
-                         start=hit["start"], end=hit["end"]))
+    hits = [page_hit(root, hit) for hit in response.get("hits", [])]
     status = response.get("status", "ok" if completed.returncode == 0 else "error")
     return dict(hits=hits, search_seconds=elapsed,
                 search_protocol_bytes=len(completed.stdout), tool_calls=1,

@@ -59,6 +59,8 @@ pub(super) struct RerankLane {
     active: bool,
     last_used: Option<Instant>,
     dropped_commands: u64,
+    /// When the executor thread was found gone; it never comes back in this process.
+    executor_lost: Option<Instant>,
     executor_send: SyncSender<RerankExecutorCommand>,
     executor_receive: Receiver<RerankExecutorEvent>,
 }
@@ -85,6 +87,7 @@ impl RerankLane {
             active: false,
             last_used: None,
             dropped_commands: 0,
+            executor_lost: None,
             executor_send,
             executor_receive,
         };
@@ -312,6 +315,7 @@ impl RerankLane {
                 Ok(RerankExecutorEvent::Loaded(Err(error))) => {
                     did_work = true;
                     self.record_load_failure(error, now);
+                    self.drain_queue_with_error();
                 }
                 Ok(RerankExecutorEvent::Completed(completed)) => {
                     let CompletedRerank {
@@ -347,13 +351,16 @@ impl RerankLane {
                     self.loaded = false;
                 }
                 Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) if self.executor_lost.is_some() => break,
                 Err(TryRecvError::Disconnected) => {
+                    self.executor_lost = Some(now);
                     did_work = true;
                     self.active = false;
-                    self.record_load_failure(
-                        "rerank_unavailable: rerank executor exited".into(),
-                        now,
-                    );
+                    let error = self
+                        .load_error
+                        .take()
+                        .unwrap_or_else(|| "rerank_unavailable: rerank executor exited".into());
+                    self.record_load_failure(error, now);
                     self.drain_queue_with_error();
                     break;
                 }
@@ -363,8 +370,8 @@ impl RerankLane {
     }
 
     /// Replies `WorkerReply::Error` to every queued connection and drops
-    /// their tickets, used once the executor thread has exited and no
-    /// queued request can ever be dispatched.
+    /// their tickets, used when no queued request can be
+    /// dispatched soon: a load failed or the executor thread has exited.
     fn drain_queue_with_error(&mut self) {
         let message = self
             .load_error
@@ -378,6 +385,23 @@ impl RerankLane {
                 },
             );
         }
+    }
+
+    /// Restarts the idle timer, loading an unloaded reranker unless its last load
+    /// failed: only a request that needs scores retries that.
+    pub(super) fn warm(&mut self, now: Instant) {
+        self.last_used = Some(now);
+        if self.config.rerank_enabled()
+            && !self.loaded
+            && !self.loading
+            && self.load_error.is_none()
+        {
+            self.start_loader();
+        }
+    }
+
+    pub(super) fn executor_lost(&self) -> Option<Instant> {
+        self.executor_lost
     }
 
     /// True when no rerank model is loaded or loading and no rerank work is active or queued.
@@ -533,6 +557,32 @@ mod tests {
             },
             peer,
         )
+    }
+
+    #[test]
+    fn warming_loads_an_idle_reranker_but_not_a_failed_one() {
+        let config = InferenceConfig {
+            rerank_model_dir: Some("/models/reranker".into()),
+            ..InferenceConfig::default()
+        };
+        let mut lane = RerankLane::new(config).unwrap();
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        lane.executor_send = send;
+        lane.loading = false;
+        let now = Instant::now();
+        lane.record_load_failure("rerank_unavailable: out of memory".into(), now);
+        lane.warm(now + std::time::Duration::from_secs(3600));
+        assert!(commands.try_recv().is_err());
+
+        lane.load_error = None;
+        lane.warm(now);
+        lane.warm(now);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(RerankExecutorCommand::Load(_))
+        ));
+        assert!(commands.try_recv().is_err());
+        assert_eq!(lane.last_used, Some(now));
     }
 
     #[test]

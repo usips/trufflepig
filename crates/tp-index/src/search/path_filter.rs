@@ -5,12 +5,14 @@
 //! `crates/a/src/script/host.rs`). Excludes always match at any component start.
 //! [`BoundPathFilter`] is the one matcher SQL lanes and live walks share.
 mod filter_diagnosis;
+mod path_needle;
 #[cfg(test)]
 mod tests;
 
 pub use filter_diagnosis::diagnose_empty_filters;
 
 use crate::index_error::Result;
+use path_needle::{PathNeedle, WILDCARDS};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fmt::Write;
 
@@ -55,13 +57,38 @@ impl PathFilter {
         &self.exclude
     }
 
+    /// Whether some indexed path matches a `file:` value; false without any.
+    pub fn includes_indexed_path(&self, conn: &Connection) -> Result<bool> {
+        if self.include.is_empty() {
+            return Ok(false);
+        }
+        let included = Self {
+            include: self.include.clone(),
+            exclude: Vec::new(),
+        }
+        .bind(conn)?;
+        Ok(conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM files f WHERE 1{})",
+                included.sql_clause("f.path")
+            ),
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Fixes each include value to root-prefix matching when an indexed path
     /// continues it at `/`, `.`, or its end, else to component matching.
     pub fn bind(&self, conn: &Connection) -> Result<BoundPathFilter> {
         let mut include = Vec::with_capacity(self.include.len());
         for value in &self.include {
-            let anchored = anchors_at_root(conn, value)?;
-            include.push(PathNeedle::new(value, anchored));
+            let rooted = PathNeedle::new(value, true);
+            let anchored = if rooted.glob {
+                any_indexed_path(conn, &rooted)?
+            } else {
+                anchors_at_root(conn, value)?
+            };
+            include.push(PathNeedle { anchored, ..rooted });
         }
         Ok(BoundPathFilter {
             include,
@@ -160,6 +187,17 @@ fn encoded_value(value: &str) -> Option<String> {
     Some(encoded)
 }
 
+fn any_indexed_path(conn: &Connection, needle: &PathNeedle) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM files WHERE {})",
+            needle.sql("path")
+        ),
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether an indexed path starts with `value` where a component or stem ends.
 fn anchors_at_root(conn: &Connection, value: &str) -> Result<bool> {
     let exists = |low: &str, high: &str| -> Result<bool> {
@@ -195,48 +233,6 @@ fn sql_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// A value stored as `/VALUE`, so a component match is a substring match of
-/// `/PATH` and a root-prefix match is that substring at offset zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PathNeedle {
-    slashed: String,
-    anchored: bool,
-}
-
-impl PathNeedle {
-    fn new(value: &str, anchored: bool) -> Self {
-        let mut slashed = String::with_capacity(value.len() + 1);
-        slashed.push('/');
-        slashed.push_str(value);
-        Self { slashed, anchored }
-    }
-
-    fn value(&self) -> &str {
-        &self.slashed[1..]
-    }
-
-    fn matches(&self, path: &str) -> bool {
-        path.starts_with(self.value()) || (!self.anchored && path.contains(&self.slashed))
-    }
-
-    /// A root prefix is an index range; a component match adds `instr`.
-    fn sql(&self, column: &str) -> String {
-        let range = format!(
-            "({column}>={} AND {column}<{})",
-            sql_literal(self.value()),
-            sql_literal(&upper_bound(self.value()))
-        );
-        if self.anchored {
-            range
-        } else {
-            format!(
-                "({range} OR instr({column},{})>0)",
-                sql_literal(&self.slashed)
-            )
-        }
-    }
-}
-
 /// A [`PathFilter`] with every include value's matching mode fixed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoundPathFilter {
@@ -253,6 +249,17 @@ impl BoundPathFilter {
     pub fn matches(&self, path: &str) -> bool {
         (self.include.is_empty() || self.include.iter().any(|needle| needle.matches(path)))
             && !self.exclude.iter().any(|needle| needle.matches(path))
+    }
+
+    /// Whether a walk must open `directory` (root-relative, no trailing `/`).
+    pub(super) fn may_hold(&self, directory: &str) -> bool {
+        let directory = format!("{directory}/");
+        (self.include.is_empty()
+            || self
+                .include
+                .iter()
+                .any(|needle| needle.may_hold(&directory)))
+            && !self.exclude.iter().any(|needle| needle.covers(&directory))
     }
 
     /// ` AND PREDICATE` equal to [`Self::matches`] on `column`, or nothing when

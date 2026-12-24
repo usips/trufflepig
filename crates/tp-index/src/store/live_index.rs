@@ -139,7 +139,7 @@ fn ensure_schema_revision(conn: &Connection, cache: &Path) -> Result<()> {
     if stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION {
         return Ok(());
     }
-    if !table_names(conn, false)?.is_empty() {
+    if holds_schema(conn)? {
         let Some(_lease) = try_writer_lease(cache)? else {
             return Err(coded!(
                 IndexWarming,
@@ -180,6 +180,7 @@ fn discard_tables(conn: &Connection) -> Result<()> {
             if stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION {
                 return Ok(());
             }
+            // Another revision may name its views as this one names tables.
             let views: Vec<String> = conn
                 .prepare("SELECT name FROM sqlite_master WHERE type='view'")?
                 .query_map([], |row| row.get(0))?
@@ -211,6 +212,17 @@ fn discard_tables(conn: &Connection) -> Result<()> {
     let restored = conn.execute_batch("PRAGMA foreign_keys=ON;");
     discarded?;
     Ok(restored?)
+}
+
+/// Whether the database holds any table or view. Older builds leave only views when
+/// they fail to discard a newer index.
+fn holds_schema(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table','view')
+           AND name NOT LIKE 'sqlite_%')",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 fn table_names(conn: &Connection, virtual_only: bool) -> Result<Vec<String>> {

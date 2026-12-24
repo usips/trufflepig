@@ -37,11 +37,14 @@ turn on source-body or transcript collection. `off` disables request recording
 and rejects new diagnostic sessions.
 
 Storage lives in `diagnostics/` beneath the selected root cache. The directory
-uses mode 0700; created files use 0600. JSONL segments rotate at 50 MiB, records
+uses mode 0700; created files use 0600. JSONL segments rotate at 8 MiB, records
 are capped at 64 KiB, and retention is thirty days. The 200 MiB capacity budget
 includes session storage and reserves room for SQLite rollback. The session
 database has a 72 MiB ceiling and a further 72 MiB rollback reserve; event
-segments can therefore be evicted well before the nominal total limit.
+segments can therefore be evicted well before the nominal total limit. Only the
+newest segment is appended to. Closed ones are compressed to `.jsonl.zst` by the
+daemon that closed them or by the router sweep (`src/diagnostics/segments.rs`), and
+audits read both forms.
 
 Daemon appends use a 32-event queue. Lock acquisition waits at most 10 ms; client
 best-effort recording waits at most 20 ms including initialization. Logging
@@ -51,7 +54,8 @@ truncation, malformed records, and segment eviction make observation windows
 incomplete. Complete loss of an event cannot always be reconstructed; unknown
 loss must not become a claim of exhaustive diagnostic coverage.
 
-`forget-logs` deletes journal segments and session baselines/reports, advances the
+`forget-logs` deletes journal segments in every form, unfinished compressed copies
+included, and session baselines/reports, advances the
 journal epoch, and invalidates requests created before deletion. Buffered old
 records cannot recreate forgotten sessions. The command itself leaves no new
 request event. Later requests form a new observation window.

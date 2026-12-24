@@ -245,10 +245,8 @@ fn the_request_budget_is_the_query_deadline_remainder() {
     let mut workspace = self::workspace();
     let scorer = RecordingScorer::default();
     rerank(&mut workspace, &scorer, &QueryDeadline::start());
-    assert_eq!(
-        scorer.requests.borrow()[0].1,
-        tp_index::semantic_runtime::RERANK_DEADLINE
-    );
+    // The client caps the exchange, so work before it must not use that cap up.
+    assert!(scorer.requests.borrow()[0].1 > tp_index::semantic_runtime::RERANK_DEADLINE);
 }
 
 #[test]

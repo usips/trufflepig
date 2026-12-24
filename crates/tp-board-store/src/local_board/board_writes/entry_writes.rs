@@ -18,7 +18,9 @@ mod commit_unlink_writes;
 mod repository_writes;
 
 pub(in crate::local_board) use commit_link_writes::backfill_commit_claim_links;
-pub(in crate::local_board) use commit_link_writes::{link_commit, link_commits};
+pub(in crate::local_board) use commit_link_writes::{
+    link_commit, link_commits, task_link_suppressed,
+};
 pub(in crate::local_board) use commit_unlink_writes::unlink_commit;
 pub(in crate::local_board) use repository_writes::{
     forget_repo_path, record_scan, register_repo, settled_registration,

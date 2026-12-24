@@ -1,5 +1,6 @@
 //! An older process may hold the old database open in any state while it is emptied.
 use super::*;
+use rusqlite::Connection;
 use std::os::unix::fs::MetadataExt;
 
 const OLD_SCHEMA: &str = "PRAGMA journal_mode=WAL;

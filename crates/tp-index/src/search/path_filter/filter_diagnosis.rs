@@ -89,7 +89,10 @@ pub fn diagnose_empty_filters(
 fn nearest_paths(conn: &Connection, value: &str) -> Result<Vec<String>> {
     let last = value
         .rsplit('/')
-        .find(|segment| !segment.is_empty())
+        .find(|segment| !segment.trim_matches(super::WILDCARDS).is_empty())
+        .unwrap_or(value)
+        .split(super::WILDCARDS)
+        .max_by_key(|literal| literal.len())
         .unwrap_or(value);
     let stem = name_stem(last).to_ascii_lowercase();
     if stem.is_empty() {

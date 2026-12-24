@@ -81,6 +81,40 @@ pub fn unconfigured(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| reason.contains("model_dir") || reason.contains("not configured"))
 }
 
+/// Longest lane reason a coverage line shows; dynamic-loader messages name the
+/// library first and the cause last, so they need this much.
+const LANE_REASON_CHARS: usize = 160;
+
+/// `LANE STATUS (REASON)`, or without a reason `LANE STATUS`. Error codes before
+/// the reason and characters that delimit coverage parts are dropped.
+pub fn lane_summary(lane: &str, status: &str, reason: Option<&str>) -> String {
+    let mut rest = reason.unwrap_or_default();
+    while let Some((code, tail)) = rest.split_once(": ")
+        && !code.is_empty()
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        && code.contains('_')
+    {
+        rest = tail;
+    }
+    if rest.is_empty() {
+        return format!("{lane} {status}");
+    }
+    let mut shown: String = rest
+        .chars()
+        .take(LANE_REASON_CHARS)
+        .map(|ch| match ch {
+            '(' | ')' | ';' | '\n' => ',',
+            ch => ch,
+        })
+        .collect();
+    if rest.chars().count() > LANE_REASON_CHARS {
+        shown.push('…');
+    }
+    format!("{lane} {status} ({shown})")
+}
+
 /// Summarizes a single repository's coverage: indexed ratio, nonzero issue
 /// counters, and any retrieval lane that is not `ready`.
 pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
@@ -112,7 +146,7 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             && status != "ready"
             && !unconfigured(coverage[reason].as_str())
         {
-            parts.push(format!("{label} {status}"));
+            parts.push(lane_summary(label, status, coverage[reason].as_str()));
         }
     }
     if coverage.get("semantic_preparation_error").is_some() {
@@ -184,6 +218,7 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
     for (key, label) in [
         ("live_read_failures", "read_error"),
         ("live_walk_failures", "walk_error"),
+        ("live_unscanned_files", "unread_at_deadline"),
     ] {
         let value = count(key);
         if value > 0 {
@@ -463,6 +498,25 @@ mod tests {
 
         let complete = json!({ "total_files": 12, "indexed_files": 12 });
         assert_eq!(single_repo_coverage(&complete), "indexed 12/12");
+    }
+
+    #[test]
+    fn lane_reasons_drop_error_codes_and_coverage_delimiters() {
+        assert_eq!(
+            lane_summary(
+                "semantic",
+                "unavailable",
+                Some(
+                    "semantic_worker: semantic_unavailable: cannot start ONNX Runtime: a.so: missing; (dlopen)"
+                )
+            ),
+            "semantic unavailable (cannot start ONNX Runtime: a.so: missing, ,dlopen,)"
+        );
+        assert_eq!(
+            lane_summary("rerank", "unavailable", None),
+            "rerank unavailable"
+        );
+        assert!(lane_summary("rerank", "unavailable", Some(&"x".repeat(500))).ends_with("x…)"));
     }
 
     #[test]

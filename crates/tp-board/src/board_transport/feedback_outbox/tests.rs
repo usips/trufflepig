@@ -10,7 +10,9 @@ use std::fs::File;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use tp_board_domain::board_actor::BoardActor;
 use tp_board_domain::board_ids::{EntryId, EventSeq, RepoKey};
-use tp_board_domain::board_protocol::{BoardChange, FeedbackMetadata};
+use tp_board_domain::board_protocol::{
+    BoardChange, CommitLinkGaps, FeedbackMetadata, LinkedCommit,
+};
 use tp_board_domain::board_vocabulary::{EntryText, FeedbackKind};
 use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::HarnessLabel;
@@ -86,6 +88,13 @@ impl BoardBackend for ImportBackend {
     fn max_seq(&self) -> Result<EventSeq, BoardError> {
         Ok(EventSeq::new(self.entries.len() as u64))
     }
+    fn commit_link_gaps(
+        &self,
+        _: &RepoKey,
+        _: &[LinkedCommit],
+    ) -> Result<CommitLinkGaps, BoardError> {
+        unreachable!("feedback importer does not read commit links")
+    }
     fn linked_commit_oids(
         &self,
         _: &RepoKey,
@@ -106,6 +115,13 @@ impl BoardBackend for RejectedImport {
     }
     fn max_seq(&self) -> Result<EventSeq, BoardError> {
         Ok(EventSeq::new(0))
+    }
+    fn commit_link_gaps(
+        &self,
+        _: &RepoKey,
+        _: &[LinkedCommit],
+    ) -> Result<CommitLinkGaps, BoardError> {
+        unreachable!("feedback importer does not read commit links")
     }
     fn linked_commit_oids(
         &self,
@@ -138,6 +154,13 @@ impl BoardBackend for SqliteRejectedImport {
     fn max_seq(&self) -> Result<EventSeq, BoardError> {
         Ok(EventSeq::new(0))
     }
+    fn commit_link_gaps(
+        &self,
+        _: &RepoKey,
+        _: &[LinkedCommit],
+    ) -> Result<CommitLinkGaps, BoardError> {
+        unreachable!("feedback importer does not read commit links")
+    }
     fn linked_commit_oids(
         &self,
         _: &RepoKey,
@@ -169,6 +192,13 @@ impl BoardBackend for CorruptDbImport {
     }
     fn max_seq(&self) -> Result<EventSeq, BoardError> {
         Ok(EventSeq::new(0))
+    }
+    fn commit_link_gaps(
+        &self,
+        _: &RepoKey,
+        _: &[LinkedCommit],
+    ) -> Result<CommitLinkGaps, BoardError> {
+        unreachable!("feedback importer does not read commit links")
     }
     fn linked_commit_oids(
         &self,

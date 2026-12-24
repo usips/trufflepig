@@ -8,7 +8,8 @@ pub(super) struct SiteFilter<'a> {
     conn: &'a Connection,
     /// An occurrence role or the kind of a referred definition; empty accepts all.
     kind: &'a str,
-    /// Text the definition's container or path must contain; empty accepts all.
+    /// Text the container or path of a resolved target must contain; empty accepts
+    /// all. Unresolved sites pass: their owner is judged from their source.
     owner: &'a str,
     referred: HashMap<i64, ReferredDefinition>,
 }
@@ -32,16 +33,22 @@ impl<'a> SiteFilter<'a> {
 
     pub(super) fn accepts(&mut self, site: &OccurrenceSite) -> Result<bool> {
         let mut kind = self.kind.is_empty() || site.role == self.kind;
-        let mut owner = self.owner.is_empty();
-        for &id in site.target.iter().chain(site.candidates.iter()) {
-            if kind && owner {
+        if let Some(target) = site.target
+            && !(kind && self.owner.is_empty())
+        {
+            let referred = self.referred(target)?;
+            kind |= referred.kind;
+            if !self.owner.is_empty() && !referred.owner {
+                return Ok(false);
+            }
+        }
+        for &id in site.candidates.iter() {
+            if kind {
                 break;
             }
-            let referred = self.referred(id)?;
-            kind |= referred.kind;
-            owner |= referred.owner;
+            kind = self.referred(id)?.kind;
         }
-        Ok(kind && owner)
+        Ok(kind)
     }
 
     fn referred(&mut self, id: i64) -> Result<ReferredDefinition> {

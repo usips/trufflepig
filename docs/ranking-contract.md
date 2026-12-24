@@ -22,7 +22,8 @@ before a 1,000-file lane cap. Lanes run in this order
 
 Ranks combine with reciprocal rank fusion (`k = 60`), with stable path ties.
 Lane weights are 3 for an identifier query's exact declarations (not locals,
-parameters or imports), 2 for phrase matches, and 1 otherwise. Filename
+parameters or imports), 2 for phrase matches, 3 for the any-term lane of text with two or more terms (not
+identifiers or `kind:file`), and 1 otherwise. Filename
 evidence has weight 2 for an exact normalized stem, 1 for all query tokens in
 the basename, and 0.5 for partial path matches. An identifier query ranks files
 in tiers before score: a file whose stem is the token (`tick_rate.rs`), then
@@ -62,3 +63,34 @@ opt-in rerank stage reorders the top 32 fused files, once per query; hits
 replaced from current bytes stay unscored. A workspace reranks its merged member
 ranking rather than each member's; see the
 [semantic contract](semantic-contract.md#optional-reranking).
+
+## Current-source check
+
+Before an answer is ranked for display, every file among its indexed hits is hashed from current bytes on the
+shared read threads. Hits from removed files disappear. Hits from changed files are replaced by what the same
+lanes find in the current text, and later candidates move up. Re-extraction covers 64 changed files, or more
+while fewer than 20 hits are confirmed. A hit that cannot be confirmed (binary, oversized, unreadable,
+unextractable, or out of time) is left out and named in `unsearched_paths`, which is the only way this check
+makes a page partial. `refs` keeps such sites and flags them `differs`. A page from `more` shows hits as
+checked when the search ran.
+
+## Live regex search
+
+Hits list sources before tests before docs, leaving with the sources any class the query targets (see
+[path prior](#path-prior)). Within a class, lines that declare the whole matched name come first
+([`declared_name`](../crates/tp-index/src/search/live/declared_name.rs) reads leading keywords), then path
+and line order. Hits from one file keep line order.
+
+The walk opens only directories a `file:` prefix can reach. At most eight threads read files and share one
+slot for files over 1 MiB. A capped scan keeps the same hits on every run. A scan uses at most three
+quarters of the remaining deadline. Stopped there, it returns its hits as a `truncated`, partial page:
+`live_unscanned_files` counts listed files left unread and `live_scan` records `incomplete`. Such a page
+never proves absence, and an implicit home search that ends this way does not widen. Cancellation, or a
+deadline spent before reading, fails with `timed_out`.
+
+## Empty answers
+
+`filter_diagnosis` also names the one change that finds something, with example paths and the command to
+run: another letter case, no `kind:`, no `file:`, or `refs` for a name that is used but not defined
+([`empty_answer`](../crates/tp-index/src/search/empty_answer.rs)). Live scans for this share at most 1.5 s,
+and a workspace explains only the first member it searches.

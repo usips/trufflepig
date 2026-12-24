@@ -6,6 +6,7 @@ mod engine;
 mod lease;
 mod load_retry;
 mod protocol;
+mod request_clock;
 mod rerank_executor;
 mod scheduler;
 mod status;
@@ -29,13 +30,15 @@ pub use client::rerank_query;
 use client::{configure_io, connect};
 use engine::{Engine, open_engine};
 use lease::{WorkerLease, WorkerSocket, worker_cache_dir};
-use protocol::{WorkerCommand, WorkerReply, WorkerRequest};
+use protocol::{WorkerCommand, WorkerReply};
+use request_clock::RequestClock;
 use std::{
     env,
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 use tp_runtime::background_process::{
     BackgroundOwner, current_background_executable, spawn_background_for,
@@ -104,8 +107,7 @@ pub fn ensure_started(cache_identity: &Path) -> Result<WorkerStatus> {
     }
     let config = InferenceConfig::load()?;
     let cache = worker_cache_dir()?;
-    let deadline = Instant::now() + CONTROL_DEADLINE;
-    if let Ok(status) = request_status_until(&cache, &config, deadline) {
+    if let Ok(status) = request_status(&cache, &config) {
         return Ok(status);
     }
     start_worker(cache_identity, &config, &cache)?;
@@ -139,6 +141,44 @@ fn start_worker(cache_identity: &Path, config: &InferenceConfig, cache: &Path) -
     Ok(())
 }
 
+/// Shortest time between two workers that [`warm`] starts in one process. A
+/// worker that cannot stay up must not be started again on every call.
+const WARM_START_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Tells the shared worker that an agent is at work, starting one if none runs.
+/// It does not wait for the models or for a reply.
+pub fn warm(cache_identity: &Path) -> Result<()> {
+    static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
+    if !cfg!(feature = "semantic") {
+        let _ = cache_identity;
+        return Err(crate::unavailable());
+    }
+    let config = InferenceConfig::load()?;
+    if config.model_dir.is_none() && !config.rerank_enabled() {
+        return Ok(());
+    }
+    let cache = worker_cache_dir()?;
+    let clock = RequestClock::start(&config, CONTROL_DEADLINE);
+    let (request, deadline) = (clock.request(WorkerCommand::Warm), clock.deadline);
+    let mut stream = match connect(&cache, deadline) {
+        Ok(stream) => stream,
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                || error.kind() == ErrorKind::ConnectionRefused =>
+        {
+            let mut last_start = LAST_START.lock().unwrap_or_else(PoisonError::into_inner);
+            if last_start.is_none_or(|started| started.elapsed() >= WARM_START_INTERVAL) {
+                *last_start = Some(Instant::now());
+                start_worker(cache_identity, &config, &cache)?;
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    configure_io(&stream, deadline)?;
+    protocol::write_request_with_deadline(&mut stream, &request, deadline)
+}
+
 /// Return worker state without opening its model.
 pub fn status(_: &Path) -> Result<WorkerStatus> {
     if !cfg!(feature = "semantic") {
@@ -160,7 +200,8 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     }
     let config = InferenceConfig::load()?;
     let cache = worker_cache_dir()?;
-    let deadline = Instant::now() + CONTROL_DEADLINE;
+    let clock = RequestClock::start(&config, CONTROL_DEADLINE);
+    let (request, deadline) = (clock.request(WorkerCommand::Stop), clock.deadline);
     let stream = match connect(&cache, deadline) {
         Ok(stream) => stream,
         Err(error)
@@ -173,7 +214,6 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     };
     let mut stream = stream;
     configure_io(&stream, deadline)?;
-    let request = WorkerRequest::new(&config, WorkerCommand::Stop);
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         WorkerReply::Status(status) => Ok(*status),
@@ -184,7 +224,7 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     }
 }
 
-/// Embed one query through the shared worker, bounded end to end to 500 ms.
+/// Embed one query through the shared worker, whose exchange may take 500 ms.
 #[cfg(feature = "semantic")]
 pub fn embed_query(cache_identity: &Path, text: &str) -> Result<Embedding> {
     let results = embed(EmbedKind::Query, cache_identity, &[text.to_owned()])?;
@@ -200,35 +240,22 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
         let _ = (kind, root_id, texts);
         return Err(crate::unavailable());
     }
-    let started = Instant::now();
     let budget = match kind {
         #[cfg(feature = "semantic")]
         EmbedKind::Query => QUERY_DEADLINE,
         EmbedKind::Background => BACKGROUND_DEADLINE,
     };
-    let deadline_instant = started + budget;
     protocol::validate_inputs(texts)?;
     let config = InferenceConfig::load()?;
     let cache = worker_cache_dir()?;
-    let remaining = deadline_instant.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(coded!(SemanticTimeout, "request exceeded its deadline before send").into());
-    }
-    let deadline_ms = SystemTime::now()
-        .checked_add(remaining)
-        .with_coded_context(|| coded!(SemanticWorker, "system clock overflow"))?
-        .duration_since(UNIX_EPOCH)
-        .with_coded_context(|| coded!(SemanticWorker, "system clock precedes unix epoch"))?
-        .as_millis() as u64;
-    let request = WorkerRequest::new(
-        &config,
-        WorkerCommand::Embed {
-            class: kind.class(),
-            root_id: root_id.to_string_lossy().into_owned(),
-            texts: texts.to_vec(),
-            deadline_ms,
-        },
-    );
+    let clock = RequestClock::start(&config, budget);
+    let deadline_instant = clock.deadline;
+    let request = clock.request(WorkerCommand::Embed {
+        class: kind.class(),
+        root_id: root_id.to_string_lossy().into_owned(),
+        texts: texts.to_vec(),
+        deadline_ms: clock.unix_deadline_ms()?,
+    });
     let mut stream = match connect(&cache, deadline_instant) {
         Ok(stream) => stream,
         Err(error)
@@ -310,21 +337,14 @@ fn require_foreground_cuda_mask(config: &InferenceConfig) -> Result<()> {
 }
 
 fn request_status(cache: &Path, config: &InferenceConfig) -> Result<WorkerStatus> {
-    request_status_until(cache, config, Instant::now() + CONTROL_DEADLINE)
-}
-
-fn request_status_until(
-    cache: &Path,
-    config: &InferenceConfig,
-    deadline: Instant,
-) -> Result<WorkerStatus> {
-    client::request_status(cache, config, deadline)
+    client::request_status(cache, &RequestClock::start(config, CONTROL_DEADLINE))
 }
 
 fn ensure_started_until(cache_identity: &Path, deadline: Instant) -> Result<WorkerStatus> {
     let config = InferenceConfig::load()?;
     let cache = worker_cache_dir()?;
-    if let Ok(status) = request_status_until(&cache, &config, deadline) {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if let Ok(status) = client::request_status(&cache, &RequestClock::start(&config, left)) {
         return Ok(status);
     }
     if Instant::now() >= deadline {

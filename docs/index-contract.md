@@ -111,8 +111,8 @@ generation, progress, cached inputs, missing inputs, and failures.
 Each canonical root has one daemon, protected by an exclusive startup lock and
 a length-prefixed JSON Unix socket protocol. Worktrees keep separate databases,
 seeded from the member's (or main checkout's) cache as a warm start
-(`crates/tp-index/src/store/seed.rs`): the seed copies content-addressed extraction facts and
-embeddings but never a publication, so the first reconcile publishes generation 1
+(`crates/tp-index/src/store/seed.rs`): the seed copies content-addressed extraction facts
+but never a publication, so the first reconcile publishes generation 1
 for the worktree root. Workspace parent reads use the configured member cache under
 the selected workspace base; standalone parent reads use the main checkout's default
 cache even when explicit `--cache` holds worktree results and divergence

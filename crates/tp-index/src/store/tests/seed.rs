@@ -106,7 +106,6 @@ fn seeded_store_has_no_publication_until_indexed() {
         outcome,
         SeedOutcome::Seeded {
             extraction_rows: source_rows as u64,
-            embeddings: false
         }
     );
     let store = Store::open(&fixture.worktree_root, &fixture.worktree_cache).unwrap();
@@ -204,46 +203,6 @@ fn seeded_modified_file_reextracts() {
         ),
         1
     );
-}
-
-#[test]
-fn seed_copies_embeddings_by_content_key() {
-    let fixture = fixture();
-    let embeddings = Connection::open(fixture.member_cache.join("embeddings.sqlite")).unwrap();
-    embeddings
-        .execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA user_version=2;
-             CREATE TABLE embeddings(key TEXT PRIMARY KEY, vector BLOB NOT NULL, touched INTEGER NOT NULL);
-             INSERT INTO embeddings VALUES('content:seeded', x'0102', 1);",
-        )
-        .unwrap();
-    fs::write(fixture.member_cache.join("preparation.sqlite3"), b"").unwrap();
-    let outcome = ensure_seeded(
-        &fixture.member_cache,
-        &fixture.worktree_root,
-        &fixture.worktree_cache,
-    );
-    assert!(matches!(
-        outcome,
-        SeedOutcome::Seeded {
-            embeddings: true,
-            ..
-        }
-    ));
-    let copy = Connection::open(fixture.worktree_cache.join("embeddings.sqlite")).unwrap();
-    let version: i64 = copy
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 2);
-    assert_eq!(
-        count(
-            &copy,
-            "SELECT count(*) FROM embeddings WHERE key='content:seeded'"
-        ),
-        1
-    );
-    assert!(!fixture.worktree_cache.join("preparation.sqlite3").exists());
-    assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
 }
 
 #[test]

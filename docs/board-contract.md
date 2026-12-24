@@ -122,21 +122,21 @@ associations survive duplicate-binding collapse. Registration caches five minute
 HEAD/ref metadata. Continuously absent bindings age out after five minutes of router lifetime;
 permission/transient errors do not count; reappearance resets that grace.
 
-Ingestion scans local branch tips and detached HEADs in the main checkout and linked worktrees,
-validates oids, hashing the tip set; an unchanged digest skips the repository. A changed set scans
-up to 2000 commits since the oldest linked plan minus one day, matching case-insensitive
-`Plan`/`Plan-Task` trailers with stats and co-authors. The tip digest advances only after a complete
-metadata scan; unknown plan links are skipped and reported. Stats are bounded best-effort metadata
-independent of enumeration; malformed record metadata is skipped with diagnostics, incomplete NUL
-framing invalidates the scan, and non-UTF-8 metadata decodes lossily with a warning rather than
-dropping it. A parsed `Plan-Task` whose plan is not among the commit's `Plan` trailers warns
-`plan_task_without_plan` and stays unlinked. Body-free grep matches `^(Plan|Plan-Task):\s*P\d`
-case-insensitively; empty plan trailer fields warn `misplaced_trailers`, never link. Subject matches
-are skipped even when bodies match. Grep is capped at 1 s, reserving 1 s for stats and 500 ms for
-final checks; failure warns `trailer_check_skipped`. Warnings are not fatal; a rejected commit warns
-and is skipped. Task links across plans/windows suppress exact oid-keyed warnings per repo and
-cache. Other diagnostics stay; review omits linked commits from `unlinked`. Caches retain raw
-warnings and unknown refs. Scans support Git 2.43 separately from history's gate. Repeated
+Ingestion scans local branch tips and detached HEADs in the main checkout and linked worktrees, validates oids,
+hashing the tip set and any shallow boundary; an unchanged digest skips the repository. A changed set lists every
+commit since the oldest linked plan minus one day that matches case-insensitive `Plan`/`Plan-Task` trailers, reads
+which links are missing, and writes those newest first: at most 100 commits or 2 s per pass, one transaction each.
+Stored links are the only progress record. The digest advances once nothing is missing; until then `scan_error` counts
+the rest. Unknown plan links are skipped and reported; a refused commit waits for a changed plan set. Stats are
+best-effort; malformed record metadata is skipped with diagnostics, incomplete NUL framing invalidates the scan, and
+non-UTF-8 metadata decodes lossily with a warning rather than dropping it. A parsed `Plan-Task` whose plan is not
+among the commit's `Plan` trailers warns `plan_task_without_plan` and stays unlinked. Body-free grep matches
+`^(Plan|Plan-Task):\s*P\d` case-insensitively; empty plan trailer fields warn `misplaced_trailers`, never link.
+Subject matches are skipped even when bodies match. Grep is capped at 1 s, reserving 1 s for stats and 500 ms for
+final checks; failure warns `trailer_check_skipped`. Warnings are not fatal; a rejected commit warns and is skipped.
+Task links across plans/windows suppress exact oid-keyed warnings per repo and cache. Other diagnostics stay; review
+omits linked commits from `unlinked`. Caches retain raw warnings and unknown refs. Scans support Git 2.43 separately
+from history's gate. Repeated
 ingestion creates no duplicate link/entry/event; rebasing creates a new oid and evidence.
 Untrailered commits are not ingested; `board link OID P7.3` repairs one. Manual task links
 atomically write a canonical `commit` event and store its sequence in `commit_tasks.link_seq`; a

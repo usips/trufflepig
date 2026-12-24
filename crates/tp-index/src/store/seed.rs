@@ -1,5 +1,6 @@
 //! Seeds a linked worktree's cache with its member's content-keyed extraction
-//! facts and embeddings so the first reconcile skips parsing unchanged files.
+//! facts so the first reconcile skips parsing unchanged files. Vectors need no seed:
+//! checkouts of one repository share a store.
 //! A seeded store has generation 0 and no publication, so the worktree always
 //! publishes its own generation 1; `preparation.sqlite3` is never copied.
 //! Seeding never writes to stdout or stderr: each attempt that does work is
@@ -24,12 +25,9 @@ use tp_runtime::query_deadline::QueryDeadline;
 /// Only facts are bounded: the rest of a member's index is never copied.
 pub const MAX_SEED_FACT_BYTES: u64 = 512 * 1024 * 1024;
 const INDEX_NAME: &str = "index.sqlite3";
-const EMBEDDINGS_NAME: &str = "embeddings.sqlite";
 const SEED_SUFFIX: &str = ".seed";
 const OUTCOME_NAME: &str = "seed-outcome.json";
 const SEED_DEADLINE: Duration = Duration::from_secs(2);
-/// Time kept back from the embeddings copy so staged facts still publish.
-const SEED_PUBLISH_RESERVE: Duration = Duration::from_millis(250);
 const SKIPPED_SEED_MEMO_TTL: Duration = Duration::from_secs(5);
 const MAX_SEED_OUTCOME_BYTES: u64 = 16 * 1024;
 const SEED_MEMO_VERSION: u8 = 1;
@@ -39,10 +37,7 @@ const SQLITE_PROGRESS_STEPS: i32 = 1_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SeedOutcome {
     Present,
-    Seeded {
-        extraction_rows: u64,
-        embeddings: bool,
-    },
+    Seeded { extraction_rows: u64 },
     Skipped(&'static str),
 }
 
@@ -59,9 +54,6 @@ struct SeedSourceStamp {
     index: Option<SeedFileStamp>,
     index_wal: Option<SeedFileStamp>,
     index_journal: Option<SeedFileStamp>,
-    embeddings: Option<SeedFileStamp>,
-    embeddings_wal: Option<SeedFileStamp>,
-    embeddings_journal: Option<SeedFileStamp>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -215,7 +207,6 @@ fn ensure_seeded_recorded(
         worktree_cache,
         max_fact_bytes,
         deadline,
-        &mut record,
     ) {
         Ok(outcome) => outcome,
         Err(error) => {
@@ -225,13 +216,9 @@ fn ensure_seeded_recorded(
     };
     match &outcome {
         SeedOutcome::Present => return outcome,
-        SeedOutcome::Seeded {
-            extraction_rows,
-            embeddings,
-        } => {
+        SeedOutcome::Seeded { extraction_rows } => {
             record["outcome"] = "seeded".into();
             record["extraction_rows"] = (*extraction_rows).into();
-            record["embeddings"] = (*embeddings).into();
         }
         SeedOutcome::Skipped(reason) => {
             record["outcome"] = "skipped".into();
@@ -293,12 +280,6 @@ impl SeedSourceStamp {
             index: seed_file_stamp(&cache.join(INDEX_NAME), deadline)?,
             index_wal: seed_file_stamp(&cache.join("index.sqlite3-wal"), deadline)?,
             index_journal: seed_file_stamp(&cache.join("index.sqlite3-journal"), deadline)?,
-            embeddings: seed_file_stamp(&cache.join(EMBEDDINGS_NAME), deadline)?,
-            embeddings_wal: seed_file_stamp(&cache.join("embeddings.sqlite-wal"), deadline)?,
-            embeddings_journal: seed_file_stamp(
-                &cache.join("embeddings.sqlite-journal"),
-                deadline,
-            )?,
         })
     }
 }
@@ -409,7 +390,6 @@ fn seed(
     worktree_cache: &Path,
     max_fact_bytes: u64,
     deadline: &QueryDeadline,
-    record: &mut Value,
 ) -> Result<SeedOutcome> {
     fs::create_dir_all(worktree_cache)?;
     fs::set_permissions(worktree_cache, fs::Permissions::from_mode(0o700))?;
@@ -428,11 +408,8 @@ fn seed(
         }
         Err(error) => return Err(error.into()),
     };
-    let staged_embeddings = seed_path(worktree_cache, EMBEDDINGS_NAME);
-    let embeddings_destination = worktree_cache.join(EMBEDDINGS_NAME);
-    let mut embeddings_published = false;
     let mut index_published = false;
-    let result = (|| {
+    let result = (|| -> Result<SeedOutcome> {
         ensure_seed_deadline(deadline)?;
         if destination.exists() {
             return Ok(SeedOutcome::Present);
@@ -443,8 +420,7 @@ fn seed(
         if fact_bytes > max_fact_bytes {
             return Ok(SeedOutcome::Skipped("member facts exceed seed limit"));
         }
-        let copied_bytes = fact_bytes + file_size(&member_cache.join(EMBEDDINGS_NAME))?;
-        if fs2::available_space(worktree_cache)? < copied_bytes.saturating_mul(2) {
+        if fs2::available_space(worktree_cache)? < fact_bytes.saturating_mul(2) {
             return Ok(SeedOutcome::Skipped("insufficient free space"));
         }
         let root = worktree_root
@@ -452,43 +428,16 @@ fn seed(
             .context("canonicalize worktree root")?;
         let extraction_rows = copy_extraction_facts(&source, &root, worktree_cache, deadline)?;
         ensure_seed_deadline(deadline)?;
-        // Embeddings can outgrow the budget; without them the facts still save every parse.
-        let embeddings_deadline =
-            deadline.capped(deadline.remaining().saturating_sub(SEED_PUBLISH_RESERVE));
-        let embeddings = match copy_embeddings(member_cache, worktree_cache, &embeddings_deadline) {
-            Ok(copied) => copied,
-            Err(error) => {
-                if deadline.expired() {
-                    return Err(error);
-                }
-                remove_seed_pair(&seed_path(worktree_cache, EMBEDDINGS_NAME));
-                record["embeddings_error"] = format_chain(&error).into();
-                false
-            }
-        };
-        ensure_seed_deadline(deadline)?;
-        if embeddings {
-            ensure_seed_deadline(deadline)?;
-            fs::rename(&staged_embeddings, &embeddings_destination)?;
-            embeddings_published = true;
-        }
-        ensure_seed_deadline(deadline)?;
         let staged_index = seed_path(worktree_cache, INDEX_NAME);
         fs::rename(&staged_index, &destination)?;
         index_published = true;
         ensure_seed_deadline(deadline)?;
-        Ok(SeedOutcome::Seeded {
-            extraction_rows,
-            embeddings,
-        })
+        Ok(SeedOutcome::Seeded { extraction_rows })
     })()
     .map_err(|error| error.classify_deadline(deadline));
     if result.is_err() {
         if index_published {
             let _ = fs::remove_file(&destination);
-        }
-        if embeddings_published {
-            let _ = fs::remove_file(&embeddings_destination);
         }
         remove_partial_files(worktree_cache);
     }
@@ -609,34 +558,6 @@ fn refresh_seed_busy_timeout(conn: &Connection, deadline: &QueryDeadline) -> Res
     ensure_seed_deadline(deadline)
 }
 
-/// Copies the member's embeddings when the worktree has none; the cache is
-/// content-keyed and `VACUUM INTO` keeps `user_version`, so the copy is valid.
-fn copy_embeddings(
-    member_cache: &Path,
-    worktree_cache: &Path,
-    deadline: &QueryDeadline,
-) -> Result<bool> {
-    ensure_seed_deadline(deadline)?;
-    let source = member_cache.join(EMBEDDINGS_NAME);
-    let destination = worktree_cache.join(EMBEDDINGS_NAME);
-    if !source.is_file() || destination.exists() {
-        return Ok(false);
-    }
-    let staged = seed_path(worktree_cache, EMBEDDINGS_NAME);
-    remove_stale_seed(&staged)?;
-    let conn = Connection::open(&source)?;
-    conn.busy_timeout(deadline.cap(SEED_DEADLINE))?;
-    let progress_deadline = deadline.clone();
-    conn.progress_handler(
-        SQLITE_PROGRESS_STEPS,
-        Some(move || progress_deadline.expired()),
-    )?;
-    conn.execute("VACUUM INTO ?1", [utf8_path(&staged)?])?;
-    drop(conn);
-    ensure_seed_deadline(deadline)?;
-    Ok(true)
-}
-
 fn ensure_seed_deadline(deadline: &QueryDeadline) -> Result<()> {
     IndexError::ensure(!deadline.expired(), "seed deadline expired")
 }
@@ -663,22 +584,12 @@ fn journal_path(staged: &Path) -> std::path::PathBuf {
 }
 
 fn remove_partial_files(worktree_cache: &Path) {
-    for name in [INDEX_NAME, EMBEDDINGS_NAME] {
-        remove_seed_pair(&seed_path(worktree_cache, name));
-    }
+    remove_seed_pair(&seed_path(worktree_cache, INDEX_NAME));
 }
 
 fn remove_seed_pair(staged: &Path) {
     let _ = fs::remove_file(journal_path(staged));
     let _ = fs::remove_file(staged);
-}
-
-fn file_size(path: &Path) -> Result<u64> {
-    match fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.len()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error).context("measure seed source"),
-    }
 }
 
 fn utf8_path(path: &Path) -> Result<&str> {

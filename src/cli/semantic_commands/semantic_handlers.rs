@@ -129,8 +129,13 @@ fn prepare(
 }
 
 fn status(root: &Path, cache: &Path, budget: &OutputBudget) -> Result<String> {
-    let preparation = semantic_preparation::status(root, cache)?;
-    Ok(budget.render(&serde_json::to_value(preparation)?)?)
+    let mut preparation = serde_json::to_value(semantic_preparation::status(root, cache)?)?;
+    // Preparation only sees its own batches time out; the worker knows why.
+    preparation["worker"] = match worker::status(root) {
+        Ok(it) => json!({"state": it.state, "error": it.error, "rerank_error": it.rerank_error}),
+        Err(error) => json!({"error": format!("{:#}", anyhow::Error::from(error))}),
+    };
+    Ok(budget.render(&preparation)?)
 }
 
 /// Captures a prepared generation from a schedule response and waits outside a daemon request.

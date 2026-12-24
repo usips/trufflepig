@@ -78,7 +78,7 @@ fn rerank_merged_window(
         };
         member_outcome.record(&mut owner.coverage);
         let issues = &mut set.coverage[fused.owner_rows[owner_index]]["issues"];
-        for key in ["rerank_status", "rerank_reason"] {
+        for key in ["rerank_status", "rerank_reason", "rerank_window"] {
             if let Some(value) = owner.coverage.get(key) {
                 issues[key] = value.clone();
             }

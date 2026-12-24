@@ -75,3 +75,11 @@ fn reranker_scores_relevant_document_higher() {
         .unwrap();
     assert!(scores[0] > scores[1]);
 }
+
+#[test]
+fn an_unloadable_runtime_is_an_error_that_names_the_library() {
+    let missing = std::path::Path::new("/nonexistent/libonnxruntime.so.1.29.0");
+    let error = provider::require_loadable(missing).unwrap_err().to_string();
+    assert!(error.contains("libonnxruntime.so.1.29.0"), "{error}");
+    assert!(error.contains("No such file"), "{error}");
+}
