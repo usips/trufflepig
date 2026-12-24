@@ -300,7 +300,19 @@ pub fn serve(cache_override: Option<&Path>) -> Result<()> {
     let handshake = Handshake::for_config(&config);
     let mut state = WorkerRuntime::new(config, cache, handshake)?;
     state.start_eager_load(Instant::now());
-    state.run(&socket)
+    state.run(&socket)?;
+    drop(socket);
+    exit_without_teardown()
+}
+
+/// Ends the worker once its socket and lease are released. A model thread may still
+/// be loading, running or freeing its engine, and exit handlers would unload the CUDA
+/// runtime under it and crash. The driver reclaims the GPU memory of a dead process.
+#[expect(unsafe_code, reason = "end the process without its exit handlers")]
+fn exit_without_teardown() -> ! {
+    // SAFETY: `_exit` takes no pointers and never returns; the worker has no output
+    // to flush and no files to finish.
+    unsafe { libc::_exit(0) }
 }
 
 #[expect(
