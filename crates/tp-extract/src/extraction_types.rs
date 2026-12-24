@@ -62,6 +62,19 @@ macro_rules! closed_str_enum {
         const _: () = assert!(size_of::<Option<$name>>() == 1);
 
         impl $name {
+            /// Every value, in [`Self::code`] order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// The value's position in [`Self::ALL`]. Stored facts use it, so
+            /// their cache version hashes the whole list.
+            pub const fn code(self) -> u8 {
+                self as u8
+            }
+
+            pub fn from_code(code: u8) -> Option<Self> {
+                Self::ALL.get(usize::from(code)).copied()
+            }
+
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $text,)+
@@ -232,6 +245,13 @@ closed_str_enum! {
         Signal => "signal",
         SignalCall => "signal_call",
         Type => "type",
+    }
+}
+
+impl OccurrenceRole {
+    /// Whether the occurrence spells a path that module resolution follows.
+    pub const fn is_module_path(self) -> bool {
+        matches!(self, Self::Require | Self::ImportPath | Self::Include)
     }
 }
 
