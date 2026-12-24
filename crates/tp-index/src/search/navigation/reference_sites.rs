@@ -190,9 +190,17 @@ fn collect_priority_sites(
             }
             let mut by_candidate = false;
             if name.is_qualified() {
-                match owners.judge(&file, &occurrence, || {
-                    hit_rows.source(&file.path, &file.revision)
-                })? {
+                let mut unread = false;
+                let owner = owners.judge(&file, &occurrence, || {
+                    let source = hit_rows.source(&file.path, &file.revision)?;
+                    unread = source.is_empty();
+                    Ok(source)
+                })?;
+                // Without its source, a site that names the owner looks like any other.
+                if unread && matches!(owner, SiteOwner::Other | SiteOwner::Unknown) {
+                    store.note_unreadable(&file.path, &file.revision, true);
+                }
+                match owner {
                     SiteOwner::Named => {}
                     SiteOwner::Candidate => by_candidate = true,
                     SiteOwner::Other => continue,
