@@ -411,6 +411,8 @@ fn seed(
     };
     let mut index_published = false;
     let result = (|| -> Result<SeedOutcome> {
+        // Under the lease, a staged file can only be left from a killed seed.
+        remove_stale_seed(&seed_path(worktree_cache, INDEX_NAME))?;
         ensure_seed_deadline(deadline)?;
         if destination.exists() {
             return Ok(SeedOutcome::Present);
@@ -491,7 +493,6 @@ fn copy_extraction_facts(
 ) -> Result<u64> {
     ensure_seed_deadline(deadline)?;
     let staged = seed_path(worktree_cache, INDEX_NAME);
-    remove_stale_seed(&staged)?;
     let mut conn = Connection::open(&staged)?;
     refresh_seed_busy_timeout(&conn, deadline)?;
     let progress_deadline = deadline.clone();
@@ -499,10 +500,9 @@ fn copy_extraction_facts(
         SQLITE_PROGRESS_STEPS,
         Some(move || progress_deadline.expired()),
     )?;
-    // Setting auto-vacuum writes the empty file's header; the FULL commit syncs it.
+    // A failed copy is deleted, so it needs no journal; the finished file is synced once.
     conn.execute_batch(
-        "PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
-         PRAGMA synchronous=FULL;",
+        "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;",
     )?;
 
     let copied: Result<u64> = (|| {
@@ -549,6 +549,8 @@ fn copy_extraction_facts(
     let rows = copied?;
     detach?;
     drop(conn);
+    ensure_seed_deadline(deadline)?;
+    fs::File::open(&staged)?.sync_all()?;
     ensure_seed_deadline(deadline)?;
     Ok(rows)
 }
