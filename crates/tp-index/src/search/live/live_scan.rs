@@ -10,25 +10,18 @@ use super::{
 use crate::{
     index_error::Result,
     results::Hit,
-    search::snippets,
-    source::{self, MAX_READ_BYTES},
+    search::{
+        bounded_reads::{FileQueue, SharedReader, on_workers},
+        snippets,
+    },
+    source,
 };
 use std::{
     path::Path,
-    sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
 };
-use tp_kernel::{coded_error::ErrorCode, path_codec::decode_path};
+use tp_kernel::coded_error::ErrorCode;
 
-/// Most threads one scan uses.
-const MAX_WORKERS: usize = 8;
-/// Files that justify one more thread.
-const FILES_PER_WORKER: usize = 32;
-/// Files above this size are read one at a time across all workers, so a scan
-/// holds at most `MAX_WORKERS` of these plus one file of `MAX_READ_BYTES`.
-const SHARED_READ_BYTES: usize = 1024 * 1024;
 const MATCHES_PER_POLL: usize = 64;
 
 /// Lines after which workers claim no more files, and lines kept per file.
@@ -45,9 +38,8 @@ struct Scan<'a> {
     kind: &'a str,
     limits: ScanLimits,
     poll: &'a ScanPoll<'a>,
-    next: AtomicUsize,
     matched: AtomicUsize,
-    large_read: Mutex<()>,
+    reader: SharedReader,
 }
 
 /// Every matching line, up to `limit` in reading order.
@@ -109,34 +101,18 @@ fn run(
         kind,
         limits,
         poll,
-        next: AtomicUsize::new(0),
         matched: AtomicUsize::new(0),
-        large_read: Mutex::new(()),
+        reader: SharedReader::default(),
     };
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_WORKERS)
-        .min(paths.len().div_ceil(FILES_PER_WORKER))
-        .max(1);
-    let mut parts: Vec<WorkerPart> = Vec::with_capacity(workers);
-    std::thread::scope(|scope| {
-        let spawned: Vec<_> = (1..workers).map(|_| scope.spawn(|| scan.work())).collect();
-        parts.push(scan.work());
-        for worker in spawned {
-            match worker.join() {
-                Ok(part) => parts.push(part),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-    });
+    let parts = on_workers(paths.len(), |queue| scan.work(queue));
     merge(parts, paths.len())
 }
 
 impl Scan<'_> {
-    fn work(&self) -> WorkerPart {
+    fn work(&self, queue: &FileQueue) -> WorkerPart {
         let mut part = WorkerPart::default();
         while self.matched.load(Ordering::Relaxed) < self.limits.total {
-            let index = self.next.fetch_add(1, Ordering::Relaxed);
+            let index = queue.claim();
             let Some(path) = self.paths.get(index) else {
                 break;
             };
@@ -171,18 +147,7 @@ impl Scan<'_> {
 
     /// Oversized and binary files are excluded by contract, not unsearched.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        let relative = decode_path(path)?;
-        let read = match source::read_contained(self.root, &relative, SHARED_READ_BYTES) {
-            Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
-                let _one_at_a_time = self
-                    .large_read
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                source::read_contained(self.root, &relative, MAX_READ_BYTES)
-            }
-            read => read,
-        };
-        match read {
+        match self.reader.read(self.root, path) {
             Ok(bytes) => Ok((!bytes.contains(&0)).then_some(bytes)),
             Err(error) if ErrorCode::SourceExcluded.matches(&error) => Ok(None),
             Err(error) => Err(error),

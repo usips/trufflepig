@@ -63,6 +63,16 @@ replaced from current bytes stay unscored. A workspace reranks its merged member
 ranking rather than each member's; see the
 [semantic contract](semantic-contract.md#optional-reranking).
 
+## Current-source check
+
+Before an answer is ranked for display, every file among its indexed hits is hashed from current bytes on the
+shared read threads. Hits from removed files disappear. Hits from changed files are replaced by what the same
+lanes find in the current text, and later candidates move up. Re-extraction covers 64 changed files, or more
+while fewer than 20 hits are confirmed. A hit that cannot be confirmed (binary, oversized, unreadable,
+unextractable, or out of time) is left out and named in `unsearched_paths`, which is the only way this check
+makes a page partial. `refs` keeps such sites and flags them `differs`. A page from `more` shows hits as
+checked when the search ran.
+
 ## Live regex search
 
 Hits list sources before tests before docs, leaving with the sources any class the query targets (see

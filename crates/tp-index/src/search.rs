@@ -1,4 +1,5 @@
 //! Deterministic exact, lexical and live-regex retrieval from one index snapshot.
+mod bounded_reads;
 mod concept_query;
 mod current_bytes;
 mod current_candidate_reads;
