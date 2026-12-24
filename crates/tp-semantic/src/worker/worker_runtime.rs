@@ -50,7 +50,7 @@ impl scheduler::RootIdent for QueuedConnection {
         match &self.request.command {
             WorkerCommand::Embed { root_id, .. } => root_id,
             WorkerCommand::Rerank { root_id, .. } => root_id,
-            WorkerCommand::Status | WorkerCommand::Stop => "",
+            WorkerCommand::Status | WorkerCommand::Stop | WorkerCommand::Warm => "",
         }
     }
 }
@@ -280,6 +280,11 @@ impl WorkerRuntime {
                     &mut stream,
                     &WorkerReply::Status(Box::new(self.status(handshake_match))),
                 );
+            }
+            WorkerCommand::Warm => {
+                if handshake_match {
+                    self.warm(Instant::now());
+                }
             }
             WorkerCommand::Stop => {
                 // The socket and private cache authenticate this control operation;
@@ -515,6 +520,16 @@ impl WorkerRuntime {
         }
     }
 
+    /// Restarts the idle timers and loads what is unloaded, except a model whose
+    /// last load failed: only a request that needs it retries that.
+    fn warm(&mut self, now: Instant) {
+        self.last_used = Some(now);
+        if self.load_error.is_none() {
+            self.start_eager_load(now);
+        }
+        self.rerank_lane.warm(now);
+    }
+
     fn start_loader(&mut self, now: Instant) {
         self.embed_state = EmbedLaneState::Loading;
         match self.executor_send.try_send(ExecutorCommand::Load {
@@ -578,6 +593,7 @@ impl WorkerRuntime {
                         } => (root_id, deadline_ms, class),
                         WorkerCommand::Status
                         | WorkerCommand::Stop
+                        | WorkerCommand::Warm
                         | WorkerCommand::Rerank { .. } => (String::new(), 0, RequestClass::Query),
                     };
                     if class == RequestClass::Background {

@@ -387,6 +387,19 @@ impl RerankLane {
         }
     }
 
+    /// Restarts the idle timer, loading an unloaded reranker unless its last load
+    /// failed: only a request that needs scores retries that.
+    pub(super) fn warm(&mut self, now: Instant) {
+        self.last_used = Some(now);
+        if self.config.rerank_enabled()
+            && !self.loaded
+            && !self.loading
+            && self.load_error.is_none()
+        {
+            self.start_loader();
+        }
+    }
+
     pub(super) fn executor_lost(&self) -> Option<Instant> {
         self.executor_lost
     }
@@ -544,6 +557,32 @@ mod tests {
             },
             peer,
         )
+    }
+
+    #[test]
+    fn warming_loads_an_idle_reranker_but_not_a_failed_one() {
+        let config = InferenceConfig {
+            rerank_model_dir: Some("/models/reranker".into()),
+            ..InferenceConfig::default()
+        };
+        let mut lane = RerankLane::new(config).unwrap();
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        lane.executor_send = send;
+        lane.loading = false;
+        let now = Instant::now();
+        lane.record_load_failure("rerank_unavailable: out of memory".into(), now);
+        lane.warm(now + std::time::Duration::from_secs(3600));
+        assert!(commands.try_recv().is_err());
+
+        lane.load_error = None;
+        lane.warm(now);
+        lane.warm(now);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(RerankExecutorCommand::Load(_))
+        ));
+        assert!(commands.try_recv().is_err());
+        assert_eq!(lane.last_used, Some(now));
     }
 
     #[test]

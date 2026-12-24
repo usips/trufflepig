@@ -1,6 +1,8 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+mod warming;
+
 fn queued_query(config: &InferenceConfig) -> (QueuedConnection, UnixStream) {
     let (stream, peer) = UnixStream::pair().unwrap();
     let request = WorkerRequest::new(
