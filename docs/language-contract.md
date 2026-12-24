@@ -69,7 +69,8 @@ without C# structural extraction.
 
 The pinned `tree-sitter-c-sharp` 0.25.1 grammar reports `parse_error` where `#if`
 blocks split one declaration, as in RobustToolbox's `GameController.cs`; recognized
-facts remain partial there.
+facts remain partial there. It reads only the first branch of an `#if` block, so code
+after `#else` or `#elif` has no symbols. Text search still finds it.
 
 Lexical local and parameter references may resolve only when one visible binding
 is unique. Overloads, members, partial type merges, inheritance, qualified names,
