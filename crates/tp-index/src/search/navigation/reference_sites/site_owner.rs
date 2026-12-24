@@ -10,7 +10,10 @@ use std::{collections::HashMap, rc::Rc};
 /// Whose definition a site of `refs A::b` names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SiteOwner {
+    /// The site resolves to the owner or writes its name.
     Named,
+    /// The owner has one of the definitions the site may refer to.
+    Candidate,
     Other,
     /// `value.b()` or `Self::b()` with no list that settles it.
     Unknown,
@@ -65,15 +68,12 @@ impl<'a> SiteOwners<'a> {
         site: &OccurrenceSite,
         source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
     ) -> Result<SiteOwner> {
-        let owned = |named| {
-            if named {
+        if let Some(target) = site.target {
+            return Ok(if self.names_owner(target)? {
                 SiteOwner::Named
             } else {
                 SiteOwner::Other
-            }
-        };
-        if let Some(target) = site.target {
-            return self.names_owner(target).map(owned);
+            });
         }
         let (source, start) = (source()?, site.start as usize);
         // PHP lists only the calling file's definitions, so for a value of unknown
@@ -87,9 +87,11 @@ impl<'a> SiteOwners<'a> {
             return Ok(SiteOwner::Named);
         }
         if !site.candidates.is_empty() && !site.candidates_cut {
-            let named = self.list_names_owner(&site.candidates)?;
-            if named || !php_value {
-                return Ok(owned(named));
+            if self.list_names_owner(&site.candidates)? {
+                return Ok(SiteOwner::Candidate);
+            }
+            if !php_value {
+                return Ok(SiteOwner::Other);
             }
         }
         Ok(match written {

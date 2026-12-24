@@ -40,3 +40,32 @@ fn table_members_are_found_by_their_table() {
         assert_eq!(hits, [("work/tasks.luau", line)], "sym:Job::{name}");
     }
 }
+
+#[test]
+fn sites_that_write_the_table_come_before_other_candidates() {
+    let (_root, _cache, store) = fixture(&[
+        (
+            "controls.luau",
+            b"local controls = {}\nfunction controls.record() end\nreturn controls\n",
+        ),
+        ("a_ledger.luau", b"ledger.record()\nledger.record()\n"),
+        ("tests/panel.luau", b"controls.record()\n"),
+    ]);
+    assert_eq!(
+        sites(&store, "controls::record"),
+        [
+            "controls.luau:2 declaration resolved",
+            "tests/panel.luau:1 call candidate",
+            "a_ledger.luau:1 call candidate",
+            "a_ledger.luau:2 call candidate",
+        ]
+    );
+    let capped = references_with_limit(&store, &reference_query("controls::record").unwrap(), 2);
+    let kept: Vec<_> = capped
+        .unwrap()
+        .hits
+        .iter()
+        .map(|hit| hit.path.to_string())
+        .collect();
+    assert_eq!(kept, ["controls.luau", "tests/panel.luau"]);
+}
