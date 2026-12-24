@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 use tp_kernel::path_codec::encode_path;
 
+const PROJECT_CONFIG: &str = "trufflepig.json";
+
 pub(super) fn normalized(path: &Path) -> Option<PathBuf> {
     let mut result = PathBuf::new();
     for component in path.components() {
@@ -129,14 +131,21 @@ pub(super) fn luau(conn: &Connection, directory: &Path, name: &str) -> Result<Ve
         .collect())
 }
 
+/// Files that map module names to paths, wherever they lie. Their mere existence
+/// matters: the nearest one hides those above it.
+pub(super) fn is_module_config(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path == PROJECT_CONFIG || matches!(name, "tsconfig.json" | "jsconfig.json" | ".luaurc")
+}
+
+/// The Rojo project file `trufflepig.json` names.
+pub(super) fn rojo_project(conn: &Connection) -> Result<Option<PathBuf>> {
+    let config = read(conn, Path::new(PROJECT_CONFIG))?;
+    Ok(config.and_then(|config| normalized(Path::new(config["rojo_project"].as_str()?))))
+}
+
 pub(super) fn rojo(conn: &Connection, name: &str) -> Result<Vec<PathBuf>> {
-    let Some(config) = read(conn, Path::new("trufflepig.json"))? else {
-        return Ok(Vec::new());
-    };
-    let Some(project) = config["rojo_project"]
-        .as_str()
-        .and_then(|path| normalized(Path::new(path)))
-    else {
+    let Some(project) = rojo_project(conn)? else {
         return Ok(Vec::new());
     };
     let Some(project_config) = read(conn, &project)? else {

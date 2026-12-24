@@ -22,8 +22,16 @@ pub(in crate::store) struct PublishedFileRecord {
     pub(in crate::store) revision: Option<String>,
     pub(in crate::store) status: String,
     pub(in crate::store) bytes: u64,
+    /// Its facts hold a module path that the module resolver reads.
+    pub(super) module_references: bool,
     stat: Option<FileStat>,
     has_contents: bool,
+}
+
+/// A published file the walk no longer finds.
+pub(super) struct RemovedFile {
+    pub(super) path: String,
+    pub(super) had_source: bool,
 }
 
 /// How a pass obtains a file's bytes.
@@ -53,7 +61,7 @@ pub(in crate::store) struct ObservedFile {
 pub(in crate::store) struct TreeObservation {
     pub(in crate::store) files: Vec<ObservedFile>,
     pub(in crate::store) walk_failures: usize,
-    removed_paths: usize,
+    pub(super) removed: Vec<RemovedFile>,
 }
 
 impl TreeObservation {
@@ -116,29 +124,26 @@ impl TreeObservation {
         Ok(Self {
             files,
             walk_failures,
-            removed_paths: published.len(),
+            removed: published
+                .into_iter()
+                .map(|(path, record)| RemovedFile {
+                    path,
+                    had_source: record.revision.is_some(),
+                })
+                .collect(),
         })
     }
 
     /// The coverage and fingerprint the previous publication would record for
     /// this tree, when every file matches it; `None` when anything differs.
     pub(in crate::store) fn unchanged_tally(&self) -> Option<(Coverage, String)> {
-        if self.removed_paths > 0 {
+        if !self.removed.is_empty() {
             return None;
         }
         let mut tally = ScanTally::new();
         for file in &self.files {
             let published = file.published.as_ref()?;
-            let matches = match file.source {
-                FileSource::Published => true,
-                FileSource::Read(_) | FileSource::Unreadable => {
-                    published.revision == file.revision
-                        && published.bytes == file.length
-                        && (file.revision.is_some() || published.status == file.read_status)
-                }
-                FileSource::Pending => false,
-            };
-            if !matches || published.status == "cancelled" {
+            if !file.stands() {
                 return None;
             }
             tally.file(
@@ -201,6 +206,22 @@ impl StatRefresh {
 }
 
 impl ObservedFile {
+    /// Whether the published row, with a finished extraction, describes this file.
+    pub(super) fn stands(&self) -> bool {
+        self.published.as_ref().is_some_and(|published| {
+            let same = match self.source {
+                FileSource::Published => true,
+                FileSource::Read(_) | FileSource::Unreadable => {
+                    published.revision == self.revision
+                        && published.bytes == self.length
+                        && (self.revision.is_some() || published.status == self.read_status)
+                }
+                FileSource::Pending => false,
+            };
+            same && published.status != "cancelled"
+        })
+    }
+
     /// Takes the published revision when the recorded stat still matches.
     fn reuse_published(&mut self, stat: &FileStat) -> bool {
         let Some(published) = self.published.as_ref() else {
@@ -284,7 +305,7 @@ fn published_records(previous: &Connection) -> Result<HashMap<String, PublishedF
     let mut records = HashMap::with_capacity(count.try_into()?);
     let mut statement = previous.prepare(
         "SELECT f.path,f.revision,f.status,f.bytes,f.stat_size,f.stat_mtime_ns,f.stat_ctime_ns,
-                f.stat_inode,f.stat_device,c.revision IS NOT NULL
+                f.stat_inode,f.stat_device,c.revision IS NOT NULL,f.module_references
          FROM files f LEFT JOIN contents c ON c.revision=f.revision",
     )?;
     let mut rows = statement.query([])?;
@@ -297,6 +318,7 @@ fn published_records(previous: &Connection) -> Result<HashMap<String, PublishedF
                 bytes: row.get::<_, i64>(3)?.try_into()?,
                 stat: FileStat::from_row(row, 4)?,
                 has_contents: row.get(9)?,
+                module_references: row.get(10)?,
             },
         );
     }

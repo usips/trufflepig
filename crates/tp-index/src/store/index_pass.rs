@@ -3,18 +3,16 @@
 //! resolve, and publish the difference into the live index
 //! ([coherent publication](../../docs/index-contract.md#coherent-publication)).
 use super::index_checkpoint::IndexCheckpoint;
+use super::published_contract::{regions_current, rows_current};
+use super::staged_build::open_staged;
 use super::{
     Coverage, Publication, Store, index_checkpoint, index_deadline, live_index, php_resolver,
-    publish, regions, scan, schema,
+    publish, scan, schema,
 };
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension};
 use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
-
-/// The staged build is discarded on failure, so it keeps no journal and never syncs.
-const STAGED_PRAGMAS: &str =
-    "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-4096;";
 
 impl Store {
     /// Stages and publishes while `_writer_lock` holds the writer lease. A
@@ -85,11 +83,15 @@ impl Store {
         let staged_path = directory.path().join(live_index::INDEX_NAME);
         let regions_current = regions_current(&self.conn)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+        let published = self
+            .published_state()
+            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let live_index = self.cache.join(live_index::INDEX_NAME);
         let inputs = scan::StageInputs {
             root: &self.index_root,
             live_index: &live_index,
             regions_current,
+            published,
         };
         let (coverage, scan_fingerprint, stat_refresh) = if use_checkpoint {
             index_checkpoint::stage(
@@ -214,6 +216,13 @@ impl Store {
             && self.publication()?.is_some())
     }
 
+    fn published_state(&self) -> Result<scan::PublishedState> {
+        Ok(scan::PublishedState {
+            rows_current: rows_current(&self.conn)?,
+            walk_failures: self.coverage()?.walk_failures,
+        })
+    }
+
     fn next_publication_identity(&self) -> Result<(String, i64)> {
         let index_epoch = self.conn.query_row(
             "SELECT value FROM meta WHERE key='index_epoch'",
@@ -222,38 +231,6 @@ impl Store {
         )?;
         Ok((index_epoch, self.generation()? + 1))
     }
-}
-
-/// Whether the live regions were built by this binary's region construction.
-pub(super) fn regions_current(conn: &Connection) -> Result<bool> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key='regions_contract'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(stored.is_some_and(|stored| stored == regions::contract()))
-}
-
-/// Creates the disposable staged database inside a fresh `stage-*` directory.
-fn open_staged(
-    cache: &std::path::Path,
-    deadline: Option<&QueryDeadline>,
-) -> Result<(tempfile::TempDir, Connection)> {
-    let directory = tempfile::Builder::new()
-        .prefix("stage-")
-        .tempdir_in(cache)?;
-    let staged = Connection::open(directory.path().join(live_index::INDEX_NAME))?;
-    if let Some(deadline) = deadline {
-        index_deadline::install(&staged, deadline)?;
-    }
-    staged.execute_batch(STAGED_PRAGMAS)?;
-    schema::create_staged(&staged)?;
-    if let Some(deadline) = deadline {
-        index_deadline::check(deadline)?;
-    }
-    Ok((directory, staged))
 }
 
 /// Fails the pass once a bounded slice's deadline has expired.

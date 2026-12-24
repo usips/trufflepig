@@ -20,6 +20,7 @@ mod module_resolver;
 mod occurrence_lookup;
 mod php_resolver;
 mod publish;
+mod published_contract;
 mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
@@ -28,6 +29,7 @@ mod republish_request;
 mod scan;
 mod schema;
 pub mod seed;
+mod staged_build;
 #[cfg(test)]
 mod tests;
 mod worktree_seed_source;

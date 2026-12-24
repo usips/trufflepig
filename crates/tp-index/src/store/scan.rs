@@ -5,8 +5,10 @@
 mod extraction_reuse;
 mod fact_rows;
 mod file_stat;
+mod resolver_sources;
 mod scan_tally;
 mod tree_observation;
+mod update_scope;
 
 pub(crate) use extraction_reuse::extraction_cache_version;
 pub(super) use extraction_reuse::{MAX_FACTS, grammar, limit_facts};
@@ -15,18 +17,24 @@ use fact_rows::{insert_facts, insert_module_definition};
 #[cfg(test)]
 pub(super) use file_stat::TEST_PASS_START_SKEW_NS;
 pub(super) use tree_observation::{StatRefresh, TreeObservation};
+pub(super) use update_scope::PublishedState;
+#[cfg(test)]
+pub(super) use update_scope::{ScopeRule, TEST_DISABLED_RULE};
 
 use super::contents::{insert_content, read_content};
+
 use super::{Coverage, index_checkpoint::IndexCheckpoint, index_deadline, regions};
 use crate::index_error::{IndexContext, Result};
 use extraction_reuse::{cached_extraction, insert_extraction_cache, published_extraction};
 use file_stat::FileStat;
+use resolver_sources::copy_resolver_sources;
 use rusqlite::{Connection, Transaction, params};
 use scan_tally::ScanTally;
 use std::path::Path;
 use tp_extract::Extraction;
 use tp_runtime::query_deadline::QueryDeadline;
 use tree_observation::{FileSource, ObservedFile};
+use update_scope::{UpdateScope, is_module};
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -34,6 +42,8 @@ pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 thread_local! {
     /// Test counter: source files read from disk by this thread.
     pub(super) static TEST_SOURCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: files whose facts this thread staged.
+    pub(super) static TEST_SCOPED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Where a pass stages: the live index it reuses from, and whether its regions are current.
@@ -41,9 +51,11 @@ pub(super) struct StageInputs<'a> {
     pub(super) root: &'a Path,
     pub(super) live_index: &'a Path,
     pub(super) regions_current: bool,
+    pub(super) published: PublishedState,
 }
 
-/// Stages `observation` into `conn`; `previous` is the live index. Returns the
+/// Stages `observation` into `conn`; `previous` is the live index. Every file
+/// gets its row and module definition, those in scope also their facts. Returns the
 /// coverage, scan fingerprint, and stats to record if the pass publishes nothing.
 pub(super) fn stage(
     conn: &mut Connection,
@@ -53,28 +65,33 @@ pub(super) fn stage(
     deadline: Option<&QueryDeadline>,
     mut checkpoint: Option<&mut IndexCheckpoint>,
 ) -> Result<(Coverage, String, StatRefresh)> {
-    if let Some(deadline) = deadline {
-        index_deadline::check(deadline)?;
-    }
+    check_deadline(deadline)?;
     let mut refresh = StatRefresh::default();
     let cache_version = extraction_cache_version();
     let mut tally = ScanTally::new();
+    let scope = UpdateScope::plan(previous, &observation, inputs.published)?;
     let transaction = conn.transaction()?;
     for mut file in observation.files {
-        if let Some(deadline) = deadline {
-            index_deadline::check(deadline)?;
+        check_deadline(deadline)?;
+        if !scope.contains(&file) {
+            stage_standing(&transaction, &file, &mut tally)?;
+            refresh.note(&file);
+            if let Some(checkpoint) = checkpoint.as_deref_mut()
+                && file.revision.is_some()
+            {
+                checkpoint.publication_reused_file()?;
+            }
+            continue;
         }
+        #[cfg(test)]
+        TEST_SCOPED_FILES.set(TEST_SCOPED_FILES.get() + 1);
         if matches!(file.source, FileSource::Pending) {
             file.read_pending(inputs.root);
         }
-        if let Some(deadline) = deadline {
-            index_deadline::check(deadline)?;
-        }
+        check_deadline(deadline)?;
         let extraction =
             file_extraction(&file, previous, cache_version, checkpoint.as_deref_mut())?;
-        if let Some(deadline) = deadline {
-            index_deadline::check(deadline)?;
-        }
+        check_deadline(deadline)?;
         let stable = inputs.regions_current
             && extraction.served
             && file.published.as_ref().is_some_and(|published| {
@@ -133,11 +150,9 @@ pub(super) fn stage(
             )?;
         }
     }
-    if let Some(deadline) = deadline {
-        index_deadline::check(deadline)?;
-    }
+    check_deadline(deadline)?;
     transaction.commit()?;
-    copy_published_contents(conn, inputs.live_index)?;
+    copy_resolver_sources(conn, inputs.live_index)?;
     if let Some(checkpoint) = checkpoint
         && observation.walk_failures == 0
     {
@@ -145,6 +160,40 @@ pub(super) fn stage(
     }
     let (coverage, fingerprint) = tally.finish(observation.walk_failures);
     Ok((coverage, fingerprint, refresh))
+}
+
+fn check_deadline(deadline: Option<&QueryDeadline>) -> Result<()> {
+    deadline.map_or(Ok(()), index_deadline::check)
+}
+
+/// Stages a file whose published rows stay: resolvers see that it exists and
+/// may name its module, and publication leaves its rows alone.
+fn stage_standing(
+    transaction: &Transaction<'_>,
+    file: &ObservedFile,
+    tally: &mut ScanTally,
+) -> Result<()> {
+    let published = file
+        .published
+        .as_ref()
+        .context("a standing file has no published row")?;
+    tally.file(
+        &file.path,
+        file.read_status,
+        file.length,
+        file.revision.as_deref(),
+        &published.status,
+        file.revision.is_some(),
+    );
+    let language = tp_extract::language(&file.path);
+    let file_id = insert_file(transaction, file, language, &published.status)?;
+    transaction
+        .prepare_cached("INSERT INTO standing(file_id) VALUES(?1)")?
+        .execute([file_id])?;
+    if file.revision.is_some() && is_module(&file.path) {
+        insert_module_definition(transaction, file_id, &file.path, file.length as usize)?;
+    }
+    Ok(())
 }
 
 /// A file's facts and whether durable facts served them unchanged.
@@ -252,22 +301,6 @@ fn insert_file(
 fn published_source(previous: &Connection, revision: &str) -> Result<Vec<u8>> {
     read_content(previous, revision)?
         .with_context(|| format!("published contents missing for revision {revision}"))
-}
-
-/// Copies the published bytes of every staged revision not read this pass, so
-/// resolvers that read configuration and PHP sources see the complete tree.
-fn copy_published_contents(conn: &Connection, live_index: &Path) -> Result<()> {
-    let live_index = live_index.to_str().context("non-UTF8 cache directory")?;
-    conn.execute("ATTACH DATABASE ?1 AS live_index", [live_index])?;
-    let copied = conn.execute_batch(
-        "INSERT OR IGNORE INTO main.contents(revision,length,last_line,bytes)
-         SELECT revision,length,last_line,bytes FROM live_index.contents
-         WHERE revision IN (SELECT revision FROM main.files WHERE revision IS NOT NULL)
-           AND revision NOT IN (SELECT revision FROM main.contents);",
-    );
-    let detached = conn.execute_batch("DETACH DATABASE live_index");
-    copied?;
-    Ok(detached?)
 }
 
 pub(crate) fn resolved_fingerprint(scan_fingerprint: &str, resolver_revision: &str) -> String {

@@ -29,10 +29,7 @@ pub(super) fn drop_stale_contents(tx: &Connection, diff: &PublicationDiff) -> Re
         .filter_map(|file| file.revision.as_deref())
         .collect();
     let superseded = diff
-        .files
-        .iter()
-        .filter_map(|file| file.previous.as_ref())
-        .chain(&diff.removed)
+        .superseded()
         .filter_map(|live| live.revision.as_deref())
         .filter(|revision| !current.contains(revision));
     for revision in superseded {
@@ -68,7 +65,8 @@ pub(super) fn add_extraction_cache(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Keeps exactly the current extraction version's rows for current files.
+/// Drops the facts of superseded files that no other file shares. A pass that
+/// staged every file also drops rows of other versions and seeded leftovers.
 pub(super) fn drop_stale_extraction_cache(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
     let version = extraction_cache_version();
     let needed: HashSet<(&str, &str)> = diff
@@ -77,6 +75,19 @@ pub(super) fn drop_stale_extraction_cache(tx: &Connection, diff: &PublicationDif
         .filter_map(|file| Some((file.revision.as_deref()?, grammar(&file.path))))
         .collect();
     let mut stale = Vec::new();
+    if diff.files.iter().any(|file| file.standing) {
+        let mut key =
+            tx.prepare("SELECT revision,grammar FROM main.extraction_cache WHERE id=?1")?;
+        for id in diff.superseded().filter_map(|live| live.facts_id) {
+            let mut rows = key.query([id])?;
+            if let Some(row) = rows.next()?
+                && !needed.contains(&(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?))
+            {
+                stale.push(id);
+            }
+        }
+        return delete_facts(tx, &stale);
+    }
     let mut statement =
         tx.prepare("SELECT id,revision,grammar,version FROM main.extraction_cache")?;
     let mut rows = statement.query([])?;
@@ -86,6 +97,10 @@ pub(super) fn drop_stale_extraction_cache(tx: &Connection, diff: &PublicationDif
             stale.push(row.get::<_, i64>(0)?);
         }
     }
+    delete_facts(tx, &stale)
+}
+
+fn delete_facts(tx: &Connection, stale: &[i64]) -> Result<()> {
     for id in stale {
         tx.prepare_cached("DELETE FROM main.extraction_cache WHERE id=?1")?
             .execute([id])?;

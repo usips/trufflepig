@@ -19,7 +19,7 @@ pub(crate) use view::FactsView;
 use tp_extract::Extraction;
 
 /// First byte of every blob; bump it on any change to the encoding.
-const FORMAT: u8 = 1;
+pub(super) const FORMAT: u8 = 1;
 const CHECKSUM_BYTES: usize = 8;
 const HEADER_BYTES: usize = 1 + CHECKSUM_BYTES;
 /// Candidate definitions kept per occurrence.

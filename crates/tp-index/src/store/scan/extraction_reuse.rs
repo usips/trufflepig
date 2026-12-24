@@ -1,7 +1,7 @@
 //! Durable extraction facts keyed by revision, grammar, and
 //! [`extraction_cache_version`] ([cache identity](../../../docs/index-storage-contract.md#extraction-cache-identity)).
 use crate::index_error::Result;
-use crate::store::facts::{decode_extraction, encode_extraction};
+use crate::store::facts::{FORMAT, decode_extraction, encode_extraction};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use tp_extract::{
     DefinitionKind, Extraction, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
@@ -15,13 +15,15 @@ pub(in crate::store) const EXTRACTION_CONTRACT_REVISION: u32 = 6;
 /// Locked `tree-sitter*` package versions, extracted from `Cargo.lock` by `build.rs`.
 const GRAMMAR_VERSIONS: &str = env!("TRUFFLEPIG_GRAMMAR_VERSIONS");
 
-/// Keys durable extractions on the extraction contract and grammar crate
-/// versions only, so unrelated dependency changes keep cached facts.
+/// Keys durable extractions on the extraction contract, their encoding, and
+/// grammar crate versions only, so unrelated dependency changes keep cached facts.
 pub(crate) fn extraction_cache_version() -> i64 {
     let mut version = blake3::Hasher::new();
     version.update(b"trufflepig-extraction-cache-v2");
     version.update(&EXTRACTION_CONTRACT_REVISION.to_le_bytes());
     version.update(GRAMMAR_VERSIONS.as_bytes());
+    // Unchanged files keep their blobs unread, so another encoding must miss them all.
+    version.update(&[FORMAT]);
     // Stored facts hold vocabulary positions, so any change to a list is another version.
     for word in fact_vocabulary() {
         version.update(word.as_bytes());

@@ -123,6 +123,10 @@ fn scan_fingerprint(fixture: &InheritanceCacheFixture) -> String {
         root: &store.root,
         live_index: &live_index,
         regions_current: false,
+        published: scan::PublishedState {
+            rows_current: false,
+            walk_failures: 0,
+        },
     };
     scan::stage(&mut staged, &store.conn, observation, &inputs, None, None)
         .unwrap()

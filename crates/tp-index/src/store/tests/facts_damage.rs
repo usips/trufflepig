@@ -70,12 +70,30 @@ fn readers_answer_alike_from_damaged_truncated_and_missing_facts() {
     assert_eq!(sites(&store, "target"), expected);
 }
 
+/// Makes the publication look like another build's.
+fn stage_everything_next(store: &Store) {
+    store
+        .conn
+        .execute_batch(
+            "UPDATE meta SET value='stale' WHERE key IN ('rows_contract','fingerprint');",
+        )
+        .unwrap();
+}
+
 #[test]
 fn a_pass_replaces_damaged_facts() {
     let (_directory, mut store) = indexed();
     let intact = facts_of(&store, "caller.rs");
     set_facts(&store, "caller.rs", b"\x01damaged");
     std::fs::write(store.root.join("target.rs"), "pub fn target() { }\n").unwrap();
+    store.index().unwrap();
+    assert_ne!(
+        facts_of(&store, "caller.rs"),
+        intact,
+        "an edit elsewhere does not read this file"
+    );
+    assert_eq!(sites(&store, "target").len(), 2, "queries extract it again");
+    stage_everything_next(&store);
     store.index().unwrap();
     assert_eq!(facts_of(&store, "caller.rs"), intact);
     assert_eq!(sites(&store, "target").len(), 2);
@@ -134,7 +152,7 @@ fn a_pass_that_reads_damaged_contents_replaces_the_index() {
         .conn
         .execute_batch("UPDATE contents SET bytes=x'00'; DELETE FROM extraction_cache;")
         .unwrap();
-    std::fs::write(store.root.join("added.rs"), "pub fn added() {}\n").unwrap();
+    stage_everything_next(&store);
     let error = store.index().unwrap_err();
     assert!(error.is_damaged_contents(), "{error}");
     store.index().unwrap();
