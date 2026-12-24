@@ -54,7 +54,9 @@ pub use index_checkpoint::{
     IndexProgress, IndexProgressPhase, read_index_progress, sweep_stale_stages,
 };
 pub(crate) use occurrence_lookup::{NamedFile, OccurrenceLookup, OccurrenceSite};
-pub use read_access::{is_index_cannot_open, is_index_warming, needs_full_build};
+pub use read_access::{
+    is_index_cannot_open, is_index_warming, is_index_writer_active, needs_full_build,
+};
 pub use republish_request::{request_republish, take_republish_request};
 use rusqlite::{Connection, OptionalExtension};
 pub(crate) use scan::{MAX_SOURCE_BYTES, extraction_cache_version};
