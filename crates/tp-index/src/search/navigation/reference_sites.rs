@@ -1,6 +1,7 @@
 //! `refs NAME [file:P] [lang:L] [kind:K]`: occurrence sites ordered declaration
 //! first, then other non-test sites, imports, and test sites, each tier in path
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
+mod owner_reach;
 mod site_owner;
 
 use super::{definition_target, site_filter::SiteFilter};
@@ -182,7 +183,7 @@ fn collect_priority_sites(
                 continue;
             }
             if name.is_qualified() {
-                match owners.judge(&occurrence, || hit_rows.source(&file.revision))? {
+                match owners.judge(&file, &occurrence, || hit_rows.source(&file.revision))? {
                     SiteOwner::Named => {}
                     SiteOwner::Other => continue,
                     SiteOwner::Unknown => {

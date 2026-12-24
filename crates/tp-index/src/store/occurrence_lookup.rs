@@ -22,7 +22,7 @@ pub(crate) struct NamedFile {
     pub(crate) id: i64,
     pub(crate) path: Box<str>,
     pub(crate) revision: Box<str>,
-    language: Box<str>,
+    pub(crate) language: Box<str>,
     facts_id: Option<i64>,
 }
 
