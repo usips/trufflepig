@@ -177,8 +177,8 @@ automerge bounds segment counts in between.
 After a committed publication the writer reclaims space, best effort:
 `PRAGMA incremental_vacuum` returns free pages to the filesystem, then
 `wal_checkpoint(TRUNCATE)` runs without waiting on its busy handler. A reader on
-an older snapshot leaves the WAL in place; `journal_size_limit` (64 MiB) trims it
-at a later reset. A bounded slice skips reclamation once its deadline expires.
+an older snapshot leaves the WAL in place; the next pass truncates it, because closing a
+writer never does: that would refuse readers until it ends. A bounded slice skips reclamation once its deadline expires.
 
 ## Connections
 

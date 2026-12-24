@@ -69,6 +69,7 @@ impl Store {
                 .map_err(|error| interrupted(&mut checkpoint, deadline, error))?
         {
             checkpoint.mark_complete()?;
+            live_index::reclaim_leftover_wal(&self.conn, &self.cache, deadline)?;
             return Ok(Some(coverage));
         }
         let use_checkpoint = deadline.is_some() || checkpoint.has_retained_facts();

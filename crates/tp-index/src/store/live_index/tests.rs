@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::{Store, is_index_warming};
+use rusqlite::OpenFlags;
 use std::time::Duration;
 use tp_kernel::coded_error::ErrorChain;
 
@@ -205,4 +206,42 @@ fn a_current_index_opens_while_another_connection_holds_the_write_lock() {
     assert_eq!(pragma(&store.conn, "foreign_keys"), 1);
     publisher.execute_batch("COMMIT;").unwrap();
     assert_eq!(store.generation().unwrap(), 2);
+}
+
+/// A reader on an older snapshot keeps the publication's WAL; closing the
+/// writer must not write it back while later readers wait.
+#[test]
+fn closing_the_last_writer_leaves_a_kept_wal_to_the_next_pass() {
+    let (_directory, root, cache) = indexed_fixture();
+    let wal =
+        || std::fs::metadata(cache.join(format!("{INDEX_NAME}-wal"))).map_or(0, |wal| wal.len());
+    let mut store = Store::open(&root, &cache).unwrap();
+    let reader = raw(&cache);
+    reader
+        .execute_batch("PRAGMA query_only=ON; BEGIN; SELECT count(*) FROM files;")
+        .unwrap();
+    for file in 0..60 {
+        let body = format!("pub fn filler_{file}() {{}}\n").repeat(1500);
+        std::fs::write(root.join(format!("filler{file}.rs")), body).unwrap();
+    }
+    store.index().unwrap();
+    let kept = wal();
+    assert!(kept > 4 * 1024 * 1024, "the reader keeps the WAL: {kept}");
+    let read_only = OpenFlags::SQLITE_OPEN_READ_ONLY;
+    drop(reader);
+    drop(store);
+    assert_eq!(wal(), kept, "closing wrote nothing back");
+    let late = Connection::open_with_flags(cache.join(INDEX_NAME), read_only).unwrap();
+    late.busy_timeout(Duration::ZERO).unwrap();
+    let files: i64 = late
+        .query_row("SELECT count(*) FROM files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(files, 61, "the kept WAL is readable");
+    drop(late);
+
+    let mut store = Store::open(&root, &cache).unwrap();
+    let generation = store.generation().unwrap();
+    store.index().unwrap();
+    assert_eq!(store.generation().unwrap(), generation);
+    assert_eq!(wal(), 0, "a pass without changes writes it back");
 }

@@ -41,7 +41,7 @@ pub use cache_access::{
 };
 pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_index};
 pub(crate) use contents::ContentReader;
-#[cfg(test)]
+#[cfg(all(test, feature = "semantic"))]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
 pub(crate) use file_facts::call_edges;
@@ -64,6 +64,7 @@ use tp_runtime::query_deadline::QueryDeadline;
 pub use worktree_seed_source::linked_worktree_main_checkout;
 
 pub use index_deadline::inline_maintenance_deadline;
+pub(crate) use live_index::keep_wal_on_close;
 
 const INDEX_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
