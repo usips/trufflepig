@@ -237,6 +237,9 @@ fn project_call(
         occurrence_provenance.push_str(";limitations=");
         occurrence_provenance.push_str(&limitations);
     }
+    if candidate_limit || truncated {
+        occurrence_provenance.push_str(";php_candidates_truncated");
+    }
 
     let mut relationships = Vec::with_capacity(candidates.len() + issue_codes.len());
     for candidate_id in &candidates {
