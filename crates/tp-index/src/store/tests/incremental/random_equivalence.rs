@@ -87,7 +87,10 @@ fn random_edits_match_full_rebuilds() {
     let mut facts = BTreeSet::new();
     for seed in seeds() {
         let trusted_stats = seed % 2 == 0;
-        let sequence = EditGenerator::new(seed).sequence(edits);
+        let mut sequence = EditGenerator::new(seed).sequence(edits);
+        if seed % 3 == 0 {
+            sequence.extend(overfull_name());
+        }
         if first_difference(&sequence, trusted_stats, &mut facts).is_none() {
             continue;
         }
@@ -107,6 +110,22 @@ fn random_edits_match_full_rebuilds() {
         .filter(|fact| !facts.contains(**fact))
         .collect();
     assert!(missing.is_empty(), "no edit produced {missing:?}");
+}
+
+/// One file calls a name that another defines more often than a list keeps; the
+/// default seeds seldom make both by chance.
+fn overfull_name() -> [Edit; 3] {
+    [
+        Edit::Write {
+            slot: PathSlot::of("src/a.rs"),
+            variant: 0,
+        },
+        Edit::Flood {
+            slot: PathSlot::of("src/b.rs"),
+            name: 1,
+        },
+        Edit::Publish,
+    ]
 }
 
 /// A single edit whose effect on unchanged files only `rule` announces.
@@ -154,6 +173,14 @@ fn every_staged_occurrence_kind_is_needed() {
         for edit in fitting_tree() {
             apply(&mut tree, edit);
         }
+        // The fitting tree has no `use` line that names a class of another file.
+        apply(
+            &mut tree,
+            Edit::Write {
+                slot: PathSlot::of("php/Child.php"),
+                variant: 1,
+            },
+        );
         let mut rebuilt =
             Store::open(&tree.store.root, &tree.directory.path().join("full")).unwrap();
         rebuilt.index().unwrap();

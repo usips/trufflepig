@@ -78,7 +78,7 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-index/src/store/index_checkpoint/tests.rs", count: 2 },
     TupleDebt { path: "crates/tp-index/src/store/inheritance/ordered_chains/tests.rs", count: 2 },
     TupleDebt { path: "crates/tp-index/src/store/tests/inheritance_cache.rs", count: 1 },
-    TupleDebt { path: "crates/tp-index/src/store/live_index/tests.rs", count: 2 },
+    TupleDebt { path: "crates/tp-index/src/store/live_index/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/store/php_resolver/tests/chain_projection/fixture.rs", count: 2 },
     TupleDebt { path: "crates/tp-index/src/store/php_resolver/php_names/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-index/src/store/php_resolver/tests.rs", count: 2 },
