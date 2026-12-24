@@ -22,7 +22,8 @@ before a 1,000-file lane cap. Lanes run in this order
 
 Ranks combine with reciprocal rank fusion (`k = 60`), with stable path ties.
 Lane weights are 3 for an identifier query's exact declarations (not locals,
-parameters or imports), 2 for phrase matches, and 1 otherwise. Filename
+parameters or imports), 2 for phrase matches, 3 for the any-term lane of text with two or more terms (not
+identifiers or `kind:file`), and 1 otherwise. Filename
 evidence has weight 2 for an exact normalized stem, 1 for all query tokens in
 the basename, and 0.5 for partial path matches. An identifier query ranks files
 in tiers before score: a file whose stem is the token (`tick_rate.rs`), then

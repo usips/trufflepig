@@ -302,12 +302,7 @@ pub fn search_prepared(
     let paths = query.path.bind(&store.conn)?;
     let concept = ConceptQuery::parse(&query.text);
     let prior = PathPrior::for_query(query);
-    let policy = FusionPolicy {
-        lane_weights: true,
-        identifier_tier: concept.identifier.is_some(),
-        prior: &prior,
-        prior_from_lane: 0,
-    };
+    let policy = FusionPolicy::for_query(query, &concept, &prior);
     let (mut hits, mut truncated) = run_primary_lanes(
         store,
         query,

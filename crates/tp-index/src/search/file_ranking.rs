@@ -1,10 +1,14 @@
-use super::path_prior::PathPrior;
+use super::{Query, concept_query::ConceptQuery, path_prior::PathPrior};
 use crate::results::Hit;
 use std::collections::BTreeMap;
 
 /// Bounds the number of files contributed by one retrieval lane.
 pub(crate) const FILE_CANDIDATE_LIMIT: usize = 1_000;
 const RRF_K: f64 = 60.0;
+/// Any-term weight for text of two or more terms. Its BM25 order already rewards
+/// files holding more and rarer terms, which the all-terms and path lanes only
+/// repeat. Values from 2.5 to 4 rank the development queries alike.
+const ANY_TERM_WEIGHT: f64 = 3.0;
 
 /// Fusion-time weights: per-lane provenance weights, the identifier evidence
 /// tier and the [path prior](super::path_prior).
@@ -12,11 +16,30 @@ const RRF_K: f64 = 60.0;
 pub(crate) struct FusionPolicy<'p> {
     /// Weighs hits by lane provenance; a re-fusion of already fused lanes leaves it off.
     pub lane_weights: bool,
+    /// Weight of the any-term lane; see [`ANY_TERM_WEIGHT`].
+    pub any_term_weight: f64,
     /// Ranks files by [`IdentifierEvidence`] before score.
     pub identifier_tier: bool,
     pub prior: &'p PathPrior,
     /// Lanes before this index already carry the prior (a re-fused ranking).
     pub prior_from_lane: usize,
+}
+
+impl<'p> FusionPolicy<'p> {
+    /// The policy that fuses the lexical lanes of `query`.
+    pub(super) fn for_query(query: &Query, concept: &ConceptQuery, prior: &'p PathPrior) -> Self {
+        // One term has no weaker lanes to outweigh, identifiers have their own
+        // tiers, and `kind:file` is about names.
+        let weighs_terms =
+            concept.all_terms.is_some() && concept.identifier.is_none() && query.kind != "file";
+        Self {
+            lane_weights: true,
+            any_term_weight: if weighs_terms { ANY_TERM_WEIGHT } else { 1.0 },
+            identifier_tier: concept.identifier.is_some(),
+            prior,
+            prior_from_lane: 0,
+        }
+    }
 }
 
 /// What a hit proves about an identifier query's token in its file.
@@ -171,6 +194,7 @@ fn lane_weight(hit: &Hit, policy: &FusionPolicy) -> f64 {
         Some("exact_identifier") if policy.identifier_tier && !is_local_kind(&hit.kind) => 3.0,
         Some("phrase" | "filename_exact") => 2.0,
         Some("filename_partial") => 0.5,
+        Some("lexical") => policy.any_term_weight,
         _ => 1.0,
     }
 }
@@ -187,17 +211,18 @@ struct FileScore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::Query;
 
     const NEUTRAL: &PathPrior = &PathPrior::neutral();
     const UNWEIGHTED: FusionPolicy = FusionPolicy {
         lane_weights: false,
+        any_term_weight: 1.0,
         identifier_tier: false,
         prior: NEUTRAL,
         prior_from_lane: 0,
     };
     const WEIGHTED: FusionPolicy = FusionPolicy {
         lane_weights: true,
+        any_term_weight: 1.0,
         identifier_tier: false,
         prior: NEUTRAL,
         prior_from_lane: 0,
@@ -354,6 +379,25 @@ mod tests {
             &WEIGHTED,
         );
         assert_eq!(untiered[0].path.as_ref(), "src/other.rs");
+    }
+
+    #[test]
+    fn a_leading_any_term_file_outranks_one_repeated_far_below() {
+        let all_terms = [hit("notes.rs", 0, "all_terms")];
+        let lexical: Vec<_> = std::iter::once(hit("best.rs", 0, "lexical"))
+            .chain((0..60).map(|index| hit(&format!("f{index}.rs"), 0, "lexical")))
+            .chain(std::iter::once(hit("notes.rs", 0, "lexical")))
+            .collect();
+        let leader = |any_term_weight| {
+            let policy = FusionPolicy {
+                any_term_weight,
+                ..WEIGHTED
+            };
+            let fused = fuse_search_file_lanes([all_terms.as_slice(), lexical.as_slice()], &policy);
+            fused[0].path.to_string()
+        };
+        assert_eq!(leader(1.0), "notes.rs");
+        assert_eq!(leader(ANY_TERM_WEIGHT), "best.rs");
     }
 
     #[test]
