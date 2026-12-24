@@ -14,7 +14,7 @@ use super::{
 };
 use crate::index_error::{IndexContext, IndexError, Result};
 use change_check::{ObservedTree, PreparationNeed};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::time::Instant;
 use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
@@ -117,17 +117,10 @@ impl Store {
         let (directory, mut staged) = open_staged(&self.cache, deadline)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let staged_path = directory.path().join(live_index::INDEX_NAME);
-        let regions_current = regions_current(&self.conn)
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
-        let published = self
-            .published_state()
-            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let repairs_damage = observation.repairs_damage();
-        let inputs = scan::StageInputs {
-            root: &self.index_root,
-            regions_current,
-            published,
-        };
+        let inputs = self
+            .stage_inputs()
+            .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let (coverage, scan_fingerprint, stat_refresh) = if use_checkpoint {
             index_checkpoint::stage(
                 &mut checkpoint,
@@ -220,10 +213,15 @@ impl Store {
             .context("index published; clearing its preparation failed")
     }
 
-    fn published_state(&self) -> Result<scan::PublishedState> {
-        Ok(scan::PublishedState {
-            rows_current: rows_current(&self.conn)?,
-            walk_failures: self.coverage()?.walk_failures,
+    /// What this build may keep of the published rows.
+    fn stage_inputs(&self) -> Result<scan::StageInputs<'_>> {
+        Ok(scan::StageInputs {
+            root: &self.index_root,
+            regions_current: regions_current(&self.conn)?,
+            published: scan::PublishedState {
+                rows_current: rows_current(&self.conn)?,
+                walk_failures: self.coverage()?.walk_failures,
+            },
         })
     }
 
