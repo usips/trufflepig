@@ -145,6 +145,13 @@ impl IndexCheckpoint {
         })
     }
 
+    /// Counts work done since `started`, before this checkpoint opened, against the slice.
+    pub(super) fn count_slice_from(&mut self, started: Instant, deadline: &QueryDeadline) {
+        self.bounded_slice_started = Some(started);
+        self.bounded_slice_eligible = deadline.remaining() + started.elapsed()
+            >= index_deadline::inline_maintenance_eligibility();
+    }
+
     pub(super) fn maintenance_required(&self) -> bool {
         self.progress.maintenance_required
     }
@@ -333,7 +340,9 @@ impl IndexCheckpoint {
 
     pub(super) fn mark_complete(&mut self) -> Result<()> {
         // Close the database first; an uncommitted batch is discarded with its directory.
-        self.storage = None;
+        if let Some(storage) = self.storage.take() {
+            storage.discard()?;
+        }
         let directory = self.cache.join(CHECKPOINT_DIRECTORY);
         if directory.exists() {
             std::fs::remove_dir_all(directory).context("remove completed index preparation")?;
@@ -384,6 +393,17 @@ impl IndexCheckpoint {
         }
         Ok(())
     }
+}
+
+/// Whether an earlier slice left a preparation, or reserved one.
+pub(super) fn has_retained_stage(cache: &Path) -> bool {
+    cache.join(CHECKPOINT_DIRECTORY).exists()
+}
+
+/// Makes the next bounded slice open a preparation before it looks for changes.
+pub(super) fn reserve_stage(cache: &Path) -> Result<()> {
+    std::fs::create_dir_all(cache.join(CHECKPOINT_DIRECTORY))?;
+    Ok(())
 }
 
 /// Opens the retained preparation in `cache`. The flag is true when its metadata matches
