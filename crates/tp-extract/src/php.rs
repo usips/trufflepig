@@ -12,8 +12,9 @@ mod tests;
 
 use std::time::{Duration, Instant};
 
-use tree_sitter::{Language, Node, ParseOptions, Parser};
+use tree_sitter::{Language, ParseOptions, Parser};
 
+use super::ancestor_path::bounded_tree;
 use super::{Definition, Extraction, ExtractionStatus, Occurrence, Relationship, SourceLanguage};
 
 pub(super) fn extract(source: &[u8]) -> Extraction {
@@ -71,27 +72,4 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
         )
     });
     result
-}
-
-fn bounded_tree(root: Node<'_>) -> bool {
-    let mut cursor = root.walk();
-    let mut depth = 0;
-    loop {
-        if cursor.goto_first_child() {
-            depth += 1;
-            if depth > 256 {
-                return false;
-            }
-            continue;
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return true;
-            }
-            depth -= 1;
-        }
-    }
 }

@@ -21,7 +21,7 @@ Queries (search TEXT):
   ws:home|ws:all   workspace scope; in:MEMBER selects one member
 
 Navigation:
-  show HANDLE | show path:FILE:START-END   numbered, verified source
+  show HANDLE | show path:FILE:START-END   numbered source; path:FILE:N is one line
   show 'sym:NAME'  a definition's full body in one call
   ctx HANDLE       relationships around a hit
   refs NAME        occurrences and resolved targets
@@ -31,7 +31,7 @@ Navigation:
 
 Pages:
   -n N             hits per page (default 20)
-  -b N             output token budget (default 600; show 1500)
+  -b N             output token budget (default 600; show 2500)
 \n\
 Plans:
   board hello MODEL [EFFORT]  identify this session
@@ -39,7 +39,8 @@ Plans:
   board inbox [SEQ] [--wait]  plan events and questions
   board pending [SEQ]         bounded inbox notices without service startup
   board receipt KEY          read the retained outcome of your Board write
-  board show [P7|P7.3|P7@12|E512]  bounded overview or one plan, task, revision, or entry
+  board show [P7|P7.3|P7@12|E512]  bounded overview or one plan, task, revision, or entry;
+                              `board P7` reads the same
   board done [P7] [--project NAME|ID]  recent completed tasks; --after SEQ:P7.N pages older
   board feed [P7] [SEQ]      frozen event pages
   board attention [--all]   pending work for this actor
@@ -265,6 +266,7 @@ pub fn parse(args: &[String]) -> Result<Arguments> {
     let mut options = Arguments::try_parse_from(
         std::iter::once("trufflepig".to_owned()).chain(args.iter().cloned()),
     )?;
+    BoardArguments::expand_reference(&mut options.words);
     options.explicit_root = !options.implicit_root
         && args
             .iter()
@@ -307,8 +309,8 @@ pub fn parse(args: &[String]) -> Result<Arguments> {
     Ok(options)
 }
 
-/// Default `show` budget: enough for a typical definition body in one read.
-pub const SHOW_BUDGET: usize = 1_500;
+/// Default `show` budget: enough for a typical 200-line read in one call.
+pub const SHOW_BUDGET: usize = 2_500;
 
 impl Arguments {
     /// Whether the command reads source, which defaults to `SHOW_BUDGET`.
@@ -350,7 +352,7 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
         bail!(coded!(
             UnknownCommand,
             "{command}; {}",
-            unknown_command_hint(command)
+            super::usage_hints::unknown_command_hint(command, &options.words[1..])
         ));
     }
     let verb = options
@@ -403,19 +405,6 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
         bail!(coded!(InvalidBudget, "maximum is {MAX_BUDGET} tokens"));
     }
     Ok(())
-}
-
-/// What an unknown first word most likely meant.
-fn unknown_command_hint(command: &str) -> String {
-    if matches!(command, "next" | "page" | "cursor" | "continue") {
-        "page with `more CURSOR`, the footer's `next: more CURSOR` line".to_owned()
-    } else if command.parse::<tp_kernel::identity::ResultCursor>().is_ok() {
-        format!("use `more {command}` to page")
-    } else if command.parse::<tp_kernel::identity::ResultHandle>().is_ok() {
-        format!("use `show {command}` to read a hit")
-    } else {
-        format!("use `search {command}` for a free-form query")
-    }
 }
 
 pub(crate) fn normalized_args(options: &Arguments, root: &Path) -> Vec<String> {

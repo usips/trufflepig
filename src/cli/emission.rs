@@ -122,12 +122,15 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
                 }
             };
             let mut message = error.to_string();
-            if error.kind() == clap::error::ErrorKind::UnknownArgument
-                && args.iter().any(|arg| paging_flag(arg))
+            if code != 0
+                && let Some(hint) = super::usage_hints::refused_option_hint(args)
             {
-                message.push_str(
-                    "tip: page with `more CURSOR`, the footer's `next: more CURSOR` line\n",
-                );
+                // The parser's own tip offers the refused option back as query text.
+                message = message
+                    .split_inclusive('\n')
+                    .filter(|line| !line.trim_start().starts_with("tip: to pass"))
+                    .collect();
+                message.push_str(&format!("tip: {hint}\n"));
             }
             // Usage errors also go to stderr, where wrappers classify them.
             if code != 0 {
@@ -146,7 +149,9 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
             )
         }
     };
-    let response = if options.budget == 0 {
+    // Lines readers see both streams, so a failure prints once, on stderr.
+    let failed_lines = exit_code != 0 && options.format == "lines";
+    let response = if options.budget == 0 || failed_lines {
         String::new()
     } else {
         response
@@ -154,7 +159,9 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
     let mut event = RequestEvent::new(context, operation, outcome);
     event.stderr_accepted_bytes = stderr.accepted;
     event.elapsed_micros = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-    match crate::diagnostics::emit_response(stdout, &response) {
+    let audited = std::env::var_os("TRUFFLEPIG_AUDIT_LANES").is_some_and(|value| value == "1");
+    let response = delivered_page(options, &response, audited);
+    match crate::diagnostics::emit_response(stdout, response) {
         Ok(receipt) => {
             if !receipt.complete {
                 exit_code = 2;
@@ -184,7 +191,7 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
         };
         capture_emitted(
             &root,
-            &response,
+            response,
             &mut event,
             saved.as_ref(),
             options.words.get(1).map(String::as_str),
@@ -244,10 +251,16 @@ pub(super) fn operation(options: &Arguments) -> Operation {
     }
 }
 
-/// Flags agents guess for pagination, which `more CURSOR` provides.
-fn paging_flag(arg: &str) -> bool {
-    let flag = arg.split_once('=').map_or(arg, |(flag, _)| flag);
-    matches!(flag, "--page" | "--next" | "--cursor" | "--offset")
+/// The page a caller receives: its lane line stays only for a caller that audits lanes.
+fn delivered_page<'a>(options: &Arguments, response: &'a str, audited: bool) -> &'a str {
+    let page_verb = matches!(
+        options.words.first().map(String::as_str),
+        Some("search" | "refs" | "map" | "more")
+    );
+    if audited || !page_verb || options.format != "lines" {
+        return response;
+    }
+    tp_kernel::output_format::lines_format::without_lanes(response)
 }
 
 fn retry_budget(current: usize) -> Option<usize> {
@@ -311,6 +324,7 @@ fn fallback_options(args: &[String]) -> Arguments {
                 "--diagnostics" => options.diagnostics = value.into(),
                 "--session" => options.session = Some(value.into()),
                 "--client" => options.client = Some(value.into()),
+                "--format" => options.format = value.into(),
                 "--budget" | "-b" => {
                     if let Ok(limit) = value.parse() {
                         options.budget = limit;

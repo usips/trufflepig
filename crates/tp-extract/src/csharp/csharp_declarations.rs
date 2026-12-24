@@ -3,13 +3,14 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::super::ancestor_path::SyntaxSite;
 use super::super::bindings::{Binding, text};
 use super::super::{
     DefIndex, Definition, DefinitionKind, Extraction, Occurrence, OccurrenceRole, Provenance,
     byte_u32,
 };
 use super::csharp_scopes::{
-    ancestor, binding_scope, display_name, has_conditional_ancestor, identifier_tokens, join,
+    binding_scope, display_name, has_conditional_ancestor, identifier_tokens, join,
 };
 
 #[derive(Clone, Copy)]
@@ -23,10 +24,15 @@ enum SymbolVisibility {
     clippy::too_many_lines,
     reason = "single exhaustive AST node kind dispatch for C# declarations"
 )]
-pub(super) fn collect(
-    node: Node<'_>,
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive C# declaration walk passes its ancestor chain and extraction state"
+)]
+pub(super) fn collect<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
     source: &[u8],
-    container: Option<String>,
+    container: Option<&str>,
     result: &mut Extraction,
     bindings: &mut Vec<Binding>,
     declarations: &mut Vec<Range<usize>>,
@@ -36,13 +42,15 @@ pub(super) fn collect(
         return;
     }
     if node.kind() == "compilation_unit" {
-        let mut current = container;
+        let mut current = container.map(str::to_owned);
         let mut cursor = node.walk();
+        above.push(node);
         for child in node.named_children(&mut cursor) {
             collect(
                 child,
+                above,
                 source,
-                current.clone(),
+                current.as_deref(),
                 result,
                 bindings,
                 declarations,
@@ -51,13 +59,15 @@ pub(super) fn collect(
             if child.kind() == "file_scoped_namespace_declaration"
                 && let Some(name) = child.child_by_field_name("name")
             {
-                current = Some(join(current, display_name(name, source)));
+                current = Some(join(current.as_deref(), &display_name(name, source)));
             }
         }
+        above.pop();
         return;
     }
 
-    let mut child_container = container.clone();
+    let site = SyntaxSite::new(node, above);
+    let mut child_container: Option<String> = None;
     let (kind, name) = match node.kind() {
         "namespace_declaration" | "file_scoped_namespace_declaration" => {
             let Some(name) = node.child_by_field_name("name") else {
@@ -65,11 +75,11 @@ pub(super) fn collect(
             };
             let label = display_name(name, source);
             add_symbol(
-                node,
+                &site,
                 name,
                 &label,
                 DefinitionKind::Namespace,
-                container.clone(),
+                container,
                 2,
                 SymbolVisibility::NonResolvableHoisted,
                 result,
@@ -77,14 +87,14 @@ pub(super) fn collect(
                 declarations,
                 owners,
             );
-            child_container = Some(join(container.clone(), label));
+            child_container = Some(join(container, &label));
             (None, None)
         }
         "implicit_parameter" => (Some(DefinitionKind::Parameter), Some(node)),
         "variable_declarator" => {
-            let kind = if ancestor(node, "event_field_declaration") {
+            let kind = if site.is_within(&["event_field_declaration"]) {
                 DefinitionKind::Event
-            } else if ancestor(node, "field_declaration") {
+            } else if site.is_within(&["field_declaration"]) {
                 DefinitionKind::Field
             } else {
                 DefinitionKind::Local
@@ -97,11 +107,11 @@ pub(super) fn collect(
                 identifier_tokens(left, &mut names);
                 for name in names {
                     add_symbol(
-                        node,
+                        &site,
                         name,
                         text(name, source),
                         DefinitionKind::Local,
-                        container.clone(),
+                        container,
                         1,
                         SymbolVisibility::LexicalResolvable,
                         result,
@@ -142,11 +152,11 @@ pub(super) fn collect(
             _ => SymbolVisibility::NonResolvableHoisted,
         };
         add_symbol(
-            node,
+            &site,
             name,
             &display,
             kind,
-            container.clone(),
+            container,
             if type_symbol { 2 } else { 1 },
             visibility,
             result,
@@ -155,22 +165,26 @@ pub(super) fn collect(
             owners,
         );
         if is_container_kind(kind) {
-            child_container = Some(join(container, display));
+            child_container = Some(join(container, &display));
         }
     }
 
+    let child_container = child_container.as_deref().or(container);
     let mut cursor = node.walk();
+    above.push(node);
     for child in node.named_children(&mut cursor) {
         collect(
             child,
+            above,
             source,
-            child_container.clone(),
+            child_container,
             result,
             bindings,
             declarations,
             owners,
         );
     }
+    above.pop();
 }
 
 fn named_declaration_kind(node_kind: &str) -> Option<DefinitionKind> {
@@ -217,11 +231,11 @@ fn is_container_kind(kind: DefinitionKind) -> bool {
     reason = "internal C# declaration builder passes borrowed AST and extraction state"
 )]
 fn add_symbol(
-    node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     name: Node<'_>,
     spelling: &str,
     kind: DefinitionKind,
-    container: Option<String>,
+    container: Option<&str>,
     namespaces: u8,
     visibility: SymbolVisibility,
     result: &mut Extraction,
@@ -232,10 +246,11 @@ fn add_symbol(
     if spelling.is_empty() {
         return;
     }
+    let node = site.node;
     let definition = result.definitions.len();
-    let scope = binding_scope(node, kind.as_str());
+    let scope = binding_scope(site, kind.as_str());
     let token = name.byte_range();
-    let conditional = has_conditional_ancestor(node);
+    let conditional = has_conditional_ancestor(site);
     let hoisted = !matches!(visibility, SymbolVisibility::LexicalResolvable);
     let resolvable = !matches!(visibility, SymbolVisibility::NonResolvableHoisted);
     bindings.push(Binding {
@@ -253,7 +268,7 @@ fn add_symbol(
         kind,
         start: byte_u32(node.start_byte()),
         end: byte_u32(node.end_byte()),
-        container: container.map(String::into_boxed_str),
+        container: container.map(Into::into),
     });
     result.occurrences.push(Occurrence {
         name: spelling.into(),

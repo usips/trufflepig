@@ -63,10 +63,13 @@ a path error.
 `more <cursor>` names its result set and next ordinal explicitly; JSON carries
 the bare cursor as `next`. Pagination keeps original ranking and revisions, and
 persisted sets survive daemon restart until their ten-minute expiry. Expiration
-and eviction produce explicit errors. Retention caps at 32 MiB total, 50 sets,
-and 10,000 hits per set; capped searches report truncation. Each set records its
-payload size, and eviction returns up to 1,024 free pages. `results.sqlite3` and
-`workspace.sqlite3` are versioned caches rebuilt on `user_version` changes.
+and eviction produce explicit errors. Each database keeps the newest 50 sets of at
+most 10,000 hits, 32 MiB plain and 2 MiB compressed each, so a large set never evicts
+another one early (`crates/tp-index/src/results/stored_payload.rs`). Entries are stored as locators over
+shared tables and expand per page (`crates/tp-index/src/results/packed_entries.rs`). Matches left out
+of a `refs` answer or a saved set are counted exactly in coverage as `omitted_hits: {count, narrow_with}`;
+lines read `N hits omitted, narrow with ...`. Other capped searches report `truncated` alone. Eviction returns up
+to 1,024 free pages. `results.sqlite3` and `workspace.sqlite3` are versioned caches rebuilt on `user_version` changes.
 
 Reference targets and candidates carry explicit path, revision, and byte spans.
 A page may shorten a candidate list while reporting `candidates_total` and
@@ -93,7 +96,7 @@ Only the current graph is retained. `ctx <handle>` requires the handle's index
 generation and source revision to match the current graph; otherwise return
 `stale_result`. The agent
 obtains current graph handles with a fresh search. `refs A::b` keeps sites whose target or candidate `A`
-owns and unresolved sites that write `A` directly before `b`; `reference_sites_unproven` counts the
+owns and unresolved sites that write `A` directly before `b`; `reference_sites_undecided` counts the
 unresolved rest, which the summary names with `refs b`. `refs` exposes occurrence
 evidence and resolver provenance as described in the
 [language contract](language-contract.md).
@@ -118,8 +121,8 @@ keeps byte-escaped text verbatim, and never applies to errors or other verbs.
 
 Every stdout response is bounded by `o200k_base` applied to the complete serialized
 response in the selected format, including headers, escaping, metadata, truncation
-notices, and the final newline. The default is 600 tokens; no minimum hit count is promised. A tokenizer
-count is only a guarantee for that tokenizer, not an estimate guaranteed for
+notices, and the final newline. The default is 600 tokens; no minimum hit count is promised. Counts come
+from read-only build-time tables (`crates/tp-runtime/src/output/token_counter.rs`) and equal `tiktoken-rs`. A count is only a guarantee for that tokenizer, not an estimate guaranteed for
 another model. Tiny budgets return a fitting explicit status or no bytes when
 no complete status fits. Pagination has a fresh response budget.
 
@@ -178,8 +181,8 @@ selected cache, and observes shared file, byte, fact, walk, hit, and deadline
 limits. Extraction stops at three quarters of the remaining deadline; a walk,
 read, or extraction limit returns hits found so far with `complete: false`,
 `current_source.limit`, and up to five `PATH (REASON)` entries in
-`unsearched_paths` (also shown in `lines` summaries). Live regex deadlines keep
-their hits as a partial page. Partial pages carry a `hint` and, when a
+`unsearched_paths` (JSON only; `lines` summaries give counts and kinds). Live regex deadlines keep their
+hits as a partial page. Partial pages carry a `hint` and, when a
 narrower scope exists, a `next_step` command. Read/walk failures, hit caps, and
 oversized text files (>2 MiB passing prefilter or >16 MiB unread) stay incomplete
 and name their reason (`source_failures`, `hit_cap`, `oversized`); binary files

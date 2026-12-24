@@ -435,7 +435,7 @@ fn expired_busy_fallback_keeps_the_busy_reply_code() {
         "expired-busy-fallback",
         QUICK + Duration::from_millis(5),
         vec![(
-            Err(relayed("daemon: daemon_busy: pool=root retry_after_ms=250")),
+            Err(relayed("daemon_busy: pool=root retry_after_ms=250")),
             QUICK,
         )],
         Some(Err(anyhow::anyhow!(coded!(

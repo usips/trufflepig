@@ -9,13 +9,16 @@ use super::{
     GitOid, History, OutputBudget, Result, Store, Value,
     comparison::{self, FileChange},
     history_error::HistoryContext,
-    source_diff, staging,
+    source_diff, staging, storage,
     targets::{self, Selection, Target},
     working_tree,
 };
 use serde_json::json;
 use tp_index::results::{self, ResultEntry};
 use tp_kernel::identity::ByteSpan;
+
+/// Commits one `hist` request compares.
+const MAX_EXAMINED: usize = 256;
 
 pub(super) fn select(
     store: &mut Store,
@@ -152,46 +155,30 @@ pub(super) fn hist(
         Err(response) => return Ok(response),
     };
     let tip = history.tip.to_hex();
-    let start_depth = if let Some(commit) = target.commit.as_ref() {
-        use rusqlite::OptionalExtension;
-        let commit_hex = commit.to_hex();
-        history
-            .conn
-            .query_row(
-                "SELECT depth FROM traversal WHERE tip=?1 AND oid=?2",
-                rusqlite::params![tip.as_str(), commit_hex.as_str()],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .with_coded_context(|| {
-                coded!(
-                    HistoryUnavailable,
-                    "selected commit is outside captured first-parent view"
-                )
-            })?
-    } else {
-        0
-    };
-    let mut statement = history.conn.prepare("SELECT c.oid,c.parent,t.eligible FROM traversal t JOIN commits c ON c.oid=t.oid WHERE t.tip=?1 AND t.depth>=?2 ORDER BY t.depth")?;
-    let commits = statement
-        .query_map(rusqlite::params![tip.as_str(), start_depth], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, bool>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut collected = Vec::with_capacity(commits.len().min(256));
+    let from = target.commit.as_ref().map(GitOid::to_hex);
+    // One commit more than is examined tells whether the page is truncated.
+    let commits = storage::view_commits(
+        &history.conn,
+        tip.as_str(),
+        from.as_deref(),
+        MAX_EXAMINED + 1,
+    )?
+    .with_coded_context(|| {
+        coded!(
+            HistoryUnavailable,
+            "selected commit is outside captured first-parent view"
+        )
+    })?;
+    let mut collected = Vec::with_capacity(commits.len().min(MAX_EXAMINED));
     let mut excluded = 0usize;
     let mut examined = 0usize;
     let mut scope_boundary = false;
     let mut entry_truncated = false;
     let mut retained_entries = staging::StagingBudget::new(staging::ENTRY_BYTES);
-    for (oid, parent, eligible) in commits.iter().take(256) {
+    for commit in commits.iter().take(MAX_EXAMINED) {
         examined += 1;
-        let after = GitOid::parse(oid)?;
-        let before = parent.as_deref().map(GitOid::parse).transpose()?;
+        let after = GitOid::parse(&commit.oid)?;
+        let before = commit.parent.as_deref().map(GitOid::parse).transpose()?;
         let changes = comparison::compare(history, before.as_ref(), &after)?;
         let (mut changes_found, failed, batch_truncated) =
             entries(history, before.as_ref(), &after, &changes, Some(&target))?;
@@ -202,7 +189,7 @@ pub(super) fn hist(
         scope_boundary |= changes
             .iter()
             .any(|c| selected(c, Some(&target)) && c.status.starts_with("scope_boundary"));
-        if *eligible {
+        if commit.eligible {
             entry_truncated |=
                 changes_found.len() > results::MAX_HITS.saturating_sub(collected.len());
             changes_found.truncate(results::MAX_HITS.saturating_sub(collected.len()));

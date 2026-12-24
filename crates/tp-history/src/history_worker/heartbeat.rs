@@ -1,5 +1,6 @@
-//! Root daemon leases renew independently of foreground request duration.
+//! Keeps a root registered and its worker running, independently of requests.
 
+use super::RegistrationLease;
 use crate::Result;
 use std::path::Path;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -7,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tp_kernel::coded_error::ErrorChain;
 
-/// Keeps a root's worker lease alive until daemon shutdown.
+/// Holds a root's registration until daemon shutdown and restarts a lost worker.
 pub struct Heartbeat {
     stop: SyncSender<()>,
     thread: Option<JoinHandle<()>>,
@@ -19,11 +20,16 @@ impl Heartbeat {
         reason = "background history heartbeat failure diagnostic"
     )]
     pub fn start(root: &Path, cache: &Path) -> Result<Self> {
-        super::start(root, cache)?;
+        let mut lease = Some(super::start(root, cache)?);
         let root = root.canonicalize()?;
         let cache = cache.canonicalize()?;
         Self::spawn(super::POLL_INTERVAL, move || {
-            if let Err(error) = super::start(&root, &cache) {
+            let renewed = if lease.as_ref().is_some_and(RegistrationLease::is_current) {
+                super::ensure_worker(&root, &cache)
+            } else {
+                super::start(&root, &cache).map(|renewed| lease = Some(renewed))
+            };
+            if let Err(error) = renewed {
                 eprintln!(
                     "trufflepig: history heartbeat failed: {}",
                     ErrorChain(&error)

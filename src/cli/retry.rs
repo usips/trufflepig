@@ -283,15 +283,6 @@ fn run_with_retry_deadline(
     };
     let scope = RetryScope::for_options(options);
     let fallback_available = super::client_command::has_busy_fallback(args);
-    if scope == RetryScope::Read
-        && fallback_available
-        && read_deadline.is_some()
-        && !options.no_daemon
-    {
-        // Build the tokenizer beside the attempts, so an immediately answered read
-        // does not pay for it. A fallback that needs it waits on the same one-time init.
-        std::thread::spawn(tp_runtime::output::prewarm_tokenizer);
-    }
     let mut command = super::ClientCommand::default();
     run_retry_loop(
         scope,

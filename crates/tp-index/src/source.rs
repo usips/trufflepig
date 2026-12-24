@@ -1,13 +1,13 @@
 //! Reads are confined to the root and use one buffer for revision verification and output.
 use crate::{index_error::Result, store::Store};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use std::{
     ffi::CString,
     fs::File,
     io::Read,
     os::fd::{AsRawFd, FromRawFd},
     os::unix::ffi::OsStrExt,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 use tp_kernel::coded_error::{CodeDetail, CodedContext};
 use tp_runtime::output::OutputBudget;
@@ -82,6 +82,26 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
     Ok(bytes)
 }
 
+/// Resolves `.` and `..` in a root-relative path by its text alone. `None` when the
+/// path is absolute, empty, or leaves the root; links stay unresolved, so
+/// [`read_contained`] still refuses them.
+pub fn normalize_relative(path: &Path) -> Option<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => resolved.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!resolved.as_os_str().is_empty()).then_some(resolved)
+}
+
 pub fn line_at(bytes: &[u8], offset: usize) -> usize {
     1 + bytes[..offset.min(bytes.len())]
         .iter()
@@ -124,9 +144,11 @@ fn current_span(bytes: &[u8], first: usize, last: usize) -> Result<(usize, usize
 pub mod acquisition;
 mod reextraction;
 mod show_lines;
+mod source_page;
 pub use acquisition::AcquiredSource;
 pub use acquisition::SourceSide;
 pub use reextraction::{reextract_definition, usable_extraction};
+pub use source_page::render_owned;
 
 pub fn show(store: &Store, target: &str, budget: &OutputBudget) -> Result<String> {
     show_with_side(store, target, None, budget)
@@ -144,114 +166,6 @@ pub fn show_with_side(
 
 fn render(source: AcquiredSource, budget: &OutputBudget) -> Result<String> {
     render_owned(source, budget, &json!({}))
-}
-
-pub fn render_owned(
-    source: AcquiredSource,
-    budget: &OutputBudget,
-    metadata: &serde_json::Value,
-) -> Result<String> {
-    let metadata = metadata
-        .as_object()
-        .with_coded_context(|| coded!(InvalidMetadata, "source metadata must be an object"))?;
-    let AcquiredSource {
-        bytes,
-        path,
-        revision,
-        span,
-        verified,
-        handle,
-        side,
-        historical,
-        definitions,
-        freshness,
-    } = source;
-    let (start, end) = (span.start_usize(), span.end_usize());
-    let (first, last) = line_span(&bytes, start, end);
-    let mut offset = start;
-    let mut rows = Vec::with_capacity((last - first + 1).min(200));
-    for (index, line) in bytes[start..end]
-        .split_inclusive(|&b| b == b'\n')
-        .take(200)
-        .enumerate()
-    {
-        let (text, encoding) = display_bytes(line);
-        rows.push(json!({"line":first+index,"start":offset,"end":offset+line.len(),"text":text,"encoding":encoding}));
-        offset += line.len();
-    }
-    loop {
-        let shown_end = rows
-            .last()
-            .and_then(|r| r["end"].as_u64())
-            .unwrap_or(start as u64) as usize;
-        let truncated = shown_end < end;
-        let suffix = side
-            .map(|side| format!(":{}", side.as_str()))
-            .unwrap_or_default();
-        let next = truncated.then(|| format!("read:{handle}{suffix}@{shown_end}"));
-        let mut object = Map::with_capacity(14 + metadata.len());
-        object.insert("path".into(), path.clone().into());
-        object.insert("revision".into(), serde_json::to_value(revision)?);
-        object.insert("verified".into(), verified.into());
-        object.insert("start".into(), start.into());
-        object.insert("end".into(), end.into());
-        object.insert("lines".into(), Value::Array(rows.clone()));
-        object.insert("truncated".into(), truncated.into());
-        object.insert("next".into(), next.into());
-        object.insert("tokenizer".into(), "o200k_base".into());
-        if let Some(identity) = &historical {
-            object.insert("historical".into(), serde_json::to_value(identity)?);
-        }
-        if !verified && historical.is_none() && !metadata.contains_key("source") {
-            // An explicit path read returns the current file, not an indexed revision;
-            // a caller serving other unverified bytes names them in metadata.
-            object.insert("source".into(), "current_file".into());
-        }
-        if let Some(freshness) = freshness {
-            object.insert("freshness".into(), freshness.into());
-        }
-        if let Some(selection) = &definitions {
-            object.insert("definitions".into(), selection.declarations.into());
-            if selection.imports > 0 {
-                object.insert("imports".into(), selection.imports.into());
-            }
-            object.insert("also".into(), selection.also.clone().into());
-            if let Some(import) = &selection.import {
-                let via: Vec<_> = import
-                    .hops
-                    .iter()
-                    .map(|hop| json!({"site":hop.site,"path":hop.path,"reexport":hop.reexport}))
-                    .collect();
-                object.insert(
-                    "import".into(),
-                    json!({"via":via,"followed":import.followed,"candidates":import.candidates}),
-                );
-            }
-        }
-        if !metadata.keys().all(|key| !object.contains_key(key)) {
-            return Err(coded!(
-                InvalidMetadata,
-                "source metadata collides with response identity"
-            )
-            .into());
-        }
-        object.extend(metadata.clone());
-        let value = Value::Object(object);
-        let text = match budget.format {
-            tp_kernel::output_format::OutputFormat::Json => budget.encode(&value)?,
-            tp_kernel::output_format::OutputFormat::Lines => show_lines::show_text(&value),
-        };
-        if budget.fits(&text) && (!rows.is_empty() || start == end) {
-            return Ok(text);
-        }
-        if rows.pop().is_none() {
-            return Err(coded!(
-                BudgetTooSmall,
-                "source line and response envelope do not fit"
-            )
-            .into());
-        }
-    }
 }
 
 fn display_bytes(bytes: &[u8]) -> (String, &str) {

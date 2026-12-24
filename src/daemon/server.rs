@@ -28,18 +28,23 @@ use tp_runtime::query_deadline::QueryDeadline;
 use tp_runtime::request_pool::{PoolSize, PoolSubmitCause, PooledJob, RequestClass, RequestLane};
 
 mod admission_refusal;
+mod daemon_wake;
 mod ingress_frames;
 mod request_admission;
 mod root_work_limits;
 mod semantic_fallback;
 mod spool_dispatch;
 
+use daemon_wake::DaemonWake;
 use request_admission::AdmissionDecision;
 pub(super) use request_admission::RequestAdmission;
 pub(super) use spool_dispatch::dispatch_spooled;
 
-/// Longest idle wait of the accept loop before it polls its peers again.
+/// Longest wait of the accept loop while peers hold unfinished frames, whose
+/// deadlines it enforces.
 const ACCEPT_POLL: Duration = Duration::from_millis(10);
+/// Longest wait without peers: a connection or a stop ends it at once.
+const IDLE_ACCEPT_WAIT: Duration = Duration::from_secs(60);
 /// Time a request frame may take to arrive, and a reply to drain.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Leaves bounded headroom for a timeout failure after work has expired.
@@ -91,6 +96,7 @@ pub(super) struct ServerState {
     last_activity_ms: CachePadded<AtomicU64>,
     pending_frames: CachePadded<AtomicUsize>,
     failure: Mutex<Option<anyhow::Error>>,
+    pub(in crate::daemon) wake: DaemonWake,
 }
 
 impl Default for ServerState {
@@ -101,6 +107,7 @@ impl Default for ServerState {
             last_activity_ms: CachePadded::new(AtomicU64::new(0)),
             pending_frames: CachePadded::new(AtomicUsize::new(0)),
             failure: Mutex::new(None),
+            wake: DaemonWake::open(),
         }
     }
 }
@@ -111,6 +118,8 @@ impl ServerState {
     }
     pub(super) fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.wake.wake_maintenance();
+        self.wake.wake_ingress();
     }
     pub(super) fn touch(&self) {
         let elapsed = self
@@ -217,6 +226,7 @@ pub(super) fn serve<H: DaemonHandler>(
             cache: cache.clone(),
             watching: profile.watching,
             spool,
+            spool_dir: profile.spool.map(Path::to_owned),
             idle_timeout: profile.idle_timeout,
         };
         std::thread::Builder::new()
@@ -308,7 +318,11 @@ fn accept_until_stopped<H: DaemonHandler>(
         }
         state.set_pending_frames(pending.len() + refused.len());
         if !made_progress {
-            wait_for_ingress(&socket.listener, &pending, &refused, ACCEPT_POLL);
+            let wake = state.wake.ingress_fd();
+            let idle = pending.is_empty() && refused.is_empty() && wake.is_some();
+            let limit = if idle { IDLE_ACCEPT_WAIT } else { ACCEPT_POLL };
+            wait_for_ingress(&socket.listener, wake, &pending, &refused, limit);
+            state.wake.drain_ingress();
         }
     }
     // Frames accepted before the stop still get their answers. The listener takes

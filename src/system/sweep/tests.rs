@@ -1,12 +1,12 @@
 use super::*;
 use tp_index::store::Store;
 
-fn scratch() -> tempfile::TempDir {
+pub(super) fn scratch() -> tempfile::TempDir {
     tp_test_support::scratch("tp-sweep-")
 }
 
 /// Sweeps with the scratch directory holding `base` as the user's home.
-fn sweep_now(base: &Path) -> SweepReport {
+pub(super) fn sweep_now(base: &Path) -> SweepReport {
     sweep(base, base.parent(), SystemTime::now(), SWEEP_GRACE)
 }
 
@@ -19,7 +19,7 @@ fn cache_for(base: &Path, root: &Path, name: &str) -> PathBuf {
     cache
 }
 
-fn age(path: &Path, by: Duration) {
+pub(super) fn age(path: &Path, by: Duration) {
     fs::File::open(path)
         .unwrap()
         .set_modified(SystemTime::now() - by)
@@ -261,4 +261,18 @@ fn sweep_removes_an_obsolete_index_but_keeps_its_embeddings() {
     let expired = sweep(&base, base.parent(), later, SWEEP_GRACE).evicted;
     assert_eq!(expired.len(), 1, "{expired:?}");
     assert_eq!(expired[0].reason, EvictionReason::Idle);
+}
+
+#[test]
+fn sweep_evicts_marked_diagnostics_whose_root_is_gone() {
+    let scratch = scratch();
+    let base = scratch.path().join("base");
+    let root = scratch.path().join("roots").join("gone");
+    let cache = marked_cache(&base, &root, &"d".repeat(64));
+    fs::create_dir_all(root.parent().unwrap()).unwrap();
+    fs::create_dir(cache.join("diagnostics")).unwrap();
+    age(&cache, 2 * SWEEP_GRACE);
+    let evicted = sweep_now(&base).evicted;
+    assert_eq!(evicted.len(), 1, "{evicted:?}");
+    assert_eq!(evicted[0].reason, EvictionReason::RootDeleted);
 }

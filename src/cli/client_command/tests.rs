@@ -180,8 +180,7 @@ fn exhausted_busy_fallback_keeps_the_original_expired_deadline() {
 
 #[test]
 fn cache_refusal_fallback_requires_an_exact_code_and_current_source_show() {
-    let accepted =
-        relayed("daemon: daemon: index_cache_unavailable: selected cache cannot be opened");
+    let accepted = relayed("index_cache_unavailable: selected cache cannot be opened");
     let eligible = words(&["show", "path:src/lib.rs"]);
     let options = index_cache_fallback_options(&eligible, &accepted)
         .expect("exact relayed cache refusal should admit current-path show");
@@ -243,8 +242,8 @@ fn cache_refusal_fallback_reads_every_layer() {
 #[test]
 fn an_unavailable_owner_named_anywhere_leaves_the_router() {
     for error in [
-        relayed("daemon: daemon_unavailable: no socket"),
-        relayed("daemon: member_unavailable: owner refused: daemon_unavailable: no socket"),
+        relayed("daemon_unavailable: no socket"),
+        relayed("member_unavailable: owner refused: daemon_unavailable: no socket"),
         relayed("route request: daemon_unavailable: owner stopped"),
         anyhow::anyhow!(coded!(DaemonUnavailable, "no socket"))
             .with_coded_context(|| coded!(SystemUnavailable, "router relay")),
@@ -252,8 +251,8 @@ fn an_unavailable_owner_named_anywhere_leaves_the_router() {
         assert!(leaves_router_for_direct_execution(&error), "{error:#}");
     }
     for error in [
-        relayed("daemon: invalid_query: empty prefixed query"),
-        relayed("daemon: member_unavailable: the daemon is unavailable"),
+        relayed("invalid_query: empty prefixed query"),
+        relayed("member_unavailable: the daemon is unavailable"),
     ] {
         assert!(!leaves_router_for_direct_execution(&error), "{error:#}");
     }
@@ -262,9 +261,9 @@ fn an_unavailable_owner_named_anywhere_leaves_the_router() {
 #[test]
 fn a_replaced_binary_refusal_uses_bounded_retrieval_and_keeps_writes_refused() {
     let refusals = [
-        relayed("daemon: router_binary_replaced: executable /opt/trufflepig (deleted)"),
+        relayed("router_binary_replaced: executable /opt/trufflepig (deleted)"),
         relayed(
-            "daemon: member_unavailable: owner refused: router_binary_replaced: executable /opt/trufflepig (deleted)",
+            "member_unavailable: owner refused: router_binary_replaced: executable /opt/trufflepig (deleted)",
         ),
     ];
     for read in [
@@ -281,7 +280,7 @@ fn a_replaced_binary_refusal_uses_bounded_retrieval_and_keeps_writes_refused() {
             assert!(!local.no_cache);
             assert_eq!(local.words, options.words);
         }
-        let other = relayed("daemon: invalid_query: empty prefixed query");
+        let other = relayed("invalid_query: empty prefixed query");
         assert!(replaced_binary_read_options(&options, &other).is_none());
     }
     for read in [

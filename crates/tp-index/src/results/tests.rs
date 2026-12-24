@@ -361,7 +361,8 @@ fn lines_page_fits_more_hits_than_json_for_same_budget() {
         "lines {} vs json {json_hits}",
         handles.len()
     );
-    assert!(lines_budget(300).fits(&text));
+    let delivered = tp_kernel::output_format::lines_format::without_lanes(&text);
+    assert!(delivered.len() < text.len() && lines_budget(300).fits(delivered));
     let coverage = text
         .lines()
         .find(|line| line.starts_with("coverage: "))
@@ -449,7 +450,7 @@ fn lines_show_prints_numbered_lines_and_cursor_footer() {
     assert_eq!(lines.next().unwrap(), "3\t// line 2");
     assert!(
         text.lines()
-            .any(|line| line.starts_with("next: show read:"))
+            .any(|line| line.starts_with("next: show path:large.rs:") && line.ends_with("-220"))
     );
     assert!(text.lines().any(|line| line == "truncated: true"));
     assert!(text.lines().any(|line| line.starts_with("verified: ")));

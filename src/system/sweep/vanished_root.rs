@@ -42,6 +42,27 @@ pub(super) fn root_deleted(root: &Path, base: &Path, home: Option<&Path>) -> boo
         .is_some_and(|parent| parent.dev() == ancestor_meta.dev())
 }
 
+/// True when the Git common directory `common_dir` was deleted. Its parent is the
+/// checkout itself, which can be an unmounted volume's empty mount point, so on top
+/// of the module rule every missing component must be reported as not found and the
+/// nearest existing ancestor must hold something.
+pub(super) fn repository_deleted(common_dir: &Path, base: &Path, home: Option<&Path>) -> bool {
+    for path in common_dir.ancestors() {
+        match fs::symlink_metadata(path) {
+            Ok(_) => {
+                return path != common_dir
+                    && fs::read_dir(path).is_ok_and(|mut entries| {
+                        entries.next().is_some_and(|entry| entry.is_ok())
+                    })
+                    && root_deleted(common_dir, base, home);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn nearest_existing_ancestor(root: &Path) -> Option<PathBuf> {
     root.ancestors()
         .skip(1)

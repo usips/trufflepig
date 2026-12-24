@@ -153,7 +153,10 @@ fn render_ephemeral(
             max_count,
             budget,
         };
-        if let Some((count, rendered)) = page.largest_fitting()? {
+        if let Some((count, mut rendered)) = page.largest_fitting()? {
+            if budget.format == OutputFormat::Lines {
+                crate::results::result_lines::append_lanes(&mut rendered, &coverage);
+            }
             if count == max_count {
                 return Ok(rendered);
             }
@@ -322,10 +325,6 @@ fn workspace_stateless_coverage(rows: &[Value]) -> String {
                         });
                     } else if let Some(reason) = limit {
                         detail.push(reason.to_owned());
-                    }
-                    if let Some(paths) = crate::results::result_lines::format_unsearched_paths(row)
-                    {
-                        detail.push(format!("paths: {paths}"));
                     }
                     if detail.is_empty() {
                         format!("{name} partial")

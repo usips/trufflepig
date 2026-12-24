@@ -211,7 +211,7 @@ fn finish_directory_row(hit: Option<&mut Hit>, name: &mut String, hidden: usize)
 /// Up to three indexed paths resembling a missing one: same basename (most
 /// shared trailing components first), else the entries under the deepest
 /// existing ancestor whose names are closest to the missing component.
-fn nearest_paths(store: &Store, path: &str) -> Result<Vec<String>> {
+pub(crate) fn nearest_paths(store: &Store, path: &str) -> Result<Vec<String>> {
     let trimmed = path.trim_matches('/');
     let basename = trimmed.rsplit('/').next().unwrap_or(trimmed);
     let mut nearest = Vec::with_capacity(3);

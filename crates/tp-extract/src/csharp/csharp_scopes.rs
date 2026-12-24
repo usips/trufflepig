@@ -2,16 +2,17 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
+use super::super::ancestor_path::SyntaxSite;
 use super::super::bindings::text;
 
-pub(super) fn binding_scope(node: Node<'_>, kind: &str) -> Range<usize> {
+pub(super) fn binding_scope(site: &SyntaxSite<'_, '_>, kind: &str) -> Range<usize> {
+    let node = site.node;
     if kind == "local" && node.kind() == "foreach_statement" {
         return node
             .child_by_field_name("body")
             .map_or_else(|| node.byte_range(), |body| body.byte_range());
     }
-    let mut parent = node.parent();
-    while let Some(candidate) = parent {
+    for candidate in site.ancestors() {
         let matches = if matches!(kind, "parameter") {
             matches!(
                 candidate.kind(),
@@ -63,7 +64,6 @@ pub(super) fn binding_scope(node: Node<'_>, kind: &str) -> Range<usize> {
         if matches {
             return candidate.byte_range();
         }
-        parent = candidate.parent();
     }
     node.byte_range()
 }
@@ -105,31 +105,16 @@ pub(super) fn display_name(node: Node<'_>, source: &[u8]) -> String {
     }
 }
 
-pub(super) fn join(parent: Option<String>, child: String) -> String {
+pub(super) fn join(parent: Option<&str>, child: &str) -> String {
     match parent.filter(|value| !value.is_empty()) {
         Some(parent) => format!("{parent}.{child}"),
-        None => child,
+        None => child.to_owned(),
     }
 }
 
-pub(super) fn ancestor(node: Node<'_>, kind: &str) -> bool {
-    let mut current = Some(node);
-    while let Some(candidate) = current {
-        if candidate.kind() == kind {
-            return true;
-        }
-        current = candidate.parent();
-    }
-    false
-}
-
-pub(super) fn has_conditional_ancestor(node: Node<'_>) -> bool {
-    let mut current = Some(node);
-    while let Some(candidate) = current {
-        if candidate.kind().starts_with("preproc_") {
-            return true;
-        }
-        current = candidate.parent();
-    }
-    false
+/// Whether a preprocessor block encloses the site or is the site itself.
+pub(super) fn has_conditional_ancestor(site: &SyntaxSite<'_, '_>) -> bool {
+    std::iter::once(site.node)
+        .chain(site.ancestors())
+        .any(|candidate| candidate.kind().starts_with("preproc_"))
 }

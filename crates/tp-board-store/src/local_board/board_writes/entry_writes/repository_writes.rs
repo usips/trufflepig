@@ -1,27 +1,31 @@
 //! Repository identity registration and checkout scan state.
 
+use rusqlite::Connection;
+
 use super::{
-    BoardError, BoardErrorCode, BoardReply, BoardResult, OptionalExtension, Path, RepoKey,
-    RepoRegistration, Transaction, WriteContext, invalid, params, require_plan, sql_error,
+    BoardActor, BoardError, BoardErrorCode, BoardReply, BoardResult, OptionalExtension, Path,
+    RepoKey, RepoRegistration, Transaction, WriteContext, invalid, params, require_plan, sql_error,
     sql_number,
 };
 
-pub(in crate::local_board) fn register_repo(
-    tx: &Transaction<'_>,
-    ctx: &WriteContext,
+/// The registration as storage binds it: a known host and common directory keep
+/// their identity and roots unless the live roots prove another repository.
+fn effective_registration(
+    conn: &Connection,
+    actor: &BoardActor,
     registration: &RepoRegistration,
-) -> Result<BoardReply, BoardError> {
-    if registration.host != ctx.actor.host {
+) -> Result<RepoRegistration, BoardError> {
+    if registration.host != actor.host {
         return Err(invalid(
             BoardErrorCode::InvalidActor,
             "repository path host differs from actor host",
         ));
     }
     if let Some(plan) = registration.plan_id {
-        require_plan(tx, plan)?;
+        require_plan(conn, plan)?;
     }
     let mut registration = registration.clone();
-    let prior: Option<(String, String)> = tx.query_row(
+    let prior: Option<(String, String)> = conn.query_row(
         "SELECT repo_key,root_commits_json FROM repo_paths WHERE host=?1 AND common_dir=?2 ORDER BY rowid LIMIT 1",
         params![registration.host, registration.common_dir.to_string_lossy().as_ref()],
         |row| Ok((row.get(0)?, row.get(1)?)),
@@ -49,6 +53,54 @@ pub(in crate::local_board) fn register_repo(
             }
         }
     }
+    Ok(registration)
+}
+
+fn encoded_roots(registration: &RepoRegistration) -> Result<String, BoardError> {
+    serde_json::to_string(&registration.root_commits)
+        .map_err(|error| invalid(BoardErrorCode::InvalidBody, error.to_string()))
+}
+
+/// Answers a registration that would change no row; `None` needs [`register_repo`].
+pub(in crate::local_board) fn settled_registration(
+    conn: &Connection,
+    actor: &BoardActor,
+    registration: &RepoRegistration,
+) -> Result<Option<BoardReply>, BoardError> {
+    let registration = effective_registration(conn, actor, registration)?;
+    let settled: bool = conn
+        .query_row(
+            concat!(
+                "SELECT EXISTS(SELECT 1 FROM repos WHERE repo_key=?1 AND (?2 IS NULL OR origin_label=?2)) ",
+                "AND EXISTS(SELECT 1 FROM repo_paths WHERE repo_key=?1 AND host=?3 AND common_dir=?4 ",
+                "AND root_commits_json=?5 AND registration_error IS ?6) ",
+                "AND (?7 IS NULL OR EXISTS(SELECT 1 FROM plan_repos WHERE plan_id=?7 AND repo_key=?1))"
+            ),
+            params![
+                registration.repo_key.as_str(),
+                registration.origin_label,
+                registration.host,
+                registration.common_dir.to_string_lossy().as_ref(),
+                encoded_roots(&registration)?,
+                registration.registration_error,
+                registration.plan_id.map(|plan| sql_number(plan.get())),
+            ],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    Ok(settled.then(|| registered(registration)))
+}
+
+fn registered(registration: RepoRegistration) -> BoardReply {
+    BoardReply::new("local", BoardResult::Registered(Box::new(registration)))
+}
+
+pub(in crate::local_board) fn register_repo(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    registration: &RepoRegistration,
+) -> Result<BoardReply, BoardError> {
+    let registration = effective_registration(tx, &ctx.actor, registration)?;
     tx.execute(
         concat!(
             "INSERT INTO repos(repo_key,origin_label) VALUES(?1,?2) ON CONFLICT(repo_key) ",
@@ -66,8 +118,6 @@ pub(in crate::local_board) fn register_repo(
         ],
     )
     .map_err(sql_error)?;
-    let roots = serde_json::to_string(&registration.root_commits)
-        .map_err(|error| invalid(BoardErrorCode::InvalidBody, error.to_string()))?;
     tx.execute(
         concat!(
             "INSERT INTO repo_paths(repo_key,host,common_dir,root_commits_json,registration_error) ",
@@ -79,7 +129,7 @@ pub(in crate::local_board) fn register_repo(
             registration.repo_key.as_str(),
             registration.host,
             registration.common_dir.to_string_lossy().as_ref(),
-            roots,
+            encoded_roots(&registration)?,
             registration.registration_error
         ],
     )
@@ -91,10 +141,7 @@ pub(in crate::local_board) fn register_repo(
         )
         .map_err(sql_error)?;
     }
-    Ok(BoardReply::new(
-        "local",
-        BoardResult::Registered(Box::new(registration.clone())),
-    ))
+    Ok(registered(registration))
 }
 
 pub(in crate::local_board) fn forget_repo_path(

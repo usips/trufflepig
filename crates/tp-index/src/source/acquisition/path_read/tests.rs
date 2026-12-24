@@ -34,6 +34,14 @@ fn page(store: &Store, target: &str) -> Value {
     serde_json::from_str(&output).unwrap()
 }
 
+/// A budget that holds some but not all rows of a [`source_bytes`] file.
+const CUT_BUDGET: usize = 2_000;
+
+fn cut_page(store: &Store, target: &str) -> Value {
+    let output = show(store, target, &OutputBudget::new(CUT_BUDGET).unwrap()).unwrap();
+    serde_json::from_str(&output).unwrap()
+}
+
 fn root_digest(root: &Path) -> String {
     blake3::hash(root.canonicalize().unwrap().as_os_str().as_bytes())
         .to_hex()
@@ -64,11 +72,13 @@ fn blocked_cache_uses_revision_bound_continuation_across_stores() {
     let cache = blocked_cache(directory.path());
     let first_store = Store::unpublished(&root, &cache).unwrap();
 
-    let first = page(&first_store, "path:src.rs:2-250");
+    let first = cut_page(&first_store, "path:src.rs:2-250");
     let start = 9;
     let end = 250 * 9;
     let revision = ContentRevision::of(&bytes).to_string();
-    let offset = 9 + 200 * 9;
+    let shown = first["lines"].as_array().unwrap().len();
+    assert!(shown > 0 && shown < 249, "{shown}");
+    let offset = 9 + shown * 9;
     let expected = stateless_cursor(&root, "src.rs", start, end, &revision, offset);
     assert!(end < bytes.len());
     assert_eq!(first["start"], start);
@@ -76,8 +86,7 @@ fn blocked_cache_uses_revision_bound_continuation_across_stores() {
     assert_eq!(first["revision"], revision);
     assert_eq!(first["verified"], false);
     assert_eq!(first["source"], "current_file");
-    assert_eq!(first["lines"].as_array().unwrap().len(), 200);
-    assert_eq!(first["lines"][199]["end"], offset);
+    assert_eq!(first["lines"][shown - 1]["end"], offset);
     assert_eq!(first["next"], expected);
 
     let second_cache = directory.path().join("never-created-cache");
@@ -90,7 +99,7 @@ fn blocked_cache_uses_revision_bound_continuation_across_stores() {
     assert_eq!(second["verified"], false);
     assert_eq!(second["source"], "current_file");
     assert_eq!(second["lines"][0]["start"], offset);
-    assert_eq!(second["lines"].as_array().unwrap().len(), 49);
+    assert_eq!(second["lines"].as_array().unwrap().len(), 249 - shown);
     assert!(second["next"].is_null());
     assert!(!second_cache.exists());
 }
@@ -106,7 +115,7 @@ fn missing_cache_is_not_created_until_saved_path_read_and_saved_cursor_still_wor
     let first_store = Store::unpublished(&root, &cache).unwrap();
     assert!(!cache.exists());
 
-    let first = page(&first_store, "path:src.rs");
+    let first = cut_page(&first_store, "path:src.rs");
     let cursor = first["next"].as_str().unwrap();
     assert!(cursor.starts_with("read:"));
     assert!(!cursor.starts_with("read:path:"));
@@ -143,7 +152,7 @@ fn cache_independent_acquisition_skips_optional_result_storage() {
     );
     let output = crate::source::render_owned(
         acquired,
-        &OutputBudget::new(20_000).unwrap(),
+        &OutputBudget::new(CUT_BUDGET).unwrap(),
         &serde_json::json!({}),
     )
     .unwrap();
@@ -210,7 +219,7 @@ fn stateless_continuation_rejects_changed_current_bytes() {
     fs::write(root.join("src.rs"), &bytes).unwrap();
     let cache = blocked_cache(directory.path());
     let store = Store::unpublished(&root, &cache).unwrap();
-    let first = page(&store, "path:src.rs");
+    let first = cut_page(&store, "path:src.rs");
     let cursor = first["next"].as_str().unwrap().to_owned();
 
     fs::write(root.join("src.rs"), b"changed bytes\n").unwrap();
@@ -241,7 +250,7 @@ fn stateless_identity_encodes_delimiters_and_non_utf8_filenames() {
             assert_eq!(encoded, "nonutf8-%FF.txt");
         }
 
-        let first = page(&store, &format!("path:{encoded}:1-205"));
+        let first = cut_page(&store, &format!("path:{encoded}:1-205"));
         let cursor = first["next"].as_str().unwrap();
         assert!(cursor.starts_with(&format!("read:path:{}:{encoded}:", root_digest(&root))));
         assert!(cursor.contains(&format!("@{}@", ContentRevision::of(&bytes))));
@@ -387,4 +396,91 @@ fn mistyped_result_handles_fail_as_invalid_handle_unless_a_real_file_exists() {
     fs::write(root.join("1d9b7abc8671a:1"), "literal file\n").unwrap();
     let shown = page(&store, "1d9b7abc8671a:1");
     assert_eq!(shown["lines"][0]["text"], "literal file\n");
+}
+
+#[test]
+fn parent_components_resolve_inside_the_root_and_never_escape_it() {
+    let directory = test_directory();
+    let root = directory.path().join("repo");
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    fs::write(root.join("src/lib.rs"), "fn lib() {}\n").unwrap();
+    let outside = directory.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.rs"), "SECRET\n").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();
+    let budget = OutputBudget::new(2_000).unwrap();
+
+    for inside in [
+        "path:src/deep/../lib.rs:1-1",
+        "path:./src/lib.rs",
+        "src/../src/lib.rs",
+    ] {
+        let shown = page(&store, inside);
+        assert_eq!(shown["path"], "src/lib.rs", "{inside}");
+    }
+    for escape in [
+        "path:../outside/secret.rs",
+        "path:src/../../outside/secret.rs",
+        "path:..",
+    ] {
+        let error = show(&store, escape, &budget).unwrap_err().to_string();
+        assert!(error.starts_with("invalid_path:"), "{escape}: {error}");
+        assert!(error.contains("`--member NAME`"), "{error}");
+    }
+    for linked in ["path:link/secret.rs", "path:src/../link/secret.rs"] {
+        let error = show(&store, linked, &budget).unwrap_err().to_string();
+        assert!(
+            error.starts_with("source_unavailable:"),
+            "{linked}: {error}"
+        );
+    }
+    // Text resolution never follows the link's own parent out of the root.
+    let through = show(&store, "path:link/../outside/secret.rs", &budget).unwrap_err();
+    assert!(through.to_string().starts_with("source_unavailable:"));
+    let absolute = format!("path:{}", root.join("src/lib.rs").display());
+    let error = show(&store, &absolute, &budget).unwrap_err().to_string();
+    assert!(error.starts_with("invalid_path: absolute paths"), "{error}");
+}
+
+#[test]
+fn missing_paths_name_the_command_that_works() {
+    let directory = test_directory();
+    let root = directory.path().join("repo");
+    let cache = directory.path().join("cache");
+    fs::create_dir_all(root.join("src/regions")).unwrap();
+    fs::write(
+        root.join("src/regions/resolve.rs"),
+        "fn r() {}\nfn s() {}\n",
+    )
+    .unwrap();
+    Store::open(&root, &cache).unwrap().index().unwrap();
+    let store = Store::unpublished(&root, &cache).unwrap();
+    let budget = OutputBudget::new(2_000).unwrap();
+    let failure = |target: &str| show(&store, target, &budget).unwrap_err().to_string();
+
+    let moved = failure("path:src/maps/resolve.rs:1-2");
+    assert!(
+        moved.contains("nearest indexed: `show path:src/regions/resolve.rs:1-2`"),
+        "{moved}"
+    );
+    let symbol = failure("kernel::Username::from_stored");
+    assert!(
+        symbol.contains("use `show 'sym:kernel::Username::from_stored'`"),
+        "{symbol}"
+    );
+    let directory_read = failure("path:src/regions");
+    assert!(
+        directory_read.contains("`map src/regions`"),
+        "{directory_read}"
+    );
+    let past = failure("path:src/regions/resolve.rs:40-41");
+    assert!(
+        past.starts_with("invalid_range:")
+            && past.contains("has 2 lines; use `show path:src/regions/resolve.rs:1-2`"),
+        "{past}"
+    );
+    let one = page(&store, "path:src/regions/resolve.rs:2");
+    assert_eq!(one["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(one["lines"][0]["text"], "fn s() {}\n");
 }

@@ -10,12 +10,10 @@ mod tests;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use streaming_iterator::StreamingIterator;
-use tree_sitter::{Language, Node, ParseOptions, Parser, Query, QueryCursor};
+use tree_sitter::{Language, ParseOptions, Parser};
 
+use super::ancestor_path::{bounded_tree, walk_sites};
 use super::{Extraction, ExtractionStatus, SourceLanguage};
-
-const REFERENCES: &str = "[(identifier) (implicit_parameter)] @reference";
 
 pub(super) fn extract(source: &[u8]) -> Extraction {
     extract_with_deadline(source, Duration::from_millis(500))
@@ -53,10 +51,6 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     if tree.root_node().has_error() {
         result.status = ExtractionStatus::ParseError;
     }
-    let Ok(query) = Query::new(&language, REFERENCES) else {
-        result.status = ExtractionStatus::InvalidQuery;
-        return result;
-    };
     if !bounded_tree(tree.root_node()) {
         result.status = ExtractionStatus::DepthLimit;
         return result;
@@ -67,6 +61,7 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     let mut owners = HashMap::new();
     csharp_declarations::collect(
         tree.root_node(),
+        &mut Vec::with_capacity(64),
         source,
         None,
         &mut result,
@@ -76,43 +71,23 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
     );
     declarations.sort_by_key(|range| (range.start, range.end));
     let index = super::binding_index::BindingIndex::new(bindings, &result);
-    let mut cursor = QueryCursor::new();
-    let mut captures = cursor.captures(&query, tree.root_node(), source);
-    while let Some((matched, capture_index)) = captures.next() {
-        csharp_references::observe(
-            matched.captures[*capture_index].node,
-            source,
-            &index,
-            &declarations,
-            &owners,
-            &mut result,
-        );
-    }
+    let mut fields = csharp_references::TypeFields::default();
+    walk_sites(tree.root_node(), |site| {
+        if site.node.is_named() && matches!(site.node.kind(), "identifier" | "implicit_parameter") {
+            csharp_references::observe(
+                site,
+                source,
+                &index,
+                &declarations,
+                &owners,
+                &mut fields,
+                &mut result,
+            );
+        }
+        true
+    });
     result
         .occurrences
         .sort_by_key(|occurrence| (occurrence.start, occurrence.end));
     result
-}
-
-fn bounded_tree(root: Node<'_>) -> bool {
-    let mut cursor = root.walk();
-    let mut depth = 0;
-    loop {
-        if cursor.goto_first_child() {
-            depth += 1;
-            if depth > 256 {
-                return false;
-            }
-            continue;
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return true;
-            }
-            depth -= 1;
-        }
-    }
 }

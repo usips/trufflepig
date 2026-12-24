@@ -1,5 +1,5 @@
 use super::super::{
-    reference_query, reference_summary, references,
+    reference_query, reference_summary, references, references_with_limit,
     site_owner::{CUT_CANDIDATES, written_owner},
 };
 use crate::search::tests::fixture;
@@ -46,6 +46,13 @@ fn qualified_refs_judge_sites_whose_candidate_list_was_cut() {
         summary,
         "refs 3 sites in 2 files, 1 unresolved `new` site left out: `refs new`"
     );
+    // Totals count owned sites once, listed or omitted; undecided ones stay apart.
+    let capped =
+        references_with_limit(&store, &reference_query("Budget::new").unwrap(), 1).unwrap();
+    assert_eq!(capped.hits.len(), 1);
+    assert_eq!(capped.coverage["reference_sites"], 3);
+    assert_eq!(crate::results::omitted_hits(&capped.coverage), 2);
+    assert_eq!(capped.coverage["reference_sites_undecided"], 1);
     // An owner inside the cut list must not claim every other type's calls.
     let (lines, _) = found("T0::new");
     assert_eq!(lines, ["a/src/crowd.rs:2"]);

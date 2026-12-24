@@ -97,19 +97,49 @@ common directory. Separate clones remain separate. `--cache` isolates history
 beneath that override; `--history-cache` selects an explicit shared base. One
 leased worker owns each canonical history cache/common-directory pair.
 
-Root daemons register and heartbeat independently of foreground work. The worker
-polls tips every two seconds and treats ref watches as hints. Registrations
-expire after fifteen seconds; no active roots means the worker exits. Startup
-launches it without waiting for history indexing. `--no-daemon` launches no
-background processes. Interrupted batches resume from committed checkpoints.
+Root daemons register by holding a shared lock on their root's file below
+`registrations-v2/`, so staying registered writes nothing and a daemon that dies is
+unregistered at once; without a held registration the worker exits. Startup launches
+the worker without waiting for history indexing. `--no-daemon` launches no background
+processes. Interrupted batches resume from committed checkpoints.
+
+The worker keeps one connection open and looks for scheduled views every two
+seconds. It reads tips after a ref event, at most every two seconds, and otherwise
+every thirty (`crates/tp-history/src/history_worker/tip_watch.rs`). It writes only to
+record a new tip, extend a view, or renew one. A view that failed waits a minute
+before it is tried again.
+
+## Storage
+
+`history-v2.sqlite3` stores each commit once with its first parent. A view stores
+its tip, cutoff, visited count, and last visited commit; membership, depth, and
+eligibility are derived by walking `commits.parent` from the tip for at most the
+visited count (`crates/tp-history/src/storage/commit_chain.rs`). A new tip skips to
+the oldest ancestor any view recorded and reads that commit's log again, which
+tells whether the path ends there, at a root or at a shallow boundary.
+
+The file name is the schema version, and the worker lease and registration
+directory carry the same version, so a worker of an older build neither serves nor
+is kept alive by newer daemons. The older `history.sqlite3` is emptied in place
+under `publication.lock`, never unlinked
+(`crates/tp-history/src/storage/legacy_database.rs`): SQLite finds WAL files by path,
+so unlinking a database in use could corrupt its replacement. An older process
+sees an empty database and starts over; the file is emptied again above 16 MiB.
+
+The [router sweep](runtime-contract.md#cache-and-daemon) removes the cache of a
+repository whose Git common directory was deleted, while no worker or writer holds
+a lease. A missing directory under an empty or unreadable one does not count: an
+unmounted volume leaves its mount point empty.
 
 ## Bounds and limitations
 
 Each view captures a two-year cutoff of 730 days and at most 20,000 visited
 first-parent commits. Dates filter eligibility; an old timestamp alone does not
 stop traversal. Batches publish at most 128 commits atomically inside the history
-database. Obsolete traversal views expire after thirty days. Publication is not
-atomic across live, history, and diagnostic databases.
+database. Publication is not atomic across live, history, and diagnostic databases.
+Views unused for thirty days expire. The tip of a registered root renews its view once
+a day, and an operation never drops its own tip's view. Expired views are pruned before
+every capacity check, so a database filled by them accepts new views again.
 
 Historical blobs and supplied Git input are capped at 2 MiB; each subprocess has
 an 8 MiB combined stdout/stderr cap. Retained history staging has a conservative

@@ -19,6 +19,13 @@ const PLAN_WINDOW: &str = concat!(
     "AND c.committed_at>=?2 AND c.committed_at<=?3"
 );
 
+/// A plan's commits in a time window. `CROSS JOIN` starts from the plan's links,
+/// which are unique per commit, instead of scanning every commit.
+const PLAN_COMMITS: &str = concat!(
+    "commit_plans link CROSS JOIN commits c ON c.repo_key=link.repo_key AND c.oid=link.oid ",
+    "WHERE link.plan_id=?1 AND c.committed_at>=?2 AND c.committed_at<=?3"
+);
+
 pub(in crate::local_board) fn linked_commits_bounded(
     conn: &Connection,
     plan: PlanId,
@@ -39,7 +46,7 @@ pub(in crate::local_board) fn linked_commits_bounded(
     })?;
     let total: i64 = conn
         .query_row(
-            &format!("SELECT COUNT(*) FROM commits c WHERE {PLAN_WINDOW}"),
+            &format!("SELECT COUNT(*) FROM {PLAN_COMMITS}"),
             params![sql_number(plan.get()), start, end],
             |row| row.get(0),
         )
@@ -210,11 +217,11 @@ fn read_plan_window(
     let mut statement = conn
         .prepare(&format!(
             concat!(
-                "SELECT {COMMIT_COLUMNS} FROM commits c WHERE {PLAN_WINDOW} ",
+                "SELECT {COMMIT_COLUMNS} FROM {PLAN_COMMITS} ",
                 "ORDER BY c.committed_at,c.repo_key,c.oid LIMIT ?4"
             ),
             COMMIT_COLUMNS = COMMIT_COLUMNS,
-            PLAN_WINDOW = PLAN_WINDOW
+            PLAN_COMMITS = PLAN_COMMITS
         ))
         .map_err(sql_error)?;
     let mut rows = statement
@@ -346,6 +353,8 @@ fn decode_commit(conn: &Connection, row: &rusqlite::Row<'_>) -> Result<LinkedCom
 
 #[cfg(test)]
 mod tests {
+    mod plan_commits_tests;
+
     use super::*;
 
     #[test]

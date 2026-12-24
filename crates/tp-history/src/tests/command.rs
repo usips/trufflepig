@@ -146,15 +146,10 @@ fn traversal_resumes_after_first_atomic_batch() {
     assert_eq!(status["visited"], 131);
     assert_eq!(status["complete"], true);
     assert_eq!(status["coverage"], "root");
-    let unique: i64 = resumed
-        .conn
-        .query_row(
-            "SELECT count(DISTINCT oid) FROM traversal WHERE tip=?1",
-            [&parent],
-            |row| row.get(0),
-        )
+    let commits = storage::view_commits(&resumed.conn, &parent, None, MAX_COMMITS)
+        .unwrap()
         .unwrap();
-    assert_eq!(unique, 131);
+    assert_eq!(commits.len(), 131);
 }
 
 #[test]

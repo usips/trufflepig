@@ -1,8 +1,7 @@
 //! Help locate a missing source path without widening source reads.
 
 use std::{
-    error::Error as StdError,
-    fmt, fs,
+    fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -27,7 +26,7 @@ pub(super) fn decorate_source_unavailable(
     if deadline.expired() || member.verify_identity().is_err() || deadline.expired() {
         return error;
     }
-    let Some(relative) = relative_target(target) else {
+    let Some((relative, range)) = relative_target(target) else {
         return error;
     };
     if inspect_direct_file(&member.root, &relative, deadline) != DirectFile::Missing
@@ -65,6 +64,12 @@ pub(super) fn decorate_source_unavailable(
         member.display_name(),
         member.root.display()
     );
+    if let Some((name, rest)) = member_prefixed(config, member, &relative, deadline) {
+        let path = tp_kernel::path_codec::encode_path(&rest);
+        help.push_str(&format!(
+            "; `{name}` is a workspace member; use `--member {name} show path:{path}{range}`"
+        ));
+    }
     if !other_members.is_empty() {
         let switches = other_members
             .iter()
@@ -81,10 +86,30 @@ pub(super) fn decorate_source_unavailable(
     if deadline.expired() {
         return error;
     }
-    Error::new(CurrentPathHelp {
-        source: error,
-        help,
-    })
+    match crate::cli_errors::coded_error(&error) {
+        Some(unavailable) => unavailable.appended(&format!("; {help}")).into(),
+        None => error,
+    }
+}
+
+/// The member named by the first component of `relative`, with the rest of the path,
+/// when that member holds the file (`zed/crates/a.rs` read from another member).
+fn member_prefixed<'a>(
+    config: &'a WorkspaceConfig,
+    selected: &MemberRoot,
+    relative: &Path,
+    deadline: &QueryDeadline,
+) -> Option<(&'a str, PathBuf)> {
+    let mut components = relative.components();
+    let first = components.next()?.as_os_str().to_str()?;
+    let named = config
+        .members
+        .iter()
+        .find(|candidate| candidate.name == first && candidate.name != selected.name())?;
+    named.verify_identity().ok()?;
+    let rest = components.as_path();
+    (inspect_direct_file(&named.root, rest, deadline) == DirectFile::Present)
+        .then(|| (named.name.as_str(), rest.to_path_buf()))
 }
 
 fn is_source_unavailable(error: &Error) -> bool {
@@ -92,7 +117,8 @@ fn is_source_unavailable(error: &Error) -> bool {
     tp_kernel::coded_error::ErrorCode::SourceUnavailable.is_anywhere_in(error)
 }
 
-fn relative_target(target: &str) -> Option<PathBuf> {
+/// The normalized path of an explicit read and its `:RANGE` text, empty for a whole file.
+fn relative_target(target: &str) -> Option<(PathBuf, String)> {
     let has_path_prefix = target.starts_with("path:");
     let mut encoded_path = target.strip_prefix("path:").unwrap_or(target);
     if encoded_path.is_empty()
@@ -101,30 +127,23 @@ fn relative_target(target: &str) -> Option<PathBuf> {
     {
         return None;
     }
+    let mut suffix = String::new();
     if encoded_path.contains(':') {
         if !has_path_prefix {
             return None;
         }
         let (path, range) = encoded_path.rsplit_once(':')?;
-        let (first, last) = range.split_once('-')?;
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
         let first = first.parse::<usize>().ok()?;
         let last = last.parse::<usize>().ok()?;
         if path.is_empty() || first == 0 || last < first {
             return None;
         }
+        suffix = format!(":{first}-{last}");
         encoded_path = path;
     }
-
-    let relative = tp_kernel::path_codec::decode_path(encoded_path).ok()?;
-    if relative.as_os_str().is_empty()
-        || relative.is_absolute()
-        || !relative
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return None;
-    }
-    Some(relative)
+    let decoded = tp_kernel::path_codec::decode_path(encoded_path).ok()?;
+    Some((tp_index::source::normalize_relative(&decoded)?, suffix))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,27 +213,10 @@ fn owner_search_recipe(relative: &Path) -> Option<String> {
     Some(format!("`search 'file:{basename} kind:file ws:all'`"))
 }
 
-#[derive(Debug)]
-struct CurrentPathHelp {
-    source: Error,
-    help: String,
-}
-
-impl fmt::Display for CurrentPathHelp {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}; {}", self.source, self.help)
-    }
-}
-
-impl StdError for CurrentPathHelp {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(self.source.as_ref())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli_errors::ErrorCodeExt as _;
     use std::{
         fs,
         os::unix::fs::{MetadataExt, symlink},
@@ -288,9 +290,13 @@ mod tests {
         assert!(message.contains("`--member owner`"));
         assert!(!message.contains("`--member project`"));
         assert!(message.contains("search 'file:entity_completions.rs kind:file ws:all'"));
+        assert!(tp_kernel::coded_error::ErrorCode::SourceUnavailable.is_code_of(&result));
         assert_eq!(
-            result.chain().nth(1).unwrap().to_string(),
-            "source_unavailable: path missing or unsafe"
+            format!("{result:#}")
+                .matches("path missing or unsafe")
+                .count(),
+            1,
+            "the cause is not repeated: {result:#}"
         );
     }
 
@@ -315,7 +321,7 @@ mod tests {
 
         for target in [
             "../outside.rs",
-            "path:src/%2e%2e/outside.rs",
+            "path:src/%2e%2e/%2e%2e/outside.rs",
             "resultset:1",
             "read:path:root-digest:file.rs:0-20@revision",
             "cursor:opaque",
@@ -345,5 +351,27 @@ mod tests {
         );
         let message = decorate(&config, &member, "nested/link", missing()).to_string();
         assert!(!message.contains("`--member other`"));
+    }
+
+    #[test]
+    fn a_leading_member_name_becomes_a_member_read() {
+        let directory = tp_test_support::scratch_dir();
+        let selected_root = directory.path().join("selected");
+        let zed_root = directory.path().join("zed-checkout");
+        fs::create_dir_all(&selected_root).unwrap();
+        fs::create_dir_all(zed_root.join("crates")).unwrap();
+        fs::write(zed_root.join("crates/window.rs"), "fn w() {}\n").unwrap();
+        let selected = configured("selected", &selected_root);
+        let config = config(vec![selected.clone(), configured("zed", &zed_root)]);
+        let member = MemberRoot::configured(&selected);
+
+        let message =
+            decorate(&config, &member, "path:zed/crates/window.rs:3-9", missing()).to_string();
+        assert!(
+            message.contains("use `--member zed show path:crates/window.rs:3-9`"),
+            "{message}"
+        );
+        let absent = decorate(&config, &member, "path:zed/crates/nope.rs", missing()).to_string();
+        assert!(!absent.contains("--member zed"), "{absent}");
     }
 }

@@ -28,11 +28,15 @@ macro_rules! coded {
 }
 
 impl ErrorCode {
-    /// Reads the code that leads relayed text, after any `daemon:` relay
-    /// wrappers, with the detail that follows it.
+    /// Reads the code that leads relayed text, with the detail that follows it.
     #[doc(hidden)]
     pub fn leading(text: &str) -> Option<(Self, &str)> {
-        leading_with_wrappers(text).map(|(code, detail, _)| (code, detail))
+        let text = text.trim_start();
+        if text.trim_end() == Self::DatabaseLocked.as_str() {
+            return Some((Self::DatabaseLocked, ""));
+        }
+        let (label, detail) = text.split_once(':')?;
+        Self::parse(label).map(|code| (code, detail.trim_start()))
     }
 
     /// Whether `error`'s outermost code is this one.
@@ -43,26 +47,6 @@ impl ErrorCode {
     /// Whether any coded layer of `error`'s chain carries this code.
     pub fn is_anywhere_in_failure<E: CodedFailure + ?Sized>(self, error: &E) -> bool {
         error.has_code_anywhere(self)
-    }
-}
-
-/// The leading code, its detail, and whether `daemon:` wrappers preceded it.
-fn leading_with_wrappers(text: &str) -> Option<(ErrorCode, &str, bool)> {
-    const RELAY_LABEL: &str = "daemon";
-    let mut rest = text;
-    let mut wrapped = false;
-    loop {
-        rest = rest.trim_start();
-        if rest.trim_end() == ErrorCode::DatabaseLocked.as_str() {
-            return Some((ErrorCode::DatabaseLocked, "", wrapped));
-        }
-        let (label, detail) = rest.split_once(':')?;
-        if label == RELAY_LABEL {
-            rest = detail;
-            wrapped = true;
-            continue;
-        }
-        return ErrorCode::parse(label).map(|code| (code, detail.trim_start(), wrapped));
     }
 }
 
@@ -100,7 +84,6 @@ struct CodedErrorInner {
     code: ErrorCode,
     text: Box<str>,
     message_start: u32,
-    relay_wrapped: bool,
     /// Parsed from text that crossed a process boundary.
     relayed: bool,
     detail: Option<CodeDetail>,
@@ -128,7 +111,6 @@ impl CodedError {
             code,
             text: text.into_boxed_str(),
             message_start: u32::try_from(prefix).unwrap_or(u32::MAX),
-            relay_wrapped: false,
             relayed: false,
             detail: None,
             source: None,
@@ -164,7 +146,7 @@ impl CodedError {
     /// Keeps relayed `text` verbatim when [`ErrorCode::leading`] finds its code;
     /// codes later in the text stay discoverable through [`codes_in_text`].
     pub fn from_relayed(text: String) -> Result<Self, String> {
-        let Some((code, detail, relay_wrapped)) = leading_with_wrappers(&text) else {
+        let Some((code, detail)) = ErrorCode::leading(&text) else {
             return Err(text);
         };
         let message_start = text.len() - detail.len();
@@ -172,35 +154,14 @@ impl CodedError {
             code,
             text: text.into_boxed_str(),
             message_start: u32::try_from(message_start).unwrap_or(u32::MAX),
-            relay_wrapped,
             relayed: true,
             detail: None,
             source: None,
         })))
     }
 
-    /// Prefixes one `daemon: ` relay wrapper, keeping the code.
-    pub fn relayed_by_daemon(mut self) -> Self {
-        const RELAY_PREFIX: &str = "daemon: ";
-        let mut text = String::with_capacity(RELAY_PREFIX.len() + self.0.text.len());
-        text.push_str(RELAY_PREFIX);
-        text.push_str(&self.0.text);
-        self.0.text = text.into_boxed_str();
-        self.0.message_start = self
-            .0
-            .message_start
-            .saturating_add(RELAY_PREFIX.len() as u32);
-        self.0.relay_wrapped = true;
-        self
-    }
-
     pub fn code(&self) -> ErrorCode {
         self.0.code
-    }
-
-    /// Whether `daemon:` relay wrappers precede the code.
-    pub fn is_relay_wrapped(&self) -> bool {
-        self.0.relay_wrapped
     }
 
     /// Whether this error was parsed from relayed text.
@@ -221,7 +182,6 @@ impl CodedError {
             code: self.0.code,
             text: text.into_boxed_str(),
             message_start: self.0.message_start,
-            relay_wrapped: self.0.relay_wrapped,
             relayed: self.0.relayed,
             detail: self.0.detail,
             source: None,

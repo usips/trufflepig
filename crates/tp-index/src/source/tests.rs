@@ -58,17 +58,29 @@ fn historical_fixture(
     Store,
     HistoricalSource,
 ) {
+    let bytes = format!(
+        "fn original() {{\n{}\n}}\n",
+        "    original();\n".repeat(220)
+    );
+    historical_fixture_of(format, &bytes)
+}
+
+fn historical_fixture_of(
+    format: &str,
+    bytes: &str,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Store,
+    HistoricalSource,
+) {
     let root = tp_test_support::scratch_dir();
     let cache = tp_test_support::scratch_dir();
     git(
         root.path(),
         &["init", "-q", &format!("--object-format={format}")],
     );
-    let bytes = format!(
-        "fn original() {{\n{}\n}}\n",
-        "    original();\n".repeat(220)
-    );
-    std::fs::write(root.path().join("lib.rs"), &bytes).unwrap();
+    std::fs::write(root.path().join("lib.rs"), bytes).unwrap();
     git(root.path(), &["add", "lib.rs"]);
     git(
         root.path(),
@@ -162,6 +174,28 @@ fn historical_reads_and_continuations_verify_sha1_and_sha256() {
                 .contains("source_unavailable")
         );
     }
+}
+
+#[test]
+fn a_historical_read_continues_past_a_huge_line_with_the_printed_cursor() {
+    let body = format!("fn a() {{}}\n{}\nfn z() {{}}\n", "x".repeat(200_000));
+    let (_root, _cache, store, identity) = historical_fixture_of("sha1", &body);
+    let handle = save_change(&store, identity);
+    let budget = OutputBudget::new(600).unwrap();
+    let first: serde_json::Value = serde_json::from_str(
+        &show_with_side(&store, &handle, Some(SourceSide::After), &budget).unwrap(),
+    )
+    .unwrap();
+    let refusal = show(&store, first["next"].as_str().unwrap(), &budget)
+        .unwrap_err()
+        .to_string();
+    let (_, advice) = refusal.split_once("continue after it with `show ").unwrap();
+    let cursor = advice.split('`').next().unwrap();
+    assert!(cursor.contains(":after@"), "{refusal}");
+    let rest: serde_json::Value =
+        serde_json::from_str(&show(&store, cursor, &budget).unwrap()).unwrap();
+    assert_eq!(rest["lines"][0]["text"], "fn z() {}\n");
+    assert!(rest["verified"] == true && rest["next"].is_null());
 }
 
 #[test]

@@ -2,43 +2,56 @@ use tree_sitter::Node;
 
 use crate::php_markers::{ClassRole, Marker, ParentKind, Visibility, encode};
 
+use super::super::ancestor_path::SyntaxSite;
 use super::Extraction;
 use super::names::{canonical, final_segment, text};
 use super::php_declarations::Catalog;
-use super::php_scopes::{class_node, namespace_at};
+use super::php_scopes::{class_site, namespace_at};
 
 pub(super) fn collect(root: Node<'_>, source: &[u8], catalog: &Catalog, result: &mut Extraction) {
     let uncertain_file = result.status != "complete";
-    collect_at(root, source, catalog, uncertain_file, result);
+    collect_at(
+        root,
+        &mut Vec::with_capacity(64),
+        source,
+        catalog,
+        uncertain_file,
+        result,
+    );
 }
 
-fn collect_at(
-    node: Node<'_>,
+fn collect_at<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
     source: &[u8],
     catalog: &Catalog,
     uncertain_file: bool,
     result: &mut Extraction,
 ) {
+    let site = SyntaxSite::new(node, above);
     match node.kind() {
-        "class_declaration" => add_class_facts(node, source, catalog, uncertain_file, result),
-        "use_declaration" => add_trait_use_facts(node, source, catalog, uncertain_file, result),
-        "method_declaration" => add_method_fact(node, source, catalog, uncertain_file, result),
+        "class_declaration" => add_class_facts(&site, source, catalog, uncertain_file, result),
+        "use_declaration" => add_trait_use_facts(&site, source, catalog, uncertain_file, result),
+        "method_declaration" => add_method_fact(&site, source, catalog, uncertain_file, result),
         _ => {}
     }
 
     let mut cursor = node.walk();
+    above.push(node);
     for child in node.named_children(&mut cursor) {
-        collect_at(child, source, catalog, uncertain_file, result);
+        collect_at(child, above, source, catalog, uncertain_file, result);
     }
+    above.pop();
 }
 
 fn add_class_facts(
-    class: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     uncertain_file: bool,
     result: &mut Extraction,
 ) {
+    let class = site.node;
     let Some(definition) = catalog.class_definitions.get(&class.start_byte()).copied() else {
         return;
     };
@@ -52,7 +65,7 @@ fn add_class_facts(
                 ClassRole::Ordinary
             }
         });
-    let conditional = uncertain_file || class_is_conditional(class);
+    let conditional = uncertain_file || class_is_conditional(site);
     result.relationships.push(encode(
         definition,
         None,
@@ -68,7 +81,7 @@ fn add_class_facts(
         return;
     };
     add_parent_fact(
-        class,
+        site,
         parent_clause,
         definition,
         source,
@@ -79,7 +92,7 @@ fn add_class_facts(
 }
 
 fn add_parent_fact(
-    class: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     clause: Node<'_>,
     class_definition: usize,
     source: &[u8],
@@ -99,7 +112,7 @@ fn add_parent_fact(
             clause.byte_range(),
             Marker::Parent {
                 kind: ParentKind::Unknown,
-                conditional: uncertain_file || class_is_conditional(class) || clause.has_error(),
+                conditional: uncertain_file || class_is_conditional(site) || clause.has_error(),
                 resolved_name: None,
             },
         ));
@@ -132,27 +145,32 @@ fn add_parent_fact(
         },
         Marker::Parent {
             kind,
-            conditional: uncertain_file || class_is_conditional(class),
+            conditional: uncertain_file || class_is_conditional(site),
             resolved_name,
         },
     ));
 }
 
 fn add_trait_use_facts(
-    use_node: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     uncertain_file: bool,
     result: &mut Extraction,
 ) {
-    let Some(owner) = class_node(use_node) else {
+    let Some(owner) = class_site(site) else {
         return;
     };
-    let Some(class_definition) = catalog.class_definitions.get(&owner.start_byte()).copied() else {
+    let Some(class_definition) = catalog
+        .class_definitions
+        .get(&owner.node.start_byte())
+        .copied()
+    else {
         return;
     };
     let conditional =
-        uncertain_file || class_is_conditional(owner) || conditional_between(use_node, owner);
+        uncertain_file || class_is_conditional(&owner) || conditional_between(site, &owner);
+    let use_node = site.node;
     let mut cursor = use_node.walk();
     for name in use_node
         .named_children(&mut cursor)
@@ -172,18 +190,23 @@ fn add_trait_use_facts(
 }
 
 fn add_method_fact(
-    method: Node<'_>,
+    site: &SyntaxSite<'_, '_>,
     source: &[u8],
     catalog: &Catalog,
     uncertain_file: bool,
     result: &mut Extraction,
 ) {
-    let Some(owner) = class_node(method) else {
+    let Some(owner) = class_site(site) else {
         return;
     };
-    let Some(owner_definition) = catalog.class_definitions.get(&owner.start_byte()).copied() else {
+    let Some(owner_definition) = catalog
+        .class_definitions
+        .get(&owner.node.start_byte())
+        .copied()
+    else {
         return;
     };
+    let method = site.node;
     let Some(method_definition) = catalog.owners.get(&method.start_byte()).copied() else {
         return;
     };
@@ -192,9 +215,9 @@ fn add_method_fact(
         .named_children(&mut method.walk())
         .any(|child| child.kind() == "abstract_modifier")
         || method.child_by_field_name("body").is_none()
-        || owner.kind() == "interface_declaration";
+        || owner.node.kind() == "interface_declaration";
     let conditional =
-        uncertain_file || class_is_conditional(owner) || conditional_between(method, owner);
+        uncertain_file || class_is_conditional(&owner) || conditional_between(site, &owner);
     result.relationships.push(encode(
         method_definition,
         Some(owner_definition),
@@ -225,44 +248,37 @@ fn method_visibility(method: Node<'_>, source: &[u8]) -> Visibility {
     }
 }
 
-fn class_is_conditional(class: Node<'_>) -> bool {
-    has_dynamic_ancestor(class, None)
+fn class_is_conditional(class: &SyntaxSite<'_, '_>) -> bool {
+    class.above.iter().copied().any(is_dynamic)
 }
 
-fn conditional_between(node: Node<'_>, owner: Node<'_>) -> bool {
-    has_dynamic_ancestor(node, Some(owner.id()))
+/// Whether branching syntax sits strictly between `owner` and `site`.
+fn conditional_between(site: &SyntaxSite<'_, '_>, owner: &SyntaxSite<'_, '_>) -> bool {
+    site.ancestors()
+        .take_while(|ancestor| ancestor.id() != owner.node.id())
+        .any(is_dynamic)
 }
 
-fn has_dynamic_ancestor(node: Node<'_>, stop_id: Option<usize>) -> bool {
-    let mut current = node.parent();
-    while let Some(parent) = current {
-        if stop_id == Some(parent.id()) {
-            return false;
-        }
-        if matches!(
-            parent.kind(),
-            "if_statement"
-                | "else_clause"
-                | "else_if_clause"
-                | "switch_statement"
-                | "case_statement"
-                | "while_statement"
-                | "do_statement"
-                | "for_statement"
-                | "foreach_statement"
-                | "try_statement"
-                | "catch_clause"
-                | "finally_clause"
-                | "function_definition"
-                | "method_declaration"
-                | "anonymous_function"
-                | "arrow_function"
-        ) {
-            return true;
-        }
-        current = parent.parent();
-    }
-    false
+fn is_dynamic(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "if_statement"
+            | "else_clause"
+            | "else_if_clause"
+            | "switch_statement"
+            | "case_statement"
+            | "while_statement"
+            | "do_statement"
+            | "for_statement"
+            | "foreach_statement"
+            | "try_statement"
+            | "catch_clause"
+            | "finally_clause"
+            | "function_definition"
+            | "method_declaration"
+            | "anonymous_function"
+            | "arrow_function"
+    )
 }
 
 fn is_name_node(node: Node<'_>) -> bool {

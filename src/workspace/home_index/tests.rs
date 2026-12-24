@@ -458,9 +458,7 @@ fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
     );
     let lines = seeded.search(&["--format", "lines", "search", "sym:OnlyAtEnd", "in:engine"]);
     assert!(
-        coverage_line(&lines).contains(
-            "partial (1 unsearched: worktree_reextraction; paths: z-target.rs (recheck_cap)) truncated"
-        ),
+        coverage_line(&lines).contains("partial (1 unsearched: worktree_reextraction) truncated"),
         "{lines}"
     );
 }

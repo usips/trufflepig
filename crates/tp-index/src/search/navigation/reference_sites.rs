@@ -6,7 +6,7 @@ mod site_owner;
 use super::definition_target;
 use crate::{
     index_error::Result,
-    results::{self, MAX_HITS, ResultSet},
+    results::{self, DefinitionTarget, MAX_HITS, ResultSet},
     search::{
         BoundPathFilter, HitRowReader, Query, path_class::is_test_path,
         qualified_name::QualifiedName, snippets,
@@ -15,7 +15,10 @@ use crate::{
 };
 use rusqlite::{params, types::ValueRef};
 use site_owner::{SiteOwner, SiteOwners};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// Parses `refs` words (or a `refs:NAME ...` search) as one query, so unquoted
 /// `file:`, `lang:` and `kind:` words after the name filter the sites.
@@ -61,12 +64,17 @@ pub fn update_reference_counts(hits: &[crate::results::Hit], coverage: &mut serd
         .iter()
         .map(|hit| hit.repeats_usize().unwrap_or(1))
         .sum();
+    let omitted = results::omitted_hits(coverage);
+    coverage["reference_sites"] = (sites as u64 + omitted).into();
+    if omitted > 0 {
+        // Files holding only omitted sites are counted when the sites are collected.
+        return;
+    }
     let files = hits
         .iter()
         .map(|hit| hit.path.as_ref())
         .collect::<HashSet<_>>()
         .len();
-    coverage["reference_sites"] = sites.into();
     coverage["reference_files"] = files.into();
 }
 
@@ -102,25 +110,20 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     let paths = query.path.bind(&store.conn)?;
     let CollectedSites {
         mut sites,
-        mut truncated,
-        unproven,
+        total,
+        files,
+        undecided,
     } = collect_priority_sites(store, query, &name, &paths, max_sites)?;
-    let files = sites
-        .iter()
-        .map(|site| site.hit.path.as_ref())
-        .collect::<HashSet<_>>()
-        .len();
-    coverage["reference_sites"] = sites.len().into();
+    let mut truncated = sites.len() < total;
+    coverage["reference_sites"] = total.into();
     coverage["reference_files"] = files.into();
-    if truncated {
-        coverage["reference_sites_truncated"] = true.into();
-    }
-    if unproven > 0 {
-        coverage["reference_sites_unproven"] = unproven.into();
+    results::record_omitted_hits(&mut coverage, total - sites.len());
+    if undecided > 0 {
+        coverage["reference_sites_undecided"] = undecided.into();
         coverage["reference_name"] = name.name.as_str().into();
     }
     sites.sort_by_key(Site::tier);
-    let mut hits = collapse_site_rows(store, sites, &mut truncated)?;
+    let mut hits = collapse_site_rows(store, sites)?;
     snippets::attach(store, &snippets::preview_terms(&name.name), &mut hits)?;
     if generation > 0 && store.root == store.index_root() {
         let deadline = store
@@ -144,6 +147,15 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         truncated,
         hits,
     })
+}
+
+/// The best `max_sites` sites by tier and path, and the exact size of the full answer.
+struct CollectedSites {
+    sites: Vec<Site>,
+    total: usize,
+    files: usize,
+    /// Sites outside `total`: nothing shows whether the qualifier owns them.
+    undecided: usize,
 }
 
 fn collect_priority_sites(
@@ -185,12 +197,13 @@ fn collect_priority_sites(
         i64::MAX,
         name.owner_hint()
     ])?;
-    let mut unproven = 0usize;
+    let mut undecided = 0usize;
     let mut owners = SiteOwners::new(store, name);
-    let result_cap = max_sites.saturating_add(1);
     let mut priority_sites: [Vec<Site>; 4] = std::array::from_fn(|_| Vec::new());
     let mut retained = 0usize;
-    let mut truncated = false;
+    let mut total = 0usize;
+    let mut files = 0usize;
+    let mut last_path: Box<str> = Box::default();
     while let Some(row) = rows.next()? {
         if name.is_qualified() && row.get_ref(8)? == ValueRef::Null {
             let start = row.get::<_, i64>(2)? as usize;
@@ -198,7 +211,7 @@ fn collect_priority_sites(
                 SiteOwner::Named => {}
                 SiteOwner::Other => continue,
                 SiteOwner::Unknown => {
-                    unproven += 1;
+                    undecided += 1;
                     continue;
                 }
             }
@@ -218,58 +231,67 @@ fn collect_priority_sites(
         {
             continue;
         }
+        total += 1;
+        // Rows arrive in path order.
+        if total == 1 || last_path != site.hit.path {
+            files += 1;
+            last_path.clone_from(&site.hit.path);
+        }
         let priority = site.tier() as usize;
-        if retained < result_cap {
+        if retained < max_sites {
             priority_sites[priority].push(site);
             retained += 1;
-        } else {
-            truncated = true;
-            let Some(worst) = (0..priority_sites.len())
-                .rev()
-                .find(|tier| !priority_sites[*tier].is_empty())
-            else {
-                break;
-            };
-            if priority < worst {
-                priority_sites[worst].pop();
-                priority_sites[priority].push(site);
-            } else if priority == 0 && worst == 0 {
-                // The buffer already contains cap+1 declarations, the best
-                // possible tier, in path order; later rows cannot improve it.
-                break;
-            }
-        }
-        if retained == result_cap && priority_sites[0].len() == result_cap {
-            truncated = true;
-            break;
+        } else if let Some(worst) = (priority + 1..priority_sites.len())
+            .rev()
+            .find(|tier| !priority_sites[*tier].is_empty())
+        {
+            priority_sites[worst].pop();
+            priority_sites[priority].push(site);
         }
     }
-    let mut sites: Vec<Site> = priority_sites.into_iter().flatten().collect();
-    truncated |= sites.len() > max_sites;
-    sites.truncate(max_sites);
     Ok(CollectedSites {
-        sites,
-        truncated,
-        unproven,
+        sites: priority_sites.into_iter().flatten().collect(),
+        total,
+        files,
+        undecided,
     })
 }
 
-struct CollectedSites {
-    sites: Vec<Site>,
-    truncated: bool,
-    /// Sites of the name with no resolved owner and no written qualifier, as
-    /// `value.name()` on a value of unknown type.
-    unproven: usize,
+/// Definitions the rows of one `refs` answer resolve to, read once each. Rows
+/// with the same candidates share one list.
+#[derive(Default)]
+struct ResolvedDefinitions {
+    targets: HashMap<i64, DefinitionTarget>,
+    lists: HashMap<Vec<i64>, Arc<[DefinitionTarget]>>,
 }
 
-fn collapse_site_rows(
-    store: &Store,
-    sites: Vec<Site>,
-    truncated: &mut bool,
-) -> Result<Vec<crate::results::Hit>> {
+impl ResolvedDefinitions {
+    fn target(&mut self, store: &Store, id: i64) -> Result<DefinitionTarget> {
+        if let Some(known) = self.targets.get(&id) {
+            return Ok(known.clone());
+        }
+        let target = definition_target(store, id)?;
+        self.targets.insert(id, target.clone());
+        Ok(target)
+    }
+
+    fn list(&mut self, store: &Store, ids: Vec<i64>) -> Result<Arc<[DefinitionTarget]>> {
+        if let Some(known) = self.lists.get(&ids) {
+            return Ok(Arc::clone(known));
+        }
+        let list: Arc<[DefinitionTarget]> = ids
+            .iter()
+            .map(|id| self.target(store, *id))
+            .collect::<Result<_>>()?;
+        self.lists.insert(ids, Arc::clone(&list));
+        Ok(list)
+    }
+}
+
+fn collapse_site_rows(store: &Store, sites: Vec<Site>) -> Result<Vec<crate::results::Hit>> {
     let mut hits: Vec<crate::results::Hit> = Vec::with_capacity(sites.len().min(128));
     let mut rows: HashMap<SiteKey, usize> = HashMap::with_capacity(sites.len());
-    let mut bytes = 0usize;
+    let mut definitions = ResolvedDefinitions::default();
     for mut site in sites {
         site.candidate_ids.sort_unstable();
         let key = SiteKey {
@@ -295,25 +317,14 @@ fn collapse_site_rows(
         };
         let target = site
             .target
-            .map(|id| definition_target(store, id))
+            .map(|id| definitions.target(store, id))
             .transpose()?;
-        let mut candidates = Vec::with_capacity(site.candidate_ids.len());
-        for id in site
-            .candidate_ids
-            .iter()
-            .filter(|id| Some(**id) != site.target)
-        {
-            candidates.push(definition_target(store, *id)?);
-        }
+        let mut others = site.candidate_ids;
+        others.retain(|id| Some(*id) != site.target);
         let extras = hit.extras_mut();
         extras.resolution = Some(resolution.into());
         extras.target = target;
-        extras.candidates = candidates.into_boxed_slice();
-        bytes += serde_json::to_vec(&hit)?.len();
-        if bytes > results::MAX_BYTES {
-            *truncated = true;
-            break;
-        }
+        extras.candidates = definitions.list(store, others)?;
         rows.insert(key, hits.len());
         hits.push(hit);
     }
@@ -321,37 +332,31 @@ fn collapse_site_rows(
 }
 
 /// Coverage keys a `refs` result carries; workspace member coverage copies them.
-pub const REFERENCE_COVERAGE_KEYS: [&str; 5] = [
+pub const REFERENCE_COVERAGE_KEYS: [&str; 4] = [
     "reference_sites",
     "reference_files",
-    "reference_sites_truncated",
-    "reference_sites_unproven",
+    "reference_sites_undecided",
     "reference_name",
 ];
 
-/// `refs T sites in F files` from a `refs` result's coverage, so a page states
-/// how exhaustive it is; `T+` when the site cap was reached.
+/// `refs T sites in F files` from a `refs` result's coverage: the exact totals,
+/// including any sites counted under [`results::OMITTED_HITS_KEY`].
 pub fn reference_summary(coverage: &serde_json::Value) -> Option<String> {
     let sites = coverage["reference_sites"].as_u64()?;
     let files = coverage["reference_files"].as_u64().unwrap_or(0);
-    let more = if coverage["reference_sites_truncated"] == true {
-        "+"
-    } else {
-        ""
-    };
     let plural = |count: u64| if count == 1 { "" } else { "s" };
     let mut summary = format!(
-        "refs {sites}{more} site{} in {files} file{}",
+        "refs {sites} site{} in {files} file{}",
         plural(sites),
         plural(files)
     );
-    if let (Some(unproven), Some(name)) = (
-        coverage["reference_sites_unproven"].as_u64(),
+    if let (Some(undecided), Some(name)) = (
+        coverage["reference_sites_undecided"].as_u64(),
         coverage["reference_name"].as_str(),
     ) {
         summary.push_str(&format!(
-            ", {unproven} unresolved `{name}` site{} left out: `refs {name}`",
-            plural(unproven)
+            ", {undecided} unresolved `{name}` site{} left out: `refs {name}`",
+            plural(undecided)
         ));
     }
     Some(summary)

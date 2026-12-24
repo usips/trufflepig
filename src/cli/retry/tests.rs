@@ -25,7 +25,7 @@ fn relayed(text: &str) -> anyhow::Error {
 }
 
 fn busy() -> anyhow::Error {
-    relayed("daemon: daemon_busy: worker pool is full")
+    relayed("daemon_busy: worker pool is full")
 }
 
 #[test]
@@ -40,11 +40,11 @@ fn retry_policy_classifies_only_safe_transient_read_failures() {
         ),
         (io(ErrorKind::BrokenPipe), CONTENTION_RETRY_DELAY),
         (
-            relayed("daemon: Connection reset by peer (os error 104)"),
+            relayed("Connection reset by peer (os error 104)"),
             CONTENTION_RETRY_DELAY,
         ),
         (
-            relayed("daemon: index_warming: initial index is not published"),
+            relayed("index_warming: initial index is not published"),
             WARMING_RETRY_DELAY,
         ),
         (
@@ -71,8 +71,8 @@ fn retry_policy_classifies_only_safe_transient_read_failures() {
     }
     for error in [
         anyhow::anyhow!(coded!(TimedOut, "query deadline expired")),
-        relayed("daemon: Resource temporarily unavailable (os error 11)"),
-        relayed("daemon: timed out waiting for reply (os error 110)"),
+        relayed("Resource temporarily unavailable (os error 11)"),
+        relayed("timed out waiting for reply (os error 110)"),
         anyhow::anyhow!(coded!(StaleSource, "source revision changed")),
         anyhow::anyhow!(coded!(NoDefinition, "no indexed definition named `x`")),
         anyhow::anyhow!(coded!(InvalidCommand, "unknown command next")),
@@ -113,8 +113,7 @@ fn leading_timeout_answers_override_typed_io_retries() {
     let direct = terminal_io_timeout(ErrorKind::TimedOut, "writing_request");
     let daemon_wrapped = terminal_io_timeout(ErrorKind::TimedOut, "connecting")
         .with_coded_context(|| {
-            CodedError::from_relayed("daemon: daemon: timed_out: phase=connecting".into())
-                .expect("relayed timeout")
+            CodedError::from_relayed("timed_out: phase=connecting".into()).expect("relayed timeout")
         })
         .context("retry loop received a relay error");
 
@@ -152,8 +151,8 @@ fn leading_timeout_answers_override_typed_io_retries() {
 fn busy_replies_retry_by_leading_code_independent_of_explanation() {
     for message in [
         "daemon_busy: isolated injected queue refusal",
-        "daemon: daemon_busy: worker pool is full",
-        "daemon: daemon: daemon_busy: try another request later",
+        "daemon_busy: worker pool is full",
+        "daemon_busy: try another request later",
     ] {
         let error = relayed(message).context("route request through system router");
         for scope in [RetryScope::Read, RetryScope::ContentionOnly] {
@@ -173,12 +172,12 @@ fn busy_replies_retry_by_leading_code_independent_of_explanation() {
 #[test]
 fn busy_retry_hint_requires_a_leading_busy_code() {
     let hint = relayed(
-        "daemon: daemon_busy: pool=root queue_depth=64 retry_after_ms=725 hint=retry_with_bounded_backoff",
+        "daemon_busy: pool=root queue_depth=64 retry_after_ms=725 hint=retry_with_bounded_backoff",
     );
     assert_eq!(busy_retry_after(&hint), Some(Duration::from_millis(725)));
     for diagnostic in [
         "invalid_body: submitted text says daemon_busy: retry_after_ms=725",
-        "daemon: invalid_options: daemon_busy: retry_after_ms=725",
+        "invalid_options: daemon_busy: retry_after_ms=725",
     ] {
         assert_eq!(busy_retry_after(&relayed(diagnostic)), None);
     }
@@ -224,7 +223,7 @@ fn inner_timeout_warming_and_busy_codes_keep_their_retry_meaning() {
 fn diagnostic_mentions_of_busy_do_not_replay_writes() {
     for message in [
         "invalid_reference: body mentions daemon_busy: retry",
-        "daemon: invalid_body: daemon_busy: isolated injected queue refusal",
+        "invalid_body: daemon_busy: isolated injected queue refusal",
         "read daemon frame: broken pipe; possible daemon_busy: retry",
         "daemon_busy_note: this is not a busy reply",
     ] {
@@ -240,7 +239,7 @@ fn diagnostic_mentions_of_busy_do_not_replay_writes() {
 fn diagnostic_lock_mentions_never_replay_board_writes() {
     for message in [
         "invalid_body: submitted text says database is locked",
-        "daemon: invalid_options: database is locked: quoted diagnostic",
+        "invalid_options: database is locked: quoted diagnostic",
         "read reply: database is locked might explain it",
     ] {
         assert_eq!(

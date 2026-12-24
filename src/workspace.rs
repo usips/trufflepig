@@ -23,6 +23,7 @@ pub(crate) use home_index::{
     acquire_through_parent, reextracted_entry, standalone_parent_view,
 };
 use member_root::MemberRoot;
+pub(crate) use result_cache::PackedWorkspaceSet;
 use result_cache::WorkspaceResults;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -216,7 +217,7 @@ fn selected_member(config: &WorkspaceConfig, options: &Arguments) -> Result<Memb
             .member_roots(&start)?
             .into_iter()
             .find(|m| m.name() == name)
-            .with_coded_context(|| coded!(InvalidMember, "member is not configured"));
+            .with_coded_context(|| member_not_configured(config, name));
     }
     config.home_root(&start)?.with_coded_context(|| {
         coded!(
@@ -224,6 +225,24 @@ fn selected_member(config: &WorkspaceConfig, options: &Arguments) -> Result<Memb
             "select --member for an owner-scoped command"
         )
     })
+}
+
+/// Refuses an unknown member name, listing the real ones and the path filter that
+/// `in:DIR` guesses usually want.
+pub(crate) fn member_not_configured(
+    config: &WorkspaceConfig,
+    name: &str,
+) -> tp_kernel::coded_error::CodedError {
+    let names: Vec<&str> = config.members.iter().map(|m| m.name.as_str()).collect();
+    unknown_member(name, &names)
+}
+
+fn unknown_member(name: &str, members: &[&str]) -> tp_kernel::coded_error::CodedError {
+    coded!(
+        InvalidMember,
+        "member `{name}` is not configured; members: {}; to filter by path use `file:{name}`",
+        members.join(", ")
+    )
 }
 
 /// Reads a current path without opening or creating the workspace result cache.

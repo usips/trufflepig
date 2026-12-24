@@ -3,23 +3,10 @@ use crate::runtime_error::Result;
 use serde::Serialize;
 use tp_kernel::output_format::OutputFormat;
 
-/// Builds the shared o200k_base tokenizer ahead of its first budget.
-pub fn prewarm_tokenizer() {
-    let _ = tiktoken_rs::o200k_base_singleton();
-}
-
-/// Counts exact `o200k_base` ordinary tokens for a rendered UTF-8 response.
-pub fn count_tokens(text: &str) -> usize {
-    tiktoken_rs::o200k_base_singleton()
-        .encode_ordinary(text)
-        .len()
-}
+mod token_counter;
+pub use token_counter::count_tokens;
 
 pub struct OutputBudget {
-    /// The process-wide o200k_base tokenizer, built once on first use and owned
-    /// by `tiktoken_rs` for the life of the process (an interner-style static:
-    /// immutable, shared by every budget and request thread).
-    tokenizer: &'static tiktoken_rs::CoreBPE,
     pub limit: usize,
     pub format: OutputFormat,
 }
@@ -27,7 +14,6 @@ pub struct OutputBudget {
 impl OutputBudget {
     pub fn new(limit: usize) -> Result<Self> {
         Ok(Self {
-            tokenizer: tiktoken_rs::o200k_base_singleton(),
             limit,
             format: OutputFormat::Json,
         })
@@ -46,7 +32,7 @@ impl OutputBudget {
     }
 
     pub fn fits(&self, text: &str) -> bool {
-        self.tokenizer.encode_ordinary(text).len() <= self.limit
+        token_counter::within_token_limit(text, self.limit)
     }
 
     pub fn render(&self, value: &impl Serialize) -> Result<String> {

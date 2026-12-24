@@ -38,7 +38,7 @@ fn set_last_cache_use(cache: &Path, used: SystemTime) {
 }
 
 /// When `cache` was last used. A cache without the marker answers with its newest
-/// index, root marker, or diagnostic event write; `None` when it has none of them.
+/// index, root marker, or diagnostics write; `None` when it has none of them.
 pub fn last_cache_use(cache: &Path) -> Option<SystemTime> {
     modified(&cache.join(CACHE_USE_MARKER)).or_else(|| {
         let events = fs::read_dir(cache.join("diagnostics"))
@@ -47,11 +47,15 @@ pub fn last_cache_use(cache: &Path) -> Option<SystemTime> {
             .flatten()
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("events-"))
             .filter_map(|entry| modified(&entry.path()));
-        [live_index::INDEX_NAME, "cache-root"]
-            .into_iter()
-            .filter_map(|name| modified(&cache.join(name)))
-            .chain(events)
-            .max()
+        [
+            live_index::INDEX_NAME,
+            "cache-root",
+            "diagnostics/sessions.sqlite3",
+        ]
+        .into_iter()
+        .filter_map(|name| modified(&cache.join(name)))
+        .chain(events)
+        .max()
     })
 }
 

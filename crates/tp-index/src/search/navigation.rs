@@ -7,6 +7,7 @@ pub use reference_sites::{
     reference_target_name, references, refs_requires_cross_file_resolution,
     update_reference_counts,
 };
+pub(crate) use structure_map::nearest_paths;
 pub use structure_map::{map, map_miss, outline_extracted};
 use tp_kernel::coded_error::CodedContext;
 

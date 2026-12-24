@@ -161,6 +161,8 @@ pub(super) fn inbox(
 }
 
 /// Reads addressed work and open reminders without changing session or claim state.
+/// Without a cursor, events addressed to a whole user or harness start at the actor's
+/// first event; entries and events addressed to this actor or its tasks are all kept.
 pub(super) fn pending(
     conn: &Connection,
     ctx: &WriteContext,
@@ -195,39 +197,18 @@ pub(super) fn pending(
         ));
     }
     let generation = pending_generation(conn, ctx.actor_id)?;
-    let candidates = pending_candidates();
-    let identity = ctx.actor.identity();
-    let total: i64 = conn
-        .query_row(
-            &format!("SELECT count(*) FROM ({candidates})"),
-            params![
-                ctx.actor_id,
-                identity,
-                ctx.actor.user,
-                ctx.actor.host,
-                ctx.actor.harness.as_str(),
-                ctx.actor.session,
-                ctx.now,
-                sql_number(after.map_or(0, EventSeq::get)),
-                sql_number(through.get()),
-            ],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    let descriptors = query_pending_descriptors(conn, ctx, &candidates, after, through, limit)?;
+    let broadcasts_after = match after {
+        Some(_) => None,
+        None => first_event(conn, ctx.actor_id)?,
+    };
+    let (descriptors, total) =
+        query_pending_descriptors(conn, ctx, after, broadcasts_after, through, limit)?;
     let mut notices = Vec::with_capacity(descriptors.len());
     for descriptor in &descriptors {
         notices.push(hydrate_pending_notice(conn, descriptor)?);
     }
 
-    let omitted = usize::try_from(total)
-        .map_err(|_| {
-            invalid(
-                BoardErrorCode::BoardUnavailable,
-                "pending count exceeds platform range",
-            )
-        })?
-        .saturating_sub(notices.len());
+    let omitted = total.saturating_sub(notices.len());
     Ok(BoardReply::new(
         "local",
         BoardResult::Pending(Box::new(PendingReply {
@@ -248,19 +229,36 @@ struct PendingDescriptor {
     reason: String,
 }
 
+/// Sequence of the first event this actor wrote, normally its `hello`.
+fn first_event(conn: &Connection, actor_id: i64) -> Result<Option<EventSeq>, BoardError> {
+    let first: Option<i64> = conn
+        .query_row(
+            "SELECT min(seq) FROM events WHERE actor_id=?1",
+            [actor_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    first
+        .map(|seq| sqlite_u64(seq).map(EventSeq::new))
+        .transpose()
+}
+
+/// The first `limit` candidates in delivery order and how many there are in total,
+/// from one evaluation of the candidate query.
 fn query_pending_descriptors(
     conn: &Connection,
     ctx: &WriteContext,
-    candidates: &str,
     after: Option<EventSeq>,
+    broadcasts_after: Option<EventSeq>,
     through: EventSeq,
     limit: usize,
-) -> Result<Vec<PendingDescriptor>, BoardError> {
+) -> Result<(Vec<PendingDescriptor>, usize), BoardError> {
     let identity = ctx.actor.identity();
     let mut statement = conn
         .prepare(&format!(
-            "SELECT seq,payload_kind,payload_id,reason FROM ({candidates}) \
-             ORDER BY CASE WHEN seq>?8 THEN 0 ELSE 1 END,seq,payload_kind LIMIT ?10"
+            "SELECT seq,payload_kind,payload_id,reason FROM ({}) \
+             ORDER BY CASE WHEN seq>?8 THEN 0 ELSE 1 END,seq,payload_kind",
+            pending_candidates()
         ))
         .map_err(sql_error)?;
     let mut rows = statement
@@ -274,11 +272,16 @@ fn query_pending_descriptors(
             ctx.now,
             sql_number(after.map_or(0, EventSeq::get)),
             sql_number(through.get()),
-            (limit + 1) as i64,
+            sql_number(broadcasts_after.map_or(0, EventSeq::get)),
         ])
         .map_err(sql_error)?;
-    let mut descriptors = Vec::with_capacity(limit + 1);
+    let mut descriptors = Vec::with_capacity(limit);
+    let mut total = 0;
     while let Some(row) = rows.next().map_err(sql_error)? {
+        total += 1;
+        if descriptors.len() == limit {
+            continue;
+        }
         descriptors.push(PendingDescriptor {
             seq: EventSeq::new(row_number(row, 0).map_err(sql_error)?),
             kind: row.get(1).map_err(sql_error)?,
@@ -286,8 +289,7 @@ fn query_pending_descriptors(
             reason: row.get(3).map_err(sql_error)?,
         });
     }
-    descriptors.truncate(limit);
-    Ok(descriptors)
+    Ok((descriptors, total))
 }
 
 fn hydrate_pending_notice(
@@ -411,7 +413,8 @@ fn pending_candidates() -> String {
         concat!(
             "({event_task_owner} OR EXISTS(SELECT 1 FROM entries task_question ",
             "JOIN entry_refs task_ref ON task_ref.entry_id=task_question.id ",
-            "WHERE e.subject='E'||task_question.id AND task_question.kind='question' ",
+            "WHERE task_question.id=CAST(substr(e.subject,2) AS INTEGER) ",
+            "AND e.subject='E'||task_question.id AND task_question.kind='question' ",
             "AND e.to_whom IS NULL AND task_question.to_whom IS NULL ",
             "AND {task_ref_addressed}))"
         ),
@@ -433,7 +436,8 @@ fn pending_candidates() -> String {
             "FROM events e JOIN actors author ON author.id=e.actor_id ",
             "WHERE e.actor_id<>?1 AND e.seq<=?9 AND ",
             "({event_addressed} OR {worker_event} OR ({event_task_q} AND {event_task_recipient})) ",
-            "AND e.seq>?8 AND NOT EXISTS(SELECT 1 FROM entries post ",
+            "AND e.seq>?8 AND (e.seq>?10 OR e.to_whom IS NULL OR e.to_whom NOT IN(?3,?5)) ",
+            "AND NOT EXISTS(SELECT 1 FROM entries post ",
             "WHERE post.id=CAST(substr(e.subject,2) AS INTEGER) ",
             "AND e.subject='E'||post.id AND post.kind IN ('question','proposal','feedback'))"
         ),
@@ -579,27 +583,20 @@ pub(super) fn read_events(
             "event batch limit must be 1..501",
         ));
     }
+    if let Some(plan) = plan {
+        return read_plan_events(conn, after, through, plan, scope, limit);
+    }
     let scope_sql = ScopeSql::new(scope)?;
-    let membership = ScopeSql::event_predicate(5, 6);
-    let requested_plan = ScopeSql::plan_predicate("?3", 5, 6);
+    let membership = ScopeSql::event_predicate(4, 5);
     let mut statement = conn
         .prepare(&format!(
-            concat!(
-                "{EVENT_SELECT} WHERE e.seq>?1 AND e.seq<=?2 ",
-                "AND (?3 IS NULL OR e.plan_id=?3 OR EXISTS(SELECT 1 FROM entries evidence ",
-                "WHERE evidence.seq=e.seq AND evidence.plan_id=?3)) ",
-                "AND (?3 IS NULL OR {requested_plan}) AND {membership} ORDER BY e.seq LIMIT ?4"
-            ),
-            EVENT_SELECT = EVENT_SELECT,
-            membership = membership,
-            requested_plan = requested_plan,
+            "{EVENT_SELECT} WHERE e.seq>?1 AND e.seq<=?2 AND {membership} ORDER BY e.seq LIMIT ?3"
         ))
         .map_err(sql_error)?;
     let mut rows = statement
         .query(params![
             sql_number(after.get()),
             sql_number(through.get()),
-            plan.map(|id| sql_number(id.get())),
             limit as i64,
             scope_sql.kind,
             scope_sql.keys_json
@@ -608,6 +605,56 @@ pub(super) fn read_events(
     let mut events = Vec::with_capacity(limit);
     while let Some(row) = rows.next().map_err(sql_error)? {
         events.push(event_row(row)?);
+    }
+    Ok(events)
+}
+
+/// A plan's events are its own and those whose evidence entry it holds. Merging
+/// the two plan indexes visits only those, however many other events lie between.
+fn read_plan_events(
+    conn: &Connection,
+    after: EventSeq,
+    through: EventSeq,
+    plan: PlanId,
+    scope: &ReadScope,
+    limit: usize,
+) -> Result<Vec<EventRecord>, BoardError> {
+    let scope_sql = ScopeSql::new(scope)?;
+    let mut candidates = conn
+        .prepare(concat!(
+            "SELECT seq FROM events WHERE plan_id=?1 AND seq>?2 AND seq<=?3 ",
+            "UNION SELECT seq FROM entries WHERE plan_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq"
+        ))
+        .map_err(sql_error)?;
+    let mut event = conn
+        .prepare(&format!(
+            "{EVENT_SELECT} WHERE e.seq=?1 AND {requested_plan} AND {membership}",
+            requested_plan = ScopeSql::plan_predicate("?2", 3, 4),
+            membership = ScopeSql::event_predicate(3, 4),
+        ))
+        .map_err(sql_error)?;
+    let mut sequences = candidates
+        .query(params![
+            sql_number(plan.get()),
+            sql_number(after.get()),
+            sql_number(through.get())
+        ])
+        .map_err(sql_error)?;
+    let mut events = Vec::with_capacity(limit);
+    while events.len() < limit
+        && let Some(sequence) = sequences.next().map_err(sql_error)?
+    {
+        let mut rows = event
+            .query(params![
+                sequence.get::<_, i64>(0).map_err(sql_error)?,
+                sql_number(plan.get()),
+                scope_sql.kind,
+                scope_sql.keys_json
+            ])
+            .map_err(sql_error)?;
+        if let Some(row) = rows.next().map_err(sql_error)? {
+            events.push(event_row(row)?);
+        }
     }
     Ok(events)
 }

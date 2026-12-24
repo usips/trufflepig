@@ -10,6 +10,7 @@
     clippy::iter_over_hash_type
 )]
 
+mod ancestor_path;
 mod binding_index;
 mod bindings;
 mod csharp;

@@ -12,6 +12,7 @@ use tp_board_domain::{
     board_ids::EventSeq,
     board_protocol::{
         BoardError, BoardOp, BoardReply, BoardRequest, BoardResult, ByeOutcome, ByeReply,
+        RepoRegistration,
     },
 };
 use tp_board_store::local_board::LocalBoard;
@@ -119,6 +120,11 @@ impl BoardHost {
         {
             return Ok(reply);
         }
+        if let BoardOp::RegisterRepo { registration } = &request.op
+            && let Some(reply) = settled_registration(&config, request, registration, deadline)
+        {
+            return Ok(reply);
+        }
         let (reply, seq) = {
             let mut backend = lock_before(&self.inner.backend, deadline, "writer")?;
             let backend = match backend.as_mut() {
@@ -179,6 +185,22 @@ fn settled_bye(
     LocalBoard::open_read_with_timeout(config, deadline.cap(Duration::from_secs(5)))
         .ok()?
         .settled_bye(&request.actor)
+        .ok()
+        .flatten()
+}
+
+/// Answers an unchanged registration from a reader, sparing each write two
+/// commits. A registration that races this check is still decided inside the
+/// writer's transaction. Any read failure defers to the writer path.
+fn settled_registration(
+    config: &tp_board_store::BoardConfig,
+    request: &BoardRequest,
+    registration: &RepoRegistration,
+    deadline: &QueryDeadline,
+) -> Option<BoardReply> {
+    LocalBoard::open_read_with_timeout(config, deadline.cap(Duration::from_secs(5)))
+        .ok()?
+        .settled_registration(&request.actor, registration)
         .ok()
         .flatten()
 }

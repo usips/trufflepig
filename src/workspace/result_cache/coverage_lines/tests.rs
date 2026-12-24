@@ -111,7 +111,7 @@ fn member_summary_names_unsearched_kinds() {
     })];
     assert_eq!(
         member_coverage_summary(&with_paths),
-        "a partial (2 unsearched: current_source_recheck; paths: src/a.rs (recheck_cap), src/b.rs (read_error))"
+        "a partial (2 unsearched: current_source_recheck)"
     );
 }
 

@@ -15,8 +15,7 @@ fn board_transport_error_preserves_board_relayed_timeout_and_store_codes() {
         BoardErrorCode::ClaimConflict
     );
 
-    let relayed =
-        BoardTransportError::from(relayed_error("daemon: daemon_busy: queue full".into()));
+    let relayed = BoardTransportError::from(relayed_error("daemon_busy: queue full".into()));
     assert_eq!(relayed.error_code(), Some(ErrorCode::DaemonBusy));
     assert!(
         relayed
