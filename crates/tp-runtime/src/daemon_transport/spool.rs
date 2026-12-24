@@ -21,15 +21,15 @@ const HEARTBEAT: &str = "heartbeat";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 const HEARTBEAT_STALE: Duration = Duration::from_secs(5);
 const REPLY_POLL: Duration = Duration::from_millis(20);
-const ORPHAN_AGE: Duration = Duration::from_secs(300);
-const QUARANTINE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 mod spool_client;
+mod spool_leftovers;
 mod spool_test_deadline;
 mod spool_timeout;
 
 use spool_client::check_deadline;
 pub use spool_client::request;
+use spool_leftovers::{remove_abandoned, remove_orphan};
 #[doc(hidden)]
 pub use spool_test_deadline::{expire_after_next_publication, publication_expired};
 pub use spool_timeout::{is_local_spool_timeout, is_spool_or_coded_timeout};
@@ -38,10 +38,14 @@ pub use spool_timeout::{is_local_spool_timeout, is_spool_or_coded_timeout};
 pub struct SpoolServer {
     dir: PathBuf,
     heartbeat_at: Option<Instant>,
+    /// Time of this server's last heartbeat, which tells it from a successor's.
+    heartbeat_time: SystemTime,
 }
 
 impl SpoolServer {
-    /// Creates the private spool directory and discards transient leftovers.
+    /// Creates the private spool directory and discards abandoned files. What a
+    /// client may still wait for stays: an unclaimed request never ran, so this
+    /// server answers it, and a draining predecessor still answers its claims.
     pub fn open(dir: &Path) -> Result<Self> {
         if let Some(parent) = dir.parent() {
             fs::create_dir_all(parent)?;
@@ -50,16 +54,12 @@ impl SpoolServer {
         fs::create_dir_all(dir).context("create daemon spool directory")?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
         for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if transient_file(&path) {
-                let _ = fs::remove_file(path);
-            } else {
-                remove_orphan(&path);
-            }
+            remove_abandoned(&entry?.path());
         }
         let mut server = Self {
             dir: dir.to_owned(),
             heartbeat_at: None,
+            heartbeat_time: SystemTime::UNIX_EPOCH,
         };
         server.beat()?;
         Ok(server)
@@ -114,9 +114,25 @@ impl SpoolServer {
             .truncate(false)
             .write(true)
             .open(&path)?;
-        file.set_modified(SystemTime::now())?;
+        let now = SystemTime::now();
+        file.set_modified(now)?;
+        self.heartbeat_time = now;
         self.heartbeat_at = Some(Instant::now());
         Ok(())
+    }
+}
+
+/// A stopped server takes its heartbeat with it, so that no client waits for it;
+/// a successor's heartbeat stays.
+impl Drop for SpoolServer {
+    fn drop(&mut self) {
+        let path = self.dir.join(HEARTBEAT);
+        let own = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified == self.heartbeat_time);
+        if own {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -230,51 +246,6 @@ fn request_id(path: &Path, extension: &str) -> Option<String> {
     }
     let stem = path.file_stem()?.to_str()?;
     uuid::Uuid::parse_str(stem).ok().map(|id| id.to_string())
-}
-
-/// Keeps published feedback until import and quarantines for thirty days.
-fn remove_orphan(path: &Path) {
-    if path.file_name().is_some_and(|name| name == HEARTBEAT)
-        || path
-            .extension()
-            .is_some_and(|extension| extension == "feedback")
-    {
-        return;
-    }
-    let maximum_age = if path
-        .extension()
-        .is_some_and(|extension| extension == "quarantine")
-    {
-        QUARANTINE_AGE
-    } else {
-        ORPHAN_AGE
-    };
-    let old = fs::symlink_metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|age| age > maximum_age);
-    if old {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn transient_file(path: &Path) -> bool {
-    if ["request", "reply", "claimed"]
-        .into_iter()
-        .any(|extension| request_id(path, extension).is_some())
-    {
-        return true;
-    }
-    if path.extension().is_some_and(|extension| extension == "tmp") {
-        return path.file_stem().is_some_and(|stem| {
-            let original = Path::new(stem);
-            ["request", "reply", "claimed"]
-                .into_iter()
-                .any(|extension| request_id(original, extension).is_some())
-        });
-    }
-    false
 }
 
 fn heartbeat_alive(spool: &Path, deadline: &QueryDeadline) -> Result<bool> {

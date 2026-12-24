@@ -346,7 +346,7 @@ impl Maintenance {
     reason = "daemon maintenance lifecycle diagnostics on stderr"
 )]
 pub(super) fn run<H: DaemonHandler>(
-    mut maintenance: Maintenance,
+    maintenance: &mut Maintenance,
     handler: &Arc<H>,
     admission: &Arc<RequestAdmission>,
     state: &Arc<ServerState>,
@@ -355,7 +355,7 @@ pub(super) fn run<H: DaemonHandler>(
     let mut watcher = maintenance.open_watcher(&dirty, state);
     // The initial scan runs at normal priority: it is what a fresh root's first
     // queries wait for. Later reconciles yield to interactive work.
-    if !wait_to_reconcile(&maintenance, handler, state) {
+    if !wait_to_reconcile(maintenance, handler, state) {
         return;
     }
     let Some(initial) = survive(state, || handler.reconcile()) else {
@@ -431,7 +431,7 @@ pub(super) fn run<H: DaemonHandler>(
             }
             Some(None) => {}
         }
-        if exits_when_idle(&maintenance, handler, admission, state) {
+        if exits_when_idle(maintenance, handler, admission, state) {
             return;
         }
         rest(&schedule, state, idle_wait);
