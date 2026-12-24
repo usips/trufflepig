@@ -48,6 +48,19 @@ fn find_workspace_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The kernel's POSIX locks on `path`, of any process, one line each.
+#[cfg(target_os = "linux")]
+pub fn posix_locks(path: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let inode = format!(":{} ", std::fs::metadata(path).unwrap().ino());
+    std::fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(" POSIX ") && line.contains(&inode))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Disk-backed parent directory for all workspace test scratch (`<repo_root>/target/t`).
 /// Short path keeps Unix domain socket tests safely under Linux's 108-byte `SUN_LEN`.
 pub fn scratch_parent() -> PathBuf {

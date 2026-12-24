@@ -403,3 +403,19 @@ fn a_record_without_drops_commits_nothing() {
     DiagnosticStore::open(directory.path(), DiagnosticsMode::Metadata).unwrap();
     assert_eq!(commits(), before);
 }
+
+#[test]
+fn opening_the_store_keeps_the_locks_of_open_connections() {
+    let cache = tp_test_support::scratch_dir();
+    drop(DiagnosticStore::open(cache.path(), DiagnosticsMode::Metadata).unwrap());
+    let database = cache.path().join("diagnostics/sessions.sqlite3");
+    let held = rusqlite::Connection::open(&database).unwrap();
+    held.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!tp_test_support::posix_locks(&database).is_empty());
+    // The second store waits for the write lock and gives up.
+    assert!(DiagnosticStore::open(cache.path(), DiagnosticsMode::Metadata).is_err());
+    assert!(
+        !tp_test_support::posix_locks(&database).is_empty(),
+        "the writer lost its lock"
+    );
+}
