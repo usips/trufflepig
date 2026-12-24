@@ -83,6 +83,7 @@ pub(super) fn coverage_issues(coverage: &Value) -> Value {
         "semantic_preparation_error",
         "rerank_status",
         "rerank_reason",
+        "rerank_window",
         "current_source_recheck",
         "current_source_semantic",
         "worktree_semantic",
