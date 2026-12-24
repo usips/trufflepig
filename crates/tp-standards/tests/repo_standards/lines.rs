@@ -20,7 +20,7 @@ const OVER_300_DEBT: &[(&str, usize)] = &[
     ("crates/tp-board-web", 3),
     ("crates/tp-extract", 4),
     ("crates/tp-history", 1),
-    ("crates/tp-index", 45),
+    ("crates/tp-index", 44),
     ("crates/tp-runtime", 5),
     ("crates/tp-semantic", 5),
 ];

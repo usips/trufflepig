@@ -10,7 +10,7 @@ pub(super) enum CoverageDetail {
     Minimal,
 }
 
-const COMPACT_KEYS: [&str; 19] = [
+const COMPACT_KEYS: [&str; 20] = [
     "complete",
     "absence",
     "indexed_files",
@@ -22,6 +22,7 @@ const COMPACT_KEYS: [&str; 19] = [
     "unsearched_paths",
     "live_read_failures",
     "live_walk_failures",
+    "live_unscanned_files",
     "semantic_status",
     "rerank_status",
     "filter_diagnosis",

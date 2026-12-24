@@ -87,6 +87,16 @@ impl PathPrior {
         }
     }
 
+    /// Reading order of a path: production sources, then tests, then docs,
+    /// keeping classes the query targets among the sources.
+    pub(crate) fn reading_class(&self, path: &str) -> u8 {
+        if self.demote_docs && is_doc_pointer_path(path) {
+            2
+        } else {
+            u8::from(self.demote_tests && is_test_path(path))
+        }
+    }
+
     /// The basename holds every query term.
     pub(crate) fn names(&self, path: &str) -> bool {
         !self.terms.is_empty() && filename_score(path, &self.terms) >= 2

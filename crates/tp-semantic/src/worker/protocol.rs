@@ -59,6 +59,9 @@ pub struct WorkerRequest {
 pub enum WorkerCommand {
     Status,
     Stop,
+    /// An agent is at work: load idle models and restart their idle timers. The
+    /// sender does not read a reply, so none is written.
+    Warm,
     Embed {
         class: RequestClass,
         root_id: String,
@@ -273,7 +276,7 @@ fn validate_command(command: &WorkerCommand) -> Result<()> {
             }
             validate_rerank_inputs(query, documents)?;
         }
-        WorkerCommand::Status | WorkerCommand::Stop => {}
+        WorkerCommand::Status | WorkerCommand::Stop | WorkerCommand::Warm => {}
     }
     Ok(())
 }

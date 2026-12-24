@@ -20,11 +20,9 @@ impl<'conn> HitRowReader<'conn> {
         })
     }
 
-    pub(super) fn read(&mut self, row: &Row<'_>) -> rusqlite::Result<Hit> {
-        let path = row.get_ref(0)?.as_str()?;
+    /// Source bytes of the row's revision (column 1), reused while it repeats.
+    pub(super) fn source(&mut self, row: &Row<'_>) -> rusqlite::Result<&[u8]> {
         let revision = row.get_ref(1)?.as_str()?;
-        let start = row.get::<_, i64>(2)? as usize;
-        let end = row.get::<_, i64>(3)? as usize;
         if self.cached_revision.as_deref() != Some(revision) {
             self.contents.query_row([revision], |content| {
                 let bytes = content.get_ref(0)?.as_blob()?;
@@ -34,6 +32,15 @@ impl<'conn> HitRowReader<'conn> {
             })?;
             self.cached_revision = Some(revision.to_owned());
         }
+        Ok(&self.cached_bytes)
+    }
+
+    pub(super) fn read(&mut self, row: &Row<'_>) -> rusqlite::Result<Hit> {
+        self.source(row)?;
+        let path = row.get_ref(0)?.as_str()?;
+        let revision = row.get_ref(1)?.as_str()?;
+        let start = row.get::<_, i64>(2)? as usize;
+        let end = row.get::<_, i64>(3)? as usize;
         let (start_line, end_line) = source::line_span(&self.cached_bytes, start, end);
         let name = row.get_ref(4)?.as_str()?;
         let kind = row.get_ref(5)?.as_str()?;

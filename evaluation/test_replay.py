@@ -36,6 +36,18 @@ class RecallAccountingTests(unittest.TestCase):
         self.assertTrue(replay.recall_metrics(self.task, result)["miss"])
 
 
+class PageHitTests(unittest.TestCase):
+    def test_line_ranges_become_byte_spans_of_the_named_file(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+            root = Path(directory).resolve()
+            (root / "a b.rs").write_bytes(b"one\r\ntwo\nthree")
+            uri = f"file://{root}/a%20b.rs"
+            hit = replay.page_hit(root, {"file": uri, "start_line": 2, "end_line": 3})
+            self.assertEqual(hit, {"path": "a b.rs", "start": 5, "end": 14})
+            first = replay.page_hit(root, {"file": uri, "start_line": 1, "end_line": 1})
+            self.assertEqual((first["start"], first["end"]), (0, 5))
+
+
 class FrozenSnapshotTests(unittest.TestCase):
     def setUp(self):
         scratch = Path("/home/josh/.cache/codex-tmp")

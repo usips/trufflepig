@@ -3,6 +3,7 @@ use serde_json::json;
 
 mod cache_progress_tests;
 mod router_recovery_tests;
+mod widening_tests;
 
 #[test]
 fn unavailable_lanes_surface_reasons_without_marking_lexical_coverage_partial() {
@@ -32,6 +33,22 @@ fn unsearched_files_mark_partial_coverage_with_a_count() {
         coverage_issues(&limited)["unsearched_paths"],
         json!(["big.rs"])
     );
+}
+
+#[test]
+fn a_scan_stopped_by_its_deadline_is_partial_and_cannot_prove_an_empty_home() {
+    let coverage = json!({
+        "live_unscanned_files": 40,
+        "live_scan": {"status": "incomplete", "reason": "deadline"},
+    });
+    assert!(partial_coverage(&coverage));
+    assert_eq!(unsearched_files(&coverage), 40);
+    assert_eq!(unsearched_kinds(&coverage), ["deadline"]);
+    let row = json!({"issues": coverage_issues(&coverage)});
+    assert!(super::member_fusion::stopped_early(&row));
+    assert!(!super::member_fusion::stopped_early(
+        &json!({"issues": coverage_issues(&json!({}))})
+    ));
 }
 
 #[test]

@@ -7,24 +7,22 @@ mod member_coverage;
 mod member_fusion;
 pub(super) mod member_scope;
 mod member_search;
+mod router_recovery;
 #[cfg(test)]
 mod tests;
 
 use super::{WorkspaceConfig, home_index::HomeIndexPolicy, result_cache::WorkspaceResults};
 use crate::cli::Arguments;
-use crate::cli_errors::{ErrorCodeExt, replaced_executable};
 use crate::workspace::MemberRoot;
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::Result;
 use member_fusion::MemberFusion;
-use member_scope::{Scope, scope};
-use member_search::{MemberCommand, SearchedMember, search_member};
-use std::path::Path;
+use member_scope::{Scope, scope, selected_command};
+use member_search::{MemberAnswer, MemberCommand, MemberRole, SearchedMember, search_member};
+use router_recovery::RouterRecovery;
+use std::{path::Path, time::Duration};
 use tp_index::semantic_runtime::SemanticSession;
-use tp_kernel::{
-    coded_error::{CodedError, ErrorCode},
-    request_context::RequestContext,
-};
+use tp_kernel::{coded_error::CodedError, request_context::RequestContext};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 /// One workspace retrieval command (`search`, `refs`, or `map`) and where it
@@ -38,6 +36,15 @@ pub(super) struct WorkspaceQuery<'a> {
     pub context: &'a RequestContext,
     pub deadline: QueryDeadline,
     pub policy: HomeIndexPolicy,
+}
+
+/// Time all members added by widening share; those left when it ends are named.
+const WIDENING_LIMIT: Duration = Duration::from_secs(3);
+
+impl WorkspaceQuery<'_> {
+    fn with_deadline(&self, deadline: QueryDeadline) -> Self {
+        Self { deadline, ..*self }
+    }
 }
 
 /// Runs a workspace query: `--no-daemon` indexes members inline; otherwise
@@ -88,7 +95,7 @@ where
         &WorkspaceQuery<'_>,
         &MemberCommand<'_>,
         &MemberRoot,
-        bool,
+        MemberRole,
         &mut Option<CodedError>,
     ) -> Result<SearchedMember>,
     RouterFallback: FnMut(
@@ -107,52 +114,37 @@ where
     let mut fusion = MemberFusion::new(request.config, &roots);
     let mut map_miss = None;
     let mut position = 0;
-    let mut router_fallback_attempted = false;
-    let mut router_fallback_failure = None;
+    let mut recovery = RouterRecovery::default();
     let mut answered_members = 0;
+    let everywhere = selected_command(&request.options.words, "ws:all");
+    let mut widened: Option<WorkspaceQuery<'_>> = None;
     while position < queue.len() {
         let index = queue[position];
         position += 1;
         let member = &roots[index];
-        let searched = search_member(request, &command, member, position == 1, &mut map_miss)?;
-        let replaced_owner = searched.answer.as_ref().err().is_some_and(|error| {
-            replaced_executable(error).is_some()
-                || ErrorCode::RouterBinaryReplaced.is_named_in(error)
-        });
-        if !router_fallback_attempted
-            && replaced_owner
-            && super::stateless_queries::eligible(request.options)
+        if let Some(limited) = &widened
+            && limited.deadline.time_expired()
         {
-            router_fallback_attempted = true;
-            match router_fallback(request, member) {
-                Ok(_) if request.deadline.cancelled() => {
-                    anyhow::bail!(coded!(TimedOut, "query was cancelled"));
-                }
-                Ok(answer) if answer.complete => return Ok(answer.output),
-                Ok(answer) => {
-                    router_fallback_failure = Some((
-                        member.name().to_owned(),
-                        answer
-                            .incomplete_reason
-                            .unwrap_or_else(|| "current-source coverage incomplete".to_owned()),
-                    ));
-                }
-                Err(error) if request.deadline.cancelled() => return Err(error),
-                Err(error) => {
-                    router_fallback_failure =
-                        Some((member.name().to_owned(), short_recovery_reason(&error)));
-                }
-            }
+            fusion.leave_out(member, "widening time limit reached");
+            continue;
+        }
+        let role = match (position, &widened) {
+            (1, _) => MemberRole::First,
+            (_, Some(_)) => MemberRole::Widened,
+            _ => MemberRole::Selected,
+        };
+        let request = widened.as_ref().unwrap_or(request);
+        let searched = search_member(request, &command, member, role, &mut map_miss)?;
+        let own_paths =
+            matches!(&searched.answer, Ok(MemberAnswer::Found(found)) if found.own_paths);
+        if let Some(output) = recovery.attempt(request, member, &searched, &mut router_fallback)? {
+            return Ok(output);
         }
         let state = fusion.admit(member, searched, queue.len())?;
         if state == "searched" {
             answered_members += 1;
         }
-        if let Some((failed_member, reason)) = &router_fallback_failure
-            && failed_member == member.name()
-        {
-            fusion.annotate_router_recovery_failure(member.name(), reason);
-        }
+        recovery.annotate(&mut fusion, member);
         // A map whose path home resolved is answered there, even by an empty outline.
         let resolved_map = command.verb == "map" && state == "searched" && map_miss.is_none();
         if implicit_home
@@ -163,29 +155,22 @@ where
                     state,
                     resolved: resolved_map,
                     worktree: member.worktree.is_some(),
+                    own_paths,
                 },
+                &everywhere,
             )
         {
+            widened = Some(request.with_deadline(request.deadline.capped(WIDENING_LIMIT)));
             queue.extend((0..roots.len()).filter(|&i| i != index));
         }
     }
-    if let Some((member, reason)) = &router_fallback_failure
-        && answered_members == 0
+    if widened.is_some() {
+        fusion.settle_widened_scope(roots.len() - 1, &everywhere);
+    }
+    if answered_members == 0
+        && let Some(error) = recovery.unanswered(request, command.verb)
     {
-        let code = if request.deadline.expired() {
-            ErrorCode::TimedOut
-        } else {
-            ErrorCode::WorkspaceUnavailable
-        };
-        let verb = command.verb;
-        return Err(CodedError::new(
-            code,
-            format!(
-                "no workspace member answered after bounded current-source recovery for {member}; \
-                 absence=not_proven; recovery={reason}; rerun from the same checkout with `--no-cache` before `{verb}`"
-            ),
-        )
-        .into());
+        return Err(error);
     }
     let mut fused = fusion.interleave(map_miss, implicit_home)?;
     if command.rerank {
@@ -195,15 +180,6 @@ where
     let options = request.options;
     let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
     request.results.page(&id, 0, options.limit, &budget)
-}
-
-fn short_recovery_reason(error: &anyhow::Error) -> String {
-    let reason = format!("{error:#}");
-    let mut short: String = reason.chars().take(120).collect();
-    if reason.chars().count() > 120 {
-        short.push('…');
-    }
-    short
 }
 
 fn timeout_without_member_answer(
