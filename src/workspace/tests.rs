@@ -273,7 +273,7 @@ fn a_budget_within_the_reserve_starts_no_member_maintenance() {
     })
     .unwrap_err();
     assert!(
-        error.to_string().starts_with("workspace_unavailable: ")
+        crate::cli_errors::is_index_warming(&error)
             || tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );

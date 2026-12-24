@@ -107,9 +107,9 @@ and one request scores the top 32 merged hits, whose scores compare across
 members because one model produced them. Entries keep their member and member
 rank. That request's deadline is the smaller of 1,500 ms and the query
 deadline's remainder; an expired query deadline skips the request and reports
-`semantic_timeout`. Every member that answered reports the shared status and
-reason; its `rerank_window` counts its own scored hits. The request follows
-every member's current-source check.
+`semantic_timeout`. Every member that answered reports the shared status, the first also the
+reason (lane reasons end after 200 characters); its `rerank_window` counts its own scored hits.
+The request follows every member's current-source check.
 
 A timeout, missing model, or provider failure keeps the fused order
 unchanged and reports `rerank_status` (`ready`, `unavailable`, or `skipped`)

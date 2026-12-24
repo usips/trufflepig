@@ -1,6 +1,23 @@
-//! Reclaims a SQLite database that processes of another build may still have open.
+//! Creates and reclaims SQLite databases that other connections may have open.
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
-use std::{path::Path, time::Duration};
+use std::{
+    fs::OpenOptions, io::ErrorKind, os::unix::fs::OpenOptionsExt, path::Path, time::Duration,
+};
+
+/// Creates an empty file only this user can read, for SQLite to open. An existing
+/// file is left alone and never opened: closing any descriptor of a file drops every
+/// POSIX lock this process holds on it, SQLite's included.
+pub fn create_private(path: &Path) -> std::io::Result<()> {
+    let created = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path);
+    match created {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    }
+}
 
 /// Empties the database at `path` through SQLite, keeping the file.
 ///

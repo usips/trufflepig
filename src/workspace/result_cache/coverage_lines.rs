@@ -9,6 +9,7 @@ use tp_index::results::{
     ResultEntry,
     result_lines::{index_progress_summary, lane_summary, unconfigured},
 };
+use tp_kernel::short_text::lane_reason;
 
 /// Ranks retrieval-lane statuses so the summary can report the worst member.
 fn status_rank(status: &str) -> u8 {
@@ -166,8 +167,10 @@ pub(crate) fn mark_worktree_differs(text: String, hits: &[OwnedEntry]) -> String
     marked
 }
 
-/// Whitelists the coverage keys a JSON page carries and shortens long reasons.
+/// Whitelists the coverage keys a JSON page carries. Members share one worker, so
+/// a lane reason they have in common is spelled out by the first of them only.
 pub(crate) fn compact_coverage(values: &[Value]) -> Vec<Value> {
+    let mut told = HashSet::new();
     values
         .iter()
         .map(|value| {
@@ -222,13 +225,18 @@ pub(crate) fn compact_coverage(values: &[Value]) -> Vec<Value> {
                         issues.remove(key);
                     }
                 }
-                for key in ["semantic_reason", "semantic_preparation_error"] {
-                    if let Some(reason) = issues.get(key).and_then(Value::as_str) {
-                        let mut short: String = reason.chars().take(120).collect();
-                        if reason.chars().count() > 120 {
-                            short.push('…');
-                        }
-                        issues.insert(key.into(), short.into());
+                for key in [
+                    "semantic_reason",
+                    "semantic_preparation_error",
+                    "rerank_reason",
+                ] {
+                    let Some(reason) = object["issues"][key].as_str() else {
+                        continue;
+                    };
+                    if told.insert((key, reason)) {
+                        issues.insert(key.into(), lane_reason(reason).into());
+                    } else {
+                        issues.remove(key);
                     }
                 }
             }

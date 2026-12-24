@@ -1,5 +1,6 @@
 //! Query-only access: no DDL, no writes to `index.sqlite3`, bounded waits, and an
 //! optional worktree view that reads its own bytes through a parent's index.
+use super::index_checkpoint::{CHECKPOINT_DIRECTORY, is_stale_stage};
 use super::{Store, StoreAccess};
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, Error as SqliteError, ErrorCode, OpenFlags, OptionalExtension};
@@ -153,6 +154,24 @@ pub fn needs_full_build(cache: &Path) -> bool {
 /// answers false, and the pass itself reports why.
 pub fn is_index_writer_active(cache: &Path) -> bool {
     super::live_index::try_writer_lease(cache).is_ok_and(|lease| lease.is_none())
+}
+
+/// How long the pass now writing the index of `cache` has been staging it. Zero
+/// before it has a staging directory, `None` while nobody writes.
+pub fn running_build(cache: &Path) -> Option<std::time::Duration> {
+    if !is_index_writer_active(cache) {
+        return None;
+    }
+    let retained = cache.join(CHECKPOINT_DIRECTORY);
+    let started = std::fs::read_dir(cache)
+        .ok()?
+        .flatten()
+        .filter(|entry| is_stale_stage(entry, &retained).unwrap_or(false))
+        .filter_map(|entry| entry.metadata().ok()?.created().ok())
+        .max();
+    Some(started.map_or_else(Default::default, |started| {
+        started.elapsed().unwrap_or_default()
+    }))
 }
 
 /// [`Store::open_read`]'s unpublished-index answer.

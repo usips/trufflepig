@@ -5,6 +5,7 @@ use super::{
     member_scope::{HomeOutcome, implicit_home_scope, widened_scope},
     member_search::{FoundMember, MemberAnswer, SearchedMember},
     timeout_without_member_answer,
+    unanswered::no_member_answered,
 };
 use crate::cli_errors::{CodeDetailExt, ErrorCodeExt, is_index_warming};
 use crate::workspace::{
@@ -302,10 +303,7 @@ impl MemberFusion {
         // An unselected query whose home is not answering reports that on an empty page.
         ensure!(
             !self.set.owners.is_empty() || implicit_home,
-            coded!(
-                WorkspaceUnavailable,
-                "no selected member has an available published index; inspect ws status or use --no-daemon"
-            )
+            no_member_answered(&self.set.coverage)
         );
         self.set
             .hits

@@ -21,7 +21,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use tp_kernel::coded_error::format_chain;
+use tp_kernel::{coded_error::format_chain, short_text::lane_reason};
 use tp_runtime::query_deadline::QueryDeadline;
 
 #[cfg(test)]
@@ -82,7 +82,7 @@ impl RerankOutcome {
             Self::Skipped => coverage["rerank_status"] = "skipped".into(),
             Self::Unavailable(reason) => {
                 coverage["rerank_status"] = "unavailable".into();
-                coverage["rerank_reason"] = reason.clone().into();
+                coverage["rerank_reason"] = lane_reason(reason).into();
             }
             Self::Ready { scored } => {
                 coverage["rerank_status"] = "ready".into();
@@ -204,6 +204,7 @@ impl RerankStage<'_> {
         let started = Instant::now();
         let failed = |trace: &mut RetrievalTrace, reason: String| {
             trace.record(Lane::Rerank, started, &[], LaneOutcome::Failed, false);
+            trace.explain_failure(Lane::Rerank, &reason);
             (RerankOutcome::Unavailable(reason), Vec::new())
         };
         let skipped = |trace: &mut RetrievalTrace| {

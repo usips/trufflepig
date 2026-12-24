@@ -39,7 +39,7 @@ impl DiagnosticStore {
         std::fs::create_dir_all(&directory)?;
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
         let database = directory.join("sessions.sqlite3");
-        private_open(&database, false)?;
+        tp_runtime::sqlite_file::create_private(&database)?;
         let conn = Connection::open(database)?;
         conn.busy_timeout(Duration::from_millis(10))?;
         let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;

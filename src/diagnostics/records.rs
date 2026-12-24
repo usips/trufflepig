@@ -129,13 +129,31 @@ pub enum EventStage {
     Maintenance,
 }
 
+/// Longest lane error an event keeps; a record holds at most 64 KiB.
+const MAX_FAILURE_BYTES: usize = 8 * 1024;
+
 pub(super) fn sanitize(event: &mut RequestEvent, mode: DiagnosticsMode) {
     if event.probes.len() > 6 {
         event.probes.truncate(6);
         event.truncated = true;
     }
-    if mode != DiagnosticsMode::Detailed {
+    let detailed = mode == DiagnosticsMode::Detailed;
+    if !detailed {
         event.raw_query = None;
+    }
+    for lane in event
+        .retrieval
+        .iter_mut()
+        .flat_map(|trace| &mut trace.lanes)
+    {
+        if !detailed {
+            lane.failure = None;
+        } else if let Some(failure) = &mut lane.failure
+            && failure.len() > MAX_FAILURE_BYTES
+        {
+            *failure = failure[..failure.floor_char_boundary(MAX_FAILURE_BYTES)].into();
+            event.truncated = true;
+        }
     }
     fn bound(value: &mut String, maximum: usize, truncated: &mut bool) {
         if value.len() > maximum {

@@ -403,3 +403,39 @@ fn a_record_without_drops_commits_nothing() {
     DiagnosticStore::open(directory.path(), DiagnosticsMode::Metadata).unwrap();
     assert_eq!(commits(), before);
 }
+
+#[test]
+fn opening_the_store_keeps_the_locks_of_open_connections() {
+    let cache = tp_test_support::scratch_dir();
+    drop(DiagnosticStore::open(cache.path(), DiagnosticsMode::Metadata).unwrap());
+    let database = cache.path().join("diagnostics/sessions.sqlite3");
+    let held = rusqlite::Connection::open(&database).unwrap();
+    held.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!tp_test_support::posix_locks(&database).is_empty());
+    // The second store waits for the write lock and gives up.
+    assert!(DiagnosticStore::open(cache.path(), DiagnosticsMode::Metadata).is_err());
+    assert!(
+        !tp_test_support::posix_locks(&database).is_empty(),
+        "the writer lost its lock"
+    );
+}
+
+#[test]
+fn only_detailed_events_keep_the_whole_lane_error() {
+    for (mode, kept) in [
+        (DiagnosticsMode::Metadata, None),
+        (DiagnosticsMode::Detailed, Some(5_000)),
+    ] {
+        let mut trace = tp_index::search::telemetry::RetrievalTrace::default();
+        trace.explain_failure(
+            tp_index::search::telemetry::Lane::Rerank,
+            &"e".repeat(5_000),
+        );
+        let context = RequestContext::new(None, None);
+        let mut event = RequestEvent::new(context, Operation::Search, Outcome::Success);
+        event.retrieval = Some(trace);
+        records::sanitize(&mut event, mode);
+        let lane = &event.retrieval.unwrap().lanes[0];
+        assert_eq!(lane.failure.as_deref().map(str::len), kept);
+    }
+}

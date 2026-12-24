@@ -3,7 +3,10 @@ use crate::workspace::member_root::MemberRoot;
 use anyhow::Result;
 use serde_json::{Value, json};
 use tp_index::store::Store;
-use tp_kernel::path_codec::encode_path;
+use tp_kernel::{
+    path_codec::encode_path,
+    short_text::{REASON_CHARS, ellipsize},
+};
 
 /// Counters of files a search could not examine, with the kind each reports.
 /// Excluded (binary, oversized) files, parse failures (still lexically
@@ -19,8 +22,6 @@ const UNSEARCHED: [(&str, &str); 6] = [
 ];
 /// Paths listed for unsearched files with a recorded index status.
 const UNSEARCHED_PATH_LIMIT: i64 = 5;
-/// Longest failure reason a coverage row keeps.
-const REASON_CHARS: usize = 120;
 
 fn count(coverage: &Value, key: &str) -> u64 {
     coverage[key].as_u64().unwrap_or(0)
@@ -138,10 +139,5 @@ pub(super) fn searched_row(
 
 /// The first [`REASON_CHARS`] characters of a failure, ellipsized.
 pub(super) fn short_reason(error: &anyhow::Error) -> String {
-    let full = format!("{error:#}");
-    let mut short: String = full.chars().take(REASON_CHARS).collect();
-    if full.chars().count() > REASON_CHARS {
-        short.push('…');
-    }
-    short
+    ellipsize(&format!("{error:#}"), REASON_CHARS)
 }

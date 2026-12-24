@@ -59,6 +59,10 @@ pub struct LaneEvent {
     pub result_limit_reached: bool,
     pub candidates: Vec<RankedSourceIdentity>,
     pub candidate_records_omitted: usize,
+    /// The whole error behind a failed lane, which pages shorten. Kept only by
+    /// `detailed` diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Box<str>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -203,7 +207,22 @@ impl RetrievalTrace {
             result_limit_reached,
             candidate_records_omitted: candidate_count - candidates.len(),
             candidates,
+            failure: None,
         });
+    }
+
+    /// Adds the whole error to the lane's last event, or a failed event when the
+    /// lane never started.
+    pub fn explain_failure(&mut self, lane: Lane, reason: &str) {
+        if !self.enabled {
+            return;
+        }
+        if !self.lanes.iter().any(|event| event.lane == lane) {
+            self.record(lane, Instant::now(), &[], LaneOutcome::Failed, false);
+        }
+        if let Some(event) = self.lanes.iter_mut().rfind(|event| event.lane == lane) {
+            event.failure = Some(reason.into());
+        }
     }
 }
 

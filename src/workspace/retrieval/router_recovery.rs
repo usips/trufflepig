@@ -1,5 +1,8 @@
 //! One bounded current-source retry when a member's index owner was replaced.
-use super::{WorkspaceQuery, member_fusion::MemberFusion, member_search::SearchedMember};
+use super::{
+    WorkspaceQuery, member_coverage::short_reason, member_fusion::MemberFusion,
+    member_search::SearchedMember,
+};
 use crate::cli_errors::{ErrorCodeExt, replaced_executable};
 use crate::workspace::{
     MemberRoot,
@@ -88,13 +91,4 @@ impl RouterRecovery {
             .into(),
         )
     }
-}
-
-fn short_reason(error: &anyhow::Error) -> String {
-    let reason = format!("{error:#}");
-    let mut short: String = reason.chars().take(120).collect();
-    if reason.chars().count() > 120 {
-        short.push('…');
-    }
-    short
 }

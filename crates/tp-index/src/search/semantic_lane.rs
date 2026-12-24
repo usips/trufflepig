@@ -10,7 +10,7 @@ use crate::{
     store::{Store, region_keys::RegionKeys},
 };
 use std::{path::Path, time::Duration};
-use tp_kernel::coded_error::format_chain;
+use tp_kernel::{coded_error::format_chain, short_text::lane_reason};
 use tp_runtime::query_deadline::QueryDeadline;
 use tp_semantic::{Embedding, embedding_store::StoreLocation};
 
@@ -84,10 +84,12 @@ pub(super) fn append(
         }
         Err(error) => {
             coverage["semantic_status"] = "partial".into();
-            coverage["semantic_reason"] = format_chain(&error).into();
+            let reason = format_chain(&error);
+            coverage["semantic_reason"] = lane_reason(&reason).into();
             let failures = coverage["semantic_failures"].as_u64().unwrap_or(0);
             coverage["semantic_failures"] = failures.saturating_add(1).into();
             trace.record(Lane::Semantic, started, &[], LaneOutcome::Failed, false);
+            trace.explain_failure(Lane::Semantic, &reason);
             if let Some(generation) = trace.generation {
                 trace.snapshot(generation, coverage);
             }
