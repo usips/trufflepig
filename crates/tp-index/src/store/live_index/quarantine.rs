@@ -11,8 +11,25 @@ pub(super) fn quarantine_unless_leased(cache: &Path) -> Result<bool> {
     }
 }
 
+/// A locked `index.lock`. Closing the file is not enough to free it: a child this
+/// process is spawning shares the lock until it execs, so release is explicit.
+pub(in crate::store) struct WriterLease(std::fs::File);
+
+impl WriterLease {
+    /// Takes over a file whose exclusive lock the caller holds.
+    pub(in crate::store) fn locked(file: std::fs::File) -> Self {
+        Self(file)
+    }
+}
+
+impl Drop for WriterLease {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 /// The writer lease (`index.lock`) when no other writer holds it.
-pub(in crate::store) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
+pub(in crate::store) fn try_writer_lease(cache: &Path) -> Result<Option<WriterLease>> {
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -21,7 +38,7 @@ pub(in crate::store) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs:
         .open(cache.join(crate::store::index_checkpoint::WRITER_LEASE_FILE))
         .context("open index writer lease")?;
     match fs2::FileExt::try_lock_exclusive(&lock) {
-        Ok(()) => Ok(Some(lock)),
+        Ok(()) => Ok(Some(WriterLease::locked(lock))),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error).context("lock index writer lease"),
     }

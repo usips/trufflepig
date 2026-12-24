@@ -15,7 +15,7 @@ use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
 
 use quarantine::quarantine_unless_leased;
-pub(super) use quarantine::{quarantine, remove_if_present, try_writer_lease};
+pub(super) use quarantine::{WriterLease, quarantine, remove_if_present, try_writer_lease};
 
 pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.

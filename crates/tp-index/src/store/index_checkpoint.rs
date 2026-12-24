@@ -8,7 +8,7 @@ pub use checkpoint_progress::read as read_index_progress;
 pub use checkpoint_progress::{IndexProgress, IndexProgressPhase};
 
 use crate::index_error::{IndexContext, IndexError, Result};
-use crate::store::{Coverage, index_deadline, php_resolver, scan};
+use crate::store::{Coverage, index_deadline, live_index, php_resolver, scan};
 use checkpoint_progress::{self as progress_io, ProgressRecord};
 use checkpoint_storage::CheckpointStorage;
 use rusqlite::Connection;
@@ -475,7 +475,10 @@ pub fn sweep_stale_stages(cache: &Path) -> Result<Option<Vec<PathBuf>>> {
         .write(true)
         .open(cache.join(WRITER_LEASE_FILE))?;
     match fs2::FileExt::try_lock_exclusive(&lease) {
-        Ok(()) => cleanup_stale_stages(cache, None).map(Some),
+        Ok(()) => {
+            let _lease = live_index::WriterLease::locked(lease);
+            cleanup_stale_stages(cache, None).map(Some)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error.into()),
     }

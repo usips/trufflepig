@@ -394,6 +394,24 @@ fn expired_resolver_records_maintenance_and_explicit_index_finishes_retained_wor
 }
 
 #[test]
+fn a_finished_pass_frees_the_lease_a_spawning_child_still_shares() {
+    let (_directory, root, cache, mut store) = fixture();
+    fs::write(root.join("sample.rs"), "pub fn published() {}\n").unwrap();
+    let writer_lock = lease(&cache);
+    writer_lock.lock_exclusive().unwrap();
+    // A child between fork and exec holds this same open file.
+    let inherited = writer_lock.try_clone().unwrap();
+    store
+        .index_leased(writer_lock, |_| Ok(()), None)
+        .unwrap()
+        .unwrap();
+    lease(&cache)
+        .try_lock_exclusive()
+        .expect("the finished pass released its lease");
+    drop(inherited);
+}
+
+#[test]
 fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     let (directory, root, cache, mut store) = fixture();
     fs::write(root.join("sample.rs"), "pub fn recoverable() {}\n").unwrap();
