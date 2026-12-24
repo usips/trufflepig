@@ -44,7 +44,7 @@ pub(super) fn insert(
     definitions: &[Definition],
 ) -> Result<()> {
     let mut regions = tx.prepare_cached(
-        "INSERT INTO regions(file_id,start,end,name,kind) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO regions(file_id,start,end,name,kind,content_key) VALUES(?1,?2,?3,?4,?5,?6)",
     )?;
     let mut documents = tx.prepare_cached(
         "INSERT INTO documents(rowid,name,expanded,body,path) VALUES(?1,?2,?3,?4,?5)",
@@ -63,12 +63,24 @@ pub(super) fn insert(
             region.start as i64,
             region.end as i64,
             name,
-            kind
+            kind,
+            stored_key(&body)
         ])?;
         let expanded = expand_identifiers(&format!("{name} {body}"));
         documents.execute(params![region_id, name, expanded, body.as_ref(), path])?;
     }
     Ok(())
+}
+
+/// The key vectors of `text` are stored under; builds without vectors store none.
+#[cfg(feature = "semantic")]
+fn stored_key(text: &str) -> Option<[u8; 32]> {
+    Some(*tp_semantic::ContentKey::of(text).as_bytes())
+}
+
+#[cfg(not(feature = "semantic"))]
+const fn stored_key(_text: &str) -> Option<[u8; 32]> {
+    None
 }
 
 fn partition_source(source: &[u8], definitions: &[Definition]) -> Vec<RegionSpan> {

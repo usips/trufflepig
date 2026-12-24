@@ -1,13 +1,13 @@
 //! `index.sqlite3` tables. The live index and in-memory views intern names and
 //! keep each file's occurrences inside its facts blob; a staged build keeps
 //! plain rows for resolvers and adds the indexes they need after loading
-//! ([stored once](../../docs/index-storage-contract.md#stored-once)).
+//! ([stored once](../../docs/index-layout-contract.md#stored-once)).
 use crate::index_error::Result;
 use rusqlite::Connection;
 
 /// Stamped into `PRAGMA user_version`; bump on any table, column, or index
 /// change. A cache with another revision is discarded and rebuilt.
-pub(super) const INDEX_SCHEMA_REVISION: i64 = 4;
+pub(super) const INDEX_SCHEMA_REVISION: i64 = 5;
 
 /// `files.first_definition` and `last_definition` repeat
 /// [`definition_id`](super::definition_id): id = file << 17 | ordinal.
@@ -20,7 +20,7 @@ const SHARED_TABLES: &str = "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KE
      CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,path TEXT UNIQUE NOT NULL,revision TEXT,language TEXT NOT NULL,status TEXT NOT NULL,bytes INTEGER NOT NULL,stat_size INTEGER,stat_mtime_ns INTEGER,stat_ctime_ns INTEGER,stat_inode INTEGER,stat_device INTEGER,facts_id INTEGER,module_references INTEGER NOT NULL DEFAULT 0,
          first_definition INTEGER GENERATED ALWAYS AS (id<<17) VIRTUAL,last_definition INTEGER GENERATED ALWAYS AS ((id<<17)|131071) VIRTUAL);
      CREATE TABLE IF NOT EXISTS relationships(source INTEGER NOT NULL,target INTEGER,kind TEXT NOT NULL,file_id INTEGER NOT NULL REFERENCES files(id),start INTEGER NOT NULL,end INTEGER NOT NULL,provenance TEXT NOT NULL);
-     CREATE TABLE IF NOT EXISTS regions(id INTEGER PRIMARY KEY,file_id INTEGER NOT NULL REFERENCES files(id),start INTEGER NOT NULL,end INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL);";
+     CREATE TABLE IF NOT EXISTS regions(id INTEGER PRIMARY KEY,file_id INTEGER NOT NULL REFERENCES files(id),start INTEGER NOT NULL,end INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,content_key BLOB);";
 
 /// `occurrence_resolutions` holds what resolvers changed: an ordinal inside the
 /// file's facts, or one of `synthetic_occurrences`, which no source spells out.

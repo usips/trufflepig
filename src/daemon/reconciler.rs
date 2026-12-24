@@ -314,6 +314,19 @@ pub(super) struct Maintenance {
 }
 
 impl Maintenance {
+    /// Watches the root, if this daemon has one; `None` means periodic polling.
+    fn open_watcher(
+        &self,
+        dirty: &Arc<AtomicBool>,
+        state: &Arc<ServerState>,
+    ) -> Option<PrunedWatcher> {
+        if !self.watching {
+            return None;
+        }
+        let (dirty, state) = (Arc::clone(dirty), Arc::clone(state));
+        PrunedWatcher::open(&self.root, &self.cache, dirty, state)
+    }
+
     /// How long a quiet maintenance thread may block between ticks.
     fn idle_wait(&self, spool_watched: bool) -> Duration {
         if self.spool.is_some() && !spool_watched {
@@ -339,16 +352,7 @@ pub(super) fn run<H: DaemonHandler>(
     state: &Arc<ServerState>,
 ) {
     let dirty = Arc::new(AtomicBool::new(false));
-    let mut watcher = if maintenance.watching {
-        PrunedWatcher::open(
-            &maintenance.root,
-            &maintenance.cache,
-            Arc::clone(&dirty),
-            Arc::clone(state),
-        )
-    } else {
-        None
-    };
+    let mut watcher = maintenance.open_watcher(&dirty, state);
     // The initial scan runs at normal priority: it is what a fresh root's first
     // queries wait for. Later reconciles yield to interactive work.
     if !wait_to_reconcile(&maintenance, handler, state) {
@@ -430,11 +434,16 @@ pub(super) fn run<H: DaemonHandler>(
         if exits_when_idle(&maintenance, handler, admission, state) {
             return;
         }
-        match schedule.pending_wait(Instant::now()) {
-            // Not wakeable: an event storm must not turn the debounce into a spin.
-            Some(wait) => std::thread::sleep(wait),
-            None => state.wake.wait_maintenance(idle_wait),
-        }
+        rest(&schedule, state, idle_wait);
+    }
+}
+
+/// Blocks until the next tick is worth running. While a change is pending only a
+/// stop ends the pause early: an event storm must not turn the debounce into a spin.
+fn rest(schedule: &ReconcileSchedule, state: &ServerState, idle_wait: Duration) {
+    match schedule.pending_wait(Instant::now()) {
+        Some(wait) => state.wait_unless_stopped(wait),
+        None => state.wake.wait_maintenance(idle_wait),
     }
 }
 
@@ -478,7 +487,7 @@ fn wait_to_reconcile<H: DaemonHandler>(
         match survive(state, || handler.may_reconcile()) {
             None => return false,
             Some(true) => return true,
-            Some(false) => std::thread::sleep(PACED_WAIT),
+            Some(false) => state.wait_unless_stopped(PACED_WAIT),
         }
     }
     false

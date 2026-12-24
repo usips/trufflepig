@@ -59,6 +59,11 @@ impl Store {
             return Ok(None);
         }
         check_slice(&mut checkpoint, deadline)?;
+        // A bounded slice leaves it to a full pass; readers compute keys meanwhile.
+        #[cfg(feature = "semantic")]
+        if deadline.is_none() {
+            super::region_keys::refresh(&self.conn)?;
+        }
         let capture_started_ms = publish::timestamp_ms()?;
         let observation =
             scan::TreeObservation::observe(&self.conn, &self.index_root, &self.cache, deadline)
