@@ -47,6 +47,11 @@ impl BuildSlots {
         }
     }
 
+    /// Lets daemons without a waiting reader build again.
+    pub(super) fn leave_line(&mut self) {
+        self.urgent = None;
+    }
+
     fn try_lock(&mut self, urgent: bool) -> Result<Option<File>, Error> {
         fs::create_dir_all(&self.directory)?;
         if urgent && self.urgent.is_none() {

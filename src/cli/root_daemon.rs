@@ -27,7 +27,7 @@ use std::{
 };
 use tp_index::{
     semantic_runtime::SemanticSession,
-    store::{Store, needs_full_build, take_republish_request},
+    store::{Store, is_index_writer_active, needs_full_build, take_republish_request},
 };
 
 const PREPARATION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -90,6 +90,12 @@ impl BuildQueue {
             asked: false,
             held: None,
         }
+    }
+
+    /// Gives back everything other daemons could be waiting for.
+    fn leave(&mut self) {
+        self.slots.leave_line();
+        self.held = None;
     }
 }
 
@@ -202,11 +208,20 @@ impl DaemonHandler for RootDaemon {
             return true;
         };
         if !needs_full_build(&self.cache) {
+            // Another process may have built the index this daemon waited for.
+            build.leave();
+            self.waiting_to_build.store(false, Ordering::Release);
             return true;
         }
         build.asked |= take_republish_request(&self.cache);
-        let asked = build.asked;
-        build.held = build.slots.try_take(asked);
+        if is_index_writer_active(&self.cache) {
+            // A slot would sit idle until that process is done, and it may well
+            // publish the index this daemon wants.
+            build.leave();
+        } else {
+            let asked = build.asked;
+            build.held = build.slots.try_take(asked);
+        }
         let granted = build.held.is_some();
         self.waiting_to_build.store(!granted, Ordering::Release);
         granted
@@ -227,6 +242,12 @@ impl DaemonHandler for RootDaemon {
         self.published.store(store.generation()?, Ordering::Release);
         drop(store);
         schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
+    }
+
+    fn maintenance_ended(&self) {
+        if let Some(mut build) = self.build.as_ref().and_then(|build| build.lock().ok()) {
+            build.leave();
+        }
     }
 
     #[expect(
