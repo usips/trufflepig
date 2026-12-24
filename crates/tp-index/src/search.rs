@@ -368,6 +368,7 @@ pub fn search_prepared(
             &mut hits,
             &mut coverage,
             trace,
+            deadline,
         );
     }
     trace.snapshot(generation, &coverage);

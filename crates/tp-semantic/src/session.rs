@@ -85,8 +85,8 @@ impl SemanticSession {
         Err(super::unavailable())
     }
 
-    /// Scores (query, document) pairs through the shared worker within
-    /// `budget` (capped at its rerank deadline). Never loads a model here.
+    /// Scores (query, document) pairs through the shared worker within `budget`;
+    /// the exchange takes at most its rerank deadline. Never loads a model here.
     pub fn rerank(
         &self,
         cache_identity: &Path,
