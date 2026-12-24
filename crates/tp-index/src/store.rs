@@ -42,6 +42,8 @@ pub(crate) use contents::ContentReader;
 #[cfg(test)]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
+#[cfg(test)]
+pub(crate) use facts::MAX_CANDIDATES;
 pub(crate) use file_facts::call_edges;
 pub use file_facts::{FileOccurrence, file_occurrences};
 pub use index_checkpoint::{

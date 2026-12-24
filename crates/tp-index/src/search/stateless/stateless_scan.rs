@@ -44,9 +44,10 @@ pub(super) fn search_root(
     validate_cache_exclusion(&store.root, cache_exclusion)?;
     let mut current = CurrentCoverage::default();
     let needs_path_catalog = !query.path.is_empty();
-    let file_query = !query.is_regex() && query.kind == "file";
-    let filename_only = file_query && query.text.is_empty();
-    let live_regex_only = query.is_regex() && !needs_path_catalog;
+    let file_query = query.kind == "file";
+    let filename_only = file_query && (query.text.is_empty() || query.is_regex());
+    let live_regex = query.is_regex() && !file_query;
+    let live_regex_only = live_regex && !needs_path_catalog;
     let mut prefilter = LiteralPrefilter::for_search(query);
     let mut effective_query = Query {
         text: query.text.clone(),
@@ -85,7 +86,7 @@ pub(super) fn search_root(
             return Ok(empty_set(&current, query, options));
         }
         store::current_source::register_paths(&store, paths.iter().map(String::as_str))?;
-        if !query.is_regex() && !filename_only {
+        if !live_regex && !filename_only {
             path_first = populate_current_sources(
                 &store,
                 query,
@@ -119,7 +120,7 @@ pub(super) fn search_root(
     if query.is_exact() {
         search::rank_definitions(&mut set.hits, origin);
     }
-    if query.is_regex() {
+    if live_regex {
         current = live_coverage(&set, query);
         if needs_path_catalog {
             current.walked_files = paths.len();
@@ -339,6 +340,15 @@ fn live_coverage(set: &ResultSet, query: &Query) -> CurrentCoverage {
         complete: read_failures == 0 && walk_failures == 0 && !set.truncated,
         ..CurrentCoverage::default()
     };
+    let unscanned = value["live_unscanned_files"].as_u64().unwrap_or(0) as usize;
+    if unscanned > 0 {
+        current.unsearched_files = unscanned;
+        current.limit = Some(LIMIT_DEADLINE);
+        if value["live_scan"]["listed_every_file"] != true {
+            current.mark_unsearched_lower_bound();
+        }
+        return current;
+    }
     if walk_failures > 0 {
         current.mark_unsearched_unknown();
     }

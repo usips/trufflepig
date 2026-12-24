@@ -1,5 +1,7 @@
 use crate::search::{Query, search, tests::fixture};
 
+mod glob_values;
+
 fn paths(query: &str, files: &[(&str, &[u8])]) -> Vec<String> {
     let (_root, cache, store) = fixture(files);
     let set = search(&store, &Query::parse(query).unwrap(), false, cache.path()).unwrap();
@@ -202,6 +204,9 @@ fn sql_predicate_agrees_with_rust_matcher() {
         "file:ost.rs",
         "file:crates/server/src/script/boundary",
         "file:it's/",
+        "file:script/*.rs",
+        "file:crates/*/script -file:*.ts",
+        "file:*needle.t?",
         "",
     ] {
         let query = Query::parse(query).unwrap();
@@ -238,16 +243,16 @@ fn empty_filtered_results_explain_which_filter_matched_nothing() {
         set.coverage["filter_diagnosis"].as_str().map(str::to_owned)
     };
     assert_eq!(
-        diagnosis("re:needle file:script/hosts").unwrap(),
+        diagnosis("re:absent file:script/hosts").unwrap(),
         "file:script/hosts matched 0 indexed paths (nearest: crates/server/src/script/host.rs)"
     );
     assert_eq!(
-        diagnosis("re:needle file:crates/sever/testz/").unwrap(),
+        diagnosis("re:absent file:crates/sever/testz/").unwrap(),
         "file:crates/sever/testz/ matched 0 indexed paths (nearest: crates/server/tests/)"
     );
     // Typos past the shared prefix rank by edit distance.
     assert_eq!(
-        diagnosis("re:needle file:crates/server/scripz/").unwrap(),
+        diagnosis("re:absent file:crates/server/scripz/").unwrap(),
         "file:crates/server/scripz/ matched 0 indexed paths (nearest: crates/server/tests/script.rs, crates/server/src/script/)"
     );
     assert_eq!(
@@ -255,15 +260,15 @@ fn empty_filtered_results_explain_which_filter_matched_nothing() {
         "file:script/ matched 2 indexed paths"
     );
     assert_eq!(
-        diagnosis("needle lang:php").unwrap(),
+        diagnosis("absent lang:php").unwrap(),
         "lang:php matched 0 files"
     );
     assert_eq!(
-        diagnosis("needle file:web/ lang:rust").unwrap(),
+        diagnosis("absent file:web/ lang:rust").unwrap(),
         "file:web/ matched 1 indexed path; filters matched 0 files together"
     );
     assert_eq!(
-        diagnosis("needle file:web/ -file:sdk").unwrap(),
+        diagnosis("absent file:web/ -file:sdk").unwrap(),
         "file:web/ matched 1 indexed path; -file: excluded all 1 matching files"
     );
     assert_eq!(diagnosis("zzqq"), None);

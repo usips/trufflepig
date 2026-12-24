@@ -1,6 +1,8 @@
 //! `refs NAME [file:P] [lang:L] [kind:K]`: occurrence sites ordered declaration
 //! first, then other non-test sites, imports, and test sites, each tier in path
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
+mod site_owner;
+
 use super::{definition_target, site_filter::SiteFilter};
 use crate::{
     index_error::Result,
@@ -9,13 +11,15 @@ use crate::{
         BoundPathFilter, HitColumns, HitRowReader, Query, path_class::is_test_path,
         qualified_name::QualifiedName, snippets,
     },
-    store::{OccurrenceLookup, OccurrenceSite, Store},
+    store::{OccurrenceLookup, Store},
 };
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
+
+use site_owner::{SiteOwner, SiteOwners};
 
 /// Parses `refs` words (or a `refs:NAME ...` search) as one query, so unquoted
 /// `file:`, `lang:` and `kind:` words after the name filter the sites.
@@ -109,10 +113,15 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         mut sites,
         total,
         files,
+        undecided,
     } = collect_priority_sites(store, query, &name, &paths, max_sites)?;
     let mut truncated = sites.len() < total;
     coverage["reference_sites"] = total.into();
     coverage["reference_files"] = files.into();
+    if undecided > 0 {
+        coverage["reference_sites_undecided"] = undecided.into();
+        coverage["reference_name"] = name.name.as_str().into();
+    }
     results::record_omitted_hits(&mut coverage, total - sites.len());
     sites.sort_by_key(Site::tier);
     let mut hits = collapse_site_rows(store, sites)?;
@@ -146,6 +155,8 @@ struct CollectedSites {
     sites: Vec<Site>,
     total: usize,
     files: usize,
+    /// Sites outside `total`: nothing shows whether the qualifier owns them.
+    undecided: usize,
 }
 
 fn collect_priority_sites(
@@ -158,6 +169,8 @@ fn collect_priority_sites(
     let mut lookup = OccurrenceLookup::new(&store.conn, &name.name)?;
     let mut filter = SiteFilter::new(&store.conn, &query.kind, name.owner_hint());
     let mut hit_rows = HitRowReader::new(store)?;
+    let mut owners = SiteOwners::new(store, name);
+    let mut undecided = 0usize;
     let mut priority_sites: [Vec<Site>; 4] = std::array::from_fn(|_| Vec::new());
     let mut retained = 0usize;
     let mut total = 0usize;
@@ -165,10 +178,18 @@ fn collect_priority_sites(
     for file in lookup.files(&paths.sql_clause("f.path"), &query.language)? {
         let counted = total;
         for occurrence in lookup.sites(&file)? {
-            if !filter.accepts(&occurrence)?
-                || name.is_qualified() && !site_matches_qualifier(store, name, &occurrence)?
-            {
+            if !filter.accepts(&occurrence)? {
                 continue;
+            }
+            if name.is_qualified() {
+                match owners.judge(&occurrence, || hit_rows.source(&file.revision))? {
+                    SiteOwner::Named => {}
+                    SiteOwner::Other => continue,
+                    SiteOwner::Unknown => {
+                        undecided += 1;
+                        continue;
+                    }
+                }
             }
             total += 1;
             let priority = site_tier(
@@ -212,6 +233,7 @@ fn collect_priority_sites(
         sites: priority_sites.into_iter().flatten().collect(),
         total,
         files,
+        undecided,
     })
 }
 
@@ -295,7 +317,12 @@ fn collapse_site_rows(store: &Store, sites: Vec<Site>) -> Result<Vec<crate::resu
 }
 
 /// Coverage keys a `refs` result carries; workspace member coverage copies them.
-pub const REFERENCE_COVERAGE_KEYS: [&str; 2] = ["reference_sites", "reference_files"];
+pub const REFERENCE_COVERAGE_KEYS: [&str; 4] = [
+    "reference_sites",
+    "reference_files",
+    "reference_sites_undecided",
+    "reference_name",
+];
 
 /// `refs T sites in F files` from a `refs` result's coverage: the exact totals,
 /// including any sites counted under [`results::OMITTED_HITS_KEY`].
@@ -303,11 +330,21 @@ pub fn reference_summary(coverage: &serde_json::Value) -> Option<String> {
     let sites = coverage["reference_sites"].as_u64()?;
     let files = coverage["reference_files"].as_u64().unwrap_or(0);
     let plural = |count: u64| if count == 1 { "" } else { "s" };
-    Some(format!(
+    let mut summary = format!(
         "refs {sites} site{} in {files} file{}",
         plural(sites),
         plural(files)
-    ))
+    );
+    if let (Some(undecided), Some(name)) = (
+        coverage["reference_sites_undecided"].as_u64(),
+        coverage["reference_name"].as_str(),
+    ) {
+        summary.push_str(&format!(
+            ", {undecided} unresolved `{name}` site{} left out: `refs {name}`",
+            plural(undecided)
+        ));
+    }
+    Some(summary)
 }
 
 /// Occurrences on one line collapse only when role and resolution agree.
@@ -354,25 +391,6 @@ fn site_tier(role: &str, path: &str, in_test_module: bool, target_kind: Option<&
     } else {
         1
     }
-}
-
-/// A qualified `refs A::b` keeps sites whose target or a candidate is `b` owned by `A`.
-fn site_matches_qualifier(
-    store: &Store,
-    name: &QualifiedName,
-    site: &OccurrenceSite,
-) -> Result<bool> {
-    for id in site.target.iter().chain(site.candidates.iter()) {
-        let (path, container): (String, Option<String>) = store.conn.query_row(
-            "SELECT f.path,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        if name.matches(&path, container.as_deref()).is_some() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

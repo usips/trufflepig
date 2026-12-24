@@ -163,6 +163,7 @@ impl FinalRerank<'_> {
         let prior = PathPrior::for_query(self.query);
         let policy = FusionPolicy {
             lane_weights: true,
+            any_term_weight: 1.0,
             identifier_tier: ConceptQuery::parse(text).identifier.is_some(),
             prior: &prior,
             prior_from_lane: 0,

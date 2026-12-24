@@ -49,6 +49,51 @@ pub(super) fn provider_dispatches(
     }
 }
 
+/// Binds this process to `library`. `ort` panics, and poisons its global state for
+/// both model threads, when a first load fails, so an unloadable library is
+/// refused before `ort` sees it.
+fn initialize_runtime(library: &Path) -> Result<()> {
+    require_loadable(library)?;
+    ort::init_from(library)
+        .map_err(|error| {
+            SemanticError::msg(format!(
+                "ONNX Runtime rejected {}: {error}",
+                library.display()
+            ))
+        })?
+        .commit();
+    Ok(())
+}
+
+#[expect(
+    unsafe_code,
+    reason = "dlopen reports why a shared library cannot load; std has no equivalent"
+)]
+pub(super) fn require_loadable(library: &Path) -> Result<()> {
+    use std::{
+        ffi::{CStr, CString},
+        os::unix::ffi::OsStrExt,
+    };
+    let path = CString::new(library.as_os_str().as_bytes())
+        .map_err(|_| SemanticError::msg("ONNX Runtime path contains a NUL byte"))?;
+    // SAFETY: `path` is a valid NUL-terminated string. `dlerror` returns null or a
+    // string valid until this thread's next `dl*` call, and it is copied at once.
+    // The handle closed is the one just opened.
+    unsafe {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            let reason = libc::dlerror();
+            return Err(SemanticError::msg(if reason.is_null() {
+                format!("{} cannot be loaded", library.display())
+            } else {
+                CStr::from_ptr(reason).to_string_lossy().into_owned()
+            }));
+        }
+        libc::dlclose(handle);
+    }
+    Ok(())
+}
+
 pub(super) fn load_verified_model(
     model_dir: &Path,
     provider: SemanticProviderConfig,
@@ -84,11 +129,8 @@ pub(super) fn load_verified_reranker_with_runtime(
     digests: &mut VerifiedAssetDigests,
 ) -> Result<TextRerank> {
     provider.validate()?;
-    ort::init_from(runtime_library)
-        .with_coded_context(|| {
-            coded!(RerankUnavailable, "cannot load ONNX Runtime shared library")
-        })?
-        .commit();
+    initialize_runtime(runtime_library)
+        .with_coded_context(|| coded!(RerankUnavailable, "cannot start ONNX Runtime"))?;
     let execution_providers = provider_dispatches(provider)?;
     let manifest: serde_json::Value = serde_json::from_str(RERANKER_MANIFEST)?;
     let assets = manifest["assets"]
@@ -163,14 +205,8 @@ pub(super) fn load_verified_model_with_runtime(
     digests: &mut VerifiedAssetDigests,
 ) -> Result<TextEmbedding> {
     provider.validate()?;
-    ort::init_from(runtime_library)
-        .with_coded_context(|| {
-            coded!(
-                SemanticUnavailable,
-                "cannot load ONNX Runtime shared library"
-            )
-        })?
-        .commit();
+    initialize_runtime(runtime_library)
+        .with_coded_context(|| coded!(SemanticUnavailable, "cannot start ONNX Runtime"))?;
     let execution_providers = provider_dispatches(provider)?;
     let manifest: serde_json::Value = serde_json::from_str(MODEL_MANIFEST)?;
     let assets = manifest["assets"]

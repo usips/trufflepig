@@ -10,7 +10,7 @@ wall-clock deadlines do not silently select which lanes contribute. The
 optional [rerank stage](semantic-contract.md#optional-reranking) keeps this
 determinism claim for a fixed model and provider.
 
-`re:<pattern>` searches live files. Path, language, and kind filters apply before
+`re:<pattern>` searches live files, and with `kind:file` matches indexed paths instead. Path, language, and kind filters apply before
 result limits, and every lane and live walk shares one path matcher
 ([`PathFilter`](../crates/tp-index/src/search/path_filter.rs)). Values are percent-encoded like
 indexed paths (`file:café/` and `file:caf%C3%A9/` agree). A bare `%` is encoded as
@@ -21,7 +21,9 @@ root-relative paths it prefixes when some indexed path continues it at `/`,
 (`file:script/host` matches `crates/a/src/script/host.rs`, never `ghost.rs`, and
 `file:src` beside only `src-tauri/` also reaches `crates/a/src/`). Repeated
 `file:` values OR together; `-file:` values exclude paths they match at any
-component start. `map` lists a file's members when its prefix names exactly one
+component start. `*` (any run of characters, `/` included) and `?` (one character) make a value
+a glob that ends at a component end: `file:ui/*.ts` matches `ui/a.ts` and `ui/b/c.ts`, not `ui/a.tsx`.
+`map` lists a file's members when its prefix names exactly one
 indexed file (`map ./src/x.rs`, `map host.rs`), never for a directory prefix.
 An empty `lang:` filters nothing; otherwise
 `lang:` names a recorded language, case-insensitively: `rust`, `typescript`,
@@ -41,19 +43,15 @@ A query with only path, language, or kind filters has no semantic input and skip
 embedding preparation and reranking. Adding free text makes semantic retrieval
 eligible, including `kind:file` queries that rank whole-file regions.
 
-Coverage describes indexed files, parser failures, semantic coverage, and result
-truncation separately. An interrupted or incomplete search cannot claim an
-exhaustive absence of hits. An empty complete search is successful; unavailable
-lanes and stale source are explicit responses. A live `re:` scan interrupted by
-deadline or cancellation returns `timed_out`, reports an incomplete scan and the
-number of partial hits discarded, and never returns partial hits as a successful
-result. A completed scan preserves its hits, but persistence still obeys the
-original query deadline. An empty filtered search adds
-`filter_diagnosis` to coverage: how many indexed paths each `file:` value
-matched, with up to three nearest paths by name when it matched none,
-`lang:X matched 0 files`, and whether the filters only fail together or
-`-file:` excluded every match. Workspace lines pages name the members sharing
-each explanation.
+Coverage describes indexed files, parser failures, semantic coverage, and result truncation separately. An
+interrupted or incomplete search cannot claim an exhaustive absence of hits. An empty complete search is
+successful; unavailable lanes and stale source are explicit responses. A live `re:` scan stopped by its
+deadline returns the hits it found as a partial page; see [live regex
+search](ranking-contract.md#live-regex-search). An empty filtered search adds `filter_diagnosis` to coverage:
+how many indexed paths each `file:` value matched, with up to three nearest paths by name when it matched
+none, `lang:X matched 0 files`, and whether the filters only fail together or `-file:` excluded every match. A
+complete search without hits also [names what would find something](ranking-contract.md#empty-answers).
+Workspace lines pages name the members sharing each explanation.
 
 ## Immutable handles and pagination
 
@@ -97,7 +95,9 @@ rather than guessed.
 Only the current graph is retained. `ctx <handle>` requires the handle's index
 generation and source revision to match the current graph; otherwise return
 `stale_result`. The agent
-obtains current graph handles with a fresh search. `refs` exposes occurrence
+obtains current graph handles with a fresh search. `refs A::b` keeps sites whose target or candidate `A`
+owns and unresolved sites that write `A` directly before `b`; `reference_sites_undecided` counts the
+unresolved rest, which the summary names with `refs b`. `refs` exposes occurrence
 evidence and resolver provenance as described in the
 [language contract](language-contract.md).
 
@@ -181,8 +181,8 @@ selected cache, and observes shared file, byte, fact, walk, hit, and deadline
 limits. Extraction stops at three quarters of the remaining deadline; a walk,
 read, or extraction limit returns hits found so far with `complete: false`,
 `current_source.limit`, and up to five `PATH (REASON)` entries in
-`unsearched_paths` (JSON only; `lines` summaries give counts and kinds). Live regex deadlines return
-`timed_out` and discard partial hits. Partial pages carry a `hint` and, when a
+`unsearched_paths` (JSON only; `lines` summaries give counts and kinds). Live regex deadlines keep their
+hits as a partial page. Partial pages carry a `hint` and, when a
 narrower scope exists, a `next_step` command. Read/walk failures, hit caps, and
 oversized text files (>2 MiB passing prefilter or >16 MiB unread) stay incomplete
 and name their reason (`source_failures`, `hit_cap`, `oversized`); binary files

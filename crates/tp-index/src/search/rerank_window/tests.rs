@@ -7,6 +7,7 @@ use tp_runtime::query_deadline::QueryDeadline;
 const NEUTRAL: &PathPrior = &PathPrior::neutral();
 const UNTIERED: FusionPolicy = FusionPolicy {
     lane_weights: true,
+    any_term_weight: 1.0,
     identifier_tier: false,
     prior: NEUTRAL,
     prior_from_lane: 0,
@@ -298,6 +299,7 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
     let prior = PathPrior::neutral();
     let policy = FusionPolicy {
         lane_weights: true,
+        any_term_weight: 1.0,
         identifier_tier: true,
         prior: &prior,
         prior_from_lane: 0,

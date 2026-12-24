@@ -31,6 +31,11 @@ impl<'conn> HitRowReader<'conn> {
         })
     }
 
+    /// Source bytes of `revision`, reused while it repeats.
+    pub(super) fn source(&mut self, revision: &str) -> rusqlite::Result<&[u8]> {
+        self.contents.read(revision).map_err(as_sqlite)
+    }
+
     pub(super) fn read(&mut self, row: &Row<'_>) -> rusqlite::Result<Hit> {
         self.hit(&HitColumns {
             path: row.get_ref(0)?.as_str()?,
@@ -46,7 +51,7 @@ impl<'conn> HitRowReader<'conn> {
 
     pub(super) fn hit(&mut self, columns: &HitColumns<'_>) -> rusqlite::Result<Hit> {
         let HitColumns { start, end, .. } = *columns;
-        let bytes = self.contents.read(columns.revision).map_err(as_sqlite)?;
+        let bytes = self.source(columns.revision)?;
         let (start_line, end_line) = source::line_span(bytes, start, end);
         let (name, kind) = (columns.name, columns.kind);
         Ok(

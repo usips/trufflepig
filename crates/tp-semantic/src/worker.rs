@@ -35,6 +35,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tp_runtime::background_process::{
@@ -137,6 +138,44 @@ fn start_worker(cache_identity: &Path, config: &InferenceConfig, cache: &Path) -
         cache,
     )?;
     Ok(())
+}
+
+/// Shortest time between two workers that [`warm`] starts in one process. A
+/// worker that cannot stay up must not be started again on every call.
+const WARM_START_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Tells the shared worker that an agent is at work, starting one if none runs.
+/// It does not wait for the models or for a reply.
+pub fn warm(cache_identity: &Path) -> Result<()> {
+    static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
+    if !cfg!(feature = "semantic") {
+        let _ = cache_identity;
+        return Err(crate::unavailable());
+    }
+    let config = InferenceConfig::load()?;
+    if config.model_dir.is_none() && !config.rerank_enabled() {
+        return Ok(());
+    }
+    let cache = worker_cache_dir()?;
+    let deadline = Instant::now() + CONTROL_DEADLINE;
+    let mut stream = match connect(&cache, deadline) {
+        Ok(stream) => stream,
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                || error.kind() == ErrorKind::ConnectionRefused =>
+        {
+            let mut last_start = LAST_START.lock().unwrap_or_else(PoisonError::into_inner);
+            if last_start.is_none_or(|started| started.elapsed() >= WARM_START_INTERVAL) {
+                *last_start = Some(Instant::now());
+                start_worker(cache_identity, &config, &cache)?;
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    configure_io(&stream, deadline)?;
+    let request = WorkerRequest::new(&config, WorkerCommand::Warm);
+    protocol::write_request_with_deadline(&mut stream, &request, deadline)
 }
 
 /// Return worker state without opening its model.

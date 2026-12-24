@@ -1,4 +1,6 @@
-//! Verify published-index candidates against bounded current-source snapshots.
+//! Verify every published-index candidate against current source bytes.
+mod source_checks;
+
 use super::{
     LiteralPrefilter, Query, reference_target_name, refs_current_file,
     refs_requires_cross_file_resolution, search_current_file, semantic_representative,
@@ -9,14 +11,15 @@ use crate::{
     source,
     store::Store,
 };
+use source_checks::SourceChecks;
 use std::collections::{HashMap, HashSet};
 use tp_extract::Extraction;
 use tp_kernel::coded_error::{CodeDetail, CodedFailure, ErrorCode};
-use tp_kernel::{identity::ContentRevision, path_codec::decode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
-const MAX_CHECKED_FILES: usize = 128;
 const MAX_REEXTRACTED_FILES: usize = 64;
+/// Hits that fill an ordinary first page.
+const FIRST_PAGE_HITS: usize = 20;
 const UNSEARCHED_PATH_SAMPLE: usize = 5;
 
 /// Replaces stale candidates in rank order without changing the published index.
@@ -57,28 +60,29 @@ fn recheck_with_current_search(
         &QueryDeadline,
     ) -> Result<(Vec<Hit>, bool)>,
 ) -> Result<()> {
-    let mut checked = HashSet::with_capacity(hits.len().min(MAX_CHECKED_FILES));
+    let sources = SourceChecks::run(store, hits, deadline)?;
     let mut replacements: HashMap<String, Vec<Hit>> =
         HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
     let mut unverified = UnverifiedPaths::default();
     let mut reextracted = 0;
+    let mut kept = 0;
     let mut semantic_unverified = 0;
+    let mut seen = HashSet::with_capacity(hits.len());
     for hit in hits.iter() {
         check_recheck_deadline(deadline)?;
-        let Some(revision) = hit.revision() else {
+        if !seen.insert(hit.path.as_ref()) {
+            continue;
+        }
+        let Some(bytes) =
+            sources.changed_source(store, hit.path.as_ref(), &mut replacements, &mut unverified)
+        else {
+            let path = hit.path.as_ref();
+            kept +=
+                usize::from(!replacements.contains_key(path) && !unverified.paths.contains(path));
             continue;
         };
-        let Some(bytes) = load_changed_source(
-            store,
-            hit.path.as_ref(),
-            revision,
-            &mut checked,
-            &mut replacements,
-            &mut unverified,
-        ) else {
-            continue;
-        };
-        if reextracted == MAX_REEXTRACTED_FILES {
+        // Past the cap, keep going only while the first page still has room.
+        if reextracted >= MAX_REEXTRACTED_FILES && kept >= FIRST_PAGE_HITS {
             unverified.record(hit.path.as_ref(), "recheck_cap");
             continue;
         }
@@ -98,6 +102,7 @@ fn recheck_with_current_search(
                         current.push(candidate);
                     }
                 }
+                kept += current.len();
                 Ok((current, incomplete))
             });
         record_reextract_outcome(
@@ -122,6 +127,8 @@ fn recheck_with_current_search(
             serde_json::json!({"status":"unverified", "files":semantic_unverified});
         coverage["semantic_status"] = "partial".into();
     }
+    // A hit no read confirmed gives its place to the next candidate; coverage names it.
+    hits.retain(|hit| !unverified.paths.contains(hit.path.as_ref()));
     apply_hit_replacements(hits, replacements, &unverified.paths);
     Ok(())
 }
@@ -171,24 +178,20 @@ fn recheck_references_with_current(
     }
     let cross_file = refs_requires_cross_file_resolution(query);
     let mut prefilter = LiteralPrefilter::for_name(reference_target_name(query));
-    let mut checked = HashSet::with_capacity(hits.len().min(MAX_CHECKED_FILES));
+    let sources = SourceChecks::run(store, hits, deadline)?;
     let mut replacements: HashMap<String, Vec<Hit>> =
         HashMap::with_capacity(MAX_REEXTRACTED_FILES.min(hits.len()));
     let mut unverified = UnverifiedPaths::default();
     let mut reextracted = 0;
+    let mut seen = HashSet::with_capacity(hits.len());
     for hit in hits.iter() {
         check_recheck_deadline(deadline)?;
-        let Some(revision) = hit.revision() else {
+        if !seen.insert(hit.path.as_ref()) {
             continue;
-        };
-        let Some(bytes) = load_changed_source(
-            store,
-            hit.path.as_ref(),
-            revision,
-            &mut checked,
-            &mut replacements,
-            &mut unverified,
-        ) else {
+        }
+        let Some(bytes) =
+            sources.changed_source(store, hit.path.as_ref(), &mut replacements, &mut unverified)
+        else {
             continue;
         };
         if let Some(prefilter) = prefilter.as_mut()
@@ -261,49 +264,6 @@ fn check_recheck_deadline(deadline: &QueryDeadline) -> Result<()> {
             .into());
     }
     Ok(())
-}
-
-fn load_changed_source<'a>(
-    store: &Store,
-    path: &'a str,
-    revision: &str,
-    checked: &mut HashSet<&'a str>,
-    replacements: &mut HashMap<String, Vec<Hit>>,
-    unverified: &mut UnverifiedPaths,
-) -> Option<Vec<u8>> {
-    if !checked.insert(path) {
-        return None;
-    }
-    if checked.len() > MAX_CHECKED_FILES {
-        unverified.record(path, "check_cap");
-        return None;
-    }
-    let read = decode_path(path)
-        .map_err(IndexError::from)
-        .and_then(|decoded| source::read_contained(&store.root, &decoded, source::MAX_READ_BYTES));
-    let bytes = match read {
-        Ok(bytes) => bytes,
-        Err(error) if missing(&error) => {
-            replacements.insert(path.to_owned(), Vec::new());
-            return None;
-        }
-        Err(error) if ErrorCode::SourceExcluded.matches(&error) => {
-            unverified.record(path, "oversized");
-            return None;
-        }
-        Err(_) => {
-            unverified.record(path, "read_error");
-            return None;
-        }
-    };
-    if ContentRevision::of(&bytes).to_string() == revision {
-        return None;
-    }
-    if bytes.contains(&0) {
-        unverified.record(path, "binary");
-        return None;
-    }
-    Some(bytes)
 }
 
 fn record_reextract_outcome(
