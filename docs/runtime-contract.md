@@ -107,7 +107,8 @@ Root widths are 1/2/1; regex and maintenance refusals keep their limits and neve
 One maintenance thread (`src/daemon/reconciler.rs`) watches non-pruned directories
 (skipping `.git`, `target`, `node_modules`, `.trufflepig`, `.worktrees`, and nested repos,
 capped at 4,096 watches before falling back to polling), reconciles on watch events and
-periodically, trims allocator pages after reconcile, drains the spool, and runs publication probes.
+periodically, trims allocator pages after reconcile, drains the spool, and runs publication probes. It and the
+accept loop block when idle; file events, spooled requests, connections, and stops wake them (`src/daemon/server/daemon_wake.rs`).
 Workers spawn lazily per lane up to their configured widths, and idle root daemons (15 min
 default, `TRUFFLEPIG_ROOT_IDLE_SECS`) and coordinators (30 min, `TRUFFLEPIG_COORDINATOR_IDLE_SECS`)
 exit cleanly once no request or background preparation is active; the next query respawns them

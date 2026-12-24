@@ -177,3 +177,15 @@ pub fn backlog_zero_listener(path: &Path) -> UnixListener {
     assert_eq!(listening, 0, "{}", io::Error::last_os_error());
     UnixListener::from(descriptor)
 }
+
+/// Closes a listener as its process's death would, leaving any socket path.
+/// Dropping it is not enough in a test binary: a child another test is
+/// spawning holds a copy of every descriptor until it execs, close-on-exec or
+/// not, and that copy keeps accepting. Shutdown reaches the shared socket.
+#[expect(unsafe_code, reason = "std exposes no shutdown for listeners")]
+pub fn abandon_listener(listener: impl Into<OwnedFd>) {
+    let descriptor = listener.into();
+    // SAFETY: descriptor is a live socket and shutdown takes no pointers.
+    let result = unsafe { libc::shutdown(descriptor.as_raw_fd(), libc::SHUT_RDWR) };
+    assert_eq!(result, 0, "{}", io::Error::last_os_error());
+}
