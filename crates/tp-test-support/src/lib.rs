@@ -125,21 +125,6 @@ pub fn env_lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Optio
     }
 }
 
-/// Writes enough Rust sources under `root` that reconciling them outlasts a
-/// 100 ms query budget, plus one file defining `pub fn NAME`.
-pub fn write_slow_reconcile_fixture(root: &Path, name: &str) {
-    let mut body = String::with_capacity(64 * 48);
-    for item in 0..64 {
-        body.push_str(&format!(
-            "pub fn filler_{item}(value: u8) -> u8 {{ value + {item} }}\n"
-        ));
-    }
-    for file in 0..48 {
-        std::fs::write(root.join(format!("filler_{file}.rs")), &body).unwrap();
-    }
-    std::fs::write(root.join("target.rs"), format!("pub fn {name}() {{}}\n")).unwrap();
-}
-
 /// A listening Unix socket with a zero backlog so a second connect stalls.
 #[expect(
     unsafe_code,

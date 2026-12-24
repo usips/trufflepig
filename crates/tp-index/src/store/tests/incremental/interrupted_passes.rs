@@ -8,6 +8,7 @@ use crate::store::{Store, is_index_warming};
 use rusqlite::params;
 use std::time::Duration;
 use tp_extract::{Extraction, ExtractionStatus, SourceLanguage};
+use tp_kernel::coded_error::{ErrorChain, ErrorCode};
 use tp_runtime::query_deadline::QueryDeadline;
 
 fn published() -> Tree {
@@ -72,6 +73,40 @@ fn assert_like_a_rebuild(tree: &Tree) {
     let mut rebuilt = Store::open(&tree.store.root, &cache).unwrap();
     rebuilt.index().unwrap();
     assert_eq!(index_difference(&tree.store.conn, &rebuilt.conn), None);
+}
+
+#[test]
+fn a_pass_that_runs_out_of_time_preserves_the_previous_publication() {
+    let before_any_work = (Duration::ZERO, None);
+    let after_one_new_file = (Duration::from_secs(30), Some(1));
+    for (budget, saves) in [before_any_work, after_one_new_file] {
+        let mut tree = published();
+        let generation = tree.generation();
+        let coverage = serde_json::to_value(tree.store.coverage().unwrap()).unwrap();
+        tree.write("later_a.rs", "pub fn later_a() {}\n");
+        tree.write("later_b.rs", "pub fn later_b() {}\n");
+
+        let root = tree.store.root.clone();
+        let cache = tree.store.cache.clone();
+        let mut store = Store::open_for_reconcile(&root, &cache, QueryDeadline::start()).unwrap();
+        TEST_SAVE_BUDGET.set(saves);
+        let slice = store.index_until(QueryDeadline::after(budget));
+        TEST_SAVE_BUDGET.set(None);
+        let error = slice.unwrap_err();
+        assert!(
+            ErrorCode::TimedOut.matches(&error),
+            "{}",
+            ErrorChain(&error)
+        );
+        drop(store);
+
+        let read = Store::open_read(&root, &cache, QueryDeadline::start()).unwrap();
+        assert_eq!(read.generation().unwrap(), generation);
+        assert_eq!(
+            serde_json::to_value(read.coverage().unwrap()).unwrap(),
+            coverage
+        );
+    }
 }
 
 #[test]
