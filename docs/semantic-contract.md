@@ -143,9 +143,10 @@ attach to a replacement occurrence.
 Every actual inference call accepts at most 8 inputs and 8,192 padded tokens;
 each input is bounded at 4,096 model tokens. Excessive inputs fail explicitly.
 Worker admission also bounds queued input bytes and serialized requests.
-Semantic retrieval has a 500 ms query deadline. A timeout, pending vector,
-missing asset, provider failure, or unavailable worker returns lexical and
-structural results with an explicit semantic status and coverage issue.
+Semantic retrieval has a 500 ms query deadline. A request's own deadline starts once the process has hashed its
+binary for the handshake; the overall query deadline covers that too. A timeout, pending vector, missing asset,
+provider failure, or unavailable worker returns lexical and structural results with an explicit semantic status
+and coverage issue.
 
 No dimension truncation, quantization, ANN, or machine-wide hard memory cap is part
 of this contract; the [rerank stage](#optional-reranking) is opt-in and separate from

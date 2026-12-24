@@ -85,6 +85,7 @@ pub enum WorkerReply {
     Error { message: String },
 }
 
+#[cfg(test)]
 impl WorkerRequest {
     pub fn new(config: &InferenceConfig, command: WorkerCommand) -> Self {
         Self {
