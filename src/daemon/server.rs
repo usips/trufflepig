@@ -126,6 +126,10 @@ impl ServerState {
         self.wake.wake_maintenance();
         self.wake.wake_ingress();
     }
+    /// Pauses maintenance for `limit`, ending early only for a stop.
+    pub(super) fn wait_unless_stopped(&self, limit: Duration) {
+        self.wake.wait_until_stopped(limit, || self.stopping());
+    }
     pub(super) fn touch(&self) {
         let elapsed = self
             .started_at
