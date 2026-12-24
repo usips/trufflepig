@@ -3,9 +3,10 @@
 //! a run; a failure prints its smallest sequence.
 use super::Tree;
 use super::canonical_index::index_difference;
-use super::edit_model::{Edit, EditGenerator, apply, simpler};
+use super::edit_model::{Edit, EditGenerator, PathSlot, apply, fitting_tree, simpler};
 use super::edit_shrink::shrink;
 use crate::store::Store;
+use crate::store::scan::{ScopeRule, TEST_DISABLED_RULE};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -106,4 +107,36 @@ fn random_edits_match_full_rebuilds() {
         .filter(|fact| !facts.contains(**fact))
         .collect();
     assert!(missing.is_empty(), "no edit produced {missing:?}");
+}
+
+/// A single edit whose effect on unchanged files only `rule` announces.
+fn edit_needing(rule: ScopeRule) -> Edit {
+    match rule {
+        ScopeRule::PhpSet => Edit::Delete(PathSlot::of("php/Base.php")),
+        ScopeRule::ModulePaths => Edit::Delete(PathSlot::of("web/a.ts")),
+        ScopeRule::ModuleConfigs => Edit::Delete(PathSlot::of("lua/.luaurc")),
+        ScopeRule::RojoProject => Edit::Write {
+            slot: PathSlot::of("default.project.json"),
+            variant: 2,
+        },
+    }
+}
+
+#[test]
+fn every_scope_rule_is_needed() {
+    for rule in [
+        ScopeRule::PhpSet,
+        ScopeRule::ModulePaths,
+        ScopeRule::ModuleConfigs,
+        ScopeRule::RojoProject,
+    ] {
+        let mut edits = fitting_tree();
+        edits.extend([Edit::Publish, edit_needing(rule)]);
+        let difference = || first_difference(&edits, true, &mut BTreeSet::new());
+        assert_eq!(difference(), None, "{rule:?} enabled");
+        TEST_DISABLED_RULE.set(Some(rule));
+        let missed = difference();
+        TEST_DISABLED_RULE.set(None);
+        assert!(missed.is_some(), "nothing notices the loss of {rule:?}");
+    }
 }

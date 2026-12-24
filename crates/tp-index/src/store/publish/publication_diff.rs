@@ -27,6 +27,8 @@ pub(super) struct StagedFile {
     pub(super) stat: [Option<i64>; 5],
     /// Bytes, extraction cache rows, and regions were staged for this file.
     pub(super) restaged: bool,
+    /// The pass staged no facts for this file, because its rows cannot change.
+    pub(super) standing: bool,
     /// The existing live id, or a fresh one for an added path.
     pub(super) live_id: i64,
     pub(super) previous: Option<LiveFile>,
@@ -46,17 +48,18 @@ impl StagedFile {
 
     /// Whether the live rows extracted from this file still stand.
     pub(super) fn facts_stand(&self) -> bool {
-        !self.restaged
-            && self
-                .previous
-                .as_ref()
-                .is_some_and(|live| live.revision == self.revision && live.facts_id.is_some())
+        self.standing
+            || !self.restaged
+                && self
+                    .previous
+                    .as_ref()
+                    .is_some_and(|live| live.revision == self.revision && live.facts_id.is_some())
     }
 
     /// Whether resolvers may add definitions to this file: XenForo metadata is
     /// text, and only PHP and path rows are rewritten elsewhere.
     pub(super) fn takes_synthetic_definitions(&self) -> bool {
-        self.language == "text" && self.revision.is_some()
+        !self.standing && self.language == "text" && self.revision.is_some()
     }
 }
 
@@ -72,6 +75,15 @@ impl PublicationDiff {
     /// Whether the live index held no files before this publication.
     pub(super) fn is_first_load(&self) -> bool {
         self.removed.is_empty() && self.files.iter().all(|file| file.previous.is_none())
+    }
+
+    /// Live rows of removed files and of files staged with their facts, whose
+    /// shared blobs may have lost their last user.
+    pub(super) fn superseded(&self) -> impl Iterator<Item = &LiveFile> {
+        let staged = self.files.iter().filter(|file| !file.standing);
+        staged
+            .filter_map(|file| file.previous.as_ref())
+            .chain(&self.removed)
     }
 
     /// The live id of a staged definition: its file changes, its ordinal stands.
@@ -123,8 +135,9 @@ fn pair_files(conn: &Connection) -> Result<(Vec<StagedFile>, Vec<LiveFile>)> {
     }
     let mut statement = conn.prepare(
         "SELECT f.id,f.path,f.revision,f.language,f.status,f.bytes,f.stat_size,f.stat_mtime_ns,f.stat_ctime_ns,
-                f.stat_inode,f.stat_device,r.file_id IS NOT NULL
-         FROM staged.files f LEFT JOIN staged.restaged r ON r.file_id=f.id ORDER BY f.id",
+                f.stat_inode,f.stat_device,r.file_id IS NOT NULL,s.file_id IS NOT NULL
+         FROM staged.files f LEFT JOIN staged.restaged r ON r.file_id=f.id
+         LEFT JOIN staged.standing s ON s.file_id=f.id ORDER BY f.id",
     )?;
     let mut rows = statement.query([])?;
     let mut files = Vec::with_capacity(live.len() + 16);
@@ -147,6 +160,7 @@ fn pair_files(conn: &Connection) -> Result<(Vec<StagedFile>, Vec<LiveFile>)> {
             bytes: row.get(5)?,
             stat: stat_columns(row, 6)?,
             restaged: row.get(11)?,
+            standing: row.get(12)?,
             live_id,
             previous,
         });

@@ -53,6 +53,11 @@ impl fmt::Debug for PathSlot {
 }
 
 impl PathSlot {
+    pub(super) fn of(path: &str) -> Self {
+        let slot = PATHS.iter().position(|known| *known == path);
+        Self(slot.expect("a path of the tree") as u8)
+    }
+
     fn path(self) -> &'static str {
         PATHS[usize::from(self.0)]
     }
@@ -91,6 +96,16 @@ pub(super) enum Edit {
     ToggleIgnore(PathSlot),
     /// Ends a batch: index incrementally and compare with a rebuild.
     Publish,
+}
+
+/// Every file in the variant that fits the others.
+pub(super) fn fitting_tree() -> Vec<Edit> {
+    (0..PATHS.len() as u8)
+        .map(|slot| Edit::Write {
+            slot: PathSlot(slot),
+            variant: 0,
+        })
+        .collect()
 }
 
 /// SplitMix64: a seed names one sequence on every platform.

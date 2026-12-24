@@ -29,10 +29,10 @@ occurrences. Pages maximize file references before adding optional symbol names.
 1. Reconcile the working tree, including untracked eligible files. A file whose recorded [stat](index-storage-contract.md#unchanged-files)
    still matches keeps its published revision unread; content hashing establishes every other revision.
 2. Read changed files into bounded buffers; a tree matching the publication stages nothing.
-   Otherwise one worker stages the complete current file set, reusing durable extraction only
-   when path, revision, source status, byte length, and extraction version match; cancelled
-   extraction is retried. Resource bounds and failures remain visible.
-3. Build the staged symbol universe and recompute relationship resolution,
+   Otherwise one worker stages every file its changes can reach ([update scope](index-storage-contract.md#update-scope)),
+   reusing durable extraction only when path, revision, source status, byte length, and extraction version
+   match; cancelled extraction is retried. Resource bounds and failures remain visible.
+3. Resolve modules and PHP inheritance over the staged files,
    including references in unchanged callers whose targets changed.
 4. Publish the rows of added, removed, and differing files in one transaction
    ([diff publication](index-storage-contract.md#publication-storage)), then advance the generation.
@@ -151,8 +151,8 @@ filters cache events; the indexing walk prunes ignored/build directories, which 
 
 Reconciliation observes ignore rules and relevant configuration/include bytes; module
 candidate resolution runs against the staged files. Cached facts follow the [extraction
-cache identity](index-storage-contract.md#extraction-cache-identity). Each staged pass
-re-resolves [every module and PHP reference](index-storage-contract.md#cross-file-resolution);
+cache identity](index-storage-contract.md#extraction-cache-identity). A pass re-resolves the module
+and PHP references [its changes can reach](index-storage-contract.md#update-scope);
 [reads derive](index-storage-contract.md#occurrence-reads) global name candidates.
 
 Keep only the current graph. `refs`, `ctx`, and `map` expose structural facts;

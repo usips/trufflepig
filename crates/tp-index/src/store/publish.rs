@@ -10,7 +10,7 @@ mod stored_blobs;
 pub(super) use observation_journal::{create_journal, observations_since};
 
 use super::interning::prune_interned;
-use super::{Coverage, Publication, regions};
+use super::{Coverage, Publication, published_contract, regions};
 use crate::index_error::{IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -70,6 +70,11 @@ fn publish_attached(
     )?;
     set_meta(&transaction, "fingerprint", fingerprint)?;
     set_meta(&transaction, "regions_contract", &regions::contract())?;
+    set_meta(
+        &transaction,
+        "rows_contract",
+        &published_contract::rows_contract(),
+    )?;
     let mut publication = publication.clone();
     publication.capture_completed_ms = timestamp_ms()?.max(publication.capture_started_ms);
     set_meta(
