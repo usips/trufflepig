@@ -140,8 +140,15 @@ fn a_republish_request_lifts_pacing_but_not_the_debounce() {
     let mut schedule = ReconcileSchedule::new(start, RECONCILE_INTERVAL);
     schedule.completed(start, Duration::from_secs(60));
     let asked = start + Duration::from_secs(1);
+    assert_eq!(schedule.pending_wait(asked), None);
     assert!(!schedule.due(asked, true));
+    let paced = schedule.pending_wait(asked).unwrap();
+    assert!(
+        paced > DEBOUNCE,
+        "a paced change needs no debounce-rate polling"
+    );
     schedule.republish_requested(asked);
+    assert!(schedule.pending_wait(asked).unwrap() < DEBOUNCE);
     assert!(!schedule.due(asked + DEBOUNCE / 2, false));
     assert!(schedule.due(asked + DEBOUNCE, false));
 

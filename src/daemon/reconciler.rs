@@ -36,6 +36,8 @@ pub(super) const MAX_DEBOUNCE: Duration = Duration::from_secs(1);
 const PACING_FACTOR: u32 = 3;
 /// Longest pause between passes, so freshness wins once passes are slow.
 pub(super) const MAX_PACING: Duration = Duration::from_secs(10);
+/// Longest sleep while a paced change waits, so a republish request is seen soon.
+const PACED_WAIT: Duration = Duration::from_millis(100);
 /// Pause between maintenance ticks while a change waits out its debounce, or
 /// while the spool cannot be watched.
 const MAINTENANCE_TICK: Duration = Duration::from_millis(20);
@@ -80,9 +82,12 @@ impl ReconcileSchedule {
             && (settled(self.latest_event, DEBOUNCE) || settled(self.first_event, MAX_DEBOUNCE))
     }
 
-    /// Whether a change is waiting for its debounce.
-    fn change_pending(&self) -> bool {
-        self.first_event.is_some()
+    /// How long to sleep while a change waits for its debounce or for pacing;
+    /// `None` when no change is pending.
+    pub(super) fn pending_wait(&self, now: Instant) -> Option<Duration> {
+        self.first_event?;
+        let paced = self.paced_until.saturating_duration_since(now);
+        Some(paced.clamp(MAINTENANCE_TICK, PACED_WAIT))
     }
 
     /// Lifts pacing for a reader waiting on a republish, which also proves the
@@ -428,11 +433,10 @@ pub(super) fn run<H: DaemonHandler>(
             state.stop();
             return;
         }
-        if schedule.change_pending() {
+        match schedule.pending_wait(Instant::now()) {
             // Not wakeable: an event storm must not turn the debounce into a spin.
-            std::thread::sleep(MAINTENANCE_TICK);
-        } else {
-            state.wake.wait_maintenance(idle_wait);
+            Some(wait) => std::thread::sleep(wait),
+            None => state.wake.wait_maintenance(idle_wait),
         }
     }
 }
