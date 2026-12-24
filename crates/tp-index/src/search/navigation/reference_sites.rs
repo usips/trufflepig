@@ -1,6 +1,7 @@
 //! `refs NAME [file:P] [lang:L] [kind:K]`: occurrence sites ordered declaration
 //! first, then other non-test sites, imports, and test sites, each tier in path
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
+mod call_receiver;
 mod owner_reach;
 mod site_owner;
 

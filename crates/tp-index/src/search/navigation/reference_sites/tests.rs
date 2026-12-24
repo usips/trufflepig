@@ -1,3 +1,4 @@
+mod call_receivers;
 mod luau_members;
 mod owner_reach;
 mod paging_tests;

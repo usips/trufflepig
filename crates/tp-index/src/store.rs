@@ -56,7 +56,9 @@ pub use file_facts::{FileOccurrence, file_occurrences};
 pub use index_checkpoint::{
     IndexProgress, IndexProgressPhase, read_index_progress, sweep_stale_stages,
 };
-pub(crate) use occurrence_lookup::{NamedFile, OccurrenceLookup, OccurrenceSite};
+pub(crate) use occurrence_lookup::{
+    GLOBAL_CANDIDATES, NamedFile, OccurrenceLookup, OccurrenceSite,
+};
 pub use read_access::{
     is_index_cannot_open, is_index_warming, is_index_writer_active, needs_full_build,
 };

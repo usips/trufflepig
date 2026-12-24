@@ -49,7 +49,10 @@ return `stale_source` if the file changes.
 Sites are occurrences named `NAME`, reported as resolved, candidate, or
 unresolved. `kind:` matches the occurrence role (`call`, `declaration`,
 `import`, ...) or the kind of its resolved or candidate target; `refs A::b`
-keeps sites whose target or a candidate is owned by `A`. Rows order the
+keeps sites whose target or a candidate is owned by `A`. A call on a value
+other than the enclosing object (`job.b()`, not `self.b()`) has a type nobody
+resolves: when its candidates are only its own file's definitions, they can name
+`A` but not rule it out, so other owners count it as undecided. Rows order the
 declaration, other code, imports (including `use` bindings), then every test
 site whatever its role, each tier in path order. For `A::b`, sites that resolve
 to `A` or write its name come before all sites that only may refer to it. Sites on one line with the same

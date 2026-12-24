@@ -1,9 +1,9 @@
 //! Decides which unresolved sites of a qualified `refs A::b` belong to `A`.
-use super::owner_reach::OwnerReach;
+use super::{call_receiver::on_value, owner_reach::OwnerReach};
 use crate::{
     index_error::Result,
-    search::qualified_name::QualifiedName,
-    store::{NamedFile, OccurrenceSite, Store},
+    search::qualified_name::{QualifiedName, owner_name},
+    store::{GLOBAL_CANDIDATES, NamedFile, OccurrenceSite, Store},
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -48,7 +48,7 @@ impl<'a> SiteOwners<'a> {
         site: &OccurrenceSite,
         source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
     ) -> Result<SiteOwner> {
-        let owner = self.judge_site(site, source)?;
+        let owner = self.judge_site(&file.language, site, source)?;
         if owner != SiteOwner::Unknown {
             return Ok(owner);
         }
@@ -65,6 +65,7 @@ impl<'a> SiteOwners<'a> {
 
     fn judge_site<'s>(
         &mut self,
+        language: &str,
         site: &OccurrenceSite,
         source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
     ) -> Result<SiteOwner> {
@@ -76,10 +77,9 @@ impl<'a> SiteOwners<'a> {
             });
         }
         let (source, start) = (source()?, site.start as usize);
-        // PHP lists only the calling file's definitions, so for a value of unknown
-        // type a list can name an owner but not rule one out.
-        let php_value = site.provenance.starts_with("php_call") && on_php_value(source, start);
-        let written = written_owner(source, start).filter(|_| !php_value);
+        let value = site.role == "call" && on_value(language, source, start);
+        // PHP writes `$class::b()` for a class held in a variable, whose name is no owner.
+        let written = written_owner(source, start).filter(|_| !(value && language == "php"));
         if written
             .as_ref()
             .is_some_and(|owner| owner.name == self.name.owner_hint().as_bytes())
@@ -90,7 +90,10 @@ impl<'a> SiteOwners<'a> {
             if self.list_names_owner(&site.candidates)? {
                 return Ok(SiteOwner::Candidate);
             }
-            if !php_value {
+            // A list of the calling file's own definitions cannot rule out an owner
+            // elsewhere when the type of the value is unknown.
+            let whole = site.provenance.ends_with(GLOBAL_CANDIDATES);
+            if whole || !value || self.writes_candidate(written.as_ref(), &site.candidates)? {
                 return Ok(SiteOwner::Other);
             }
         }
@@ -100,6 +103,28 @@ impl<'a> SiteOwners<'a> {
             }
             _ => SiteOwner::Unknown,
         })
+    }
+
+    /// Whether the site writes the owner of a candidate, as `Local.make()` does.
+    fn writes_candidate(
+        &self,
+        written: Option<&WrittenOwner<'_>>,
+        candidates: &[i64],
+    ) -> Result<bool> {
+        let Some(Ok(owner)) = written.map(|owner| std::str::from_utf8(owner.name)) else {
+            return Ok(false);
+        };
+        for &id in candidates {
+            let container: Option<String> = self
+                .store
+                .conn
+                .prepare_cached("SELECT container FROM definitions WHERE id=?1")?
+                .query_row([id], |row| row.get(0))?;
+            if owner_name(container.as_deref()).as_deref() == Some(owner) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn list_names_owner(&mut self, candidates: &Rc<[i64]>) -> Result<bool> {
@@ -147,32 +172,6 @@ fn names_enclosing(owner: &[u8], provenance: &str) -> bool {
     ]
     .iter()
     .any(|keyword| owner == *keyword || php && owner.eq_ignore_ascii_case(keyword))
-}
-
-/// Whether the PHP method name at `start` is called on a value other than `$this`:
-/// `$a->b()`, `a()?->b()` or `$class::b()`.
-pub(super) fn on_php_value(source: &[u8], start: usize) -> bool {
-    let Some(before) = source.get(..start).map(<[u8]>::trim_ascii_end) else {
-        return false;
-    };
-    let (receiver, arrow) = match before.strip_suffix(b"->") {
-        Some(receiver) => (receiver.strip_suffix(b"?").unwrap_or(receiver), true),
-        None => match before.strip_suffix(b"::") {
-            Some(receiver) => (receiver, false),
-            None => return false,
-        },
-    };
-    let receiver = receiver.trim_ascii_end();
-    let name = receiver
-        .iter()
-        .rposition(|&byte| !(byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80))
-        .map_or(0, |index| index + 1);
-    let variable = receiver[..name].ends_with(b"$");
-    if variable && &receiver[name..] == b"this" {
-        return false;
-    }
-    // Before `::`, a bare name is a class; anything else is a value.
-    arrow || variable || name == receiver.len()
 }
 
 /// The identifier written directly before a name.
