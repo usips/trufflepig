@@ -1,6 +1,7 @@
 //! Incremental publication: the stat shortcut, racy timestamps, diff
 //! publication, and equivalence with a full rebuild of the same tree.
 mod canonical_index;
+mod cut_parent_lists;
 mod edit_model;
 mod edit_shrink;
 mod edit_templates;
