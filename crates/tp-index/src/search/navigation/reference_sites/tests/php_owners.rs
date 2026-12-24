@@ -91,3 +91,85 @@ fn a_list_of_exactly_the_limit_is_complete() {
         assert_tally(&store, owner, "run", expected, MAX_CANDIDATES as u64 - 1);
     }
 }
+
+#[test]
+fn a_parent_call_with_a_cut_candidate_list_is_undecided() {
+    // Equal order makes every layer a possible parent of every other. With the caller
+    // and `Base` that is all a lookup visits, so it stops before it reaches `Root`.
+    let layers = MAX_CANDIDATES - 1;
+    let mut files = vec![(
+        "src/XF/Base.php".to_owned(),
+        "<?php namespace XF; class Root { public function run() {} } class Base extends Root {}"
+            .to_owned(),
+    )];
+    let mut xml = String::from("<class_extensions>");
+    for index in 0..layers {
+        let (space, class) = (format!("Addon\\Layer{index:02}"), format!("Impl{index:02}"));
+        files.push((
+            format!("src/addons/Layer{index:02}/{class}.php"),
+            format!(
+                "<?php namespace {space}; class {class} extends XFCP_{class} {{ public function run() {{ parent::run(); }} }}"
+            ),
+        ));
+        xml.push_str(&format!(
+            "<extension from_class=\"XF\\Base\" to_class=\"{space}\\{class}\" active=\"1\" execute_order=\"10\"/>"
+        ));
+    }
+    xml.push_str("</class_extensions>");
+    files.push(("src/addons/Tied/_data/class_extensions.xml".to_owned(), xml));
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_bytes()))
+        .collect();
+    let (_root, _cache, store) = fixture(&files);
+    let cut: i64 = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM occurrence_resolutions r JOIN provenances p ON p.id=r.provenance_id
+             WHERE p.value LIKE 'php_parent_call_candidate%php_candidates_truncated'
+               AND json_array_length(r.candidates)>0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cut, layers as i64, "the fixture must cut every list");
+    let expected = Tally {
+        owned: 1,
+        undecided: layers as u64,
+    };
+    assert_tally(&store, "Root", "run", expected, layers as u64);
+}
+
+#[test]
+fn calls_on_enclosing_class_keywords_are_undecided_without_candidates() {
+    for keyword in ["parent", "self", "static", "PARENT"] {
+        let caller = format!(
+            "<?php\nclass Kid extends Missing {{ function go() {{ {keyword}::boot(); Other::boot(); }} }}\n"
+        );
+        let (_root, _cache, store) = fixture(&[
+            (
+                "base.php",
+                b"<?php\nclass Base { public static function boot() {} }\n",
+            ),
+            ("kid.php", caller.as_bytes()),
+        ]);
+        let expected = Tally {
+            owned: 1,
+            undecided: 1,
+        };
+        assert_tally(&store, "Base", "boot", expected, 1);
+    }
+}
+
+#[test]
+fn a_type_named_like_a_php_keyword_still_owns_its_calls() {
+    let (_root, _cache, store) = fixture(&[(
+        "lib.rs",
+        b"fn go() {\n    Parent::ghost();\n    self::ghost();\n    super::ghost();\n}\n",
+    )]);
+    let expected = Tally {
+        owned: 0,
+        undecided: 2,
+    };
+    assert_tally(&store, "Thing", "ghost", expected, 1);
+}

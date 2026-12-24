@@ -61,7 +61,9 @@ impl<'a> SiteOwners<'a> {
             return self.list_names_owner(&site.candidates).map(owned);
         }
         Ok(match written {
-            Some(owner) if owner.scoped && owner.name != b"Self" => SiteOwner::Other,
+            Some(owner) if owner.scoped && !names_enclosing(owner.name, &site.provenance) => {
+                SiteOwner::Other
+            }
             _ => SiteOwner::Unknown,
         })
     }
@@ -94,6 +96,23 @@ impl<'a> SiteOwners<'a> {
         self.definitions.insert(id, named);
         Ok(named)
     }
+}
+
+/// Whether a written owner is a keyword for whatever surrounds the site, or for its
+/// parent, and so does not say which type or module that is.
+fn names_enclosing(owner: &[u8], provenance: &str) -> bool {
+    // PHP keywords ignore case; elsewhere `Parent` is an ordinary type name.
+    let php = provenance.starts_with("php_");
+    [
+        &b"self"[..],
+        b"Self",
+        b"super",
+        b"crate",
+        b"static",
+        b"parent",
+    ]
+    .iter()
+    .any(|keyword| owner == *keyword || php && owner.eq_ignore_ascii_case(keyword))
 }
 
 /// The identifier written directly before a name.
