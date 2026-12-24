@@ -85,7 +85,7 @@ fn daemon_preserves_unlocked_active_socket_and_recovers_stale_socket() {
     let inode = fs::metadata(&path).unwrap().ino();
     assert!(DaemonSocket::bind(scratch.path(), Root).is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
-    drop(listener);
+    tp_test_support::abandon_listener(listener);
     assert!(DaemonSocket::bind(scratch.path(), Root).is_ok());
 }
 
@@ -123,13 +123,17 @@ fn watcher_ignores_churn_in_pruned_build_and_vcs_trees() {
 }
 
 #[test]
-fn daemon_shutdown_unlocks_inherited_file_description() {
+fn daemon_shutdown_releases_inherited_lock_and_listener() {
     let scratch = scratch();
     let socket = DaemonSocket::bind(scratch.path(), Root).unwrap();
+    // Copies as a child holds them between fork and exec.
     let inherited = socket._lock.try_clone().unwrap();
+    let inherited_listener = socket.listener.try_clone().unwrap();
+    assert!(tp_runtime::daemon_transport::running(scratch.path()));
     drop(socket);
+    assert!(!tp_runtime::daemon_transport::running(scratch.path()));
     let replacement = DaemonSocket::bind(scratch.path(), Root).unwrap();
-    drop(inherited);
+    drop((inherited, inherited_listener));
     assert!(replacement.path.exists());
 }
 

@@ -180,7 +180,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         require_owned_listener(&address).unwrap();
-        drop(listener);
+        tp_test_support::abandon_listener(listener);
         let error = require_owned_listener(&address).unwrap_err();
         assert!(error.to_string().contains("no listener"), "{error}");
     }
