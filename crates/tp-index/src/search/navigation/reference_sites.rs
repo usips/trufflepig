@@ -111,7 +111,7 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     let mut coverage = serde_json::to_value(store.coverage()?)?;
     let paths = query.path.bind(&store.conn)?;
     let CollectedSites {
-        mut sites,
+        sites,
         total,
         files,
         undecided,
@@ -124,7 +124,6 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
         coverage["reference_name"] = name.name.as_str().into();
     }
     results::record_omitted_hits(&mut coverage, total - sites.len());
-    sites.sort_by_key(Site::tier);
     let mut hits = collapse_site_rows(store, sites)?;
     snippets::attach(store, &snippets::preview_terms(&name.name), &mut hits)?;
     if generation > 0 && store.root == store.index_root() {
@@ -155,7 +154,7 @@ fn references_with_limit(store: &Store, query: &Query, max_sites: usize) -> Resu
     })
 }
 
-/// The best `max_sites` sites by tier and path, and the exact size of the full answer.
+/// The best `max_sites` sites by tier, owner evidence and path, and the exact size of the full answer.
 struct CollectedSites {
     sites: Vec<Site>,
     total: usize,
@@ -176,7 +175,7 @@ fn collect_priority_sites(
     let mut hit_rows = HitRowReader::new(store)?;
     let mut owners = SiteOwners::new(store, name);
     let mut undecided = 0usize;
-    let mut priority_sites: [Vec<Site>; 4] = std::array::from_fn(|_| Vec::new());
+    let mut priority_sites: [Vec<Site>; 8] = std::array::from_fn(|_| Vec::new());
     let mut retained = 0usize;
     let mut total = 0usize;
     let mut files = 0usize;
@@ -189,11 +188,13 @@ fn collect_priority_sites(
             if !filter.accepts(&occurrence)? {
                 continue;
             }
+            let mut by_candidate = false;
             if name.is_qualified() {
                 match owners.judge(&file, &occurrence, || {
                     hit_rows.source(&file.path, &file.revision)
                 })? {
                     SiteOwner::Named => {}
+                    SiteOwner::Candidate => by_candidate = true,
                     SiteOwner::Other => continue,
                     SiteOwner::Unknown => {
                         undecided += 1;
@@ -202,12 +203,14 @@ fn collect_priority_sites(
                 }
             }
             total += 1;
-            let priority = site_tier(
+            let tier = site_tier(
                 &occurrence.role,
                 &file.path,
                 occurrence.in_test_module,
                 occurrence.target_kind.as_deref(),
             );
+            // Sites that name the owner precede those that only may.
+            let priority = tier + 4 * u8::from(by_candidate);
             if retained < max_sites {
                 retained += 1;
             } else if let Some(worst) = (usize::from(priority) + 1..priority_sites.len())
@@ -232,8 +235,6 @@ fn collect_priority_sites(
             priority_sites[usize::from(priority)].push(Site {
                 hit,
                 target: occurrence.target,
-                in_test_module: occurrence.in_test_module,
-                target_kind: occurrence.target_kind,
                 candidate_ids: occurrence.candidates,
             });
         }
@@ -370,25 +371,12 @@ struct SiteKey {
 struct Site {
     hit: crate::results::Hit,
     target: Option<i64>,
-    in_test_module: bool,
-    target_kind: Option<Box<str>>,
     /// By path and position, and shared by sites with equal lists.
     candidate_ids: Rc<[i64]>,
 }
 
-impl Site {
-    /// 0 declaration, 1 other code, 2 import, 3 any test site (tests go last
-    /// whatever their role). A `use` binding's declaration counts as an import.
-    fn tier(&self) -> u8 {
-        site_tier(
-            &self.hit.kind,
-            &self.hit.path,
-            self.in_test_module,
-            self.target_kind.as_deref(),
-        )
-    }
-}
-
+/// 0 declaration, 1 other code, 2 import, 3 any test site (tests go last
+/// whatever their role). A `use` binding's declaration counts as an import.
 fn site_tier(role: &str, path: &str, in_test_module: bool, target_kind: Option<&str>) -> u8 {
     let declaration = role == "declaration";
     let imports = role == "import" || declaration && target_kind == Some("import");

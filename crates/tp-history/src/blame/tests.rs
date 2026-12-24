@@ -181,16 +181,19 @@ fn blame_untracked_and_corrupt_publications_are_unavailable() {
         .unwrap_err();
     assert!(error.to_string().contains("untracked path"));
     store.conn.execute("UPDATE contents SET bytes=X'00' WHERE revision=(SELECT revision FROM files WHERE path='a.rs')", []).unwrap();
-    let error = history
-        .blame(
+    let mut blame = || {
+        history.blame(
             &mut store,
             "path:a.rs",
             false,
             None,
             &OutputBudget::new(4000).unwrap(),
         )
-        .unwrap_err();
-    assert!(error.to_string().contains("identity mismatch"));
+    };
+    blame().expect("the unchanged file on disk replaces the damaged bytes");
+    std::fs::write(root.path().join("a.rs"), "fn other() {}\n").unwrap();
+    let error = blame().unwrap_err().to_string();
+    assert!(error.contains("identity mismatch"), "{error}");
 }
 
 #[test]
