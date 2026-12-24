@@ -16,6 +16,9 @@ use std::rc::Rc;
 pub(crate) use extracted_sites::{OccurrenceSite, OccurrenceSpan};
 use extracted_sites::{extracted_sites, is_cut};
 
+/// Ends the provenance of a site whose candidates come from the whole index.
+pub(crate) const GLOBAL_CANDIDATES: &str = ";global_name_candidates";
+
 /// One file that has occurrences of the looked-up name.
 #[derive(Debug)]
 pub(crate) struct NamedFile {
@@ -154,7 +157,7 @@ impl<'conn> OccurrenceLookup<'conn> {
                 let global = self.global_candidates(&file.language)?;
                 site.candidates = global.ids;
                 site.candidates_cut = global.cut;
-                site.provenance = format!("{};global_name_candidates", site.provenance).into();
+                site.provenance = format!("{}{GLOBAL_CANDIDATES}", site.provenance).into();
             }
         }
         sites.sort_unstable_by_key(|site| (site.start, site.ordinal));

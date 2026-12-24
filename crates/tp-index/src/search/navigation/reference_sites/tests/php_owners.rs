@@ -1,5 +1,5 @@
 //! PHP `refs A::b`: every use of `b` is listed, omitted, undecided, or shown to be another class's.
-use super::super::{reference_query, references, references_with_limit, site_owner::on_php_value};
+use super::super::{reference_query, references, references_with_limit};
 use crate::{
     results::{MAX_HITS, omitted_hits},
     search::tests::fixture,
@@ -214,34 +214,4 @@ fn a_call_on_a_value_is_a_candidate_for_its_file_and_undecided_elsewhere() {
         ],
         "one candidate does not resolve a call"
     );
-}
-
-#[test]
-fn php_receivers_are_read_from_the_source() {
-    for text in [
-        "$job->",
-        "$job?->",
-        "$this->job->",
-        "make()->",
-        "(new Job)->",
-        "$jobs[0] -> ",
-        "$class::",
-        "make()::",
-        "$not_this->",
-    ] {
-        assert!(on_php_value(text.as_bytes(), text.len()), "{text}");
-    }
-    for text in [
-        "$this->",
-        "$this?->",
-        "$this::",
-        "Job::",
-        "\\App\\Job::",
-        "self::",
-        "parent::",
-        "",
-        "return ",
-    ] {
-        assert!(!on_php_value(text.as_bytes(), text.len()), "{text}");
-    }
 }

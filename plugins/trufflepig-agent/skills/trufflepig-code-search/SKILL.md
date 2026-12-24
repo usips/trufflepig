@@ -143,7 +143,8 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
 - For an exhaustive list, raise the page size once (`trufflepig-agent -n 100 refs
   NAME`) instead of paging repeatedly; `refs` ends with `refs: T sites in F files`.
   `N hits omitted, narrow with ...` counts matches left out. For `refs A::b`,
-  ``N unresolved `b` sites left out`` may be uses of `A::b`: check them with `refs b`.
+  ``N unresolved `b` sites left out`` counts uses that may or may not be `A`'s, in any
+  language mostly calls like `value.b()` whose type is unknown; `refs b` lists them.
 - Partial coverage or candidate truncation prevents a claim of exhaustive absence.
   `partial (N unsearched)` counts files a search could not read (`--json` samples them);
   a `re:` search that ran out of time keeps the hits it found this way. Semantic/rerank
