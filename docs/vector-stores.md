@@ -29,7 +29,8 @@ The router sweep (`crates/tp-index/src/vector_upkeep.rs`) keeps stores:
 - **Moving.** Vectors in a root's older `embeddings.sqlite` are copied in, and
   preparation does the same before it computes anything. The old file is then emptied in
   place, unless a preparation still holds its lease. One that is damaged or of another
-  layout stays and is reported under `kept`.
+  layout stays and is reported under `kept`. While a move runs, `semantic status` says
+  `moving_vectors`.
 - **Collecting.** At most daily, vectors no root's regions use are recorded, and removed
   when a collection at least a day later finds them unused again. The pass stops before
   recording anything, and reports `deferred`, while any root of the repository has an

@@ -135,6 +135,9 @@ fn status(root: &Path, cache: &Path, budget: &OutputBudget) -> Result<String> {
         Ok(it) => json!({"state": it.state, "error": it.error, "rerank_error": it.rerank_error}),
         Err(error) => json!({"error": format!("{:#}", anyhow::Error::from(error))}),
     };
+    if tp_index::vector_upkeep::is_moving(root, cache) {
+        preparation["moving_vectors"] = true.into();
+    }
     Ok(budget.render(&preparation)?)
 }
 
