@@ -9,7 +9,7 @@ use crate::{
     results::{self, DefinitionTarget, MAX_HITS, ResultSet},
     search::{
         BoundPathFilter, HitColumns, HitRowReader, Query, leave_out_unreadable,
-        path_class::is_test_path, qualified_name::QualifiedName, snippets,
+        path_class::is_test_path, qualified_name::QualifiedName, snippets, unless_unreadable,
     },
     store::{OccurrenceLookup, Store},
 };
@@ -181,7 +181,10 @@ fn collect_priority_sites(
     let mut files = 0usize;
     for file in lookup.files(&paths.sql_clause("f.path"), &query.language)? {
         let counted = total;
-        for occurrence in lookup.sites(&file)? {
+        let Some(sites) = unless_unreadable(store, &file, lookup.sites(&file))? else {
+            continue;
+        };
+        for occurrence in sites {
             if !filter.accepts(&occurrence)? {
                 continue;
             }

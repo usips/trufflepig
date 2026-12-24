@@ -1,7 +1,8 @@
 use crate::{
+    index_error::Result,
     results::Hit,
     source,
-    store::{ContentReader, Store},
+    store::{ContentReader, NamedFile, Store},
 };
 use rusqlite::Row;
 
@@ -44,7 +45,7 @@ impl<'conn> HitRowReader<'conn> {
         match self.contents.read(revision) {
             Ok(bytes) => Ok(bytes),
             Err(error) if error.is_damaged_contents() => {
-                self.store.note_unreadable(path, revision);
+                self.store.note_unreadable(path, revision, false);
                 Ok(&[])
             }
             Err(error) => Err(as_sqlite(error)),
@@ -79,16 +80,16 @@ impl<'conn> HitRowReader<'conn> {
 }
 
 /// Drops hits whose lines could not be read, and names their files in `coverage`
-/// as [unsearched](../../../docs/index-contract.md#coherent-publication). Returns
-/// whether any hit went.
+/// as [unsearched](../../../docs/index-contract.md#coherent-publication), with
+/// files passed over by [`unless_unreadable`]. Returns whether any file is missing.
 pub(super) fn leave_out_unreadable(
     store: &Store,
     hits: &mut Vec<Hit>,
     coverage: &mut serde_json::Value,
 ) -> bool {
     let unreadable = store.take_unreadable();
-    let before = hits.len();
-    let mut dropped = Vec::new();
+    let skipped = unreadable.iter().filter(|file| file.skipped);
+    let mut dropped: Vec<Box<str>> = skipped.map(|file| file.path.clone()).collect();
     hits.retain(|hit| {
         let revision = hit.revision();
         let lost = unreadable
@@ -113,7 +114,24 @@ pub(super) fn leave_out_unreadable(
     named.extend(labels.map(|path| format!("{path} (damaged_contents)").into()));
     coverage["unsearched_paths"] = named.into();
     coverage["damaged_files"] = dropped.len().into();
-    hits.len() < before
+    true
+}
+
+/// `read` of one file, or `None` when neither its facts nor its bytes can be
+/// read; the file is then noted for [`leave_out_unreadable`].
+pub(super) fn unless_unreadable<T>(
+    store: &Store,
+    file: &NamedFile,
+    read: Result<T>,
+) -> Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(error) if error.is_damaged_contents() => {
+            store.note_unreadable(&file.path, &file.revision, true);
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Row callbacks can only return SQLite errors.

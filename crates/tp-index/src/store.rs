@@ -157,6 +157,8 @@ pub struct Store {
 pub(crate) struct UnreadableFile {
     pub(crate) path: Box<str>,
     pub(crate) revision: Box<str>,
+    /// Its facts are lost too, so the query produced no hit for it.
+    pub(crate) skipped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,14 +212,16 @@ impl Store {
         })
     }
 
-    pub(crate) fn note_unreadable(&self, path: &str, revision: &str) {
+    pub(crate) fn note_unreadable(&self, path: &str, revision: &str, skipped: bool) {
         let mut unreadable = self.unreadable.borrow_mut();
-        let known = |file: &UnreadableFile| &*file.path == path && &*file.revision == revision;
-        if !unreadable.iter().any(known) {
-            unreadable.push(UnreadableFile {
+        let known = |file: &&mut UnreadableFile| &*file.path == path && &*file.revision == revision;
+        match unreadable.iter_mut().find(known) {
+            Some(file) => file.skipped |= skipped,
+            None => unreadable.push(UnreadableFile {
                 path: path.into(),
                 revision: revision.into(),
-            });
+                skipped,
+            }),
         }
     }
 

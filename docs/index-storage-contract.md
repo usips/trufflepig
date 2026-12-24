@@ -51,8 +51,9 @@ quarantine, never by repair:
 
 One damaged row does not cost the index. A reader extracts again from damaged facts, and takes
 damaged `contents` from the file on disk while its hash matches; otherwise it drops that file's
-hits and names it in `unsearched_paths` and `damaged_files`. Either way it adds the revision to the
-republish request (`crates/tp-index/src/store/republish_request.rs`), and the next pass replaces the rows.
+hits and names it in `unsearched_paths` and `damaged_files`. Either way it records the revision
+and asks for a pass (`crates/tp-index/src/store/republish_request.rs`). A pass replaces the rows of recorded
+revisions and forgets them once it has published, so a failed or killed pass repairs nothing but loses nothing.
 
 Selected-cache refusals (read-only or unopenable caches) are separate; see
 `crates/tp-index/src/store/cache_access.rs`. Retained checkpoint corruption follows

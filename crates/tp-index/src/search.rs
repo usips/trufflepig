@@ -30,7 +30,7 @@ pub use declarations::InvocationDirectory;
 pub(crate) use declarations::similar_members;
 pub use empty_answer::{explain_empty, shell_quoted};
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
-use hit_row_reader::{HitColumns, HitRowReader, leave_out_unreadable};
+use hit_row_reader::{HitColumns, HitRowReader, leave_out_unreadable, unless_unreadable};
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
 pub use import_trail::{ImportHop, trace_import};
 pub use navigation::context_entry;

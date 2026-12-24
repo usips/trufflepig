@@ -139,7 +139,8 @@ impl EmptyProbe<'_> {
         let mut lookup = OccurrenceLookup::new(&self.store.conn, name)?;
         let mut uses = 0;
         for file in lookup.files("", "")? {
-            uses += lookup.spans(&file)?.len();
+            let spans = super::unless_unreadable(self.store, &file, lookup.spans(&file))?;
+            uses += spans.map_or(0, |spans| spans.len());
         }
         if uses > 0 {
             let plural = if uses == 1 { "" } else { "s" };

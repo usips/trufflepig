@@ -210,7 +210,9 @@ fn occurrence_hits(
         {
             continue;
         }
-        let mut spans = lookup.spans(&file)?;
+        let Some(mut spans) = super::unless_unreadable(store, &file, lookup.spans(&file))? else {
+            continue;
+        };
         spans.sort_by_key(|span| match span.role.as_ref() {
             "declaration" => 0,
             "import" | "import_path" => 2,

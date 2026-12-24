@@ -31,10 +31,10 @@ impl Store {
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
         let _lease = WriterLease::locked(writer_lock);
-        let damaged = republish_request::take_damaged(&self.cache);
+        let damaged = republish_request::damaged_revisions(&self.cache);
         let result = self.index_pass(resolve_staged, &damaged, deadline);
-        if !matches!(result, Ok(Some(_))) {
-            republish_request::restore_damaged(&self.cache, &damaged);
+        if matches!(result, Ok(Some(_))) {
+            republish_request::clear_repaired(&self.cache, &damaged);
         }
         if let Err(error) = &result
             && deadline.is_none()

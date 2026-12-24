@@ -132,18 +132,77 @@ fn a_query_that_meets_damage_has_the_next_pass_repair_it() {
     }
 }
 
-/// Without the daemon in between, and with a pass that fails first.
+/// The record of damage outlives a pass that fails or dies, and asks the daemon
+/// only once however often the row is read.
 #[test]
-fn a_failed_pass_keeps_the_repair_for_the_next_one() {
+fn a_repair_survives_failed_and_killed_passes() {
     let (_directory, mut store) = indexed();
     let intact = stored(&store, "contents", "caller.rs");
     damage(&store, "contents", "caller.rs");
     refs(&store);
-    let failed = store.index_with_resolver(|_| Err(IndexError::msg("interrupted")));
-    assert!(failed.is_err());
+    assert!(take_republish_request(&store.cache));
+    for _ in 0..3 {
+        let failed = store.index_with_resolver(|_| Err(IndexError::msg("disk full")));
+        assert!(failed.is_err());
+        refs(&store);
+        assert!(
+            !take_republish_request(&store.cache),
+            "a failing repair is retried at the normal pace"
+        );
+    }
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = store.index_with_resolver(|_| panic!("killed during the pass"));
+    }));
+    assert!(killed.is_err());
     assert_ne!(stored(&store, "contents", "caller.rs"), intact);
     store.index().unwrap();
     assert_eq!(stored(&store, "contents", "caller.rs"), intact);
+
+    // Damage met while a pass runs is left for the next one.
+    damage(&store, "contents", "caller.rs");
+    refs(&store);
+    let revision: String = store
+        .conn
+        .query_row(
+            "SELECT revision FROM files WHERE path='target.rs'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    damage(&store, "contents", "target.rs");
+    let reader = Connection::open(store.cache.join(live_index::INDEX_NAME)).unwrap();
+    store
+        .index_with_resolver(|staged| {
+            republish_request::report_damage(&reader, &revision);
+            resolve_all(staged)
+        })
+        .unwrap();
+    assert!(take_republish_request(&store.cache));
+    let generation = store.generation().unwrap();
+    store.index().unwrap();
+    assert_eq!(store.generation().unwrap(), generation + 1);
+    assert_ne!(stored(&store, "contents", "target.rs"), [1, 0]);
+}
+
+#[test]
+fn a_file_without_facts_or_contents_is_left_out_of_refs() {
+    let (_directory, mut store) = indexed();
+    damage(&store, "facts", "caller.rs");
+    damage(&store, "contents", "caller.rs");
+    std::fs::write(store.root.join("caller.rs"), "fn caller() {}\n").unwrap();
+    let found = refs(&store);
+    assert_eq!(found.hits.len(), 1, "the declaration in target.rs");
+    assert!(found.truncated);
+    assert_eq!(
+        found.coverage["unsearched_paths"],
+        serde_json::json!(["caller.rs (damaged_contents)"])
+    );
+    let query = Query::parse("target").unwrap();
+    assert_eq!(refs(&store).coverage["damaged_files"], 1);
+    let named = crate::search::definitions(&store, &query, &InvocationDirectory::root());
+    assert_eq!(named.unwrap().hits.len(), 1);
+    store.index().unwrap();
+    assert!(refs(&store).coverage["damaged_files"].is_null());
 }
 
 #[test]
