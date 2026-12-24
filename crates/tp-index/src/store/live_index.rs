@@ -2,6 +2,7 @@
 //! quarantine, and space reclamation after publication. The index is a
 //! rebuildable cache, so another revision or a corrupt file is replaced, never
 //! migrated ([storage contract](../../docs/index-storage-contract.md)).
+use super::writer_lease::try_writer_lease;
 use super::{cache_access, index_deadline, publish, schema};
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -212,22 +213,6 @@ fn quarantine_unless_leased(cache: &Path) -> Result<bool> {
     match try_writer_lease(cache)? {
         Some(_lease) => quarantine(cache).map(|()| true),
         None => Ok(false),
-    }
-}
-
-/// The writer lease (`index.lock`) when no other writer holds it.
-pub(super) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE))
-        .context("open index writer lease")?;
-    match fs2::FileExt::try_lock_exclusive(&lock) {
-        Ok(()) => Ok(Some(lock)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error).context("lock index writer lease"),
     }
 }
 

@@ -3,6 +3,7 @@
 //! resolve, and publish the difference into the live index
 //! ([coherent publication](../../docs/index-contract.md#coherent-publication)).
 use super::index_checkpoint::IndexCheckpoint;
+use super::writer_lease::WriterLease;
 use super::{
     Coverage, Publication, Store, index_checkpoint, index_deadline, live_index, php_resolver,
     publish, regions, scan, schema,
@@ -17,15 +18,16 @@ const STAGED_PRAGMAS: &str =
     "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-4096;";
 
 impl Store {
-    /// Stages and publishes while `_writer_lock` holds the writer lease. A
+    /// Stages and publishes while `writer_lock` holds the writer lease. A
     /// corrupt live index found by an unbounded pass is quarantined and
     /// recreated; the next pass rebuilds it.
     pub(super) fn index_leased(
         &mut self,
-        _writer_lock: std::fs::File,
+        writer_lock: std::fs::File,
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
+        let _lease = WriterLease::locked(writer_lock);
         let result = self.index_pass(resolve_staged, deadline);
         if let Err(error) = &result
             && deadline.is_none()

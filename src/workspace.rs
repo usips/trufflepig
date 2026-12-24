@@ -25,6 +25,7 @@ pub(crate) use home_index::{
 use member_root::MemberRoot;
 pub(crate) use result_cache::PackedWorkspaceSet;
 use result_cache::WorkspaceResults;
+pub(crate) use result_cache::keep_wal_on_close;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tp_index::{search::InvocationDirectory, store::Store};

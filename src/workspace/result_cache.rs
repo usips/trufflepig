@@ -246,9 +246,12 @@ impl WorkspaceResults {
             .map_err(|error| classify_db_error(deadline, error.into()))?;
         install_deadline(&conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
-            conn.execute_batch("PRAGMA journal_mode=WAL;")
+            conn.execute_batch(
+                "PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+            )
         })?;
         ensure_workspace_schema(&conn, deadline)?;
+        keep_wal_on_close(&conn)?;
         check_deadline(deadline)?;
         Ok(())
     }
@@ -269,8 +272,9 @@ impl WorkspaceResults {
         })?;
         install_deadline(&conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
-            conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_size_limit=4194304;")
+            conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=4194304;")
         })?;
+        keep_wal_on_close(&conn)?;
         ensure_workspace_schema(&conn, deadline)?;
         check_deadline(deadline)?;
         Ok(Self {
@@ -508,6 +512,17 @@ fn check_deadline(deadline: &QueryDeadline) -> Result<()> {
 }
 
 /// Drops and recreates `workspace_results` when its `user_version` is stale.
+/// Each request opens and closes this store, and closing the last connection would
+/// copy and sync the whole WAL. Result sets are disposable and expire in minutes,
+/// so the 1,000-page automatic checkpoint is enough.
+pub(crate) fn keep_wal_on_close(conn: &Connection) -> Result<()> {
+    conn.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    Ok(())
+}
+
 fn ensure_workspace_schema(conn: &Connection, deadline: &QueryDeadline) -> Result<()> {
     let version: i64 = execute_workspace_sql(conn, deadline, || {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))

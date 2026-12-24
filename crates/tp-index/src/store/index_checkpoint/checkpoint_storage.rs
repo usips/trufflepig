@@ -1,6 +1,6 @@
 use crate::index_error::{IndexContext, IndexError, Result};
 use crate::store::index_deadline;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, config::DbConfig, params};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tp_extract::Extraction;
@@ -12,7 +12,7 @@ const COMMIT_FILE_BATCH: usize = 256;
 
 /// The retained preparation database. Writes join one open transaction that is
 /// committed by [`Self::commit_if_due`] or [`Self::commit`]; the checkpoint is a
-/// disposable cache, so `synchronous=NORMAL` is sufficient.
+/// disposable cache, so creating it needs no sync and `synchronous=NORMAL` suffices after.
 pub(super) struct CheckpointStorage {
     conn: Connection,
     /// Bounded slices commit on a cadence; unbounded passes commit once per pass.
@@ -34,8 +34,8 @@ impl CheckpointStorage {
             conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?;
         }
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA synchronous=NORMAL;
+            "PRAGMA synchronous=OFF;
+             PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS checkpoint_meta(
                  key TEXT PRIMARY KEY,
                  value TEXT NOT NULL
@@ -48,7 +48,8 @@ impl CheckpointStorage {
                  extraction_version INTEGER NOT NULL,
                  facts TEXT NOT NULL
              );
-             CREATE TEMP TABLE IF NOT EXISTS scan_seen(path TEXT PRIMARY KEY);",
+             CREATE TEMP TABLE IF NOT EXISTS scan_seen(path TEXT PRIMARY KEY);
+             PRAGMA synchronous=NORMAL;",
         )?;
         let completed_files = conn
             .prepare(
@@ -67,6 +68,14 @@ impl CheckpointStorage {
             #[cfg(test)]
             commits: 0,
         })
+    }
+
+    /// Closes a preparation whose directory is about to be removed, without
+    /// copying and syncing its WAL first.
+    pub(super) fn discard(self) -> Result<()> {
+        self.conn
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        Ok(())
     }
 
     pub(super) fn is_bounded(&self) -> bool {

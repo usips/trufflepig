@@ -8,7 +8,7 @@ pub use checkpoint_progress::read as read_index_progress;
 pub use checkpoint_progress::{IndexProgress, IndexProgressPhase};
 
 use crate::index_error::{IndexContext, IndexError, Result};
-use crate::store::{Coverage, index_deadline, php_resolver, scan};
+use crate::store::{Coverage, index_deadline, php_resolver, scan, writer_lease};
 use checkpoint_progress::{self as progress_io, ProgressRecord};
 use checkpoint_storage::CheckpointStorage;
 use rusqlite::Connection;
@@ -333,7 +333,9 @@ impl IndexCheckpoint {
 
     pub(super) fn mark_complete(&mut self) -> Result<()> {
         // Close the database first; an uncommitted batch is discarded with its directory.
-        self.storage = None;
+        if let Some(storage) = self.storage.take() {
+            storage.discard()?;
+        }
         let directory = self.cache.join(CHECKPOINT_DIRECTORY);
         if directory.exists() {
             std::fs::remove_dir_all(directory).context("remove completed index preparation")?;
@@ -475,7 +477,10 @@ pub fn sweep_stale_stages(cache: &Path) -> Result<Option<Vec<PathBuf>>> {
         .write(true)
         .open(cache.join(WRITER_LEASE_FILE))?;
     match fs2::FileExt::try_lock_exclusive(&lease) {
-        Ok(()) => cleanup_stale_stages(cache, None).map(Some),
+        Ok(()) => {
+            let _lease = writer_lease::WriterLease::locked(lease);
+            cleanup_stale_stages(cache, None).map(Some)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error.into()),
     }

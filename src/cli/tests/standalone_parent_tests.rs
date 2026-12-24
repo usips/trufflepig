@@ -8,7 +8,7 @@ use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
     os::unix::fs::PermissionsExt,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use worktree_fixture::{
     WorktreeFixture, assert_unpublished_index, in_isolated_child, invoke, json, path_cursor_span,
@@ -507,8 +507,9 @@ fn no_daemon_read_serves_parent_hit_promptly_while_child_writer_is_held() -> Res
     let started = Instant::now();
     let output = crate::cli::local(&fixture.worktree, &fixture.child_cache, &options, false)?;
     let elapsed = started.elapsed();
+    // Waiting for the held lease would spend the whole maintenance slice.
     assert!(
-        elapsed < Duration::from_secs(1),
+        elapsed < tp_index::store::INLINE_MAINTENANCE_MAX,
         "parent cache hit took {elapsed:?}: {output}"
     );
     let response = json(output)?;

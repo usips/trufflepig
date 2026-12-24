@@ -1,13 +1,18 @@
-use crate::workspace::{hashed_member_cache, test_fixture::Fixture};
+use super::super::inline_member_index::inline_member_index;
+use crate::workspace::workspace_discovery::WorkspaceMembers;
+use crate::workspace::{
+    WorkspaceConfig, hashed_member_cache, home_index::HomeIndexSource, test_fixture::Fixture,
+};
 use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use tp_runtime::query_deadline::QueryDeadline;
 
 /// Inline workspace reads keep a published parent answer while the worktree writer is held.
 #[test]
-fn actual_no_daemon_worktree_read_serves_parent_hit_promptly_under_held_lease() {
+fn actual_no_daemon_worktree_read_serves_parent_hit_without_awaiting_a_held_lease() {
     let fixture = Fixture::git_backed();
     let parent = fixture.root.path().join("engine");
     let parent_cache = fixture.member_cache("engine");
@@ -34,19 +39,12 @@ fn actual_no_daemon_worktree_read_serves_parent_hit_promptly_under_held_lease() 
         .unwrap();
     lease.lock_exclusive().unwrap();
 
-    let _budget = tp_runtime::output::OutputBudget::new(600).unwrap();
-    let started = Instant::now();
     let output = fixture
         .run_at(
             &worktree,
             &["--format", "json", "search", "sym:SharedThing"],
         )
         .unwrap();
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(1),
-        "held-lease parent fallback took {elapsed:?}: {output}"
-    );
     let response: serde_json::Value = serde_json::from_str(&output).unwrap();
     assert_eq!(response["hits"][0]["name"], "SharedThing", "{response}");
     assert!(
@@ -61,6 +59,22 @@ fn actual_no_daemon_worktree_read_serves_parent_hit_promptly_under_held_lease() 
         "{response}"
     );
     assert_unpublished_index(&worktree, &cache);
+
+    // A read that waited for the lease would return only once this slice ended.
+    let config = WorkspaceConfig::load(&fixture.config).unwrap();
+    let home = config.member_roots(&worktree).unwrap().remove(0);
+    assert_eq!(home.root, worktree);
+    let slice = QueryDeadline::after(Duration::from_secs(60));
+    let source = inline_member_index(
+        &home,
+        &cache,
+        Some(fixture.cache.path()),
+        &QueryDeadline::after(Duration::from_secs(120)),
+        &slice,
+    )
+    .unwrap();
+    assert!(matches!(source, HomeIndexSource::Parent(_)));
+    assert!(!slice.expired());
     drop(lease);
 }
 

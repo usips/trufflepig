@@ -1,7 +1,7 @@
 //! What the router sweep needs to retire caches: when a cache was last used,
 //! and removal of an index whose schema revision this build cannot read
 //! ([cache sweep](../../docs/runtime-contract.md#cache-and-daemon)).
-use super::{live_index, schema};
+use super::{live_index, schema, writer_lease};
 use crate::index_error::Result;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::{
@@ -70,7 +70,7 @@ pub fn remove_obsolete_index(cache: &Path) -> Result<bool> {
     if !has_obsolete_index(cache)? {
         return Ok(false);
     }
-    let Some(_lease) = live_index::try_writer_lease(cache)? else {
+    let Some(_lease) = writer_lease::try_writer_lease(cache)? else {
         return Ok(false);
     };
     // The revision may have changed before the lease was taken.

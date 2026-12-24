@@ -62,8 +62,9 @@ impl SavedEntries {
             let handler_deadline = deadline.clone();
             connection
                 .progress_handler(AUDIT_CHECK_STEPS, Some(move || handler_deadline.expired()))
-                .ok()
-                .map(|()| connection)
+                .ok()?;
+            crate::workspace::keep_wal_on_close(&connection).ok()?;
+            Some(connection)
         });
         Self {
             root: root.to_owned(),
