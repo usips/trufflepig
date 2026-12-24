@@ -1,4 +1,6 @@
+use super::spool_leftovers::{ORPHAN_AGE, QUARANTINE_AGE};
 use super::*;
+use crate::daemon_transport::CLIENT_REPLY_WAIT;
 use std::fs::File;
 
 #[test]
@@ -97,6 +99,10 @@ fn router_restart_and_orphan_sweep_preserve_durable_feedback() {
     }
     let transient = dir.path().join(format!("{id}.reply"));
     fs::write(&transient, b"reply").unwrap();
+    File::open(&transient)
+        .unwrap()
+        .set_modified(SystemTime::now() - CLIENT_REPLY_WAIT - Duration::from_secs(1))
+        .unwrap();
     let mut server = SpoolServer::open(dir.path()).unwrap();
     assert!(!transient.exists());
     assert!(server.claim().is_empty());
@@ -169,4 +175,16 @@ fn orphan_sweep_removes_only_expired_transport_files() {
     remove_orphan(&fresh);
     assert!(!old.exists());
     assert!(fresh.exists());
+}
+
+#[test]
+fn a_stopped_server_removes_only_its_own_heartbeat() {
+    let dir = tp_test_support::scratch_dir();
+    let heartbeat = dir.path().join(HEARTBEAT);
+    drop(SpoolServer::open(dir.path()).unwrap());
+    assert!(!heartbeat.exists(), "a clean stop leaves no heartbeat");
+    let stopped = SpoolServer::open(dir.path()).unwrap();
+    let _successor = SpoolServer::open(dir.path()).unwrap();
+    drop(stopped);
+    assert!(heartbeat.exists(), "the successor still serves");
 }

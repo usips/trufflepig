@@ -5,14 +5,19 @@ use std::sync::{
 };
 
 fn isolated_router_test(name: &str) -> bool {
+    isolated_test(&format!("system::tests::router_spawn_tests::{name}"))
+}
+
+/// Runs the test with full path `test` in its own process and directories; false
+/// inside that process.
+pub(super) fn isolated_test(test: &str) -> bool {
     const MARKER: &str = "TRUFFLEPIG_SYSTEM_TEST_SPAWN_CASE";
-    if std::env::var(MARKER).as_deref() == Ok(name) {
+    if std::env::var(MARKER).as_deref() == Ok(test) {
         return false;
     }
     let directory = tp_test_support::scratch("router-spawn-case-");
-    let test = format!("system::tests::router_spawn_tests::{name}");
     let output = Command::new(std::env::current_exe().unwrap())
-        .env(MARKER, name)
+        .env(MARKER, test)
         .env("TRUFFLEPIG_SYSTEM_DIR", directory.path().join("runtime"))
         .env("TRUFFLEPIG_SPOOL_DIR", directory.path().join("spool"))
         .env(
@@ -22,7 +27,7 @@ fn isolated_router_test(name: &str) -> bool {
         .env("XDG_CONFIG_HOME", directory.path().join("config"))
         .env("XDG_DATA_HOME", directory.path().join("data"))
         .env("XDG_CACHE_HOME", directory.path().join("cache"))
-        .args([test.as_str(), "--exact", "--nocapture"])
+        .args([test, "--exact", "--nocapture"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -30,11 +35,11 @@ fn isolated_router_test(name: &str) -> bool {
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     assert!(
         stdout.contains("running 1 test"),
-        "isolated test selector missed {name}"
+        "isolated test selector missed {test}"
     );
     assert!(
         output.status.success(),
-        "isolated router test {name} failed"
+        "isolated router test {test} failed"
     );
     true
 }

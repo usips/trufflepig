@@ -226,14 +226,14 @@ pub(super) fn serve<H: DaemonHandler>(
         profile.pool,
     )?);
     let state = Arc::new(ServerState::default());
-    let (finished, maintenance_done) = mpsc::sync_channel::<()>(1);
+    let (finished, maintenance_done) = mpsc::sync_channel(1);
     {
         let (handler, admission, state) = (
             Arc::clone(&handler),
             Arc::clone(&admission),
             Arc::clone(&state),
         );
-        let maintenance = Maintenance {
+        let mut maintenance = Maintenance {
             root,
             cache: cache.clone(),
             watching: profile.watching,
@@ -244,9 +244,9 @@ pub(super) fn serve<H: DaemonHandler>(
         std::thread::Builder::new()
             .name(format!("{}-reconciler", profile.name))
             .spawn(move || {
-                reconciler::run(maintenance, &handler, &admission, &state);
+                reconciler::run(&mut maintenance, &handler, &admission, &state);
                 handler.maintenance_ended();
-                drop(finished);
+                let _ = finished.send(maintenance.spool);
             })?;
     }
     let accepted = accept_until_stopped(
@@ -256,9 +256,9 @@ pub(super) fn serve<H: DaemonHandler>(
         &state,
         admission.accepted_budget(),
     );
-    // A reconcile in progress may outlive the server; its writer lease keeps the
-    // index coherent until the daemon process exits.
-    let _ = maintenance_done.recv_timeout(MAINTENANCE_STOP_WAIT);
+    // A reconcile may outlive the server; its writer lease keeps the index coherent.
+    // The spool keeps its heartbeat until the drain has answered its last claims.
+    let _spool = maintenance_done.recv_timeout(MAINTENANCE_STOP_WAIT);
     // A successor may bind now; requests already accepted still get replies.
     drop(socket);
     let drained = admission.drain(STOP_DRAIN);

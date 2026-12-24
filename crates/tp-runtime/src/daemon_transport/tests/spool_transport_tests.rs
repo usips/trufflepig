@@ -194,3 +194,58 @@ fn spool_client_deadline_expires_while_fresh_heartbeat_is_not_drained() {
     );
     assert!(!request.exists(), "timed out request was left pending");
 }
+
+/// Sends one request from its own thread and waits until it is published.
+fn publish(
+    dir: &Path,
+    context: &tp_kernel::request_context::RequestContext,
+) -> std::thread::JoinHandle<Result<Option<String>>> {
+    let client = {
+        let (dir, context) = (dir.to_owned(), context.clone());
+        std::thread::spawn(move || {
+            spool::request(
+                &dir,
+                &["refs".to_owned()],
+                &context,
+                QueryDeadline::after(super::CLIENT_REPLY_WAIT),
+            )
+        })
+    };
+    let request = dir.join(format!("{}.request", context.request_id));
+    while !request.exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    client
+}
+
+#[test]
+fn a_restarted_router_answers_unclaimed_requests_and_never_repeats_a_claim() {
+    let scratch = scratch();
+    let dir = scratch.path().join("spool");
+    let mut stopping = spool::SpoolServer::open(&dir).unwrap();
+    let running = tp_kernel::request_context::RequestContext::new(None, None);
+    let running_client = publish(&dir, &running);
+    let mut claimed = stopping.claim();
+    assert_eq!(claimed.len(), 1);
+    let waiting = tp_kernel::request_context::RequestContext::new(None, None);
+    let waiting_client = publish(&dir, &waiting);
+
+    let mut successor = spool::SpoolServer::open(&dir).unwrap();
+    let taken = successor.claim();
+    assert_eq!(taken.len(), 1, "a claimed request may have run already");
+    for request in taken {
+        request.answer(|context, _| Ok(format!("successor {}", context.request_id)));
+    }
+    let claimed = claimed.pop().unwrap();
+    assert!(claimed.is_claimed(), "the drain still owns its claim");
+    claimed.answer(|_, _| Ok("drained".to_owned()));
+
+    assert_eq!(
+        waiting_client.join().unwrap().unwrap(),
+        Some(format!("successor {}", waiting.request_id))
+    );
+    assert_eq!(
+        running_client.join().unwrap().unwrap().as_deref(),
+        Some("drained")
+    );
+}

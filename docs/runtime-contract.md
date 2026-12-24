@@ -59,8 +59,8 @@ explicit current-path reads bypass the index and cache. Other routed requests
 reach the router through its file spool. The router claims each `<request>.request`
 file in `$TRUFFLEPIG_SPOOL_DIR`, else `/tmp/trufflepig-<uid>/spool`, by renaming it
 to `<request>.claimed`, answers it on a worker with `<request>.reply`, and refreshes a `heartbeat`
-file every second; a client whose socket connect fails spools its request only while
-that heartbeat is under five seconds old, and otherwise leaves the request unspooled.
+file every second until it stops; a client whose socket connect fails spools its request only while
+that heartbeat is under five seconds old. A restarted router answers unclaimed requests, never claimed ones.
 The [Codex integration](../plugins/trufflepig-agent/README.md) configures a shared,
 disk-backed spool for its wrapper and router; do not use the legacy `/tmp` default
 on machines with RAM-backed temporary storage. Index-backed singleton commands start a per-root index daemon automatically.
@@ -148,8 +148,8 @@ expired, the router reports `timed_out` before classification.
 still running at that point may lose their reply. Liveness checks connect to the
 socket (`crates/tp-runtime/src/daemon_transport.rs:running`) and never touch the startup lock. `system
 ensure` uses one absolute 120 s startup deadline for status probes, the start, and
-socket/spool polling. Its initial status probe waits at most 250 ms; a bound
-router then gets the remaining startup budget without a second start. A unit-owned
+socket/spool polling. Its initial status probe waits at most 250 ms and a spooled ping 2 s; a bound
+router gets the remaining budget, and a start only if it goes away. A unit-owned
 start runs `systemctl --user reset-failed` (failure ignored) then `systemctl --user
 start`; a start failure is `system_unavailable` and never falls back to a detached
 spawn. Without a child handle the poll reads `ActiveState` and `NRestarts` through `systemctl
