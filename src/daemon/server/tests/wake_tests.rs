@@ -75,3 +75,77 @@ fn a_connection_after_a_quiet_period_is_answered_at_once() {
     served.stop().unwrap();
     assert!(stopping.elapsed() < Duration::from_secs(5));
 }
+
+/// Runs a watched daemon whose passes take [`PASS`] and reports each pass's start.
+fn paced_daemon() -> (Served, mpsc::Receiver<Instant>) {
+    let (started, passes) = mpsc::channel();
+    let started = Mutex::new(started);
+    let served = Served::start(
+        true,
+        PoolSize {
+            workers: 1,
+            queue: 4,
+        },
+        TestDaemon {
+            reply: echo(),
+            reconcile: Box::new(move || {
+                let _ = started.lock().unwrap().send(Instant::now());
+                std::thread::sleep(PASS);
+                Ok(())
+            }),
+        },
+    );
+    (served, passes)
+}
+
+const PASS: Duration = Duration::from_millis(400);
+/// The gap a pass of [`PASS`] leaves before a watch event may start the next one.
+const GAP: Duration = Duration::from_millis(1_200);
+const SOON: Duration = Duration::from_secs(20);
+
+#[test]
+fn an_edit_wakes_a_quiet_daemon_and_the_end_of_the_gap_starts_the_next_pass() {
+    let (served, passes) = paced_daemon();
+    let initial = passes.recv_timeout(SOON).unwrap();
+    std::thread::sleep(PASS + Duration::from_millis(300));
+
+    let edited = Instant::now();
+    std::fs::write(served.root.join("a.rs"), "fn a() {}\n").unwrap();
+    let first = passes.recv_timeout(SOON).unwrap();
+    assert!(first > initial);
+    assert!(
+        first - edited < Duration::from_secs(1),
+        "{:?}",
+        first - edited
+    );
+
+    std::thread::sleep(PASS + Duration::from_millis(50));
+    std::fs::write(served.root.join("a.rs"), "fn b() {}\n").unwrap();
+    let second = passes.recv_timeout(SOON).unwrap();
+    let between = second - first;
+    assert!(between >= PASS + GAP, "ran inside the gap: {between:?}");
+    assert!(
+        between < PASS + GAP + Duration::from_secs(1),
+        "slept past the gap: {between:?}"
+    );
+    served.stop().unwrap();
+}
+
+#[test]
+fn requests_and_a_stop_do_not_wait_for_the_gap() {
+    let (served, passes) = paced_daemon();
+    passes.recv_timeout(SOON).unwrap();
+    std::thread::sleep(PASS + Duration::from_millis(100));
+    std::fs::write(served.root.join("a.rs"), "fn a() {}\n").unwrap();
+    passes.recv_timeout(SOON).unwrap();
+    std::thread::sleep(PASS + Duration::from_millis(50));
+    // This change now waits out the gap.
+    std::fs::write(served.root.join("a.rs"), "fn b() {}\n").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+
+    let asked = Instant::now();
+    assert_eq!(served.ask(&["status"]).unwrap().as_deref(), Some("status"));
+    served.stop().unwrap();
+    assert!(asked.elapsed() < GAP / 2, "{:?}", asked.elapsed());
+    assert!(passes.try_recv().is_err(), "the paced pass never started");
+}

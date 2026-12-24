@@ -2,11 +2,14 @@
 //! quarantine, and space reclamation after publication. The index is a
 //! rebuildable cache, so another revision or a corrupt file is replaced, never
 //! migrated ([storage contract](../../docs/index-storage-contract.md)).
+mod space_reclamation;
+
+pub(super) use space_reclamation::reclaim_after_publish;
+
 use super::{cache_access, index_deadline, publish, schema};
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
-use std::time::Duration;
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
 
@@ -14,11 +17,13 @@ pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.
 const QUARANTINE_NAME: &str = "index.corrupt.sqlite3";
 /// Auto-vacuum applies only before an empty file's first write, so it precedes
-/// WAL; its header write needs no sync. Then the writer page cache, and the WAL
-/// size kept after a checkpoint resets it.
-const WRITER_PRAGMAS: &str = "PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
-     PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
-     PRAGMA cache_size=-8192; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=67108864;";
+/// WAL; its header write needs no sync.
+const CREATION_PRAGMAS: &str = "PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
+     PRAGMA journal_mode=WAL;";
+/// Settings of this connection only: sync, the writer page cache, and the WAL
+/// size kept after a checkpoint resets it. None of them writes the file.
+const WRITER_PRAGMAS: &str = "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;
+     PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=67108864;";
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
 /// Opens and initializes the writer connection. A corrupt index is quarantined
@@ -74,16 +79,17 @@ fn initialize(
         None => conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?,
     }
     conn.execute_batch(WRITER_PRAGMAS)?;
-    ensure_schema_revision(conn, cache)?;
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1)",
-        [uuid::Uuid::new_v4().to_string()],
-    )?;
-    let stored_root: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key='root'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
+    let current = is_initialized(conn)?;
+    if !current {
+        conn.execute_batch(CREATION_PRAGMAS)?;
+        conn.execute_batch(WRITER_PRAGMAS)?;
+        ensure_schema_revision(conn, cache)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1)",
+            [uuid::Uuid::new_v4().to_string()],
+        )?;
+    }
+    let stored_root = meta_value(conn, "root")?;
     let encoded_root = encode_path(root);
     IndexError::ensure(
         stored_root
@@ -91,14 +97,35 @@ fn initialize(
             .is_none_or(|stored| stored == &encoded_root),
         "cache belongs to another repository root",
     )?;
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('root',?1)",
-        [&encoded_root],
-    )?;
+    if stored_root.is_none() {
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('root',?1)",
+            [&encoded_root],
+        )?;
+    }
     if let Some(deadline) = deadline {
         index_deadline::check(deadline)?;
     }
     Ok(())
+}
+
+/// Whether this build's writer finished creating the index. Such an index opens
+/// without a write, so opening never waits for a publication's write lock.
+fn is_initialized(conn: &Connection) -> Result<bool> {
+    let journal: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    let auto_vacuum: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    Ok(journal == "wal"
+        && auto_vacuum == AUTO_VACUUM_INCREMENTAL
+        && stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION
+        && meta_value(conn, "index_epoch")?.is_some())
+}
+
+fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?)
 }
 
 /// Creates the schema in an empty database. A database stamped with another
@@ -260,35 +287,6 @@ pub(super) fn remove_if_present(path: &Path) -> Result<()> {
 pub(super) fn fails_quick_check(conn: &Connection) -> bool {
     conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
         .map_or(true, |result| result != "ok")
-}
-
-/// Returns freed pages to the filesystem and truncates the WAL after a
-/// publication. Best effort: a reader on an older snapshot leaves the WAL in
-/// place, and the checkpoint never waits on its busy handler.
-pub(super) fn reclaim_after_publish(
-    conn: &Connection,
-    deadline: Option<&QueryDeadline>,
-) -> Result<()> {
-    if deadline.is_some_and(QueryDeadline::expired) {
-        return Ok(());
-    }
-    // Each step frees pages, so the statement runs to completion.
-    let mut vacuum = conn.prepare("PRAGMA incremental_vacuum")?;
-    let mut steps = vacuum.query([])?;
-    while steps.next()?.is_some() {}
-    drop(steps);
-    drop(vacuum);
-    conn.busy_timeout(Duration::ZERO)?;
-    let checkpoint = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-        row.get::<_, i64>(0)
-    });
-    let busy = match deadline {
-        Some(deadline) => deadline.cap(index_deadline::SQLITE_BUSY_TIMEOUT),
-        None => index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT,
-    };
-    conn.busy_timeout(busy)?;
-    checkpoint?;
-    Ok(())
 }
 
 #[cfg(test)]

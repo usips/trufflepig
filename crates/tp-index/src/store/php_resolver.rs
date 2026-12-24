@@ -12,7 +12,8 @@ use crate::index_error::Result;
 use crate::store::inheritance::DerivedBudget;
 use rusqlite::Connection;
 
-pub(crate) const SHARED_RESOLVER_REVISION: &str = "php-xenforo-inheritance-v1";
+/// Bump when any resolver would store other rows for the same tree.
+pub(crate) const SHARED_RESOLVER_REVISION: &str = "content-ordered-candidates-v2";
 
 pub(super) fn resolve(conn: &mut Connection) -> Result<()> {
     let classes = php_names::class_index(conn)?;

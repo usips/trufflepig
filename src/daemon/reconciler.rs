@@ -31,6 +31,13 @@ pub(super) const MAX_WATCHED_DIRS: usize = 4_096;
 const CREATED_DIR_QUEUE: usize = 256;
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(75);
 pub(super) const MAX_DEBOUNCE: Duration = Duration::from_secs(1);
+/// The pause after a pass, as a multiple of its duration, before watch events
+/// start another: maintenance under steady edits uses about a quarter of a thread.
+const PACING_FACTOR: u32 = 3;
+/// Longest pause between passes, so freshness wins once passes are slow.
+pub(super) const MAX_PACING: Duration = Duration::from_secs(10);
+/// Longest sleep while a paced change waits, so a republish request is seen soon.
+const PACED_WAIT: Duration = Duration::from_millis(100);
 /// Pause between maintenance ticks while a change waits out its debounce, or
 /// while the spool cannot be watched.
 const MAINTENANCE_TICK: Duration = Duration::from_millis(20);
@@ -45,6 +52,8 @@ pub(super) struct ReconcileSchedule {
     last_reconcile: Instant,
     first_event: Option<Instant>,
     latest_event: Option<Instant>,
+    /// Watch events wait until this instant; a republish request does not.
+    paced_until: Instant,
 }
 
 impl ReconcileSchedule {
@@ -54,6 +63,7 @@ impl ReconcileSchedule {
             last_reconcile: now,
             first_event: None,
             latest_event: None,
+            paced_until: now,
         }
     }
 
@@ -62,22 +72,35 @@ impl ReconcileSchedule {
             self.first_event.get_or_insert(now);
             self.latest_event = Some(now);
         }
-        now.duration_since(self.last_reconcile) >= self.interval
-            || self
-                .latest_event
-                .is_some_and(|time| now.duration_since(time) >= DEBOUNCE)
-            || self
-                .first_event
-                .is_some_and(|time| now.duration_since(time) >= MAX_DEBOUNCE)
+        if now.duration_since(self.last_reconcile) >= self.interval {
+            return true;
+        }
+        let settled = |event: Option<Instant>, wait| {
+            event.is_some_and(|time| now.duration_since(time) >= wait)
+        };
+        now >= self.paced_until
+            && (settled(self.latest_event, DEBOUNCE) || settled(self.first_event, MAX_DEBOUNCE))
     }
 
-    /// Whether a change is waiting for its debounce.
-    fn change_pending(&self) -> bool {
-        self.first_event.is_some()
+    /// How long to sleep while a change waits for its debounce or for pacing;
+    /// `None` when no change is pending.
+    pub(super) fn pending_wait(&self, now: Instant) -> Option<Duration> {
+        self.first_event?;
+        let paced = self.paced_until.saturating_duration_since(now);
+        Some(paced.clamp(MAINTENANCE_TICK, PACED_WAIT))
     }
 
-    fn completed(&mut self) {
-        self.last_reconcile = Instant::now();
+    /// Lifts pacing for a reader waiting on a republish, which also proves the
+    /// index is behind the tree when no watcher said so.
+    pub(super) fn republish_requested(&mut self, now: Instant) {
+        self.paced_until = now;
+        self.first_event.get_or_insert(now);
+        self.latest_event.get_or_insert(now);
+    }
+
+    pub(super) fn completed(&mut self, now: Instant, pass: Duration) {
+        self.last_reconcile = now;
+        self.paced_until = now + pass.saturating_mul(PACING_FACTOR).min(MAX_PACING);
         self.first_event = None;
         self.latest_event = None;
     }
@@ -291,6 +314,19 @@ pub(super) struct Maintenance {
 }
 
 impl Maintenance {
+    /// Watches the root, if this daemon has one; `None` means periodic polling.
+    fn open_watcher(
+        &self,
+        dirty: &Arc<AtomicBool>,
+        state: &Arc<ServerState>,
+    ) -> Option<PrunedWatcher> {
+        if !self.watching {
+            return None;
+        }
+        let (dirty, state) = (Arc::clone(dirty), Arc::clone(state));
+        PrunedWatcher::open(&self.root, &self.cache, dirty, state)
+    }
+
     /// How long a quiet maintenance thread may block between ticks.
     fn idle_wait(&self, spool_watched: bool) -> Duration {
         if self.spool.is_some() && !spool_watched {
@@ -316,18 +352,12 @@ pub(super) fn run<H: DaemonHandler>(
     state: &Arc<ServerState>,
 ) {
     let dirty = Arc::new(AtomicBool::new(false));
-    let mut watcher = if maintenance.watching {
-        PrunedWatcher::open(
-            &maintenance.root,
-            &maintenance.cache,
-            Arc::clone(&dirty),
-            Arc::clone(state),
-        )
-    } else {
-        None
-    };
+    let mut watcher = maintenance.open_watcher(&dirty, state);
     // The initial scan runs at normal priority: it is what a fresh root's first
     // queries wait for. Later reconciles yield to interactive work.
+    if !wait_to_reconcile(&maintenance, handler, state) {
+        return;
+    }
     let Some(initial) = survive(state, || handler.reconcile()) else {
         return;
     };
@@ -358,7 +388,15 @@ pub(super) fn run<H: DaemonHandler>(
             watcher = None;
             schedule.interval = RECONCILE_INTERVAL;
         }
-        if schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel)) {
+        if tp_index::store::take_republish_request(&maintenance.cache) {
+            schedule.republish_requested(Instant::now());
+        }
+        // A refused pass stays due, so asking again needs no new event.
+        let due = schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel));
+        let Some(start) = survive(state, || due && handler.may_reconcile()) else {
+            return;
+        };
+        if start {
             if maintenance.watching && !maintenance.root.is_dir() {
                 eprintln!(
                     "trufflepig: root {} is gone; daemon exiting",
@@ -367,6 +405,7 @@ pub(super) fn run<H: DaemonHandler>(
                 state.stop();
                 return;
             }
+            let started = Instant::now();
             let Some(reconciled) = survive(state, || handler.reconcile()) else {
                 return;
             };
@@ -376,7 +415,7 @@ pub(super) fn run<H: DaemonHandler>(
                 );
             }
             trim_allocator();
-            schedule.completed();
+            schedule.completed(Instant::now(), started.elapsed());
         }
         if let Some(spool) = &mut maintenance.spool {
             super::server::dispatch_spooled(spool, handler, admission, state);
@@ -406,13 +445,38 @@ pub(super) fn run<H: DaemonHandler>(
             state.stop();
             return;
         }
-        if schedule.change_pending() {
-            // Not wakeable: an event storm must not turn the debounce into a spin.
-            std::thread::sleep(MAINTENANCE_TICK);
-        } else {
-            state.wake.wait_maintenance(idle_wait);
+        rest(&schedule, state, idle_wait);
+    }
+}
+
+/// Blocks until the next tick is worth running. While a change is pending only a
+/// stop ends the pause early: an event storm must not turn the debounce into a spin.
+fn rest(schedule: &ReconcileSchedule, state: &ServerState, idle_wait: Duration) {
+    match schedule.pending_wait(Instant::now()) {
+        Some(wait) => state.wait_unless_stopped(wait),
+        None => state.wake.wait_maintenance(idle_wait),
+    }
+}
+
+/// Waits until the handler may run its first reconcile; false when the server
+/// stops or a watched root disappears first.
+fn wait_to_reconcile<H: DaemonHandler>(
+    maintenance: &Maintenance,
+    handler: &Arc<H>,
+    state: &ServerState,
+) -> bool {
+    while !state.stopping() {
+        if maintenance.watching && !maintenance.root.is_dir() {
+            state.stop();
+            return false;
+        }
+        match survive(state, || handler.may_reconcile()) {
+            None => return false,
+            Some(true) => return true,
+            Some(false) => state.wait_unless_stopped(PACED_WAIT),
         }
     }
+    false
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]

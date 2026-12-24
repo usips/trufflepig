@@ -114,8 +114,8 @@ default, `TRUFFLEPIG_ROOT_IDLE_SECS`) and coordinators (30 min, `TRUFFLEPIG_COOR
 exit cleanly once no request or background preparation is active; the next query respawns them
 against the published index. A root daemon binds and serves before database work; until its initial reconcile publishes, reads answer
 `index_warming` (`more`, `ctx`, handle, and path reads still work). The maintenance
-thread lowers itself to nice 10 and idle I/O after that reconcile; request workers
-keep normal priority.
+thread lowers itself to nice 10 and idle I/O after that reconcile; request workers keep normal priority. At most two daemons of one cache base build a whole index at once (`src/cli/root_daemon/build_slots.rs`); the rest wait, those with a
+waiting reader first. Incremental passes, `trufflepig index`, and daemons with a `--cache` outside the base never wait.
 
 Forwarding has accepted per-hop budgets of 28 s at the router, 24 s at a
 coordinator, and 20 s at a root daemon. The wire carries no absolute deadline,

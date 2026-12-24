@@ -17,6 +17,7 @@ mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
 mod regions;
+mod republish_request;
 mod resolve;
 mod scan;
 mod schema;
@@ -34,7 +35,8 @@ pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_in
 pub use index_checkpoint::{
     IndexProgress, IndexProgressPhase, read_index_progress, sweep_stale_stages,
 };
-pub use read_access::{is_index_cannot_open, is_index_warming};
+pub use read_access::{is_index_cannot_open, is_index_warming, needs_full_build};
+pub use republish_request::{request_republish, take_republish_request};
 use rusqlite::{Connection, OptionalExtension};
 pub(crate) use scan::{MAX_SOURCE_BYTES, extraction_cache_version};
 pub use seed::{ensure_seeded, ensure_seeded_until, ensure_seeded_within, read_seed_outcome};

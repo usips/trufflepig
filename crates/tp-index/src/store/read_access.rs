@@ -42,6 +42,7 @@ impl Store {
         }
         let database = cache.join("index.sqlite3");
         if !database.is_file() {
+            super::request_republish(&cache);
             return Err(index_warming().into());
         }
         let conn = Connection::open_with_flags(
@@ -62,6 +63,7 @@ impl Store {
             "cache belongs to another repository root",
         )?;
         if generation <= 0 {
+            super::request_republish(&cache);
             return Err(index_warming().into());
         }
         super::cache_retention::record_cache_use(&cache);
@@ -122,6 +124,26 @@ impl Store {
         self.result_sets = std::cell::OnceCell::new();
         Ok(self)
     }
+}
+
+/// Whether the next pass over `cache` writes a whole index: none is published,
+/// or this build derives every file's rows differently. An index that cannot
+/// be examined answers false, and the pass itself reports why.
+pub fn needs_full_build(cache: &Path) -> bool {
+    let database = cache.join("index.sqlite3");
+    if !database.is_file() {
+        return true;
+    }
+    let examined = (|| -> Result<bool> {
+        let conn = Connection::open_with_flags(
+            &database,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(READ_BUSY_TIMEOUT)?;
+        let (_, generation) = published_state(&conn)?;
+        Ok(generation <= 0 || !super::index_pass::regions_current(&conn)?)
+    })();
+    examined.unwrap_or_else(|error| is_index_warming(&error))
 }
 
 /// [`Store::open_read`]'s unpublished-index answer.

@@ -186,3 +186,23 @@ fn corruption_found_by_an_unbounded_pass_is_quarantined_for_the_next_pass() {
     store.index().unwrap();
     assert_eq!(store.generation().unwrap(), 1);
 }
+
+#[test]
+fn a_current_index_opens_while_another_connection_holds_the_write_lock() {
+    let (_directory, root, cache) = indexed_fixture();
+    let publisher = raw(&cache);
+    publisher
+        .execute_batch("BEGIN IMMEDIATE; UPDATE meta SET value='2' WHERE key='generation';")
+        .unwrap();
+
+    let deadline = QueryDeadline::after(Duration::from_secs(1));
+    let store = Store::open_for_reconcile(&root, &cache, deadline).unwrap();
+    assert_eq!(
+        store.generation().unwrap(),
+        1,
+        "readers see the last commit"
+    );
+    assert_eq!(pragma(&store.conn, "foreign_keys"), 1);
+    publisher.execute_batch("COMMIT;").unwrap();
+    assert_eq!(store.generation().unwrap(), 2);
+}

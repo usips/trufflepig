@@ -21,6 +21,10 @@ on any table, column, or index change. There are no migrations:
 - The [router sweep](runtime-contract.md#cache-and-daemon) removes an index of an
   older revision that no daemon has reopened.
 
+Opening an index this build already initialized writes nothing, so `Store::open`
+never waits for a publication's write lock
+(`crates/tp-index/src/store/live_index.rs:is_initialized`).
+
 New databases use `auto_vacuum=INCREMENTAL`; a discarded database gets one
 `VACUUM` after its tables are dropped, which also returns its old pages.
 
@@ -65,7 +69,9 @@ Selected-cache refusals (read-only or unopenable caches) are separate; see
 `stat_inode`, and `stat_device` (`crates/tp-index/src/store/scan/file_stat.rs`). A pass first walks
 and stats the tree (`crates/tp-index/src/store/scan/tree_observation.rs`): a file whose stat equals
 the recorded one keeps its published revision without being read or hashed. Other
-files are read and hashed, holding at most 16 MiB before staging. When every file
+published files are read and hashed one at a time; bytes that match the published
+revision are dropped, and at most 16 MiB of changed bytes are held before staging,
+which reads the rest again. When every file
 matches the publication and the fingerprint is unchanged, the pass stages and
 publishes nothing; it only records stats observed for files whose revision stands.
 
@@ -80,8 +86,10 @@ index content.
 Each pass stages into `stage-*/index.sqlite3` with `journal_mode=OFF` and
 `synchronous=OFF`; any failure discards the directory. Staged tables are loaded
 without secondary indexes, and staged documents are plain rows rather than FTS.
-Staged ids follow walk order exactly as in a full rebuild, because resolvers
-order by row id. Every file's facts are staged, reusing the published extraction
+Staged ids follow walk order exactly as in a full rebuild, because the PHP
+resolvers order by row id. Global-name and module candidates follow path and
+position instead, and provenance names classes and add-ons by content, so neither
+depends on row ids. Every file's facts are staged, reusing the published extraction
 for a revision that stands. Bytes, extraction cache rows, and regions are staged
 only for files listed in the staged-only `restaged` table: a new or changed
 revision, or every file when the live `regions_contract` meta differs from
@@ -94,7 +102,7 @@ statements compiled once per connection.
 
 Resolution is global: global-name candidates, module and include targets, and PHP
 inheritance, XenForo extensions, and parent projections read every file's
-definitions and bytes, honor row-id order, and share one derived-fact budget, so an
+definitions and bytes, and the PHP resolvers share one derived-fact budget, so an
 edit to one file can change rows stored for any other. Each staged pass therefore
 runs every resolver over the complete staged tree, exactly as a full rebuild does,
 and publication compares results instead of predicting dependents. Tracking

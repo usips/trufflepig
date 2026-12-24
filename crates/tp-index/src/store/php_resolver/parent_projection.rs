@@ -65,7 +65,7 @@ pub(super) fn resolve_parent_calls(
             marker.owner_class_id,
             &call.method_name,
         );
-        projections.push(project_call(&marker, &call, lookup, budget)?);
+        projections.push(project_call(hierarchy, &marker, &call, lookup, budget)?);
     }
     drop(occurrence_query);
 
@@ -101,6 +101,16 @@ pub(super) fn resolve_parent_calls(
         }
     }
     Ok(())
+}
+
+/// A class named by content: row ids differ between builds of the same tree.
+fn class_identity(hierarchy: &PhpHierarchyIndex, class_id: Option<i64>) -> String {
+    class_id
+        .and_then(|id| hierarchy.class_fact(id))
+        .map_or_else(
+            || "unknown".to_owned(),
+            |class| format!("{}:{}", class.file_path, class.fqcn),
+        )
 }
 
 fn load_parent_call_markers(conn: &Connection) -> Result<Vec<ParentCallMarker>> {
@@ -180,6 +190,7 @@ fn indexed_call(
 }
 
 fn project_call(
+    hierarchy: &PhpHierarchyIndex,
     marker: &ParentCallMarker,
     call: &IndexedCall,
     lookup: parent_lookup::ParentLookup,
@@ -251,8 +262,8 @@ fn project_call(
             start: marker.start,
             end: marker.end,
             provenance: format!(
-                "php_parent_call;incomplete_inheritance={code};class_id={}",
-                class_id.map_or_else(|| "unknown".to_owned(), |id| id.to_string())
+                "php_parent_call;incomplete_inheritance={code};class={}",
+                class_identity(hierarchy, class_id)
             ),
         });
     }

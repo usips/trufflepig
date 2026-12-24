@@ -1,6 +1,10 @@
 //! Incremental publication: the stat shortcut, racy timestamps, diff
 //! publication, and equivalence with a full rebuild of the same tree.
 mod canonical_index;
+mod edit_model;
+mod edit_shrink;
+mod edit_templates;
+mod random_equivalence;
 
 use super::*;
 use crate::store::scan::{TEST_PASS_START_SKEW_NS, TEST_SOURCE_READS};
@@ -32,7 +36,7 @@ impl Tree {
         }
     }
 
-    fn write(&mut self, path: &str, body: &str) {
+    fn write(&mut self, path: &str, body: impl AsRef<[u8]>) {
         let path = self.store.root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, body).unwrap();
@@ -48,11 +52,17 @@ impl Tree {
         }
     }
 
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.store.root.join(path)).ok()
+    }
+
     fn remove(&self, path: &str) {
         std::fs::remove_file(self.store.root.join(path)).unwrap();
     }
 
     fn rename(&self, from: &str, to: &str) {
+        let parent = self.store.root.join(to);
+        std::fs::create_dir_all(parent.parent().unwrap()).unwrap();
         std::fs::rename(self.store.root.join(from), self.store.root.join(to)).unwrap();
     }
 
@@ -118,7 +128,7 @@ fn edit_sequence(trusted_stats: bool) {
         "import { helper } from './helpers';\nhelper();\n",
     );
     tree.check("import follows rename");
-    tree.write("php/Base.php", &BASE_PHP.replace("run()", "execute()"));
+    tree.write("php/Base.php", BASE_PHP.replace("run()", "execute()"));
     tree.check("inherited method renamed");
     tree.write("src/c.rs", "fn gamma() {\0}\n");
     tree.write(".ignore", "src/d.rs\n");
@@ -355,7 +365,7 @@ fn lexical_documents_follow_edits_between_optimizations() {
     for file in 0..20 {
         tree.write(
             &format!("f{file}.rs"),
-            &format!("pub fn unchanged_{file}() {{}}\n"),
+            format!("pub fn unchanged_{file}() {{}}\n"),
         );
     }
     tree.write("edited.rs", "pub fn obsolete_marker() {}\n");
@@ -416,4 +426,107 @@ fn candidate_lists_are_shared_and_pruned_when_documents_compact() {
     tree.store.index().unwrap();
     assert_eq!(count(&tree, AMBIGUOUS), 0);
     assert_eq!(count(&tree, LISTS), 0);
+}
+
+#[test]
+fn restated_files_past_the_read_budget_stage_nothing() {
+    let mut tree = Tree::new(true);
+    let body = "x".repeat(1_900_000);
+    let paths: Vec<String> = (0..10).map(|file| format!("big{file}.txt")).collect();
+    for path in &paths {
+        tree.write(path, &body);
+    }
+    tree.store.index().unwrap();
+    let generation = tree.generation();
+    for path in &paths {
+        tree.write(path, &body);
+    }
+    TEST_SOURCE_READS.set(0);
+    tree.store.index().unwrap();
+    assert_eq!(
+        TEST_SOURCE_READS.get(),
+        paths.len(),
+        "each file is hashed once"
+    );
+    assert_eq!(tree.generation(), generation);
+    tree.store.index().unwrap();
+    assert_eq!(
+        TEST_SOURCE_READS.get(),
+        paths.len(),
+        "the new stats were recorded"
+    );
+
+    let edited = body.replace('x', "y");
+    for path in &paths {
+        tree.write(path, &edited);
+    }
+    tree.check("every large file changed");
+}
+
+/// The child's occurrences keep the same candidates, so only comparing its
+/// relationships shows that it must be rewritten.
+#[test]
+fn a_parent_turning_conditional_updates_an_unchanged_child() {
+    let mut tree = Tree::new(true);
+    tree.write("Base.php", "<?php\nclass Base {}\n");
+    tree.write("Child.php", "<?php\nclass Child extends Base {}\n");
+    tree.check("ordinary parent");
+    let edges = |tree: &Tree| -> i64 {
+        tree.store
+            .conn
+            .query_row(
+                "SELECT count(*) FROM relationships WHERE kind='php_extends_candidate'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(edges(&tree), 1);
+    tree.write("Base.php", "<?php\nif (X) { class Base {} }\n");
+    tree.check("conditional parent");
+    assert_eq!(edges(&tree), 0);
+}
+
+/// Provenance names classes and add-ons by content, so an unrelated file that
+/// shifts every staged id leaves PHP rows untouched.
+#[test]
+fn an_unrelated_file_does_not_rewrite_inheritance_rows() {
+    let mut tree = Tree::new(true);
+    tree.write(
+        "src/Orphan.php",
+        "<?php\nclass Orphan extends Missing { public function run() { parent::run(); } }\n",
+    );
+    tree.write(
+        "src/Base.php",
+        "<?php\nnamespace XF;\nclass Base { public function run() {} }\n",
+    );
+    tree.write(
+        "src/addons/Foo/Base.php",
+        "<?php\nnamespace Foo;\nclass Base extends XFCP_Base { public function run() { parent::run(); } }\n",
+    );
+    tree.write(
+        "src/addons/Foo/_data/class_extensions.xml",
+        "<class_extensions><extension from_class=\"XF\\Base\" to_class=\"Foo\\Base\" active=\"1\" execute_order=\"10\"/></class_extensions>",
+    );
+    tree.store.index().unwrap();
+    let rows = |tree: &Tree| -> Vec<String> {
+        tree.store
+            .conn
+            .prepare("SELECT kind||' '||rowid||' '||provenance FROM relationships ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let before = rows(&tree);
+    for kind in ["inheritance_issue", "framework_parent_candidate"] {
+        assert!(
+            before.iter().any(|row| row.starts_with(kind)),
+            "{kind}: {before:#?}"
+        );
+    }
+    tree.write("a.rs", "pub fn first() {}\npub fn second() {}\n");
+    tree.store.index().unwrap();
+    assert_eq!(rows(&tree), before);
 }

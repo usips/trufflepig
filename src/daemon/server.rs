@@ -72,6 +72,11 @@ pub trait DaemonHandler: Send + Sync + 'static {
     /// loop: waiting clients queue in the listen backlog while it runs, and
     /// no request races it.
     fn on_bound(&self) {}
+    /// Whether `reconcile` may start now. A refusal is asked again shortly, and
+    /// the maintenance thread keeps answering stops meanwhile.
+    fn may_reconcile(&self) -> bool {
+        true
+    }
     /// Reconciles the served root; runs at startup and when changes are due.
     fn reconcile(&self) -> Result<()> {
         Ok(())
@@ -120,6 +125,10 @@ impl ServerState {
         self.stopping.store(true, Ordering::Release);
         self.wake.wake_maintenance();
         self.wake.wake_ingress();
+    }
+    /// Pauses maintenance for `limit`, ending early only for a stop.
+    pub(super) fn wait_unless_stopped(&self, limit: Duration) {
+        self.wake.wait_until_stopped(limit, || self.stopping());
     }
     pub(super) fn touch(&self) {
         let elapsed = self

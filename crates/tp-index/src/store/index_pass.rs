@@ -83,8 +83,7 @@ impl Store {
         let (directory, mut staged) = open_staged(&self.cache, deadline)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let staged_path = directory.path().join(live_index::INDEX_NAME);
-        let regions_current = self
-            .regions_current()
+        let regions_current = regions_current(&self.conn)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let live_index = self.cache.join(live_index::INDEX_NAME);
         let inputs = scan::StageInputs {
@@ -215,19 +214,6 @@ impl Store {
             && self.publication()?.is_some())
     }
 
-    /// Whether the live regions were built by this binary's region construction.
-    fn regions_current(&self) -> Result<bool> {
-        let stored: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM meta WHERE key='regions_contract'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(stored.is_some_and(|stored| stored == regions::contract()))
-    }
-
     fn next_publication_identity(&self) -> Result<(String, i64)> {
         let index_epoch = self.conn.query_row(
             "SELECT value FROM meta WHERE key='index_epoch'",
@@ -236,6 +222,18 @@ impl Store {
         )?;
         Ok((index_epoch, self.generation()? + 1))
     }
+}
+
+/// Whether the live regions were built by this binary's region construction.
+pub(super) fn regions_current(conn: &Connection) -> Result<bool> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='regions_contract'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.is_some_and(|stored| stored == regions::contract()))
 }
 
 /// Creates the disposable staged database inside a fresh `stage-*` directory.

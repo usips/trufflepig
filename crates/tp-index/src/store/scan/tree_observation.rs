@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
 
-/// Bytes a pass may hold from files read before staging; later files are read while staging.
+/// Changed bytes a pass may hold before staging; staging reads the rest again.
+/// Bytes of a file whose published revision stands are dropped once hashed.
 const OBSERVATION_READ_BUDGET: usize = 16 * 1024 * 1024;
 
 /// One file row of the previous publication.
@@ -27,13 +28,13 @@ pub(in crate::store) struct PublishedFileRecord {
 
 /// How a pass obtains a file's bytes.
 pub(in crate::store) enum FileSource {
-    /// The recorded stat matches, so the published revision stands unread.
+    /// The published revision stands, by its recorded stat or by hash.
     Published,
     /// Read and hashed this pass.
     Read(Vec<u8>),
     /// Read attempted; excluded or unreadable.
     Unreadable,
-    /// Not read yet; staging reads it.
+    /// Bytes not held; staging reads and hashes the file.
     Pending,
 }
 
@@ -103,11 +104,8 @@ impl TreeObservation {
                         file.stat = (!stat.is_racy(pass_start)).then_some(stat);
                         file.length = metadata.len();
                         file.source = FileSource::Pending;
-                        if read_ahead && budget as u64 >= metadata.len() {
-                            file.read(root, &metadata);
-                            if let FileSource::Read(source) = &file.source {
-                                budget -= source.len();
-                            }
+                        if read_ahead {
+                            file.read_ahead(root, &metadata, &mut budget);
                         }
                     }
                 }
@@ -223,6 +221,29 @@ impl ObservedFile {
         self.stat = Some(*stat);
         self.source = FileSource::Published;
         true
+    }
+
+    /// Hashes a file whose stat changed, so a tree whose contents all stand
+    /// is recognized at any size. New files past the budget stay unread.
+    fn read_ahead(&mut self, root: &Path, metadata: &std::fs::Metadata, budget: &mut usize) {
+        if self.published.is_none() && metadata.len() > *budget as u64 {
+            return;
+        }
+        self.read(root, metadata);
+        let FileSource::Read(source) = &self.source else {
+            return;
+        };
+        let stands = self
+            .published
+            .as_ref()
+            .is_some_and(|published| published.has_contents && published.revision == self.revision);
+        if stands {
+            self.source = FileSource::Published;
+        } else if source.len() <= *budget {
+            *budget -= source.len();
+        } else {
+            self.source = FileSource::Pending;
+        }
     }
 
     /// Reads and hashes the file; keeps the stat only if the length still agrees.
