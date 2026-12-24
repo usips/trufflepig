@@ -17,6 +17,8 @@ use tp_runtime::query_deadline::QueryDeadline;
 /// router board lane keeps at least as many workers again for other requests.
 pub const BOARD_INBOX_WAITER_LIMIT: usize = 4;
 const MAX_INBOX_WAIT: Duration = Duration::from_secs(15);
+/// Least time a poll gets, so a wait ending beside a write still looks once more.
+const LAST_POLL_WAIT: Duration = Duration::from_millis(100);
 
 impl BoardHost {
     /// Inbox waiters currently holding a permit, for lane-capacity tests.
@@ -109,7 +111,13 @@ impl BoardHost {
                 observed = guard;
             }
             drop(observed);
-            let polling = deadline.capped(Duration::from_millis(100));
+            // A slow poll spends the wait it has left. Abandoning a stored change
+            // would report a timeout for an event the caller is waiting for.
+            let polling = deadline.capped(
+                expires
+                    .saturating_duration_since(Instant::now())
+                    .max(LAST_POLL_WAIT),
+            );
             let sequence = match self.max_seq_by(&polling) {
                 Ok(sequence) => sequence,
                 Err(error) if waiter_transient(&error) => {
