@@ -28,7 +28,7 @@ const STALLED_SLICES_BEFORE_MAINTENANCE: u32 = 3;
 #[cfg(test)]
 thread_local! {
     /// Test budget: a slice fails with `timed_out:` once it has saved this many files.
-    static TEST_SAVE_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    pub(super) static TEST_SAVE_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) struct IndexCheckpoint {

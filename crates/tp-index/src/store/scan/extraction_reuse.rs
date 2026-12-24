@@ -82,20 +82,31 @@ pub(in crate::store) fn published_extraction(
     Ok(Some(extraction))
 }
 
-/// The extraction for `source`, and whether the previous publication's extraction cache served it.
+/// Where a file's facts came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FactsOrigin {
+    /// The live index holds them at the current version.
+    LiveIndex,
+    /// An interrupted pass extracted them because the live index lacked them.
+    Checkpoint,
+    /// This pass extracted them.
+    Extracted,
+}
+
+/// The extraction for `source`, from the live index when it holds one.
 pub(in crate::store) fn cached_extraction(
     previous: &Connection,
     path: &str,
     revision: &str,
     source: &[u8],
     cache_version: i64,
-) -> Result<(Extraction, bool)> {
+) -> Result<(Extraction, FactsOrigin)> {
     if let Some(extraction) = published_extraction(previous, path, revision, cache_version)? {
-        return Ok((extraction, true));
+        return Ok((extraction, FactsOrigin::LiveIndex));
     }
     let mut extraction = tp_extract::extract(path, source);
     limit_facts(&mut extraction);
-    Ok((extraction, false))
+    Ok((extraction, FactsOrigin::Extracted))
 }
 
 pub(in crate::store) fn limit_facts(extraction: &mut Extraction) {
