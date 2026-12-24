@@ -182,7 +182,7 @@ fn sweep_removes_orphan_stage_only_when_writer_lease_is_free() {
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    lease.try_lock_exclusive().unwrap();
+    lease.try_lock().map_err(std::io::Error::from).unwrap();
     let locked = sweep_now(&base);
     assert!(locked.removed_stages.is_empty(), "{locked:?}");
     assert!(orphan.join("index.sqlite3").is_file());

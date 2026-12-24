@@ -7,20 +7,20 @@ pub(crate) struct WriteLease(std::fs::File);
 
 impl Drop for WriteLease {
     fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }
 
 pub(crate) fn write_lease(cache: &Path) -> Result<WriteLease> {
     let file = lease_file(cache)?;
-    fs2::FileExt::lock_exclusive(&file)?;
+    file.lock()?;
     Ok(WriteLease(file))
 }
 
 /// The publication lease, or `None` without waiting while another process holds it.
 pub(crate) fn try_write_lease(cache: &Path) -> Result<Option<WriteLease>> {
     let file = lease_file(cache)?;
-    match fs2::FileExt::try_lock_exclusive(&file) {
+    match file.try_lock().map_err(std::io::Error::from) {
         Ok(()) => Ok(Some(WriteLease(file))),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error.into()),

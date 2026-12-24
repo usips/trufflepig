@@ -16,7 +16,7 @@ fn board(with_reader: bool) -> LocalBoard {
     }
 }
 
-fn recursive_sum(board: &LocalBoard, limit: i64) -> Result<i64, BoardError> {
+fn recursive_sum(board: &mut LocalBoard, limit: i64) -> Result<i64, BoardError> {
     progress_connection(board)
         .query_row(
             concat!(
@@ -43,7 +43,7 @@ fn expired_recursive_read_is_interrupted_and_connection_is_reusable() {
 
     assert!(tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error));
     assert!(started.elapsed() < Duration::from_secs(2));
-    assert_eq!(recursive_sum(&board, 10_000).unwrap(), 50_005_000);
+    assert_eq!(recursive_sum(&mut board, 10_000).unwrap(), 50_005_000);
 }
 
 #[test]
@@ -108,5 +108,5 @@ fn progress_handler_is_cleared_during_unwind() {
     assert!(panic.is_err());
     drop(client);
 
-    assert_eq!(recursive_sum(&board, 10_000).unwrap(), 50_005_000);
+    assert_eq!(recursive_sum(&mut board, 10_000).unwrap(), 50_005_000);
 }

@@ -9,8 +9,6 @@ mod cache_upkeep;
 mod history_sweep;
 mod unmarked_diagnostics;
 mod vanished_root;
-
-use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::{
@@ -266,7 +264,7 @@ fn acquire_daemon_lock(cache: &Path, wait: Duration) -> Option<fs::File> {
         .ok()?;
     let deadline = Instant::now() + wait;
     loop {
-        if lock.try_lock_exclusive().is_ok() {
+        if lock.try_lock().map_err(std::io::Error::from).is_ok() {
             return Some(lock);
         }
         if Instant::now() >= deadline {

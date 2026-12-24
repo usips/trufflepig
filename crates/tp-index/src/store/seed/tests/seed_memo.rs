@@ -1,5 +1,4 @@
 use super::*;
-use fs2::FileExt;
 use rusqlite::Connection;
 use std::{
     fs::{self, OpenOptions},
@@ -51,7 +50,7 @@ fn hold_writer_lease(cache: &std::path::Path) -> WriterLease {
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    lock.lock_exclusive().unwrap();
+    lock.lock().unwrap();
     WriterLease::locked(lock)
 }
 

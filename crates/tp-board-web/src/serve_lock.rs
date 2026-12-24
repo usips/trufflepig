@@ -30,7 +30,7 @@ pub(super) fn acquire_at(runtime: &Path) -> Result<ServeLock> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(runtime.join(LOCK_FILE))
         .with_coded_context(|| coded!(BoardServeLock, "open lock file"))?;
-    match fs2::FileExt::try_lock_exclusive(&file) {
+    match file.try_lock().map_err(std::io::Error::from) {
         Ok(()) => Ok(ServeLock { _file: file }),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
             Err(already_running(runtime))

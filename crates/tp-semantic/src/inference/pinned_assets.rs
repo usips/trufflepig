@@ -112,7 +112,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     fn manifest_for(name: &str, bytes: &[u8]) -> serde_json::Map<String, serde_json::Value> {
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        let digest = crate::sha256_hex(bytes);
         let mut assets = serde_json::Map::new();
         assets.insert(name.into(), serde_json::json!({ "sha256": digest }));
         assets

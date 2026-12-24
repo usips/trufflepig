@@ -1,6 +1,5 @@
 use super::*;
 use anyhow::Result;
-use fs2::FileExt;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -15,7 +14,7 @@ fn cold_index_waits_only_for_maintenance_slice_behind_held_writer_lease() -> Res
         .read(true)
         .write(true)
         .open(cache.path().join("index.lock"))?;
-    lease.lock_exclusive()?;
+    lease.lock()?;
 
     let started = Instant::now();
     assert!(
@@ -147,7 +146,7 @@ fn status_reports_warming_without_creating_an_index() -> Result<()> {
     let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
-    lease.lock_exclusive()?;
+    lease.lock()?;
     let options = crate::cli::parse(&[
         "--root".to_owned(),
         root.path().display().to_string(),
@@ -171,7 +170,7 @@ fn doctor_uses_an_unpublished_view_when_the_writer_lease_is_held() -> Result<()>
     let cache = tp_test_support::try_scratch_dir()?;
     std::fs::write(root.path().join("lib.rs"), "pub fn early() {}\n")?;
     let lease = std::fs::File::create(cache.path().join("index.lock"))?;
-    lease.lock_exclusive()?;
+    lease.lock()?;
     let options = crate::cli::parse(&[
         "--root".to_owned(),
         root.path().display().to_string(),

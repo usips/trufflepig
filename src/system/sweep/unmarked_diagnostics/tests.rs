@@ -1,6 +1,5 @@
 use super::super::tests::{age, scratch, sweep_now};
 use super::super::{CACHE_IDLE_LIMIT, SWEEP_GRACE, acquire_daemon_lock};
-use fs2::FileExt;
 use std::{fs, time::Duration};
 
 #[test]
@@ -31,7 +30,7 @@ fn sweep_removes_rootless_diagnostics_only_past_the_idle_limit() {
     let leased = acquire_daemon_lock(&idle, Duration::ZERO).unwrap();
     assert!(sweep_now(&base).removed_diagnostics.is_empty());
     // A parallel test's child may inherit the file, so closing it is not enough.
-    FileExt::unlock(&leased).unwrap();
+    leased.unlock().unwrap();
     assert_eq!(sweep_now(&base).removed_diagnostics, vec![idle.clone()]);
     assert!(!idle.exists());
     assert!(recent.is_dir() && other.is_dir() && named.is_dir());

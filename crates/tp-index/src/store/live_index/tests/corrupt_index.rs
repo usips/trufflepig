@@ -56,7 +56,7 @@ fn corrupt_index_is_left_alone_while_another_writer_holds_the_lease() {
     let _ = std::fs::remove_file(cache.join(format!("{INDEX_NAME}-wal")));
     let _ = std::fs::remove_file(cache.join(format!("{INDEX_NAME}-shm")));
     let lease = std::fs::File::open(cache.join("index.lock")).unwrap();
-    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease.lock().unwrap();
 
     let error = Store::open(&root, &cache).err().unwrap();
     assert!(is_index_corrupt(&error), "{}", ErrorChain(&error));

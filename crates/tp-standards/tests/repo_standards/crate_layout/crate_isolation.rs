@@ -43,7 +43,6 @@ fn pure_kernel_has_no_io_deps_and_tiktoken_is_isolated() {
         "imara-diff",
         "tiktoken-rs",
         "toml",
-        "fs2",
         "notify",
         "clap",
         "pulldown-cmark",

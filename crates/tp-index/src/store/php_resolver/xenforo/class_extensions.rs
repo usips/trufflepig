@@ -16,8 +16,8 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
         source.len() <= MAX_METADATA_SOURCE_BYTES,
         "class extension XML exceeds source limit",
     )?;
-    std::str::from_utf8(source).context("class extension XML is not UTF-8")?;
-    let mut reader = Reader::from_reader(source);
+    let text = std::str::from_utf8(source).context("class extension XML is not UTF-8")?;
+    let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
     let mut buffer = Vec::with_capacity(source.len().min(4096));
     let mut saw_root = false;
@@ -32,7 +32,7 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
                 let name = element.name();
                 if !saw_root && depth == 0 {
                     IndexError::ensure(
-                        name.as_ref() == b"class_extensions",
+                        name.into_inner() == "class_extensions",
                         "unexpected class extension root",
                     )?;
                     IndexError::ensure(
@@ -50,7 +50,7 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
             Event::Empty(element) => {
                 if !saw_root && depth == 0 {
                     IndexError::ensure(
-                        element.name().as_ref() == b"class_extensions",
+                        element.name().into_inner() == "class_extensions",
                         "unexpected class extension root",
                     )?;
                     IndexError::ensure(
@@ -67,15 +67,13 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
                     "class extension outside root",
                 )?;
                 IndexError::ensure(
-                    element.name().as_ref() == b"extension",
+                    element.name().into_inner() == "extension",
                     "unexpected class extension child",
                 )?;
                 if extensions.len() == MAX_METADATA_FACTS {
                     return Err(IndexError::msg("class extension row limit exceeded"));
                 }
-                extensions.push(parse_extension_element(
-                    &element, source, event_end, &reader,
-                )?);
+                extensions.push(parse_extension_element(&element, source, event_end)?);
             }
             Event::End(element) => {
                 IndexError::ensure(
@@ -83,18 +81,18 @@ fn parse_class_extensions(source: &[u8]) -> Result<Vec<ClassExtension>> {
                     "unexpected class extension closing tag",
                 )?;
                 IndexError::ensure(
-                    element.name().as_ref() == b"class_extensions",
+                    element.name().into_inner() == "class_extensions",
                     "unexpected class extension closing tag",
                 )?;
                 depth = 0;
                 root_closed = true;
             }
             Event::Text(text) => IndexError::ensure(
-                text.iter().all(u8::is_ascii_whitespace),
+                text.bytes().all(|byte| byte.is_ascii_whitespace()),
                 "unexpected class extension text",
             )?,
             Event::CData(text) => IndexError::ensure(
-                text.iter().all(u8::is_ascii_whitespace),
+                text.bytes().all(|byte| byte.is_ascii_whitespace()),
                 "unexpected class extension text",
             )?,
             Event::DocType(_) | Event::GeneralRef(_) => {
@@ -142,7 +140,6 @@ fn parse_extension_element(
     element: &BytesStart<'_>,
     source: &[u8],
     event_end: usize,
-    reader: &Reader<&[u8]>,
 ) -> Result<ClassExtension> {
     let tag_span = event_tag_span(source, event_end)?;
     let raw_tag = &source[tag_span.clone()];
@@ -150,13 +147,13 @@ fn parse_extension_element(
     let mut values = HashMap::<String, String>::with_capacity(5);
     for attribute in element.attributes() {
         let attribute = attribute?;
-        let key = std::str::from_utf8(attribute.key.as_ref())?.to_owned();
+        let key = attribute.key.into_inner().to_owned();
         if matches!(
             key.as_str(),
             "from_class" | "to_class" | "active" | "execute_order"
         ) {
             let value = attribute
-                .decode_and_unescape_value(reader.decoder())?
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)?
                 .into_owned();
             values.insert(key, value);
         }

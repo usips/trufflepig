@@ -45,8 +45,15 @@ impl ContentKey {
 
     /// The form [`content_key`] returns.
     pub fn to_hex(self) -> String {
-        format!("{:x}", sha2::digest::Output::<Sha256>::from(self.0))
+        blake3::Hash::from_bytes(self.0).to_hex().to_string()
     }
+}
+
+/// Lowercase SHA-256 of `bytes`, the form asset manifests use.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    blake3::Hash::from_bytes(Sha256::digest(bytes).into())
+        .to_hex()
+        .to_string()
 }
 
 /// Keys bind source content to every input that can change its vector.

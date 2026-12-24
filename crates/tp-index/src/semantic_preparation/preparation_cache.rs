@@ -1,6 +1,5 @@
 use super::{PreparationState, PreparationStatus, PublishedGeneration};
 use crate::index_error::{IndexContext, Result};
-use fs2::FileExt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
     fs::{self, File, OpenOptions},
@@ -685,7 +684,7 @@ impl PreparationLease {
             .read(true)
             .write(true)
             .open(&path)?;
-        match file.try_lock_exclusive() {
+        match file.try_lock().map_err(std::io::Error::from) {
             Ok(()) => Ok(Some(Self { file, _path: path })),
             Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error).context("acquire preparation lease"),
@@ -695,7 +694,7 @@ impl PreparationLease {
 
 impl Drop for PreparationLease {
     fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.file);
+        let _ = self.file.unlock();
     }
 }
 

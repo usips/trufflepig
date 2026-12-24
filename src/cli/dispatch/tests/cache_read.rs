@@ -1,6 +1,5 @@
 use super::*;
 use anyhow::Result;
-use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
     process::Command,
@@ -65,7 +64,7 @@ fn hold_index_lease(cache: &Path) -> Result<std::fs::File> {
         .read(true)
         .write(true)
         .open(cache.join("index.lock"))?;
-    lease.lock_exclusive()?;
+    lease.lock()?;
     Ok(lease)
 }
 

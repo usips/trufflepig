@@ -13,7 +13,6 @@ semantic = ["dep:tp-semantic", "tp-semantic/semantic"]
 
 [dependencies]
 blake3.workspace = true
-fs2.workspace = true
 ignore.workspace = true
 libc.workspace = true
 memchr.workspace = true
@@ -35,5 +34,4 @@ tp-semantic = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["limits"] }
-sha2.workspace = true
 tp-test-support.workspace = true

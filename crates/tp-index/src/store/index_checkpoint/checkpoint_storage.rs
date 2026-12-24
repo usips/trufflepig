@@ -27,9 +27,9 @@ pub(super) struct CheckpointStorage {
 
 impl CheckpointStorage {
     pub(super) fn open(path: &Path, deadline: Option<&QueryDeadline>) -> Result<Self> {
-        let conn = Connection::open(path).context("open retained index preparation")?;
+        let mut conn = Connection::open(path).context("open retained index preparation")?;
         if let Some(deadline) = deadline {
-            index_deadline::install(&conn, deadline)?;
+            index_deadline::install(&mut conn, deadline)?;
         } else {
             conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?;
         }
@@ -97,7 +97,7 @@ impl CheckpointStorage {
     pub(super) fn commit(&mut self) -> Result<()> {
         if !self.conn.is_autocommit() {
             if let Some(deadline) = &self.deadline {
-                index_deadline::suspend_for_commit(&self.conn, deadline)?;
+                index_deadline::suspend_for_commit(&mut self.conn, deadline)?;
             }
             self.conn.execute_batch("COMMIT")?;
             #[cfg(test)]
@@ -108,7 +108,7 @@ impl CheckpointStorage {
         self.transaction_started = None;
         self.files_in_transaction = 0;
         if let Some(deadline) = &self.deadline {
-            index_deadline::attach(&self.conn, deadline)?;
+            index_deadline::attach(&mut self.conn, deadline)?;
         }
         Ok(())
     }

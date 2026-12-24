@@ -46,7 +46,7 @@ impl Store {
             super::request_republish(&cache);
             return Err(index_warming().into());
         }
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             &database,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;

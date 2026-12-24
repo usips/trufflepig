@@ -402,10 +402,10 @@ impl Store {
             .map_err(|error| index_deadline::classify(deadline, error))?;
         loop {
             index_deadline::check(deadline)?;
-            match fs2::FileExt::try_lock_exclusive(&writer_lock) {
+            match writer_lock.try_lock().map_err(std::io::Error::from) {
                 Ok(()) => {
-                    if let Err(error) = index_deadline::install(&self.conn, deadline) {
-                        let _ = index_deadline::clear(&self.conn);
+                    if let Err(error) = index_deadline::install(&mut self.conn, deadline) {
+                        let _ = index_deadline::clear(&mut self.conn);
                         return Err(index_deadline::classify(
                             deadline,
                             cache_access::index_cache_unavailable(&self.cache, error),
@@ -419,7 +419,7 @@ impl Store {
                                 cache_access::index_cache_unavailable(&self.cache, error),
                             )
                         });
-                    let clear = index_deadline::clear(&self.conn);
+                    let clear = index_deadline::clear(&mut self.conn);
                     return match (result, clear) {
                         (Err(error), _) => Err(error),
                         (Ok(_), Err(error)) => Err(index_deadline::classify(
@@ -460,7 +460,8 @@ impl Store {
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
     ) -> Result<Coverage> {
         let writer_lock = self.writer_lease_file()?;
-        fs2::FileExt::lock_exclusive(&writer_lock)
+        writer_lock
+            .lock()
             .map_err(|error| cache_access::index_cache_unavailable(&self.cache, error.into()))?;
         self.index_leased(writer_lock, resolve_staged, None)?
             .context("explicit indexing did not produce a publication")

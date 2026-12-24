@@ -66,7 +66,7 @@ fn a_segment_forgotten_during_compression_leaves_no_copy() {
     // A busy directory postpones the swap and keeps the source.
     assert!(!compress(&log.directory, &segment).unwrap());
     assert!(segment.is_file());
-    fs2::FileExt::unlock(&held).unwrap();
+    held.unlock().unwrap();
     log.forget().unwrap();
     assert!(compress(&log.directory, &segment).unwrap());
     assert_eq!(files(&log.directory).unwrap(), Vec::<PathBuf>::new());

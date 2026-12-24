@@ -35,7 +35,7 @@ fn a_running_worker_or_writer_defers_removal() {
     let cache = cache_for(scratch.path(), HISTORY_DATABASE, Path::new("/gone/.git"));
     for lease in ["worker.lock", "worker-v2.lock", "publication.lock"] {
         let held = std::fs::File::create(cache.join(lease)).unwrap();
-        fs2::FileExt::try_lock_exclusive(&held).unwrap();
+        held.try_lock().map_err(std::io::Error::from).unwrap();
         assert_eq!(
             remove_deleted_repository(&cache, |_| true).unwrap(),
             None,
@@ -43,7 +43,7 @@ fn a_running_worker_or_writer_defers_removal() {
         );
         assert!(cache.join(HISTORY_DATABASE).is_file());
         // A parallel test's child may inherit the file, so closing it is not enough.
-        fs2::FileExt::unlock(&held).unwrap();
+        held.unlock().unwrap();
     }
     assert!(
         remove_deleted_repository(&cache, |_| true)

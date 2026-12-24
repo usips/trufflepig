@@ -1,5 +1,4 @@
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 use tp_semantic::semantic_error::{Result, SemanticError};
 
@@ -108,9 +107,7 @@ pub(crate) fn load_inputs(path: &PathBuf) -> Result<Vec<FrozenRegion>> {
                 input.id
             )));
         }
-        let mut digest = Sha256::new();
-        digest.update(bytes);
-        let digest = format!("{:x}", digest.finalize());
+        let digest = tp_semantic::sha256_hex(bytes);
         if digest != input.sha256 || !hashes.insert(input.sha256.clone()) {
             return Err(SemanticError::msg(format!(
                 "{} is not distinct or has an invalid sha256",

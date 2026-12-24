@@ -8,7 +8,6 @@ mod server;
 mod tests;
 
 use anyhow::{Context, Result, bail};
-use fs2::FileExt;
 use server::AdmissionTier;
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
@@ -144,7 +143,7 @@ fn lock_unowned_socket(
     let mut retirement = None;
     loop {
         let deadline = retirement.as_ref().unwrap_or(&startup);
-        let error = match lock.try_lock_exclusive() {
+        let error = match lock.try_lock().map_err(std::io::Error::from) {
             Ok(()) => return Ok(()),
             Err(error) if error.kind() == ErrorKind::WouldBlock && !deadline.expired() => error,
             Err(error) => return Err(error.into()),
@@ -183,6 +182,6 @@ impl Drop for DaemonSocket {
         {
             let _ = fs::remove_file(&self.path);
         }
-        let _ = FileExt::unlock(&self._lock);
+        let _ = self._lock.unlock();
     }
 }

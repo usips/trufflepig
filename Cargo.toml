@@ -77,24 +77,23 @@ arc-swap = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 crossbeam-utils = "0.8"
-fs2 = "0.4"
 ignore = "0.4"
 imara-diff = "=0.2.0"
-quick-xml = "=0.38.3"
+quick-xml = "0.43"
 libc = "0.2"
 memchr = "2"
-notify = "8"
-pulldown-cmark = { version = "=0.13.4", default-features = false, features = ["html"] }
+notify = "9"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 regex = "1"
 regex-syntax = "0.8"
-rusqlite = { version = "0.39", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
-toml = "0.9"
-tiktoken-rs = "0.9"
+toml = "1"
+tiktoken-rs = "0.12"
 tree-sitter = "=0.25.10"
 tree-sitter-rust = "=0.24.0"
 tree-sitter-typescript = "=0.23.2"
@@ -103,7 +102,7 @@ tree-sitter-luau = "=1.2.0"
 tree-sitter-c-sharp = "=0.23.5"
 tree-sitter-php = "=0.24.2"
 uuid = { version = "1", features = ["v4"] }
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 fastembed = { version = "=6.1.0", default-features = false, features = ["ort-load-dynamic"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }
 tp-board = { path = "crates/tp-board" }
@@ -124,7 +123,6 @@ arc-swap.workspace = true
 blake3.workspace = true
 clap.workspace = true
 crossbeam-utils.workspace = true
-fs2.workspace = true
 libc.workspace = true
 notify.workspace = true
 rusqlite.workspace = true

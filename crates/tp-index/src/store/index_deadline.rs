@@ -35,14 +35,14 @@ pub(super) fn check(deadline: &QueryDeadline) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn install(conn: &Connection, deadline: &QueryDeadline) -> Result<()> {
+pub(super) fn install(conn: &mut Connection, deadline: &QueryDeadline) -> Result<()> {
     check(deadline)?;
     attach(conn, deadline)?;
     check(deadline)
 }
 
 /// Installs the deadline's busy timeout and progress handler without checking expiry.
-pub(super) fn attach(conn: &Connection, deadline: &QueryDeadline) -> Result<()> {
+pub(super) fn attach(conn: &mut Connection, deadline: &QueryDeadline) -> Result<()> {
     conn.busy_timeout(deadline.cap(SQLITE_BUSY_TIMEOUT))?;
     let progress_deadline = deadline.clone();
     conn.progress_handler(
@@ -52,7 +52,7 @@ pub(super) fn attach(conn: &Connection, deadline: &QueryDeadline) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn clear(conn: &Connection) -> Result<()> {
+pub(super) fn clear(conn: &mut Connection) -> Result<()> {
     conn.progress_handler(0, None::<fn() -> bool>)?;
     conn.busy_timeout(SQLITE_DEFAULT_BUSY_TIMEOUT)?;
     Ok(())
@@ -60,7 +60,7 @@ pub(super) fn clear(conn: &Connection) -> Result<()> {
 
 /// Removes the progress handler for a COMMIT that expiry must not abort while
 /// keeping the busy timeout capped by the slice deadline.
-pub(super) fn suspend_for_commit(conn: &Connection, deadline: &QueryDeadline) -> Result<()> {
+pub(super) fn suspend_for_commit(conn: &mut Connection, deadline: &QueryDeadline) -> Result<()> {
     conn.progress_handler(0, None::<fn() -> bool>)?;
     conn.busy_timeout(deadline.cap(SQLITE_BUSY_TIMEOUT))?;
     Ok(())

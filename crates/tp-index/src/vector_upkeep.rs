@@ -6,7 +6,6 @@ mod collection;
 mod root_caches;
 
 use crate::index_error::Result;
-use fs2::FileExt;
 use root_caches::{RootCache, StoreMembership};
 use serde::Serialize;
 use std::{
@@ -219,13 +218,13 @@ impl FileLock {
 
     fn exclusive(path: &Path) -> Result<Self> {
         let file = Self::open(path)?;
-        FileExt::lock_exclusive(&file)?;
+        file.lock()?;
         Ok(Self(file))
     }
 
     fn try_exclusive(path: &Path) -> Result<Option<Self>> {
         let file = Self::open(path)?;
-        match FileExt::try_lock_exclusive(&file) {
+        match file.try_lock().map_err(std::io::Error::from) {
             Ok(()) => Ok(Some(Self(file))),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error.into()),
@@ -236,7 +235,7 @@ impl FileLock {
 impl Drop for FileLock {
     fn drop(&mut self) {
         // A forked child may hold a copy until it execs, so closing is not enough.
-        let _ = FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }
 

@@ -76,7 +76,7 @@ fn a_daemon_that_stops_leaves_the_line() {
 fn a_daemon_takes_no_slot_while_another_process_writes_its_index() {
     let waiting = Waiting::new();
     let lease = std::fs::File::create(waiting.cache.join("index.lock")).unwrap();
-    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease.lock().unwrap();
     waiting.stand_in_line();
     drop(waiting.all_slots());
     drop(lease);

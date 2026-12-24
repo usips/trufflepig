@@ -70,7 +70,7 @@ impl ResultSetStore {
         ensure_live(deadline.as_ref())?;
         let conn =
             Connection::open(cache.join(RESULTS_DATABASE)).context("open result-set database")?;
-        let store = Self { conn, deadline };
+        let mut store = Self { conn, deadline };
         match &store.deadline {
             Some(deadline) => {
                 ensure_live(Some(deadline))?;

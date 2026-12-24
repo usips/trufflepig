@@ -443,10 +443,10 @@ pub(super) fn sql_number(value: u64) -> SqlU64 {
 }
 
 impl rusqlite::ToSql for SqlU64 {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+    fn to_sql(&self, assign: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
         let number = i64::try_from(self.0)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        Ok(rusqlite::types::ToSqlOutput::Owned(number.into()))
+        number.to_sql(assign)
     }
 }
 

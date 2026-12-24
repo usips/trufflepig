@@ -17,6 +17,7 @@ pub mod background_priority;
 pub mod background_process;
 pub mod build_identity;
 pub mod daemon_transport;
+pub mod free_space;
 pub mod git_runner;
 pub mod line_diff;
 pub mod output;

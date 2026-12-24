@@ -7,7 +7,6 @@ use crate::{
         member_root::MemberRoot,
     },
 };
-use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
     os::unix::net::UnixStream,
@@ -95,7 +94,7 @@ fn skipped_seed_still_marks_cache_used_for_parent_index_reads() {
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    writer.lock_exclusive().unwrap();
+    writer.lock().unwrap();
 
     let text = search_without_waiting(
         &fixture,
@@ -181,7 +180,7 @@ fn held_worktree_writer_does_not_hide_a_usable_parent_show() {
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    writer.lock_exclusive().unwrap();
+    writer.lock().unwrap();
 
     let shown: serde_json::Value = serde_json::from_str(
         &fixture

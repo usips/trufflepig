@@ -1,5 +1,4 @@
 use super::*;
-use fs2::FileExt;
 use rusqlite::Connection;
 use std::{
     fs::{self, OpenOptions},
@@ -65,7 +64,7 @@ fn held_writer_lease_skips_without_touching_active_seed_files() {
         .write(true)
         .open(fixture.worktree_cache.join("index.lock"))
         .unwrap();
-    lock.lock_exclusive().unwrap();
+    lock.lock().unwrap();
 
     let member_cache = fixture.member_cache.clone();
     let worktree_root = fixture.worktree_root.clone();

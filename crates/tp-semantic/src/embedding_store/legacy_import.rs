@@ -8,7 +8,6 @@ use crate::{
     vector_codec,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 pub const LEGACY_DATABASE: &str = "embeddings.sqlite";
@@ -92,7 +91,7 @@ impl EmbeddingStore {
             )));
         }
         let bytes = fs::metadata(path)?.len();
-        if fs2::available_space(self.directory())? < bytes {
+        if tp_runtime::free_space::available_space(self.directory())? < bytes {
             return Err(SemanticError::msg(format!(
                 "not enough free space to move the vectors of {}",
                 path.display()
@@ -182,7 +181,7 @@ fn read_batch(source: &Connection, after: i64) -> Result<(Vec<VectorRow>, Option
         INPUT_VERSION,
         DIMENSIONS as i64,
         NORMALIZATION,
-        format!("{:x}", Sha256::digest(MODEL_MANIFEST)),
+        crate::sha256_hex(MODEL_MANIFEST),
     ])?;
     let mut batch = Vec::with_capacity(MOVE_ROWS);
     let mut last = None;

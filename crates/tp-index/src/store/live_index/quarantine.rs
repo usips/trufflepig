@@ -24,7 +24,7 @@ impl WriterLease {
 
 impl Drop for WriterLease {
     fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }
 
@@ -37,7 +37,7 @@ pub(in crate::store) fn try_writer_lease(cache: &Path) -> Result<Option<WriterLe
         .write(true)
         .open(cache.join(crate::store::index_checkpoint::WRITER_LEASE_FILE))
         .context("open index writer lease")?;
-    match fs2::FileExt::try_lock_exclusive(&lock) {
+    match lock.try_lock().map_err(std::io::Error::from) {
         Ok(()) => Ok(Some(WriterLease::locked(lock))),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error).context("lock index writer lease"),

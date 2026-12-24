@@ -3,7 +3,6 @@
 //! ends the lease of a daemon that dies.
 use super::{HistoryLock, private_directory, registration_lock};
 use crate::{HistoryError, Result, history_error::HistoryContext};
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -64,7 +63,9 @@ impl RegistrationLease {
             .write(true)
             .mode(0o600)
             .open(&path)?;
-        FileExt::try_lock_shared(&file).context("lease history registration")?;
+        file.try_lock_shared()
+            .map_err(std::io::Error::from)
+            .context("lease history registration")?;
         let mut recorded = Vec::with_capacity(record.len() + 1);
         (&file)
             .take(MAX_REGISTRATION_BYTES + 1)
@@ -124,7 +125,7 @@ fn leased_root(path: &Path) -> Result<Option<PathBuf>> {
         return Err(HistoryError::msg("invalid registration"));
     }
     let file = HistoryLock(File::open(path)?);
-    match file.try_lock_exclusive() {
+    match file.try_lock().map_err(std::io::Error::from) {
         Ok(()) => return Ok(None),
         Err(error) if error.kind() == ErrorKind::WouldBlock => {}
         Err(error) => return Err(error.into()),

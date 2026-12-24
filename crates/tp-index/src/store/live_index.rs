@@ -54,11 +54,11 @@ pub(super) fn open_initialized(
     root: &Path,
     deadline: Option<&QueryDeadline>,
 ) -> Result<Connection> {
-    let conn = Connection::open(cache.join(INDEX_NAME))
+    let mut conn = Connection::open(cache.join(INDEX_NAME))
         .map_err(|error| cache_access::index_cache_unavailable(cache, error.into()))?;
-    let initialized = initialize(&conn, cache, root, deadline);
+    let initialized = initialize(&mut conn, cache, root, deadline);
     let initialized = match deadline {
-        Some(_) => match (initialized, index_deadline::clear(&conn)) {
+        Some(_) => match (initialized, index_deadline::clear(&mut conn)) {
             (Err(primary), _) => Err(primary),
             (Ok(()), Err(cleanup)) => Err(cleanup),
             (Ok(()), Ok(())) => Ok(()),
@@ -76,7 +76,7 @@ pub(super) fn open_initialized(
 }
 
 fn initialize(
-    conn: &Connection,
+    conn: &mut Connection,
     cache: &Path,
     root: &Path,
     deadline: Option<&QueryDeadline>,

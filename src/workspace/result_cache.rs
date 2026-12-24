@@ -252,9 +252,9 @@ impl WorkspaceResults {
         check_deadline(deadline)?;
         std::fs::create_dir_all(cache)?;
         std::fs::set_permissions(cache, std::fs::Permissions::from_mode(0o700))?;
-        let conn = Connection::open(cache.join(STORE_NAME))
+        let mut conn = Connection::open(cache.join(STORE_NAME))
             .map_err(|error| classify_db_error(deadline, error.into()))?;
-        install_deadline(&conn, deadline)?;
+        install_deadline(&mut conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
             conn.execute_batch(
                 "PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
@@ -279,7 +279,7 @@ impl WorkspaceResults {
 
     fn open_existing(cache: &Path, deadline: &QueryDeadline) -> Result<Self> {
         check_deadline(deadline)?;
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             cache.join(STORE_NAME),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
@@ -291,7 +291,7 @@ impl WorkspaceResults {
                 }),
             )
         })?;
-        install_deadline(&conn, deadline)?;
+        install_deadline(&mut conn, deadline)?;
         execute_workspace_sql(&conn, deadline, || {
             conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=4194304;")
         })?;
@@ -605,7 +605,7 @@ fn refresh_index_progress(set: &mut WorkspaceSet, deadline: &QueryDeadline) -> R
     check_deadline(deadline)
 }
 
-fn install_deadline(connection: &Connection, deadline: &QueryDeadline) -> Result<()> {
+fn install_deadline(connection: &mut Connection, deadline: &QueryDeadline) -> Result<()> {
     check_deadline(deadline)?;
     connection.busy_timeout(deadline.cap(WORKSPACE_SQL_BUSY_SLICE))?;
     let progress_deadline = deadline.clone();

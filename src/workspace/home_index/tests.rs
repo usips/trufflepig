@@ -9,7 +9,6 @@ use crate::{
         test_fixture::{Fixture, git},
     },
 };
-use fs2::FileExt;
 use serde_json::Value;
 use std::{fs, fs::OpenOptions, path::Path, path::PathBuf, time::Duration};
 use tp_index::store::Store;
@@ -74,7 +73,7 @@ impl SeededWorktree {
             .write(true)
             .open(cache.join("index.lock"))
             .unwrap();
-        writer.lock_exclusive().unwrap();
+        writer.lock().unwrap();
         writer
     }
 

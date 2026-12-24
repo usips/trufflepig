@@ -213,7 +213,7 @@ fn seed_succeeds_under_live_source_writer() {
         .write(true)
         .open(fixture.member_cache.join("index.lock"))
         .unwrap();
-    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    lock.lock().unwrap();
     let writer = Store::open(&fixture.member_root, &fixture.member_cache).unwrap();
     writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
     let outcome = ensure_seeded(

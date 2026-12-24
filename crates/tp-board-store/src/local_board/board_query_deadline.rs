@@ -85,8 +85,8 @@ impl Drop for QueryDeadlineGuard<'_> {
     }
 }
 
-fn progress_connection(board: &LocalBoard) -> &Connection {
-    board.reader.as_ref().unwrap_or(&board.conn)
+fn progress_connection(board: &mut LocalBoard) -> &mut Connection {
+    board.reader.as_mut().unwrap_or(&mut board.conn)
 }
 
 fn query_timeout() -> BoardStoreError {

@@ -4,7 +4,6 @@ mod standalone_cache_progress_tests;
 mod worktree_fixture;
 
 use anyhow::{Context, Result};
-use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
     os::unix::fs::PermissionsExt,
@@ -488,7 +487,7 @@ fn no_daemon_read_serves_parent_hit_promptly_while_child_writer_is_held() -> Res
         .read(true)
         .write(true)
         .open(fixture.child_cache.join("index.lock"))?;
-    lease.lock_exclusive()?;
+    lease.lock()?;
     let options = crate::cli::parse(&[
         "--root".into(),
         fixture.worktree.display().to_string(),

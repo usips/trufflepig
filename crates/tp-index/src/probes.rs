@@ -114,7 +114,7 @@ fn connection(cache: &Path, filename: &str, writable: bool) -> Result<Connection
     } else {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
-    let conn = Connection::open_with_flags(cache.join(filename), flags)?;
+    let mut conn = Connection::open_with_flags(cache.join(filename), flags)?;
     if writable {
         crate::store::keep_wal_on_close(&conn)?;
     }
@@ -147,7 +147,7 @@ fn fts_probe(cache: &Path) -> ProbeResult {
     let started = Instant::now();
     let mut report = ProbeResult::new(ProbeName::FtsIntegrity);
     let result: Result<bool> = (|| {
-        let conn = connection(cache, "index.sqlite3", true)?;
+        let mut conn = connection(cache, "index.sqlite3", true)?;
         // FTS5 exposes its integrity verifier as a command; no repair is requested.
         conn.execute_batch("SAVEPOINT doctor_fts")?;
         let checked: rusqlite::Result<bool> = (|| {

@@ -1,6 +1,4 @@
 use super::*;
-
-use fs2::FileExt;
 use rusqlite::Connection;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -87,7 +85,7 @@ fn index_until_polls_released_lease_but_available_attempt_returns_promptly() {
     fs::write(root.join("one.rs"), "pub fn changed() {}\n").unwrap();
 
     let held = lease(&cache);
-    held.lock_exclusive().unwrap();
+    held.lock().unwrap();
     // Waiting for the lease would last until this deadline and report `timed_out`.
     let deadline = QueryDeadline::start();
     let skipped = store.index_available_until(deadline.clone()).unwrap();
@@ -97,7 +95,7 @@ fn index_until_polls_released_lease_but_available_attempt_returns_promptly() {
     drop(held);
 
     let held = lease(&cache);
-    held.lock_exclusive().unwrap();
+    held.lock().unwrap();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(75));
         drop(held);
@@ -349,7 +347,7 @@ fn expired_resolver_records_maintenance_and_explicit_index_finishes_retained_wor
     // Each attempt reuses every retained file and saves nothing new, so it stalls.
     for stalled in 1..=3 {
         let writer_lock = lease(&cache);
-        writer_lock.lock_exclusive().unwrap();
+        writer_lock.lock().unwrap();
         let deadline = QueryDeadline::after(Duration::from_secs(2));
         let overrun = deadline.remaining() + Duration::from_millis(25);
         let result = store.index_leased(
@@ -395,7 +393,7 @@ fn a_finished_pass_frees_the_lease_a_spawning_child_still_shares() {
     let (_directory, root, cache, mut store) = fixture();
     fs::write(root.join("sample.rs"), "pub fn published() {}\n").unwrap();
     let writer_lock = lease(&cache);
-    writer_lock.lock_exclusive().unwrap();
+    writer_lock.lock().unwrap();
     // A child between fork and exec holds this same open file.
     let inherited = writer_lock.try_clone().unwrap();
     store
@@ -403,7 +401,8 @@ fn a_finished_pass_frees_the_lease_a_spawning_child_still_shares() {
         .unwrap()
         .unwrap();
     lease(&cache)
-        .try_lock_exclusive()
+        .try_lock()
+        .map_err(std::io::Error::from)
         .expect("the finished pass released its lease");
     drop(inherited);
 }
@@ -460,7 +459,7 @@ fn caller_cancellation_keeps_resumable_progress_without_maintenance_poison() {
     fs::write(&claim, "active").unwrap();
     let deadline = QueryDeadline::after(Duration::from_secs(3)).with_claim_path(claim.clone());
     let writer_lock = lease(&cache);
-    writer_lock.lock_exclusive().unwrap();
+    writer_lock.lock().unwrap();
     let result = store.index_leased(
         writer_lock,
         |_| {
@@ -755,15 +754,15 @@ fn commit_suspend_keeps_busy_timeout_within_slice_deadline() {
             .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
             .unwrap()
     }
-    let connection = Connection::open_in_memory().unwrap();
+    let mut connection = Connection::open_in_memory().unwrap();
     let fresh = QueryDeadline::start();
-    index_deadline::suspend_for_commit(&connection, &fresh).unwrap();
+    index_deadline::suspend_for_commit(&mut connection, &fresh).unwrap();
     assert_eq!(busy_timeout(&connection), 2_000);
     // An expired slice waits on nothing; clear() would restore a 30 s timeout here.
     let exhausted = QueryDeadline::after(Duration::from_millis(50));
     std::thread::sleep(Duration::from_millis(100));
     assert!(exhausted.time_expired());
-    index_deadline::suspend_for_commit(&connection, &exhausted).unwrap();
+    index_deadline::suspend_for_commit(&mut connection, &exhausted).unwrap();
     assert_eq!(busy_timeout(&connection), 0);
 }
 

@@ -1,5 +1,4 @@
 use crate::semantic_error::{Result, SemanticContext};
-use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
@@ -56,7 +55,7 @@ impl WorkerLease {
             .truncate(false)
             .open(device_cache.join(DEVICE_LOCK))?;
         let lease = Self { worker, device };
-        if let Err(error) = lease.worker.try_lock_exclusive() {
+        if let Err(error) = lease.worker.try_lock().map_err(std::io::Error::from) {
             if error.kind() == ErrorKind::WouldBlock {
                 return Err(
                     coded!(SemanticBusy, "inference worker owns the device/model lease").into(),
@@ -66,8 +65,8 @@ impl WorkerLease {
                 .caused_by(error)
                 .into());
         }
-        if let Err(error) = lease.device.try_lock_exclusive() {
-            let _ = FileExt::unlock(&lease.worker);
+        if let Err(error) = lease.device.try_lock().map_err(std::io::Error::from) {
+            let _ = lease.worker.unlock();
             if error.kind() == ErrorKind::WouldBlock {
                 return Err(
                     coded!(SemanticBusy, "another process owns the device/model lease").into(),
@@ -83,8 +82,8 @@ impl WorkerLease {
 
 impl Drop for WorkerLease {
     fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.device);
-        let _ = FileExt::unlock(&self.worker);
+        let _ = self.device.unlock();
+        let _ = self.worker.unlock();
     }
 }
 

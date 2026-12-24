@@ -494,7 +494,7 @@ pub fn sweep_stale_stages(cache: &Path) -> Result<Option<Vec<PathBuf>>> {
         .read(true)
         .write(true)
         .open(cache.join(WRITER_LEASE_FILE))?;
-    match fs2::FileExt::try_lock_exclusive(&lease) {
+    match lease.try_lock().map_err(std::io::Error::from) {
         Ok(()) => {
             let _lease = live_index::WriterLease::locked(lease);
             cleanup_stale_stages(cache, None).map(Some)

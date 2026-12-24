@@ -22,7 +22,7 @@ fn client_reconcile_bounds_a_cold_wait_behind_a_daemon_scan() {
     let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("lib.rs"), "pub fn leased() {}\n").unwrap();
     let lease = std::fs::File::create(cache.path().join("index.lock")).unwrap();
-    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease.lock().unwrap();
     let started = std::time::Instant::now();
     let Err(error) = read_store(
         root.path(),

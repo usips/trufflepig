@@ -1,7 +1,6 @@
 //! Bounds how many daemons build a whole index at once. Every slot is a kernel
 //! lock on a file in the cache base, so a killed daemon frees its slot and
 //! nothing needs cleaning up. Incremental passes and `trufflepig index` take none.
-use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Error, ErrorKind},
@@ -57,13 +56,20 @@ impl BuildSlots {
         if urgent && self.urgent.is_none() {
             // Another daemon may be testing the lock; the next attempt gets it.
             let line = self.open(URGENT_LOCK)?;
-            self.urgent = acquired(FileExt::try_lock_shared(&line))?.then_some(line);
-        } else if !urgent && !acquired(self.open(URGENT_LOCK)?.try_lock_exclusive())? {
+            self.urgent =
+                acquired(line.try_lock_shared().map_err(std::io::Error::from))?.then_some(line);
+        } else if !urgent
+            && !acquired(
+                self.open(URGENT_LOCK)?
+                    .try_lock()
+                    .map_err(std::io::Error::from),
+            )?
+        {
             return Ok(None);
         }
         for slot in 0..SLOTS {
             let lock = self.open(&format!("slot-{slot}.lock"))?;
-            if acquired(lock.try_lock_exclusive())? {
+            if acquired(lock.try_lock().map_err(std::io::Error::from))? {
                 return Ok(Some(lock));
             }
         }

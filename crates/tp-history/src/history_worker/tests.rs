@@ -61,21 +61,25 @@ fn worker_lock_excludes_duplicates_and_releases_on_exit() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     assert!(!is_running(directory.path())?);
     let first = worker_lock(directory.path())?;
-    first.try_lock_exclusive()?;
+    first.try_lock().map_err(std::io::Error::from)?;
     assert!(is_running(directory.path())?);
     let second = worker_lock(directory.path())?;
     assert_eq!(
-        second.try_lock_exclusive().unwrap_err().kind(),
+        second
+            .try_lock()
+            .map_err(std::io::Error::from)
+            .unwrap_err()
+            .kind(),
         std::io::ErrorKind::WouldBlock
     );
     serve(directory.path())?;
     drop(first);
     assert!(!is_running(directory.path())?);
-    second.try_lock_exclusive()?;
+    second.try_lock().map_err(std::io::Error::from)?;
     drop(second);
     serve(directory.path())?;
     let recovered = worker_lock(directory.path())?;
-    recovered.try_lock_exclusive()?;
+    recovered.try_lock().map_err(std::io::Error::from)?;
     Ok(())
 }
 
@@ -108,7 +112,7 @@ fn missing_worker_executable_preserves_io_cause_and_history_context() -> Result<
 fn worker_exit_unlocks_despite_an_inherited_file_description() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     let owner = worker_lock(directory.path())?;
-    owner.try_lock_exclusive()?;
+    owner.try_lock().map_err(std::io::Error::from)?;
     // A dup retains the same open-file description as a fork before exec.
     let inherited = owner.try_clone()?;
     drop(owner);
@@ -160,7 +164,7 @@ fn running_worker_stops_after_its_last_lease_expires() -> Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
         let lock = worker_lock(&cache)?;
-        if lock.try_lock_exclusive().is_err() {
+        if lock.try_lock().map_err(std::io::Error::from).is_err() {
             break;
         }
         drop(lock);

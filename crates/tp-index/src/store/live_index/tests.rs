@@ -116,7 +116,7 @@ fn mismatched_schema_revision_waits_for_a_free_writer_lease() {
         .pragma_update(None, "user_version", schema::INDEX_SCHEMA_REVISION + 1)
         .unwrap();
     let lease = std::fs::File::open(cache.join("index.lock")).unwrap();
-    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease.lock().unwrap();
 
     let error = Store::open(&root, &cache).err().unwrap();
     assert!(is_index_warming(&error), "{}", ErrorChain(&error));

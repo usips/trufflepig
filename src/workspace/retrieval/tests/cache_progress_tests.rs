@@ -3,7 +3,6 @@ use crate::workspace::workspace_discovery::WorkspaceMembers;
 use crate::workspace::{
     WorkspaceConfig, hashed_member_cache, home_index::HomeIndexSource, test_fixture::Fixture,
 };
-use fs2::FileExt;
 use std::{
     fs::{self, OpenOptions},
     time::Duration,
@@ -37,7 +36,7 @@ fn actual_no_daemon_worktree_read_serves_parent_hit_without_awaiting_a_held_leas
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    lease.lock_exclusive().unwrap();
+    lease.lock().unwrap();
 
     let output = fixture
         .run_at(

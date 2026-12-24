@@ -58,7 +58,7 @@ impl SavedEntries {
             .is_file()
             .then(|| Connection::open(cache.join("workspace.sqlite3")).ok())
             .flatten();
-        let workspace = workspace.and_then(|connection| {
+        let workspace = workspace.and_then(|mut connection| {
             let handler_deadline = deadline.clone();
             connection
                 .progress_handler(AUDIT_CHECK_STEPS, Some(move || handler_deadline.expired()))

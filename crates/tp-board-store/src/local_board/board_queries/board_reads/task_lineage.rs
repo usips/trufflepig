@@ -29,22 +29,23 @@ macro_rules! task_lineage_cte {
 
 pub(super) const TASK_LINEAGE_CTE: &str = concat!(task_lineage_cte!(), " ");
 
+/// `CROSS JOIN` fixes the join order: from the few task targets into the indexes.
 pub(super) const TASK_ENTRIES_QUERY: &str = concat!(
     task_lineage_cte!(),
     ", task_targets(target) AS MATERIALIZED (",
     "SELECT 'P'||plan_id||'.'||ordinal FROM task_lineage), ",
     "task_entries(id) AS MATERIALIZED (",
     "SELECT direct_ref.entry_id FROM task_targets t ",
-    "JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
+    "CROSS JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
     "UNION ",
     "SELECT addressed.id FROM task_targets t ",
-    "JOIN entries addressed ON addressed.to_whom=t.target ",
+    "CROSS JOIN entries addressed ON addressed.to_whom=t.target ",
     "WHERE addressed.to_whom IS NOT NULL ",
     "UNION ",
     "SELECT reply_ref.entry_id FROM task_targets t ",
-    "JOIN entry_refs parent_ref ON parent_ref.target=t.target ",
-    "JOIN entries parent ON parent.id=parent_ref.entry_id ",
-    "JOIN entry_refs reply_ref ON reply_ref.target='E'||parent.id) ",
+    "CROSS JOIN entry_refs parent_ref ON parent_ref.target=t.target ",
+    "CROSS JOIN entries parent ON parent.id=parent_ref.entry_id ",
+    "CROSS JOIN entry_refs reply_ref ON reply_ref.target='E'||parent.id) ",
     "SELECT e.id,COUNT(*) OVER() FROM task_entries m ",
     "CROSS JOIN entries e ON e.id=m.id ",
     "WHERE e.seq<=?3 ORDER BY e.seq DESC,e.id DESC LIMIT ?4"
@@ -56,10 +57,10 @@ pub(super) const TASK_OPEN_QUESTION_QUERY: &str = concat!(
     "SELECT 'P'||plan_id||'.'||ordinal FROM task_lineage), ",
     "direct_entries(id) AS MATERIALIZED (",
     "SELECT direct_ref.entry_id FROM task_targets t ",
-    "JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
+    "CROSS JOIN entry_refs direct_ref ON direct_ref.target=t.target ",
     "UNION ",
     "SELECT addressed.id FROM task_targets t ",
-    "JOIN entries addressed ON addressed.to_whom=t.target ",
+    "CROSS JOIN entries addressed ON addressed.to_whom=t.target ",
     "WHERE addressed.to_whom IS NOT NULL) ",
     "SELECT e.id,e.created_at,COUNT(*) OVER() FROM direct_entries m ",
     "CROSS JOIN entries e ON e.id=m.id ",

@@ -192,7 +192,7 @@ impl Store {
         };
         if let Some(deadline) = deadline {
             check_slice(checkpoint, Some(deadline))?;
-            index_deadline::install(&self.conn, deadline)
+            index_deadline::install(&mut self.conn, deadline)
                 .map_err(|error| interrupted(checkpoint, Some(deadline), error))?;
         }
         publish::publish(

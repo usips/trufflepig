@@ -271,7 +271,7 @@ pub(super) fn lock_directory(directory: &Path) -> Result<Option<File>> {
     let file = private_open(&directory.join("append.lock"), false)?;
     let deadline = Instant::now() + Duration::from_millis(10);
     loop {
-        match fs2::FileExt::try_lock_exclusive(&file) {
+        match file.try_lock().map_err(std::io::Error::from) {
             Ok(()) => return Ok(Some(file)),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() >= deadline {

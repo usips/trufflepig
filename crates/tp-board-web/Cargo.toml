@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 crossbeam-utils.workspace = true
-fs2.workspace = true
 libc.workspace = true
 pulldown-cmark.workspace = true
 rusqlite.workspace = true

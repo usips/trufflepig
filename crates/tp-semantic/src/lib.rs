@@ -16,7 +16,7 @@ extern crate tp_kernel;
 use std::cmp::Ordering;
 
 mod content_identity;
-pub use content_identity::{ContentKey, content_key, key_contract};
+pub use content_identity::{ContentKey, content_key, key_contract, sha256_hex};
 #[cfg(feature = "semantic")]
 pub mod embedding_store;
 #[cfg(feature = "semantic")]

@@ -17,9 +17,9 @@ pub(super) fn open_staged(
     let directory = tempfile::Builder::new()
         .prefix("stage-")
         .tempdir_in(cache)?;
-    let staged = Connection::open(directory.path().join(live_index::INDEX_NAME))?;
+    let mut staged = Connection::open(directory.path().join(live_index::INDEX_NAME))?;
     if let Some(deadline) = deadline {
-        index_deadline::install(&staged, deadline)?;
+        index_deadline::install(&mut staged, deadline)?;
     }
     staged.execute_batch(STAGED_PRAGMAS)?;
     schema::create_staged(&staged)?;

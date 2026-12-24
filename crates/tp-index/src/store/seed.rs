@@ -423,7 +423,7 @@ fn seed(
         if fact_bytes > max_fact_bytes {
             return Ok(SeedOutcome::Skipped("member facts exceed seed limit"));
         }
-        if fs2::available_space(worktree_cache)? < fact_bytes.saturating_mul(2) {
+        if tp_runtime::free_space::available_space(worktree_cache)? < fact_bytes.saturating_mul(2) {
             return Ok(SeedOutcome::Skipped("insufficient free space"));
         }
         let root = worktree_root
@@ -450,7 +450,7 @@ fn seed(
 /// Bytes of extraction facts a seed would copy from the member's index, or
 /// `None` when its schema revision, and so its facts encoding, is another one.
 fn seedable_fact_bytes(source: &Path, deadline: &QueryDeadline) -> Result<Option<u64>> {
-    let conn = Connection::open_with_flags(
+    let mut conn = Connection::open_with_flags(
         source,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
@@ -480,7 +480,7 @@ fn lock_index_writer(worktree_cache: &Path) -> std::io::Result<WriterLease> {
         .read(true)
         .write(true)
         .open(worktree_cache.join(super::index_checkpoint::WRITER_LEASE_FILE))?;
-    fs2::FileExt::try_lock_exclusive(&lock)?;
+    lock.try_lock().map_err(std::io::Error::from)?;
     Ok(WriterLease::locked(lock))
 }
 

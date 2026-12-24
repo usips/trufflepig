@@ -6,7 +6,6 @@ use crate::{
     semantic_error::{Result, SemanticContext},
     vector_codec,
 };
-use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     fs::{self, File, OpenOptions},
@@ -272,7 +271,7 @@ impl CreationLock {
             .read(true)
             .write(true)
             .open(directory.join("vectors.lock"))?;
-        FileExt::lock_exclusive(&file)?;
+        file.lock()?;
         Ok(Self(file))
     }
 }
@@ -280,6 +279,6 @@ impl CreationLock {
 impl Drop for CreationLock {
     fn drop(&mut self) {
         // A forked child may hold a copy until it execs, so closing is not enough.
-        let _ = FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }

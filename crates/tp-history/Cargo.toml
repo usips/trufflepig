@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 blake3.workspace = true
-fs2.workspace = true
 imara-diff.workspace = true
 notify.workspace = true
 rusqlite.workspace = true

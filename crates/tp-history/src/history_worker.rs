@@ -11,7 +11,6 @@ use registration::active_roots;
 use tp_kernel::coded_error::CodedContext;
 
 use super::{Result, history_error::HistoryContext};
-use fs2::FileExt;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -42,7 +41,7 @@ impl Drop for HistoryLock {
     fn drop(&mut self) {
         // Forked subprocesses can retain the open-file description before exec.
         // Explicit unlock releases ownership without waiting for those copies.
-        let _ = FileExt::unlock(&self.0);
+        let _ = self.0.unlock();
     }
 }
 
@@ -115,7 +114,7 @@ pub(crate) fn try_exclude_workers(cache: &Path) -> Result<Option<ExcludedWorkers
         open_lock(&cache.join(LEGACY_WORKER_LOCK))?,
     ];
     for lease in &leases {
-        match lease.try_lock_exclusive() {
+        match lease.try_lock().map_err(std::io::Error::from) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
             Err(error) => return Err(error).context("exclude history workers"),
@@ -126,7 +125,7 @@ pub(crate) fn try_exclude_workers(cache: &Path) -> Result<Option<ExcludedWorkers
 
 fn registration_lock(cache: &Path) -> Result<HistoryLock> {
     let lock = open_lock(&cache.join("registrations.lock"))?;
-    lock.lock_exclusive()?;
+    lock.lock()?;
     Ok(lock)
 }
 
@@ -141,7 +140,7 @@ pub fn is_running(cache: &Path) -> Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error).context("inspect history worker lock"),
     };
-    match lock.try_lock_exclusive() {
+    match lock.try_lock().map_err(std::io::Error::from) {
         Ok(()) => Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
         Err(error) => Err(error).context("inspect history worker ownership"),
@@ -187,7 +186,7 @@ fn spawn_worker(executable: &Path, root: &Path, cache: &Path) -> Result<Backgrou
 /// for its daily renewal.
 pub fn serve(cache: &Path) -> Result<()> {
     let lock = worker_lock(cache)?;
-    match lock.try_lock_exclusive() {
+    match lock.try_lock().map_err(std::io::Error::from) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
         Err(error) => return Err(error).context("acquire history worker lock"),

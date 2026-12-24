@@ -75,7 +75,7 @@ mod tests {
         );
 
         let lease = std::fs::File::create(cache.path().join("index.lock")).unwrap();
-        fs2::FileExt::lock_exclusive(&lease).unwrap();
+        lease.lock().unwrap();
         std::fs::create_dir(cache.path().join("stage-abc")).unwrap();
         let building = no_member_answered(&[row]);
         assert!(

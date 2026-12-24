@@ -9,7 +9,6 @@ use crate::{
     store::Store,
 };
 use rusqlite::{Connection, params};
-use sha2::{Digest, Sha256};
 use std::fs;
 use tp_semantic::{
     DIMENSIONS, Embedding, INPUT_VERSION, MODEL_REVISION, content_key,
@@ -158,7 +157,7 @@ fn write_legacy(cache: &Path, texts: &[&str]) {
                 key,
                 MODEL_REVISION,
                 INPUT_VERSION,
-                format!("{:x}", Sha256::digest(&manifest))
+                tp_semantic::sha256_hex(&manifest)
             ],
         )
         .unwrap();

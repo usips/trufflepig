@@ -260,7 +260,7 @@ fn hold_writer(fixture: &Fixture, member: &str) -> fs::File {
         .write(true)
         .open(cache.join("index.lock"))
         .unwrap();
-    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease.lock().unwrap();
     lease
 }
 
