@@ -36,7 +36,8 @@ fn local_board_read_deadline_preserves_peer_cancellation() {
     let deadline = local_read_deadline(&read_command(), incoming);
 
     assert!(!deadline.cancelled());
-    drop(disconnect);
+    // A child that another test is spawning may hold a copy, so closing is not enough.
+    disconnect.shutdown(std::net::Shutdown::Both).unwrap();
     assert!(deadline.cancelled());
 }
 
