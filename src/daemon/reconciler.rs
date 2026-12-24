@@ -31,8 +31,14 @@ pub(super) const MAX_WATCHED_DIRS: usize = 4_096;
 const CREATED_DIR_QUEUE: usize = 256;
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(75);
 pub(super) const MAX_DEBOUNCE: Duration = Duration::from_secs(1);
-/// Pause between maintenance ticks (schedule check, spool drain, idle work).
+/// Pause between maintenance ticks while a change waits out its debounce, or
+/// while the spool cannot be watched.
 const MAINTENANCE_TICK: Duration = Duration::from_millis(20);
+/// Longest maintenance wait of a watched root without pending changes.
+const WATCHED_IDLE_WAIT: Duration = Duration::from_millis(100);
+/// Longest maintenance wait of a router or coordinator. Its periodic work is due
+/// once a second at most, and spooled requests and stops end the wait early.
+const IDLE_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) struct ReconcileSchedule {
     interval: Duration,
@@ -63,6 +69,11 @@ impl ReconcileSchedule {
             || self
                 .first_event
                 .is_some_and(|time| now.duration_since(time) >= MAX_DEBOUNCE)
+    }
+
+    /// Whether a change is waiting for its debounce.
+    fn change_pending(&self) -> bool {
+        self.first_event.is_some()
     }
 
     fn completed(&mut self) {
@@ -136,7 +147,12 @@ impl PrunedWatcher {
         clippy::print_stderr,
         reason = "daemon filesystem watcher diagnostics on stderr"
     )]
-    fn open(root: &Path, cache: &Path, dirty: Arc<AtomicBool>) -> Option<Self> {
+    fn open(
+        root: &Path,
+        cache: &Path,
+        dirty: Arc<AtomicBool>,
+        state: Arc<ServerState>,
+    ) -> Option<Self> {
         let Some(dirs) = collect_watch_dirs(root, root, cache, MAX_WATCHED_DIRS) else {
             eprintln!(
                 "trufflepig: {} exceeds {MAX_WATCHED_DIRS} watched directories; using periodic reconciliation",
@@ -174,6 +190,7 @@ impl PrunedWatcher {
             };
             if changed {
                 dirty.store(true, Ordering::Release);
+                state.wake.wake_maintenance();
             }
         });
         let mut watcher = match watcher {
@@ -242,13 +259,48 @@ impl PrunedWatcher {
     }
 }
 
+/// Wakes maintenance when a client drops a request into the spool.
+fn watch_spool(dir: &Path, state: Arc<ServerState>) -> Option<notify::RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // Claims, replies, and the heartbeat also touch the directory.
+        let arrived = event.is_ok_and(|event| {
+            event.need_rescan()
+                || !matches!(event.kind, EventKind::Access(_) | EventKind::Remove(_))
+                    && event
+                        .paths
+                        .iter()
+                        .any(|path| path.extension().is_some_and(|kind| kind == "request"))
+        });
+        if arrived {
+            state.wake.wake_maintenance();
+        }
+    })
+    .ok()?;
+    watcher.watch(dir, RecursiveMode::NonRecursive).ok()?;
+    Some(watcher)
+}
+
 /// What the maintenance thread owns besides the handler.
 pub(super) struct Maintenance {
     pub root: PathBuf,
     pub cache: PathBuf,
     pub watching: bool,
     pub spool: Option<SpoolServer>,
+    pub spool_dir: Option<PathBuf>,
     pub idle_timeout: Option<Duration>,
+}
+
+impl Maintenance {
+    /// How long a quiet maintenance thread may block between ticks.
+    fn idle_wait(&self, spool_watched: bool) -> Duration {
+        if self.spool.is_some() && !spool_watched {
+            MAINTENANCE_TICK
+        } else if self.watching {
+            WATCHED_IDLE_WAIT
+        } else {
+            IDLE_WAIT
+        }
+    }
 }
 
 /// Runs until the server stops. A failed initial reconcile, a vanished root, or
@@ -261,11 +313,16 @@ pub(super) fn run<H: DaemonHandler>(
     mut maintenance: Maintenance,
     handler: &Arc<H>,
     admission: &Arc<RequestAdmission>,
-    state: &ServerState,
+    state: &Arc<ServerState>,
 ) {
     let dirty = Arc::new(AtomicBool::new(false));
     let mut watcher = if maintenance.watching {
-        PrunedWatcher::open(&maintenance.root, &maintenance.cache, Arc::clone(&dirty))
+        PrunedWatcher::open(
+            &maintenance.root,
+            &maintenance.cache,
+            Arc::clone(&dirty),
+            Arc::clone(state),
+        )
     } else {
         None
     };
@@ -289,6 +346,11 @@ pub(super) fn run<H: DaemonHandler>(
         RECONCILE_INTERVAL
     };
     let mut schedule = ReconcileSchedule::new(Instant::now(), interval);
+    let spool_watcher = maintenance
+        .spool_dir
+        .as_deref()
+        .and_then(|dir| watch_spool(dir, Arc::clone(state)));
+    let idle_wait = maintenance.idle_wait(spool_watcher.is_some());
     while !state.stopping() {
         if let Some(active_watcher) = &mut watcher
             && !active_watcher.register_created()
@@ -344,7 +406,12 @@ pub(super) fn run<H: DaemonHandler>(
             state.stop();
             return;
         }
-        std::thread::sleep(MAINTENANCE_TICK);
+        if schedule.change_pending() {
+            // Not wakeable: an event storm must not turn the debounce into a spin.
+            std::thread::sleep(MAINTENANCE_TICK);
+        } else {
+            state.wake.wait_maintenance(idle_wait);
+        }
     }
 }
 
