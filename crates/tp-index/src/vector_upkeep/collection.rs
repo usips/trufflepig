@@ -71,8 +71,10 @@ fn try_collect(
             report
                 .deferred
                 .push(member.because(format!("its index is unreadable: {error}")));
-            return Ok(None);
         }
+    }
+    if report.deferred.len() > deferred {
+        return Ok(None);
     }
     let publications: Vec<_> = indexes
         .into_iter()

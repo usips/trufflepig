@@ -64,6 +64,12 @@ fn incomplete_states() -> Vec<(&'static str, MakeIncomplete)> {
             )
             .unwrap();
         }),
+        ("missing the bytes of a file", |checkouts, name| {
+            Connection::open(checkouts.cache(name).join("index.sqlite3"))
+                .unwrap()
+                .execute("DELETE FROM contents", [])
+                .unwrap();
+        }),
         ("not a database", |checkouts, name| {
             let cache = checkouts.cache(name);
             remove_index(&cache);
