@@ -17,6 +17,7 @@ mod request_lanes;
 mod requested_exit_tests;
 mod semantic_fallback_tests;
 mod tier_deadlines;
+mod wake_tests;
 
 type Reply = Box<dyn Fn(&AcceptedRequest) -> Result<String> + Send + Sync>;
 type Reconcile = Box<dyn Fn() -> Result<()> + Send + Sync>;

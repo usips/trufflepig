@@ -183,20 +183,22 @@ impl PendingFrame {
     }
 }
 
-/// Blocks until the listener or a pending or refused peer is readable, at most
-/// `timeout`, so an idle accept loop wakes as soon as work arrives.
+/// Blocks until the listener, `wake`, or a pending or refused peer is readable, at
+/// most `timeout`, so an idle accept loop wakes as soon as work arrives.
 #[expect(
     unsafe_code,
     reason = "libc::poll multiplexes listener and pending frame descriptors"
 )]
 pub(super) fn wait_for_ingress(
     listener: &UnixListener,
+    wake: Option<RawFd>,
     pending: &[PendingFrame],
     refused: &[PendingFrame],
     timeout: Duration,
 ) {
-    let mut readiness = Vec::with_capacity(pending.len() + refused.len() + 1);
+    let mut readiness = Vec::with_capacity(pending.len() + refused.len() + 2);
     readiness.push(readable(listener.as_raw_fd()));
+    readiness.extend(wake.map(readable));
     readiness.extend(
         pending
             .iter()
@@ -205,7 +207,7 @@ pub(super) fn wait_for_ingress(
     );
     let timeout_ms = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
     // SAFETY: `readiness` holds initialized pollfd entries whose descriptors are
-    // owned by `listener` or by frames borrowed for the duration of this call.
+    // owned by `listener`, the server's wake pair, or frames borrowed for the duration of this call.
     unsafe {
         libc::poll(
             readiness.as_mut_ptr(),
