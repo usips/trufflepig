@@ -7,6 +7,7 @@ use super::super::{
     DefIndex, DefinitionKind, ExtractionStatus, OccurrenceRole, Provenance, RelationshipKind,
     byte_u32,
 };
+use super::candidate_list::CandidateList;
 use super::names::{canonical, final_segment, terminal_name, text};
 use super::php_declarations::Catalog;
 use super::php_scopes::{class_site, namespace_at};
@@ -122,7 +123,7 @@ fn observe_type(
     let candidates = if resolved && !placeholder {
         candidates_for_type(&name, catalog)
     } else {
-        Box::default()
+        CandidateList::default()
     };
     let provenance = if placeholder {
         Provenance::XenforoGeneratedPlaceholder
@@ -137,8 +138,8 @@ fn observe_type(
         end: byte_u32(node.end_byte()),
         role: OccurrenceRole::Type,
         target: None,
-        candidates,
-        provenance,
+        provenance: candidates.mark(provenance),
+        candidates: candidates.definitions,
     });
     if let Some((source_definition, kind)) = inheritance_owner(site, catalog) {
         result.relationships.push(Relationship {
@@ -200,7 +201,7 @@ fn observe_call(
             catalog,
         )
     } else {
-        Box::default()
+        CandidateList::default()
     };
     result.occurrences.push(Occurrence {
         name: name.into_boxed_str(),
@@ -208,12 +209,12 @@ fn observe_call(
         end: byte_u32(node.end_byte()),
         role: OccurrenceRole::Call,
         target: None,
-        candidates,
-        provenance: if resolved {
+        provenance: candidates.mark(if resolved {
             Provenance::PhpCall
         } else {
             Provenance::PhpAmbiguousImport
-        },
+        }),
+        candidates: candidates.definitions,
     });
     if let Some(source_definition) = owner(expression, catalog) {
         result.relationships.push(Relationship {
@@ -449,7 +450,7 @@ fn observe_constant(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
     let candidates = if resolved {
         candidates_for_constant(&name, catalog)
     } else {
-        Box::default()
+        CandidateList::default()
     };
     result.occurrences.push(Occurrence {
         name: name.into_boxed_str(),
@@ -457,12 +458,12 @@ fn observe_constant(node: Node<'_>, source: &[u8], catalog: &Catalog, result: &m
         end: byte_u32(node.end_byte()),
         role: OccurrenceRole::Read,
         target: None,
-        candidates,
-        provenance: if resolved {
+        provenance: candidates.mark(if resolved {
             Provenance::PhpConstant
         } else {
             Provenance::PhpAmbiguousImport
-        },
+        }),
+        candidates: candidates.definitions,
     });
 }
 
@@ -650,7 +651,7 @@ fn static_name(node: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
-fn candidates_for_type(name: &str, catalog: &Catalog) -> Box<[u32]> {
+fn candidates_for_type(name: &str, catalog: &Catalog) -> CandidateList {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
@@ -668,11 +669,10 @@ fn candidates_for_type(name: &str, catalog: &Catalog) -> Box<[u32]> {
                 .eq_ignore_ascii_case(name)
         })
         .map(|symbol| byte_u32(symbol.definition))
-        .take(64)
         .collect()
 }
 
-fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -> Box<[u32]> {
+fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -> CandidateList {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
@@ -697,11 +697,10 @@ fn candidates_for_call(name: &str, container: Option<&str>, catalog: &Catalog) -
             }
         })
         .map(|symbol| byte_u32(symbol.definition))
-        .take(64)
         .collect()
 }
 
-fn candidates_for_constant(name: &str, catalog: &Catalog) -> Box<[u32]> {
+fn candidates_for_constant(name: &str, catalog: &Catalog) -> CandidateList {
     let name = name.trim_start_matches('\\');
     catalog
         .symbols
@@ -711,7 +710,6 @@ fn candidates_for_constant(name: &str, catalog: &Catalog) -> Box<[u32]> {
                 && symbol.qualified_name.trim_start_matches('\\') == name
         })
         .map(|symbol| byte_u32(symbol.definition))
-        .take(64)
         .collect()
 }
 

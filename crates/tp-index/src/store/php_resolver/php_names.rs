@@ -155,7 +155,7 @@ fn resolve_occurrence(
 
     let mut provenance = occurrence.provenance;
     provenance.push_str(";php_fqcn_candidate_lookup");
-    if truncated {
+    if truncated && !provenance.contains("truncated") {
         provenance.push_str(";php_candidates_truncated");
     }
     transaction.execute(

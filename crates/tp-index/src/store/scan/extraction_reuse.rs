@@ -10,7 +10,7 @@ use tp_extract::{
 
 /// A file with more facts than this keeps none and reports `fact_limit`.
 pub(in crate::store) const MAX_FACTS: usize = 50_000;
-pub(in crate::store) const EXTRACTION_CONTRACT_REVISION: u32 = 6;
+pub(in crate::store) const EXTRACTION_CONTRACT_REVISION: u32 = 7;
 
 /// Locked `tree-sitter*` package versions, extracted from `Cargo.lock` by `build.rs`.
 const GRAMMAR_VERSIONS: &str = env!("TRUFFLEPIG_GRAMMAR_VERSIONS");

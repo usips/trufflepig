@@ -97,7 +97,7 @@ generation and source revision to match the current graph; otherwise return
 `stale_result`. The agent
 obtains current graph handles with a fresh search. `refs A::b` keeps sites whose target or candidate `A`
 owns and unresolved sites that write `A` directly before `b`; `reference_sites_undecided` counts the
-unresolved rest, which the summary names with `refs b`. `refs` exposes occurrence
+unresolved rest (`value.b()`, `Self::b()`, `parent::b()`), which the summary names with `refs b`. `refs` exposes occurrence
 evidence and resolver provenance as described in the
 [language contract](language-contract.md).
 

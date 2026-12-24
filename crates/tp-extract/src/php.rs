@@ -1,6 +1,7 @@
 //! Bounded PHP extraction from Tree-sitter's syntax tree.
 //! Namespaces and imports normalize names; dynamic dispatch stays unresolved.
 
+mod candidate_list;
 mod imports;
 mod inheritance_facts;
 mod names;
