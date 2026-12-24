@@ -4,9 +4,10 @@ use crate::index_error::Result;
 use rusqlite::Connection;
 use tp_runtime::query_deadline::QueryDeadline;
 
-/// The staged build is discarded on failure, so it keeps no journal and never syncs.
+/// The staged build is discarded on failure, so it keeps no journal and never
+/// syncs. Resolvers update rows out of order; a small cache writes pages repeatedly.
 const STAGED_PRAGMAS: &str =
-    "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-4096;";
+    "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-8192;";
 
 /// Creates the disposable staged database inside a fresh `stage-*` directory.
 pub(super) fn open_staged(
