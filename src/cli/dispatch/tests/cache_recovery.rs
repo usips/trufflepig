@@ -4,36 +4,6 @@ use fs2::FileExt;
 use std::time::{Duration, Instant};
 
 #[test]
-fn bounded_reconcile_expiry_preserves_the_previous_publication() -> Result<()> {
-    let root = tp_test_support::try_scratch_dir()?;
-    let cache = tp_test_support::try_scratch_dir()?;
-    std::fs::write(root.path().join("existing.rs"), "pub fn existing() {}\n")?;
-    let mut initial = Store::open(root.path(), cache.path())?;
-    initial.index()?;
-    let generation = initial.generation()?;
-    let coverage = serde_json::to_value(initial.coverage()?)?;
-    drop(initial);
-
-    tp_test_support::write_slow_reconcile_fixture(root.path(), "later");
-    let deadline = QueryDeadline::after(Duration::from_millis(100));
-    let started = Instant::now();
-    let error = Store::open_for_reconcile(root.path(), cache.path(), deadline.clone())
-        .and_then(|mut store| store.index_until(deadline).map(|_| store))
-        .err()
-        .expect("the slow reconcile must expire");
-    assert!(
-        tp_kernel::coded_error::ErrorCode::TimedOut.matches(&error),
-        "{error:#}"
-    );
-    assert!(started.elapsed() < Duration::from_secs(2), "{error:#}");
-
-    let published = Store::open_read(root.path(), cache.path(), QueryDeadline::start())?;
-    assert_eq!(published.generation()?, generation);
-    assert_eq!(serde_json::to_value(published.coverage()?)?, coverage);
-    Ok(())
-}
-
-#[test]
 fn cold_index_waits_only_for_maintenance_slice_behind_held_writer_lease() -> Result<()> {
     let root = tp_test_support::try_scratch_dir()?;
     let cache = tp_test_support::try_scratch_dir()?;

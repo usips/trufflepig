@@ -482,6 +482,8 @@ fn selector_only_queries_and_cache_root_boundaries_are_safe() -> anyhow::Result<
         "search".into(),
         "in:one".into(),
     ];
+    let member_cache = hashed_member_cache(&member, Some(&dir.path().join("cache")))?;
+    Store::open(&member, &member_cache)?.index()?;
     let output: serde_json::Value = serde_json::from_str(&crate::cli::run(&args)?)?;
     assert_eq!(output["hits"][0]["member"], "one");
     args[8] = member.join("cache").display().to_string();

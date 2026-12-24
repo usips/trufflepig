@@ -302,3 +302,81 @@ fn seed_limit_ignores_member_bytes_it_does_not_copy() {
     );
     assert!(matches!(outcome, SeedOutcome::Seeded { .. }), "{outcome:?}");
 }
+
+#[test]
+fn a_copy_that_fails_after_its_first_rows_leaves_no_staged_file() {
+    let fixture = fixture();
+    Connection::open(fixture.member_cache.join("index.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE extraction_cache RENAME TO copied_rows;
+             CREATE VIEW extraction_cache AS
+               SELECT revision,grammar,version,facts FROM copied_rows
+               UNION ALL SELECT 'refused','rs',1,NULL;",
+        )
+        .unwrap();
+    assert_eq!(
+        ensure_seeded(
+            &fixture.member_cache,
+            &fixture.worktree_root,
+            &fixture.worktree_cache,
+        ),
+        SeedOutcome::Skipped("seed failed")
+    );
+    let recorded = read_seed_outcome(&fixture.worktree_cache).unwrap();
+    let error = recorded["error"].as_str().unwrap();
+    assert!(error.contains("copy member extraction facts"), "{error}");
+    assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
+    assert!(!fixture.worktree_cache.join("index.sqlite3").exists());
+}
+
+/// A killed seed leaves a staged file, here a complete one with a planted fact.
+#[test]
+fn a_staged_file_left_by_a_killed_seed_is_never_used() {
+    let fixture = fixture();
+    let leave_staged_file = || {
+        fs::create_dir_all(&fixture.worktree_cache).unwrap();
+        let staged = fixture.worktree_cache.join("index.sqlite3.seed");
+        fs::copy(fixture.member_cache.join("index.sqlite3"), &staged).unwrap();
+        let conn = Connection::open(&staged).unwrap();
+        conn.execute("UPDATE extraction_cache SET revision='left over'", [])
+            .unwrap();
+        drop(conn);
+        fs::write(
+            fixture.worktree_cache.join("index.sqlite3.seed-journal"),
+            "x",
+        )
+        .unwrap();
+    };
+
+    leave_staged_file();
+    let skipped = ensure_seeded_with_limit(
+        &fixture.member_cache,
+        &fixture.worktree_root,
+        &fixture.worktree_cache,
+        1,
+    );
+    assert_eq!(
+        skipped,
+        SeedOutcome::Skipped("member facts exceed seed limit")
+    );
+    assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
+    assert!(!fixture.worktree_cache.join("index.sqlite3").exists());
+
+    leave_staged_file();
+    let seeded = ensure_seeded(
+        &fixture.member_cache,
+        &fixture.worktree_root,
+        &fixture.worktree_cache,
+    );
+    assert!(matches!(seeded, SeedOutcome::Seeded { .. }), "{seeded:?}");
+    assert!(seed_leftovers(&fixture.worktree_cache).is_empty());
+    let index = Connection::open(fixture.worktree_cache.join("index.sqlite3")).unwrap();
+    assert_eq!(
+        count(
+            &index,
+            "SELECT count(*) FROM extraction_cache WHERE revision='left over'"
+        ),
+        0
+    );
+}
