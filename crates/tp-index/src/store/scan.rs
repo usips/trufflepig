@@ -19,7 +19,9 @@ pub(super) use tree_observation::{StatRefresh, TreeObservation};
 use super::contents::{insert_content, read_content};
 use super::{Coverage, index_checkpoint::IndexCheckpoint, index_deadline, regions};
 use crate::index_error::{IndexContext, Result};
-use extraction_reuse::{cached_extraction, insert_extraction_cache, published_extraction};
+use extraction_reuse::{
+    FactsOrigin, cached_extraction, insert_extraction_cache, published_extraction,
+};
 use file_stat::FileStat;
 use rusqlite::{Connection, Transaction, params};
 use scan_tally::ScanTally;
@@ -76,7 +78,7 @@ pub(super) fn stage(
             index_deadline::check(deadline)?;
         }
         let stable = inputs.regions_current
-            && extraction.served
+            && extraction.stands_in_live_index()
             && file.published.as_ref().is_some_and(|published| {
                 published.revision == file.revision && published.status != "cancelled"
             });
@@ -147,13 +149,20 @@ pub(super) fn stage(
     Ok((coverage, fingerprint, refresh))
 }
 
-/// A file's facts and whether durable facts served them unchanged.
+/// A file's facts and their origin; both are absent for a file without a revision.
 struct FileExtraction {
     facts: Option<Extraction>,
-    served: bool,
+    origin: Option<FactsOrigin>,
 }
 
 impl FileExtraction {
+    /// Whether the live rows were derived from these facts. Facts of a retained
+    /// checkpoint were extracted because the live index lacked them.
+    fn stands_in_live_index(&self) -> bool {
+        self.origin
+            .is_none_or(|origin| origin == FactsOrigin::LiveIndex)
+    }
+
     fn language_and_status(&self, file: &ObservedFile) -> (&'static str, &'static str) {
         self.facts.as_ref().map_or_else(
             || (tp_extract::language(&file.path), file.read_status),
@@ -172,7 +181,7 @@ fn file_extraction(
     let Some(revision) = file.revision.as_deref() else {
         return Ok(FileExtraction {
             facts: None,
-            served: true,
+            origin: None,
         });
     };
     if let Some(checkpoint) = checkpoint.as_deref_mut()
@@ -187,15 +196,15 @@ fn file_extraction(
         checkpoint.reused_file(&file.path)?;
         return Ok(FileExtraction {
             facts: Some(facts),
-            served: true,
+            origin: Some(FactsOrigin::Checkpoint),
         });
     }
-    let (facts, served) = match &file.source {
+    let (facts, origin) = match &file.source {
         FileSource::Read(source) => {
             cached_extraction(previous, &file.path, revision, source, cache_version)?
         }
         _ => match published_extraction(previous, &file.path, revision, cache_version)? {
-            Some(facts) => (facts, true),
+            Some(facts) => (facts, FactsOrigin::LiveIndex),
             None => {
                 let source = published_source(previous, revision)?;
                 cached_extraction(previous, &file.path, revision, &source, cache_version)?
@@ -203,7 +212,7 @@ fn file_extraction(
         },
     };
     if let Some(checkpoint) = checkpoint {
-        if served {
+        if origin == FactsOrigin::LiveIndex {
             checkpoint.publication_reused_file()?;
         } else if facts.status != "cancelled" && checkpoint.retains_new_extractions() {
             checkpoint.completed_file(
@@ -218,7 +227,7 @@ fn file_extraction(
     }
     Ok(FileExtraction {
         facts: Some(facts),
-        served,
+        origin: Some(origin),
     })
 }
 

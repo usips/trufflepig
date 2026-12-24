@@ -4,6 +4,7 @@ mod canonical_index;
 mod edit_model;
 mod edit_shrink;
 mod edit_templates;
+mod interrupted_passes;
 mod random_equivalence;
 
 use super::*;
