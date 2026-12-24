@@ -10,8 +10,41 @@ pub(super) const NORMALIZATION: &str = "l2";
 pub(super) const MODEL_MANIFEST: &[u8] =
     include_bytes!("../../../evaluation/semantic_gate/model.json");
 
+/// A content key as stored: the digest [`content_key`] spells in hexadecimal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ContentKey([u8; 32]);
+
+impl ContentKey {
+    pub fn of(text: &str) -> Self {
+        Self(digest(text).into())
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        bytes.try_into().ok().map(Self)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// The form [`content_key`] returns.
+    pub fn to_hex(self) -> String {
+        format!("{:x}", sha2::digest::Output::<Sha256>::from(self.0))
+    }
+}
+
 /// Keys bind source content to every input that can change its vector.
 pub fn content_key(text: &str) -> String {
+    ContentKey::of(text).to_hex()
+}
+
+/// Identifies those inputs apart from the text. Stored keys are valid only while
+/// it holds.
+pub fn key_contract() -> String {
+    content_key("")
+}
+
+fn digest(text: &str) -> sha2::digest::Output<Sha256> {
     let dimensions = DIMENSIONS.to_le_bytes();
     let parts: [(&[u8], &[u8]); 6] = [
         (b"manifest", MODEL_MANIFEST),
@@ -28,5 +61,20 @@ pub fn content_key(text: &str) -> String {
         digest.update((value.len() as u64).to_le_bytes());
         digest.update(value);
     }
-    format!("{:x}", digest.finalize())
+    digest.finalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_and_spelled_keys_name_the_same_digest() {
+        let key = ContentKey::of("fn a() {}");
+        assert_eq!(key.to_hex(), content_key("fn a() {}"));
+        assert_eq!(key.to_hex().len(), 64);
+        assert_eq!(ContentKey::from_bytes(key.as_bytes()), Some(key));
+        assert_eq!(ContentKey::from_bytes(&key.as_bytes()[1..]), None);
+        assert_ne!(key, ContentKey::of("fn b() {}"));
+    }
 }

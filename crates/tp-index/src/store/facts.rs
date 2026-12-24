@@ -1,6 +1,6 @@
 //! The `extraction_cache.facts` encoding: one file's [`Extraction`] as a
 //! versioned, checksummed blob that readers query without decoding it whole
-//! ([facts encoding](../../docs/index-storage-contract.md#facts-encoding)).
+//! ([facts encoding](../../docs/index-layout-contract.md#facts-encoding)).
 //! It holds no index-local ids. Blobs are untrusted: every read is checked,
 //! and a [`FactsError`] means the file must be extracted again.
 mod encode;

@@ -58,6 +58,8 @@ fn publish_attached(
     let diff = publication_diff::plan(&transaction)?;
     let churn = diff_writes::apply(&transaction, &diff)?;
     if diff.is_first_load() {
+        #[cfg(feature = "semantic")]
+        super::region_keys::record_contract(&transaction)?;
         set_meta(&transaction, "documents_churn", "0")?;
     } else {
         compact_documents(&transaction, churn.changed)?;

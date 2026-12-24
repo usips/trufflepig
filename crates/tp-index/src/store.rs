@@ -23,6 +23,8 @@ mod publish;
 mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
+#[cfg(feature = "semantic")]
+pub(crate) mod region_keys;
 mod regions;
 mod republish_request;
 mod scan;

@@ -224,11 +224,11 @@ fn staged_definitions(tx: &Connection, file_id: i64) -> Result<Vec<DefinitionRow
 /// Inserts a restaged file's regions and their documents under fresh region ids.
 fn write_regions(tx: &Connection, file: &StagedFile) -> Result<usize> {
     let mut select = tx.prepare_cached(
-        "SELECT r.start,r.end,r.name,r.kind,d.name,d.expanded,d.body,d.path
+        "SELECT r.start,r.end,r.name,r.kind,d.name,d.expanded,d.body,d.path,r.content_key
          FROM staged.regions r JOIN staged.documents d ON d.id=r.id WHERE r.file_id=?1 ORDER BY r.id",
     )?;
     let mut region = tx.prepare_cached(
-        "INSERT INTO main.regions(file_id,start,end,name,kind) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO main.regions(file_id,start,end,name,kind,content_key) VALUES(?1,?2,?3,?4,?5,?6)",
     )?;
     let mut document = tx.prepare_cached(
         "INSERT INTO main.documents(rowid,name,expanded,body,path) VALUES(?1,?2,?3,?4,?5)",
@@ -241,7 +241,8 @@ fn write_regions(tx: &Connection, file: &StagedFile) -> Result<usize> {
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<Vec<u8>>>(8)?
         ])?;
         document.execute(params![
             id,

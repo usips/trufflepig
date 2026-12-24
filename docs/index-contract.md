@@ -153,7 +153,7 @@ Reconciliation observes ignore rules and relevant configuration/include bytes; m
 candidate resolution runs against the staged files. Cached facts follow the [extraction
 cache identity](index-storage-contract.md#extraction-cache-identity). Each staged pass
 re-resolves [every module and PHP reference](index-storage-contract.md#cross-file-resolution);
-[reads derive](index-storage-contract.md#occurrence-reads) global name candidates.
+[reads derive](index-layout-contract.md#occurrence-reads) global name candidates.
 
 Keep only the current graph. `refs`, `ctx`, and `map` expose structural facts;
 a module map does not require PageRank. Readers do not join old result identities
