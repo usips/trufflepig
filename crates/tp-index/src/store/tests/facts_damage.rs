@@ -115,6 +115,32 @@ fn a_file_without_facts_or_contents_is_left_out_of_refs() {
     assert!(refs(&store).coverage["damaged_files"].is_null());
 }
 
+/// Only its source shows that the call names `A`; the candidates are `B` and `C`.
+#[test]
+fn a_qualified_site_without_source_is_reported_as_unsearched() {
+    let (_directory, mut store) = indexed();
+    std::fs::write(
+        store.root.join("owners.rs"),
+        "struct B;\nimpl B { fn make() {} }\nstruct C;\nimpl C { fn make() {} }\n",
+    )
+    .unwrap();
+    std::fs::write(store.root.join("caller.rs"), "fn caller() { A::make(); }\n").unwrap();
+    store.index().unwrap();
+    let query = reference_query("A::make").unwrap();
+    let intact = references(&store, &query).unwrap();
+    assert_eq!(intact.hits.len(), 1);
+    assert!(intact.coverage["damaged_files"].is_null());
+
+    damage(&store, "contents", "caller.rs");
+    std::fs::write(store.root.join("caller.rs"), "fn caller() {}\n").unwrap();
+    let found = references(&store, &query).unwrap();
+    assert!(found.hits.is_empty() && found.truncated);
+    assert_eq!(
+        found.coverage["unsearched_paths"],
+        serde_json::json!(["caller.rs (damaged_contents)"])
+    );
+}
+
 #[test]
 fn damage_the_disk_cannot_replace_costs_only_that_files_hits() {
     let (_directory, mut store) = indexed();
