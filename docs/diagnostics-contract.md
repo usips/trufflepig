@@ -32,7 +32,8 @@ graph retrieval, confidence probabilities, billed usage, or token savings.
 `--diagnostics off|metadata|detailed` defaults to `metadata`. Metadata contains
 bounded context, outcomes, identities, timing, and retrieval observations. It
 excludes source bodies, raw queries, command lines, transcripts, and unrestricted
-error strings. `detailed` adds raw search queries, truncated at 4 KiB. It does not
+error strings. `detailed` adds raw search queries, truncated at 4 KiB, and the whole error behind a failed
+retrieval lane, up to 8 KiB. It does not
 turn on source-body or transcript collection. `off` disables request recording
 and rejects new diagnostic sessions.
 

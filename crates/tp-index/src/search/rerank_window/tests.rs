@@ -2,6 +2,7 @@ use super::*;
 use crate::IndexError;
 use crate::search::{Query, search_prepared, tests::fixture};
 use crate::search::{file_ranking::fuse_search_file_lanes, path_prior::PathPrior};
+use tp_kernel::output_format::OutputFormat;
 use tp_runtime::query_deadline::QueryDeadline;
 
 const NEUTRAL: &PathPrior = &PathPrior::neutral();
@@ -380,4 +381,34 @@ fn a_plain_word_definition_is_not_pinned_above_better_scored_hits() {
     )
     .unwrap();
     assert_eq!(result.hits[0].path.as_ref(), "src/queue.rs");
+}
+
+#[test]
+fn a_long_failure_leaves_room_for_every_hit_at_the_default_budget() {
+    let (_root, cache, store) = fixture(&[("a.md", b"marker\n"), ("b.md", b"marker\n")]);
+    let query = Query::parse("marker").unwrap();
+    let mut trace = RetrievalTrace::default();
+    let failure: &'static str = Box::leak("gpu ".repeat(1_250).into_boxed_str());
+    let deadline = QueryDeadline::start();
+    let result = search_prepared(
+        &store,
+        &query,
+        cache.path(),
+        None,
+        Some(&FakeScorer::Failing(failure)),
+        &mut trace,
+        &deadline,
+    )
+    .unwrap();
+    let whole = trace.lanes.last().unwrap().failure.as_deref().unwrap();
+    assert!(whole.contains(failure), "the event keeps the whole error");
+    let id = crate::results::save(&store, result).unwrap();
+    for format in [OutputFormat::Json, OutputFormat::Lines] {
+        let budget = tp_runtime::output::OutputBudget::new(600)
+            .unwrap()
+            .with_format(format);
+        let page = crate::results::page(&store, &id, 0, 20, &budget).unwrap();
+        assert!(page.contains("a.md") && page.contains("b.md"), "{page}");
+        assert!(page.contains("gpu gpu") && page.contains('…'), "{page}");
+    }
 }

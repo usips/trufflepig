@@ -62,7 +62,10 @@ use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashSet},
 };
-use tp_kernel::coded_error::{ErrorCode, format_chain};
+use tp_kernel::{
+    coded_error::{ErrorCode, format_chain},
+    short_text::lane_reason,
+};
 
 /// How [`Query::text`] is interpreted across retrieval lanes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -243,7 +246,7 @@ pub fn search_with_session(
     );
     if let (Some((status, locked)), Ok(result)) = (&semantic_status, &mut output) {
         result.coverage["semantic_status"] = if *locked { "partial" } else { "unavailable" }.into();
-        result.coverage["semantic_reason"] = status.clone().into();
+        result.coverage["semantic_reason"] = lane_reason(status).into();
         trace.record(
             Lane::Semantic,
             preparation_started,
@@ -251,6 +254,7 @@ pub fn search_with_session(
             LaneOutcome::Failed,
             false,
         );
+        trace.explain_failure(Lane::Semantic, status);
         if let Some(generation) = trace.generation {
             trace.snapshot(generation, &result.coverage);
         }

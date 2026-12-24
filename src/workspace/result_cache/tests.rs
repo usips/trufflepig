@@ -219,7 +219,7 @@ fn workspace_pages_use_absolute_file_locators_and_compact_coverage() -> Result<(
             .unwrap()
             .chars()
             .count()
-            <= 121
+            <= 201
     );
     Ok(())
 }

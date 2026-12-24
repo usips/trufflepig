@@ -204,9 +204,15 @@ fn no_daemon_rerank_reports_every_member_unavailable_and_keeps_fused_order() {
     assert_eq!(rows.len(), 3);
     for row in rows {
         assert_eq!(row["issues"]["rerank_status"], "unavailable", "{row}");
-        let reason = row["issues"]["rerank_reason"].as_str().unwrap();
-        assert!(reason.contains("--no-daemon"), "{reason}");
     }
+    let reasons = rows
+        .iter()
+        .filter_map(|row| row["issues"]["rerank_reason"].as_str());
+    let reasons: Vec<&str> = reasons.collect();
+    assert!(
+        reasons.len() == 1 && reasons[0].contains("--no-daemon"),
+        "the shared reason is told once: {reasons:?}"
+    );
     let rows = plain["coverage"].as_array().unwrap();
     assert!(
         rows.iter()

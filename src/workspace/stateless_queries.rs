@@ -14,7 +14,10 @@ use tp_index::{
     search::{InvocationDirectory, Query, stateless},
     store::preflight_results_cache,
 };
-use tp_kernel::path_codec::encode_path;
+use tp_kernel::{
+    path_codec::encode_path,
+    short_text::{REASON_CHARS, ellipsize},
+};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 const ROUTER_REPLACEMENT_SOURCE_BUDGET: Duration = Duration::from_secs(4);
@@ -325,11 +328,7 @@ fn current_source_incomplete_reason(coverage: &[Value]) -> String {
         .as_str()
         .or_else(|| row["coverage"]["current_source"]["limit"].as_str())
         .unwrap_or("current-source coverage incomplete");
-    let mut summary: String = format!("{member}: {reason}").chars().take(120).collect();
-    if format!("{member}: {reason}").chars().count() > 120 {
-        summary.push('…');
-    }
-    summary
+    ellipsize(&format!("{member}: {reason}"), REASON_CHARS)
 }
 
 #[cfg(test)]

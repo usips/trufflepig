@@ -10,6 +10,7 @@ use tp_kernel::output_format::{
     OutputFormat,
     lines_format::{HINT_KEY, NextCommand},
 };
+use tp_kernel::short_text::{REASON_CHARS, ellipsize};
 use tp_runtime::output::OutputBudget;
 
 /// Renders a current-source result without creating a persisted result set.
@@ -334,7 +335,7 @@ fn workspace_stateless_coverage(rows: &[Value]) -> String {
                 }
             }
             _ => match row["reason"].as_str() {
-                Some(reason) => format!("{name} {state} ({})", ellipsize(reason, 120)),
+                Some(reason) => format!("{name} {state} ({})", ellipsize(reason, REASON_CHARS)),
                 None => format!("{name} {state}"),
             },
         };
@@ -371,12 +372,4 @@ fn append_stateless_metadata(summary: &mut String, metadata: &Value) {
         let cause = router["cause"].as_str().unwrap_or("active");
         push(format!("router_fallback {cause}"));
     }
-}
-
-fn ellipsize(text: &str, max_chars: usize) -> String {
-    let mut short: String = text.chars().take(max_chars).collect();
-    if text.chars().count() > max_chars {
-        short.push('…');
-    }
-    short
 }

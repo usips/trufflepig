@@ -88,7 +88,8 @@ pub(super) fn retrieve_read(
                 },
             );
             if let (Some(error), Ok(set)) = (preparation_error, &mut result) {
-                set.coverage["semantic_preparation_error"] = error.to_string().into();
+                set.coverage["semantic_preparation_error"] =
+                    tp_kernel::short_text::lane_reason(&error.to_string()).into();
             }
             if fallback.is_some() && result.is_ok() {
                 parent_search_trace = Some(trace);

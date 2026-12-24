@@ -419,3 +419,23 @@ fn opening_the_store_keeps_the_locks_of_open_connections() {
         "the writer lost its lock"
     );
 }
+
+#[test]
+fn only_detailed_events_keep_the_whole_lane_error() {
+    for (mode, kept) in [
+        (DiagnosticsMode::Metadata, None),
+        (DiagnosticsMode::Detailed, Some(5_000)),
+    ] {
+        let mut trace = tp_index::search::telemetry::RetrievalTrace::default();
+        trace.explain_failure(
+            tp_index::search::telemetry::Lane::Rerank,
+            &"e".repeat(5_000),
+        );
+        let context = RequestContext::new(None, None);
+        let mut event = RequestEvent::new(context, Operation::Search, Outcome::Success);
+        event.retrieval = Some(trace);
+        records::sanitize(&mut event, mode);
+        let lane = &event.retrieval.unwrap().lanes[0];
+        assert_eq!(lane.failure.as_deref().map(str::len), kept);
+    }
+}

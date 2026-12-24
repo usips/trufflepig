@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::result_cache::{MemberSnapshot, OwnedEntry, WorkspaceSet};
+use crate::workspace::result_cache::{MemberSnapshot, OwnedEntry, WorkspaceResults, WorkspaceSet};
 use serde_json::json;
 use std::{cell::RefCell, path::Path, time::Duration};
 use tp_index::{
@@ -7,7 +7,8 @@ use tp_index::{
     search::{self, Query, RERANK_WINDOW, telemetry::Lane},
     store::Store,
 };
-use tp_runtime::query_deadline::QueryDeadline;
+use tp_kernel::output_format::OutputFormat;
+use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
 
 const MEMBERS: [&str; 2] = ["alpha", "beta"];
 const FILES_PER_MEMBER: usize = 20;
@@ -313,4 +314,29 @@ fn a_hit_replaced_from_current_source_stays_unscored() {
     );
     assert_eq!(scorer.requests.borrow()[0].0, RERANK_WINDOW - 1);
     assert_eq!(paths(&workspace.fused.set)[RERANK_WINDOW - 1], replaced);
+}
+
+#[test]
+fn a_long_failure_is_told_once_and_pushes_out_no_hit() {
+    let mut workspace = workspace();
+    let failure = format!("semantic_unavailable: {}", "gpu ".repeat(1_250));
+    let scorer = RecordingScorer {
+        failure: Some(Box::leak(failure.into_boxed_str())),
+        ..RecordingScorer::default()
+    };
+    let deadline = QueryDeadline::start();
+    rerank(&mut workspace, &scorer, &deadline);
+    let cache = tp_test_support::scratch_dir();
+    WorkspaceResults::create(cache.path(), &deadline).unwrap();
+    let results = WorkspaceResults::open(cache.path(), &deadline).unwrap();
+    let id = results.save(workspace.fused.set).unwrap();
+    for format in [OutputFormat::Json, OutputFormat::Lines] {
+        let budget = OutputBudget::new(600).unwrap().with_format(format);
+        let page = results.page(&id, 0, 5, &budget).unwrap();
+        assert_eq!(page.matches("marker alpha").count(), 3, "{page}");
+        assert_eq!(page.matches("marker beta").count(), 2, "{page}");
+        let shown = page.split("\nlanes: ").next().unwrap();
+        assert!(shown.contains("gpu gpu gpu"), "{page}");
+        assert_eq!(shown.matches('…').count(), 1, "{page}");
+    }
 }

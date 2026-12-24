@@ -25,11 +25,17 @@ use std::{
 };
 use tp_index::{
     results::ResultSet,
-    search::{self, Query, telemetry::RetrievalTrace},
+    search::{
+        self, Query,
+        telemetry::{Lane, RetrievalTrace},
+    },
     semantic_runtime::{Embedding, SemanticSession},
     store::Store,
 };
-use tp_kernel::coded_error::{CodedError, ErrorCode};
+use tp_kernel::{
+    coded_error::{CodedError, ErrorCode},
+    short_text::lane_reason,
+};
 use tp_runtime::query_deadline::QueryDeadline;
 
 /// The parsed command every member runs, with its query vector prepared once.
@@ -266,10 +272,11 @@ impl MemberSearch<'_> {
         let mut found = self.run_command(&store, fallback.is_none(), &origin, trace)?;
         if let Some(error) = &command.semantic_error {
             found.coverage["semantic_status"] = "unavailable".into();
-            found.coverage["semantic_reason"] = error.clone().into();
+            found.coverage["semantic_reason"] = lane_reason(error).into();
+            trace.explain_failure(Lane::Semantic, error);
         }
         if let Some(error) = preparation_error {
-            found.coverage["semantic_preparation_error"] = error.to_string().into();
+            found.coverage["semantic_preparation_error"] = lane_reason(&error.to_string()).into();
         }
         let fallback = match fallback {
             Some(mut fallback) => {
