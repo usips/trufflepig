@@ -18,6 +18,7 @@ use std::{
 pub(super) const SCHEMA_VERSION: i64 = 1;
 /// Holds five rows; a 4 KiB page holds one and wastes a quarter of itself.
 const PAGE_SIZE: u64 = 16 * 1024;
+pub(super) const WRITER_CACHE: &str = "PRAGMA cache_size=-2048;";
 const PREFIX: &str = "vectors-";
 const SUFFIX: &str = ".sqlite3";
 /// Left by a reader that found damage, since readers cannot replace the file.
@@ -118,7 +119,8 @@ fn connect(path: &Path) -> Result<Option<Connection>> {
     if version != SCHEMA_VERSION {
         return Ok(None);
     }
-    db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2048;")?;
+    db.execute_batch("PRAGMA synchronous=NORMAL;")?;
+    db.execute_batch(WRITER_CACHE)?;
     db.pragma_update(
         None,
         "max_page_count",

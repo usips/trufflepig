@@ -17,6 +17,8 @@ use tp_semantic::embedding_store::{
     Collected, EmbeddingStore, LEGACY_DATABASE, LegacyImport, StoreLocation,
 };
 
+const IMPORT_LOCK: &str = "import.lock";
+
 /// What one upkeep pass did.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct VectorUpkeep {
@@ -118,6 +120,15 @@ pub(crate) fn prepare_store(root: &Path, cache: &Path) -> Result<Vec<CacheReason
     Ok(report.kept)
 }
 
+/// Whether vectors of an older cache are being moved into the store of `root` now.
+pub fn is_moving(root: &Path, cache: &Path) -> bool {
+    let Ok(location) = StoreLocation::resolve(root, cache) else {
+        return false;
+    };
+    let lock = location.directory().join(IMPORT_LOCK);
+    lock.is_file() && matches!(FileLock::try_exclusive(&lock), Ok(None))
+}
+
 /// Copies an older cache's vectors into its store and then empties the old file,
 /// unless a running preparation might still write there. `leased` names the cache
 /// whose preparation lease the caller holds.
@@ -132,7 +143,7 @@ fn move_vectors(cache: &RootCache, leased: Option<&Path>) -> Result<LegacyImport
     }
     let mut store = EmbeddingStore::open(location)?;
     // One process copies; the others then find the import recorded.
-    let _import = FileLock::exclusive(&location.directory().join("import.lock"))?;
+    let _import = FileLock::exclusive(&location.directory().join(IMPORT_LOCK))?;
     let lease = if leased == Some(cache.path.as_path()) {
         None
     } else {
@@ -172,7 +183,7 @@ fn remove_store(location: &StoreLocation) -> Result<bool> {
     let directory = location.directory();
     let held = [
         FileLock::try_exclusive(&directory.join(collection::LEASE_FILE))?,
-        FileLock::try_exclusive(&directory.join("import.lock"))?,
+        FileLock::try_exclusive(&directory.join(IMPORT_LOCK))?,
     ];
     if held.iter().any(Option::is_none) {
         return Ok(false);
