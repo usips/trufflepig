@@ -139,6 +139,19 @@ impl RootDaemon {
         );
     }
 
+    /// Wakes a requested preparation. Its failure is reported and retried on a later
+    /// tick; it never fails the reconcile that keeps searches current.
+    #[expect(
+        clippy::print_stderr,
+        reason = "background daemon preparation diagnostic on stderr"
+    )]
+    fn wake_preparation(&self) {
+        if let Err(error) = schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
+        {
+            eprintln!("trufflepig: semantic preparation scheduling failed: {error:#}");
+        }
+    }
+
     fn probe(&self) {
         let Ok(store) = Store::open(&self.root, &self.cache) else {
             return;
@@ -241,7 +254,8 @@ impl DaemonHandler for RootDaemon {
         store.index()?;
         self.published.store(store.generation()?, Ordering::Release);
         drop(store);
-        schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
+        self.wake_preparation();
+        Ok(())
     }
 
     fn maintenance_ended(&self) {
@@ -250,20 +264,12 @@ impl DaemonHandler for RootDaemon {
         }
     }
 
-    #[expect(
-        clippy::print_stderr,
-        reason = "background daemon preparation diagnostic on stderr"
-    )]
     fn idle(&self) {
         let Ok(mut clock) = self.maintenance.lock() else {
             return;
         };
         if clock.last_preparation_check.elapsed() >= PREPARATION_CHECK_INTERVAL {
-            if let Err(error) =
-                schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
-            {
-                eprintln!("trufflepig: semantic preparation scheduling failed: {error}");
-            }
+            self.wake_preparation();
             clock.last_preparation_check = Instant::now();
         }
         let published = self.published.load(Ordering::Acquire);

@@ -100,9 +100,26 @@ pub struct PreparationStatus {
     pub error: Option<String>,
 }
 
+impl PreparationStatus {
+    /// The state of a root without a published generation.
+    fn unpublished() -> Self {
+        Self {
+            generation: 0,
+            state: PreparationState::Idle,
+            cursor: 0,
+            total: 0,
+            cached: 0,
+            missing: 0,
+            failures: 0,
+            error: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ScheduleReceipt {
-    pub captured_generation: i64,
+    /// `None` when the request waits for the first published index.
+    pub captured_generation: Option<i64>,
     pub coalesced: bool,
 }
 
@@ -155,9 +172,21 @@ pub fn has_pending_request(root: &Path, cache: &Path) -> Result<bool> {
     preparation_cache::has_pending_sweep(root, cache, &read_published_generation(&store.conn)?)
 }
 
+/// The generation preparation would take now; `None` before the first publication.
+pub fn published_generation(root: &Path, cache: &Path) -> Result<Option<i64>> {
+    open_index(root, cache)?
+        .map(|index| read_generation(&index))
+        .transpose()
+}
+
 /// Returns current-generation counts from the index and verified embedding cache.
 pub fn status(root: &Path, cache: &Path) -> Result<PreparationStatus> {
-    let mut index = open_index(root, cache)?;
+    let Some(mut index) = open_index(root, cache)? else {
+        return Ok(PreparationStatus {
+            error: Some("index_warming: initial index is not published".into()),
+            ..PreparationStatus::unpublished()
+        });
+    };
     let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
     current_status(&mut index, &mut preparation)
 }
@@ -174,7 +203,9 @@ pub fn wait_timeout(
     }
     let started = Instant::now();
     loop {
-        let index = open_index(root, cache)?;
+        let Some(index) = open_index(root, cache)? else {
+            return Err(no_published_generation());
+        };
         let current_generation = read_generation(&index)?;
         let preparation = preparation_cache::PreparationCache::open(root, cache)?;
         if current_generation > captured_generation {
@@ -210,11 +241,10 @@ pub fn run_foreground<W: EmbeddingWorker>(
     cache: &Path,
     mut worker: W,
 ) -> Result<PreparationStatus> {
-    let mut index = open_index(root, cache)?;
+    let Some(mut index) = open_index(root, cache)? else {
+        return Err(no_published_generation());
+    };
     let published = read_published_generation(&index)?;
-    if published.generation <= 0 {
-        return Err(coded!(PreparationUnavailable, "no published source generation").into());
-    }
     let Some(_lease) = preparation_cache::PreparationLease::try_acquire(cache)? else {
         return Err(coded!(
             PreparationBusy,
@@ -435,7 +465,9 @@ fn worker_loop(
                                 open_index(&root, &cache),
                                 preparation_cache::PreparationCache::open(&root, &cache),
                             ) {
-                                (Ok(index), Ok(preparation)) => Some(WorkerContext {
+                                // The request stays stored and wakes this worker again.
+                                (Ok(None), _) => None,
+                                (Ok(Some(index)), Ok(preparation)) => Some(WorkerContext {
                                     root: root.clone(),
                                     cache: cache.clone(),
                                     _lease: lease,
@@ -489,6 +521,14 @@ fn prepare_store(root: &Path, cache: &Path) -> Result<()> {
     Ok(())
 }
 
+fn no_published_generation() -> IndexError {
+    coded!(
+        PreparationUnavailable,
+        "no published source generation; run `trufflepig index` first"
+    )
+    .into()
+}
+
 fn request_schedule(root: &Path, cache: &Path) -> Result<ScheduleReceipt> {
     request_schedule_with_reset_inner(root, cache, false)
 }
@@ -502,18 +542,21 @@ fn request_schedule_with_reset_inner(
     cache: &Path,
     reset_terminal: bool,
 ) -> Result<ScheduleReceipt> {
-    let index = open_index(root, cache)?;
+    let Some(index) = open_index(root, cache)? else {
+        let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
+        return Ok(ScheduleReceipt {
+            captured_generation: None,
+            coalesced: preparation.request_first_generation()?,
+        });
+    };
     let published = read_published_generation(&index)?;
     let generation = published.generation;
-    if generation <= 0 {
-        return Err(coded!(PreparationUnavailable, "no published source generation").into());
-    }
     let mut preparation = preparation_cache::PreparationCache::open(root, cache)?;
     preparation.bind_epoch(&published)?;
     let requested = preparation.request(generation)?;
     let reset = reset_terminal && preparation.reset_terminal(generation)?;
     Ok(ScheduleReceipt {
-        captured_generation: generation,
+        captured_generation: Some(generation),
         coalesced: requested && !reset,
     })
 }
@@ -813,16 +856,7 @@ fn current_status(
     let published = read_published_generation(index)?;
     let generation = published.generation;
     if generation <= 0 {
-        return Ok(PreparationStatus {
-            generation,
-            state: PreparationState::Idle,
-            cursor: 0,
-            total: 0,
-            cached: 0,
-            missing: 0,
-            failures: 0,
-            error: None,
-        });
+        return Ok(PreparationStatus::unpublished());
     }
     preparation.bind_epoch(&published)?;
     let (observed, total, cached, missing, failures) =

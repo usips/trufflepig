@@ -392,3 +392,32 @@ fn integrity_probe_runs_once_per_publication() {
     daemon.reconcile().unwrap();
     assert!(probes(), "a new publication is probed");
 }
+
+/// A failing preparation is retried later; the pass that publishes the index stands.
+#[cfg(feature = "semantic")]
+#[test]
+fn a_preparation_error_never_ends_a_daemon_that_serves_searches() {
+    let root = tp_test_support::scratch_dir();
+    let cache = tp_test_support::scratch_dir();
+    std::fs::write(root.path().join("lib.rs"), "pub fn served() {}\n").unwrap();
+    std::fs::write(cache.path().join("preparation.sqlite3"), [b'x'; 8192]).unwrap();
+    let options = parse(&["--diagnostics".to_owned(), "off".to_owned()]).unwrap();
+    let daemon = RootDaemon::open(root.path(), cache.path(), &options);
+    let (root, cache) = (
+        root.path().canonicalize().unwrap(),
+        cache.path().canonicalize().unwrap(),
+    );
+
+    daemon.reconcile().unwrap();
+    assert!(
+        schedule_pending_preparation(&daemon.preparation, &root, &cache).is_err(),
+        "the fixture must make preparation fail once an index is published"
+    );
+    daemon.maintenance.lock().unwrap().last_preparation_check = Instant::now()
+        .checked_sub(PREPARATION_CHECK_INTERVAL)
+        .expect("uptime exceeds the check interval");
+    daemon.idle();
+
+    let found = ask(&daemon, &root, &cache, &["search", "sym:served"]).unwrap();
+    assert!(found.contains("served"), "{found}");
+}

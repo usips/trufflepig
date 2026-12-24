@@ -2,6 +2,8 @@
 //! Without `feature = "semantic"`, commands fail cleanly with `semantic_unavailable`.
 
 #[cfg(feature = "semantic")]
+mod preparation_wait;
+#[cfg(feature = "semantic")]
 mod semantic_handlers;
 #[cfg(test)]
 mod tests;
@@ -113,7 +115,7 @@ pub(crate) fn wait_for_schedule(
 ) -> Result<String> {
     #[cfg(feature = "semantic")]
     {
-        semantic_handlers::wait_for_schedule(root, cache, options, response)
+        preparation_wait::wait_for_schedule(root, cache, options, response)
     }
     #[cfg(not(feature = "semantic"))]
     {
@@ -133,7 +135,7 @@ pub(crate) fn wait_for_workspace(
 ) -> Result<String> {
     #[cfg(feature = "semantic")]
     {
-        semantic_handlers::wait_for_workspace(config, options, response)
+        preparation_wait::wait_for_workspace(config, options, response)
     }
     #[cfg(not(feature = "semantic"))]
     {
