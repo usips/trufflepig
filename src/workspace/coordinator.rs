@@ -4,7 +4,7 @@
 use super::member_cache;
 use super::{
     WorkspaceConfig, cache_path, hashed_member_cache, local, member_root::MemberRoot,
-    result_cache::WorkspaceResults,
+    model_warmup::ModelWarmup, result_cache::WorkspaceResults,
 };
 use crate::cli_errors::{CodedContext, classify_deadline, is_index_cache_unavailable};
 use crate::{
@@ -255,6 +255,7 @@ fn serve(config: &WorkspaceConfig, cache: &Path) -> Result<()> {
             config_path: config.path.clone(),
             config_id: config.id.clone(),
             cache: cache.to_owned(),
+            warmup: ModelWarmup::default(),
         },
     )
 }
@@ -264,6 +265,7 @@ pub(super) struct WorkspaceCoordinator {
     pub(super) config_path: PathBuf,
     pub(super) config_id: String,
     pub(super) cache: PathBuf,
+    pub(super) warmup: ModelWarmup,
 }
 
 impl DaemonHandler for WorkspaceCoordinator {
@@ -286,6 +288,7 @@ impl DaemonHandler for WorkspaceCoordinator {
             cache_path(&current, options.cache.as_deref())? == self.cache,
             coded!(InvalidCache, "coordinator cache mismatch")
         );
+        self.warmup.on_call(&current, &options);
         local(
             &current,
             &self.cache,
