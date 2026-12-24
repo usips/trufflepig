@@ -1,6 +1,7 @@
 //! The per-root index daemon: query workers read the published index while the
 //! maintenance thread reconciles, schedules preparation, and runs probes.
 mod build_slots;
+mod repeated_error;
 mod request_classification;
 pub(crate) use request_classification::{
     ClassifiedDaemonRequest, classify as classify_daemon_request,
@@ -17,6 +18,7 @@ use crate::{
 use anyhow::Result;
 use arc_swap::ArcSwapOption;
 use build_slots::{BuildSlot, BuildSlots};
+use repeated_error::RepeatedError;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -71,6 +73,7 @@ pub(crate) struct RootDaemon {
     /// Generation the last reconcile left published; 0 before the first one.
     published: AtomicI64,
     maintenance: Mutex<MaintenanceClock>,
+    preparation_errors: RepeatedError,
     /// Absent when nothing limits this daemon's whole-index builds.
     build: Option<Mutex<BuildQueue>>,
     waiting_to_build: AtomicBool,
@@ -122,6 +125,7 @@ impl RootDaemon {
                 probed: 0,
                 last_preparation_check: Instant::now(),
             }),
+            preparation_errors: RepeatedError::default(),
             build: None,
             waiting_to_build: AtomicBool::new(false),
         }
@@ -139,16 +143,13 @@ impl RootDaemon {
         );
     }
 
-    /// Wakes a requested preparation. Its failure is reported and retried on a later
-    /// tick; it never fails the reconcile that keeps searches current.
-    #[expect(
-        clippy::print_stderr,
-        reason = "background daemon preparation diagnostic on stderr"
-    )]
+    /// Wakes a requested preparation. A failure is retried every tick and never
+    /// fails the reconcile that keeps searches current.
     fn wake_preparation(&self) {
         if let Err(error) = schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
         {
-            eprintln!("trufflepig: semantic preparation scheduling failed: {error:#}");
+            self.preparation_errors
+                .report("semantic preparation scheduling", &error);
         }
     }
 
