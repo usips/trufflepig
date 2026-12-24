@@ -1,3 +1,4 @@
+mod damaged_store;
 mod deadline;
 mod progress_refresh;
 
