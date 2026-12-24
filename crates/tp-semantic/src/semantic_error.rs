@@ -1,6 +1,7 @@
 //! Typed error enum for `tp-semantic` embeddings, cache, inference, and worker
 //! IPC.
 
+use rusqlite::ErrorCode as SqliteCode;
 use std::io::ErrorKind;
 use tp_kernel::{
     coded_error::{CodeDetail, CodedError, CodedFailure, ErrorCode, RelayedError, coded_error_in},
@@ -88,16 +89,33 @@ impl SemanticError {
     }
 
     pub fn is_sqlite_busy(&self) -> bool {
+        self.is_sqlite_code(|code| {
+            matches!(code, SqliteCode::DatabaseBusy | SqliteCode::DatabaseLocked)
+        })
+    }
+
+    /// Whether SQLite found the database file itself malformed.
+    pub fn is_sqlite_damaged(&self) -> bool {
+        self.is_sqlite_code(|code| {
+            matches!(code, SqliteCode::DatabaseCorrupt | SqliteCode::NotADatabase)
+        })
+    }
+
+    /// Whether the database reached its page budget or the disk is full.
+    pub fn is_sqlite_full(&self) -> bool {
+        self.is_sqlite_code(|code| code == SqliteCode::DiskFull)
+    }
+
+    fn is_sqlite_code(&self, predicate: impl Fn(SqliteCode) -> bool + Copy) -> bool {
+        let matches = |error: &rusqlite::Error| error.sqlite_error_code().is_some_and(predicate);
         match self {
-            Self::Sqlite(error) => is_rusqlite_busy(error),
-            Self::Context { source, .. } => source.is_sqlite_busy(),
+            Self::Sqlite(error) => matches(error),
+            Self::Context { source, .. } => source.is_sqlite_code(predicate),
             _ => any_source(self, |cause| {
-                cause
-                    .downcast_ref::<rusqlite::Error>()
-                    .is_some_and(is_rusqlite_busy)
+                cause.downcast_ref::<rusqlite::Error>().is_some_and(matches)
                     || cause
                         .downcast_ref::<Self>()
-                        .is_some_and(Self::is_sqlite_busy)
+                        .is_some_and(|error| error.is_sqlite_code(predicate))
             }),
         }
     }
@@ -115,17 +133,6 @@ fn any_source(
         current = cause.source();
     }
     false
-}
-
-fn is_rusqlite_busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(code, _)
-            if matches!(
-                code.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            )
-    )
 }
 
 impl CodedFailure for SemanticError {

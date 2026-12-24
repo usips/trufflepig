@@ -1687,6 +1687,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tp-extract",
@@ -1899,6 +1900,7 @@ dependencies = [
  "tp-semantic",
  "tp-test-support",
  "uuid",
+ "zstd",
 ]
 
 [[package]]

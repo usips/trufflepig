@@ -11,6 +11,8 @@ mod file_facts;
 mod index_checkpoint;
 mod index_deadline;
 mod index_pass;
+#[cfg(feature = "semantic")]
+pub(crate) mod index_readiness;
 mod inheritance;
 mod interning;
 mod live_facts;

@@ -121,7 +121,7 @@ event that names no member.
 
 ## Preparation and cache
 
-Each canonical root owns preparation state and an evictable embedding cache. Background preparation captures
+Each canonical root owns preparation state; its vectors live in a [store](vector-stores.md). Background preparation captures
 one published index generation and its source regions, computes content keys, and submits only missing keys to
 the shared worker. A content key includes model and tokenizer revisions, pooling, normalization, dimensions,
 input version, and source bytes. A rename can reuse a content vector while source occurrences are updated
@@ -132,7 +132,8 @@ prepare` reconciles terminal `completed` and `capacity` runs against the current
 content. Ordinary scheduling does not reopen terminal runs or repeatedly retry failed content. Run state is
 bound to the index epoch. A recreated index restarts generations, so the first request, sweep, or status read
 against it discards prior runs and clamps the persisted request to the new generation; the root stays opted in
-and content-keyed vectors are reused (`crates/tp-index/src/semantic_preparation/preparation_cache.rs`).
+and content-keyed vectors are reused. Runs are bound to the store's identity too, so a store that replaced a
+damaged one is refilled by the next sweep (`crates/tp-index/src/semantic_preparation/preparation_cache.rs`).
 
 Source-region retrieval is cache-only. Search never embeds candidate regions on the query path. Query
 preparation may obtain one query vector from the worker; the query vector is computed before opening the index
@@ -146,10 +147,8 @@ Semantic retrieval has a 500 ms query deadline. A timeout, pending vector,
 missing asset, provider failure, or unavailable worker returns lexical and
 structural results with an explicit semantic status and coverage issue.
 
-The embedding cache has a 5 GiB default SQLite page budget and evicts by recency. Eviction lowers semantic
-coverage until preparation recomputes the vector. Cache state is keyed by the root and content identity; it
-never merges different source occurrences. No dimension truncation, quantization, ANN, or machine-wide hard
-memory cap is part of this contract; the [rerank stage](#optional-reranking) below is opt-in and separate from
+No dimension truncation, quantization, ANN, or machine-wide hard memory cap is part
+of this contract; the [rerank stage](#optional-reranking) is opt-in and separate from
 embedding preparation.
 
 `--no-daemon` never starts or contacts the inference worker. An explicit
@@ -194,6 +193,5 @@ starts another. An ONNX Runtime library that cannot be loaded is refused with th
 opens it. `semantic status` includes the worker's state and errors, and coverage lines print each unavailable
 lane's reason.
 
-Doctor probes inspect cached vector dimensions, finite normalized values, and model/input provenance without
-starting inference. Cached vectors from another pinned revision are unverified for the current model, even
-when their content bytes remain reusable.
+Doctor probes check that stored vectors have the right length and are finite and
+normalized, without starting inference.

@@ -1,10 +1,11 @@
 use super::{
-    DiagnosticStore, EventStage, RequestEvent, journal::RETENTION_SECONDS, records, sessions,
+    DiagnosticStore, EventStage, RequestEvent, journal::RETENTION_SECONDS, records, segments,
+    sessions,
 };
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 use std::sync::atomic::Ordering;
 
 #[derive(Debug, Serialize)]
@@ -93,9 +94,21 @@ impl DiagnosticStore {
         let mut residency_samples = 0;
         let mut retained_bytes = 0_usize;
         for path in self.segments()? {
-            let mut reader = BufReader::new(std::fs::File::open(path)?);
+            let Ok(mut reader) = segments::read(&path) else {
+                malformed += 1;
+                continue;
+            };
             let mut line = Vec::with_capacity(4096);
-            while let Some(oversized) = read_record(&mut reader, &mut line)? {
+            loop {
+                let oversized = match read_record(&mut reader, &mut line) {
+                    Ok(Some(oversized)) => oversized,
+                    Ok(None) => break,
+                    // The rest of a damaged compressed segment cannot be decoded.
+                    Err(_) => {
+                        malformed += 1;
+                        break;
+                    }
+                };
                 if oversized {
                     malformed += 1;
                     continue;

@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 mod content_identity;
 pub use content_identity::{ContentKey, content_key, key_contract};
 #[cfg(feature = "semantic")]
-pub mod embedding_cache;
+pub mod embedding_store;
 #[cfg(feature = "semantic")]
 mod inference;
 #[cfg(feature = "semantic")]
@@ -33,15 +33,20 @@ pub mod worker;
 
 use semantic_error::Result;
 
+#[cfg(feature = "semantic")]
+pub mod query_vectors;
 mod session;
 pub use session::{ResidencySample, SemanticSession};
+#[cfg(feature = "semantic")]
+mod vector_codec;
 mod verified_assets;
 pub use verified_assets::VerifiedAssetDigests;
 
 pub const MODEL_REVISION: &str = "516f4baf13dec4ddddda8631e019b5737c8bc250";
 pub const DIMENSIONS: usize = 768;
+/// Size budget of one vector store.
 #[cfg(feature = "semantic")]
-pub const CACHE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+pub const STORE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub const MODEL_NAME: &str = "jinaai/jina-embeddings-v2-base-code";
 pub const INPUT_VERSION: &str = "source-only-mean-l2-v2-regions4096-max4096";
 

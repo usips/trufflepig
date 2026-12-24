@@ -1,7 +1,9 @@
 //! Read-only Git plumbing with bounded subprocess lifetime and output.
 
+mod checkout_files;
 mod git_command_failure;
 mod git_resource_limits;
+pub use checkout_files::recorded_common_dir;
 
 use crate::{
     process_capture::{self, CaptureError},

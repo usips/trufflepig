@@ -25,4 +25,5 @@ pub mod query_deadline;
 pub mod request_pool;
 pub mod runtime_error;
 pub mod runtime_paths;
+pub mod sqlite_file;
 pub mod workspace_config;

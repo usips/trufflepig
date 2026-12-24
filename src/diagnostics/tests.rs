@@ -27,7 +27,7 @@ impl Write for PartialWriter {
     }
 }
 
-fn event() -> RequestEvent {
+pub(super) fn event() -> RequestEvent {
     RequestEvent::new(
         RequestContext::new(None, None),
         Operation::Search,

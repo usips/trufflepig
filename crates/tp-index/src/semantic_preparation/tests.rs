@@ -119,7 +119,7 @@ fn retryable_cold_worker_errors_do_not_poison_content() -> Result<()> {
     assert_eq!(status.failures, 0);
     assert_eq!(status.missing, 0);
 
-    let preparation = preparation_cache::PreparationCache::open(_cache.path())?;
+    let preparation = preparation_cache::PreparationCache::open(_cache.path(), _cache.path())?;
     assert_eq!(
         preparation.completion(&content_key("fn one() {}\n"))?,
         Some(true)
@@ -192,7 +192,7 @@ fn wait_reports_a_captured_generation_as_superseded() -> Result<()> {
 #[test]
 fn completion_metadata_is_pruned_to_current_content() -> Result<()> {
     let (root, cache) = fixture("fn one() {}\n")?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache.path())?;
+    let mut preparation = preparation_cache::PreparationCache::open(cache.path(), cache.path())?;
     preparation.fail("orphan-content", "stale")?;
     preparation.prune_completions([content_key("fn one() {}\n")])?;
     assert_eq!(preparation.completion("orphan-content")?, None);
@@ -205,13 +205,15 @@ fn completion_metadata_is_pruned_to_current_content() -> Result<()> {
 #[test]
 fn running_run_restarts_from_its_persisted_cursor() -> Result<()> {
     let cache_dir = tp_test_support::try_scratch_dir()?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut preparation =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     let started = preparation.begin(7, 300, false)?;
     assert_eq!(started.cursor, 0);
     preparation.progress(7, 256, 300, 250, 5, 1)?;
     drop(preparation);
 
-    let mut reopened = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut reopened =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     let resumed = reopened.begin(7, 300, false)?;
     assert_eq!(resumed.state, PreparationState::Running);
     assert_eq!(resumed.cursor, 256);
@@ -224,7 +226,8 @@ fn running_run_restarts_from_its_persisted_cursor() -> Result<()> {
 #[test]
 fn worker_error_upserts_a_failed_run_before_begin() -> Result<()> {
     let cache_dir = tp_test_support::try_scratch_dir()?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut preparation =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     preparation.record_worker_error(9, "fake worker setup failure")?;
     let failed = preparation.run(9)?.context("worker error run missing")?;
     assert_eq!(failed.state, PreparationState::Failed);
@@ -242,7 +245,8 @@ fn worker_error_upserts_a_failed_run_before_begin() -> Result<()> {
 #[test]
 fn completed_run_reports_capacity_after_vector_eviction() -> Result<()> {
     let cache_dir = tp_test_support::try_scratch_dir()?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut preparation =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     preparation.begin(11, 1, false)?;
     preparation.finish(11, PreparationState::Completed, 1, 1, 1, 0, 0, None)?;
     let status = preparation.counts_for_status(11, 1, 0, 1, 0)?;
@@ -296,7 +300,7 @@ fn explicit_retry_refills_missing_vectors_after_terminal_run() -> Result<()> {
     let completed = run_foreground(root.path(), cache.path(), successful_worker())?;
     assert_eq!(completed.state, PreparationState::Completed);
 
-    let preparation = preparation_cache::PreparationCache::open(cache.path())?;
+    let preparation = preparation_cache::PreparationCache::open(cache.path(), cache.path())?;
     preparation.db.execute(
         "DELETE FROM preparation_completions WHERE content_key=?1",
         [&source_key],
@@ -304,12 +308,8 @@ fn explicit_retry_refills_missing_vectors_after_terminal_run() -> Result<()> {
     drop(preparation);
     #[cfg(feature = "semantic")]
     {
-        let embeddings = rusqlite::Connection::open(cache.path().join("embeddings.sqlite"))?;
-        embeddings.execute("DELETE FROM embeddings WHERE key=?1", [&source_key])?;
-        embeddings.execute(
-            "DELETE FROM embedding_provenance WHERE key=?1",
-            [&source_key],
-        )?;
+        let store = rusqlite::Connection::open(cache.path().join("vectors-00000001.sqlite3"))?;
+        store.execute("DELETE FROM vectors WHERE key=unhex(?1)", [&source_key])?;
     }
 
     let ordinary = schedule(root.path(), cache.path())?;
@@ -344,7 +344,7 @@ fn seed_prior_epoch_runs(
     cache: &std::path::Path,
     generations: std::ops::RangeInclusive<i64>,
 ) -> Result<()> {
-    let preparation = preparation_cache::PreparationCache::open(cache)?;
+    let preparation = preparation_cache::PreparationCache::open(cache, cache)?;
     preparation.db.execute(
         "INSERT INTO preparation_epoch(id,index_epoch) VALUES(1,'prior-epoch')",
         [],
@@ -381,7 +381,7 @@ fn recreated_index_prepares_despite_a_full_prior_epoch_window() -> Result<()> {
     assert_eq!(current.state, PreparationState::Completed);
     assert_eq!((current.cached, current.missing), (current.total, 0));
 
-    let preparation = preparation_cache::PreparationCache::open(cache.path())?;
+    let preparation = preparation_cache::PreparationCache::open(cache.path(), cache.path())?;
     let stale: i64 = preparation.db.query_row(
         "SELECT count(*) FROM preparation_runs WHERE generation>?1",
         [receipt.captured_generation],
@@ -418,7 +418,8 @@ fn prior_epoch_terminal_run_does_not_skip_the_recreated_index() -> Result<()> {
 fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
     let cache_dir = tp_test_support::try_scratch_dir()?;
     seed_prior_epoch_runs(cache_dir.path(), 900..=900)?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut preparation =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     preparation.fail("failed-content", "permanent input failure")?;
     let recreated = |generation| PublishedGeneration {
         index_epoch: "recreated-epoch".into(),
@@ -433,9 +434,26 @@ fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
     assert_eq!(preparation.completion("failed-content")?, Some(false));
 
     let never_requested = tp_test_support::try_scratch_dir()?;
-    let mut fresh = preparation_cache::PreparationCache::open(never_requested.path())?;
+    let mut fresh =
+        preparation_cache::PreparationCache::open(never_requested.path(), never_requested.path())?;
     fresh.bind_epoch(&recreated(3))?;
     assert_eq!(fresh.requested_generation()?, 0);
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+#[test]
+fn a_request_that_saw_no_store_yet_keeps_the_run_of_the_store() -> Result<()> {
+    let (root, cache) = fixture("fn one() {}\n")?;
+    run_foreground(root.path(), cache.path(), successful_worker())?;
+    let store = cache.path().join("vectors-00000001.sqlite3");
+    let hidden = cache.path().join("hidden");
+    fs::rename(&store, &hidden)?;
+    // Binds as a request does that read the store's identity before a sweep made it.
+    schedule(root.path(), cache.path())?;
+    fs::rename(&hidden, &store)?;
+    let status = status(root.path(), cache.path())?;
+    assert_eq!(status.state, PreparationState::Completed);
     Ok(())
 }
 
@@ -443,7 +461,8 @@ fn epoch_rebind_keeps_the_opt_in_and_content_completions() -> Result<()> {
 fn begun_run_survives_a_full_retention_window() -> Result<()> {
     let cache_dir = tp_test_support::try_scratch_dir()?;
     seed_prior_epoch_runs(cache_dir.path(), 1_000..=1_255)?;
-    let mut preparation = preparation_cache::PreparationCache::open(cache_dir.path())?;
+    let mut preparation =
+        preparation_cache::PreparationCache::open(cache_dir.path(), cache_dir.path())?;
     let begun = preparation.begin(1, 4, false)?;
     assert_eq!(begun.state, PreparationState::Running);
     assert!(preparation.run(1)?.is_some());

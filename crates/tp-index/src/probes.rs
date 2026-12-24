@@ -85,7 +85,7 @@ pub fn doctor(store: &Store, cache: &Path, session: &SemanticSession) -> Result<
     checks.push(fts_probe(cache));
     checks.push(extraction_probe::check(store, cache));
     #[cfg(feature = "semantic")]
-    checks.push(semantic_probe::check(cache));
+    checks.push(semantic_probe::check(&store.root, cache));
     #[cfg(not(feature = "semantic"))]
     checks.push(ProbeResult {
         outcome: ProbeOutcome::Unavailable,
