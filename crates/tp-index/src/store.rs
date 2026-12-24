@@ -41,7 +41,7 @@ pub use cache_access::{
 };
 pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_index};
 pub(crate) use contents::ContentReader;
-#[cfg(test)]
+#[cfg(all(test, feature = "semantic"))]
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
 pub(crate) use file_facts::call_edges;
