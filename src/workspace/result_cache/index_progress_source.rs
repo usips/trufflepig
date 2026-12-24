@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-use tp_index::store::{IndexProgress, read_index_progress};
+use std::{path::Path, time::Duration};
+use tp_index::store::{IndexProgress, read_index_progress, running_build};
 use tp_kernel::path_codec::{decode_path, encode_path};
 
 /// Canonical selected paths used to refresh transient index progress on a page.
@@ -29,5 +29,10 @@ impl IndexProgressSource {
             return None;
         }
         read_index_progress(&root, &cache)
+    }
+
+    /// How long the index has been under construction, if some process writes it.
+    pub(crate) fn running_build(&self) -> Option<Duration> {
+        running_build(&decode_path(&self.cache).ok()?)
     }
 }

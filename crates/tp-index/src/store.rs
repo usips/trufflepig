@@ -58,7 +58,7 @@ pub use index_checkpoint::{
 };
 pub(crate) use occurrence_lookup::{NamedFile, OccurrenceLookup, OccurrenceSite};
 pub use read_access::{
-    is_index_cannot_open, is_index_warming, is_index_writer_active, needs_full_build,
+    is_index_cannot_open, is_index_warming, is_index_writer_active, needs_full_build, running_build,
 };
 pub use republish_request::{request_republish, take_republish_request};
 use rusqlite::{Connection, OptionalExtension};

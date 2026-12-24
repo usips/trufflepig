@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tp_extract::Extraction;
 use tp_runtime::query_deadline::QueryDeadline;
 
-const CHECKPOINT_DIRECTORY: &str = "stage-index-checkpoint";
+pub(super) const CHECKPOINT_DIRECTORY: &str = "stage-index-checkpoint";
 const CHECKPOINT_DATABASE: &str = "prepared.sqlite3";
 const CHECKPOINT_SCHEMA_REVISION: u32 = 1;
 /// The writer lease `Store` locks from staging through publication.
@@ -526,7 +526,7 @@ pub(super) fn cleanup_stale_stages(
 }
 
 /// A `stage-*` directory other than the retained checkpoint `retained`.
-fn is_stale_stage(entry: &std::fs::DirEntry, retained: &Path) -> Result<bool> {
+pub(super) fn is_stale_stage(entry: &std::fs::DirEntry, retained: &Path) -> Result<bool> {
     Ok(entry.file_name().to_string_lossy().starts_with("stage-")
         && entry.path() != retained
         && entry.file_type()?.is_dir())

@@ -120,8 +120,8 @@ paths appear in JSON `issues.unsearched_paths`. Exclusions, parse failures, and 
 `issues`. Lines read `MEMBER complete` or `MEMBER partial (N unsearched: KIND)` and omit lanes never configured. Each
 member receives an equal share of the retained candidate ceiling; its row counts the rest in `omitted_hits`, while
 `truncated` alone gives no count. Unpublished members report `warming`; unavailable or timed-out members retain a
-120-character `reason`. No answers produce `workspace_unavailable` or `timed_out`; details name the member, phase,
-optional worktree root, and `show path:FILE` fallback with `absence=not_proven`.
+120-character `reason`. No answers produce `index_warming` with the state and age of the build while one is due, `workspace_unavailable` with
+each reason, or `timed_out`; its details name the member, phase, optional worktree root, and `show path:FILE` fallback with `absence=not_proven`.
 
 The normal 600-token `o200k_base` budget applies once to the complete response, including provenance and coverage. Compact entries carry a percent-encoded `file` URI, line span, and owner-qualified handle; lines prefix paths with the member and name every member's `partial` and `truncated` state (`src/workspace/result_cache/coverage_lines.rs`). Labels cannot be removed to fit more hits; tiny budgets retain explicit insufficient-budget behavior. Pages freeze each member's publication generation for follow-up reads, not one atomic cross-repository snapshot.
 
