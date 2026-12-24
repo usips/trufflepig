@@ -3,6 +3,7 @@ mod coordinator;
 mod current_path_hints;
 mod home_index;
 pub mod member_root;
+mod model_warmup;
 mod owned_response;
 mod owner_navigation;
 mod result_cache;

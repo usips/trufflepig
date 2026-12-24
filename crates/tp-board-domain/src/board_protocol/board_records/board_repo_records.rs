@@ -84,6 +84,15 @@ pub struct LinkedCommit {
     pub claim_links: Vec<CommitClaimLink>,
 }
 
+/// What a scan still has to write for the commits it listed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommitLinkGaps {
+    /// Commits with a link that is neither stored nor removed by an unlink receipt.
+    pub linkable: std::collections::BTreeSet<GitOid>,
+    /// References that name no stored plan, task, or worker; `inserted` stays zero.
+    pub unknown: CommitLinkResult,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommitLinkResult {
     pub inserted: u64,

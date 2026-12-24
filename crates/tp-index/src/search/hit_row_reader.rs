@@ -38,6 +38,19 @@ impl<'conn> HitRowReader<'conn> {
         })
     }
 
+    /// Source bytes of a file at `revision`, reused while it repeats; empty, and
+    /// noted as unreadable, when they are damaged.
+    pub(super) fn source(&mut self, path: &str, revision: &str) -> rusqlite::Result<&[u8]> {
+        match self.contents.read(revision) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) if error.is_damaged_contents() => {
+                self.store.note_unreadable(path, revision);
+                Ok(&[])
+            }
+            Err(error) => Err(as_sqlite(error)),
+        }
+    }
+
     pub(super) fn read(&mut self, row: &Row<'_>) -> rusqlite::Result<Hit> {
         self.hit(&HitColumns {
             path: row.get_ref(0)?.as_str()?,
@@ -53,14 +66,8 @@ impl<'conn> HitRowReader<'conn> {
 
     pub(super) fn hit(&mut self, columns: &HitColumns<'_>) -> rusqlite::Result<Hit> {
         let HitColumns { start, end, .. } = *columns;
-        let (start_line, end_line) = match self.contents.read(columns.revision) {
-            Ok(bytes) => source::line_span(bytes, start, end),
-            Err(error) if error.is_damaged_contents() => {
-                self.store.note_unreadable(columns.path, columns.revision);
-                (1, 1)
-            }
-            Err(error) => return Err(as_sqlite(error)),
-        };
+        let bytes = self.source(columns.path, columns.revision)?;
+        let (start_line, end_line) = source::line_span(bytes, start, end);
         let (name, kind) = (columns.name, columns.kind);
         Ok(
             Hit::new(columns.path, start, end, start_line, end_line, name, kind)

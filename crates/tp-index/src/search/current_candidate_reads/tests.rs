@@ -1,4 +1,4 @@
-use super::{recheck, recheck_with_current_search};
+use super::{MAX_REEXTRACTED_FILES, recheck, recheck_with_current_search};
 use crate::{
     results,
     search::{self, Query},
@@ -40,10 +40,10 @@ fn published_candidates_use_current_names_references_and_text() {
     }
 }
 
-#[test]
-fn published_candidate_reextraction_is_bounded_and_partial() {
-    let files: Vec<(String, &[u8])> = (0..65)
-        .map(|i| (format!("file_{i}.rs"), b"pub struct OldName;".as_slice()))
+/// `count` indexed files declaring `OldName`, all rewritten to `current`.
+fn rewritten(count: usize, current: &[u8]) -> results::ResultSet {
+    let files: Vec<(String, &[u8])> = (0..count)
+        .map(|i| (format!("file_{i:03}.rs"), b"pub struct OldName;".as_slice()))
         .collect();
     let borrowed: Vec<(&str, &[u8])> = files
         .iter()
@@ -51,28 +51,60 @@ fn published_candidate_reextraction_is_bounded_and_partial() {
         .collect();
     let (root, cache, store) = search::tests::fixture(&borrowed);
     for (path, _) in &files {
-        std::fs::write(root.path().join(path), b"pub struct NewName;").unwrap();
+        std::fs::write(root.path().join(path), current).unwrap();
     }
-    let result = search::search(
-        &store,
-        &Query::parse("sym:OldName").unwrap(),
-        false,
-        cache.path(),
-    )
-    .unwrap();
-    assert_eq!(result.hits.len(), 1);
-    assert!(result.hits[0].differs);
+    let query = Query::parse("sym:OldName").unwrap();
+    search::search(&store, &query, false, cache.path()).unwrap()
+}
+
+#[test]
+fn reextraction_stops_once_a_page_is_full_and_leaves_no_unverified_hit() {
+    let result = rewritten(MAX_REEXTRACTED_FILES + 6, b"// moved\npub struct OldName;");
+    assert_eq!(result.hits.len(), MAX_REEXTRACTED_FILES);
+    assert!(
+        result
+            .hits
+            .iter()
+            .all(|hit| hit.start_line == 2 && !hit.differs)
+    );
     assert!(result.truncated);
     assert_eq!(
         result.coverage["current_source_recheck"]["unsearched_paths"],
-        1
+        6
     );
     let sample = result.coverage["unsearched_paths"].as_array().unwrap();
-    assert_eq!(sample.len(), 1);
+    assert_eq!(sample.len(), 5);
     assert!(
         sample[0].as_str().unwrap().ends_with(" (recheck_cap)"),
         "{sample:?}"
     );
+}
+
+#[test]
+fn a_page_without_confirmed_hits_reextracts_past_the_cap() {
+    let result = rewritten(MAX_REEXTRACTED_FILES + 6, b"pub struct NewName;");
+    assert!(result.hits.is_empty());
+    assert!(!result.truncated, "{}", result.coverage);
+    assert!(result.coverage.get("current_source_recheck").is_none());
+}
+
+#[test]
+fn every_hit_is_verified_however_long_the_list() {
+    let files: Vec<String> = (0..400).map(|i| format!("file_{i:03}.rs")).collect();
+    let fixture_files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|path| (path.as_str(), b"pub struct OldName;".as_slice()))
+        .collect();
+    let (root, cache, store) = search::tests::fixture(&fixture_files);
+    // The last file is stale, and one on the first page is gone.
+    std::fs::write(root.path().join("file_399.rs"), b"pub struct Other;").unwrap();
+    std::fs::remove_file(root.path().join("file_003.rs")).unwrap();
+    let query = Query::parse("sym:OldName").unwrap();
+    let result = search::search(&store, &query, false, cache.path()).unwrap();
+    assert_eq!(result.hits.len(), 398);
+    assert_eq!(result.hits[3].path.as_ref(), "file_004.rs");
+    assert!(!result.truncated, "{}", result.coverage);
+    assert!(result.coverage.get("current_source_unsearched").is_none());
 }
 
 /// Records every scored document; scores each by its `rank N` marker so an
@@ -204,7 +236,7 @@ fn unavailable_reranker_keeps_the_rechecked_fused_order() {
 }
 
 #[test]
-fn missing_candidates_disappear_and_unreadable_source_is_partial() {
+fn missing_and_incomparable_candidates_disappear_and_the_latter_are_partial() {
     let (root, cache, store) = search::tests::fixture(&[
         ("gone.rs", b"pub struct OldName;"),
         ("binary.rs", b"pub struct OldName;"),
@@ -218,9 +250,7 @@ fn missing_candidates_disappear_and_unreadable_source_is_partial() {
         cache.path(),
     )
     .unwrap();
-    assert_eq!(result.hits.len(), 1);
-    assert_eq!(result.hits[0].path.as_ref(), "binary.rs");
-    assert!(result.hits[0].differs);
+    assert!(result.hits.is_empty(), "{:?}", result.hits);
     assert!(result.truncated);
     assert_eq!(
         result.coverage["current_source_recheck"]["unsearched_paths"],
@@ -233,7 +263,7 @@ fn missing_candidates_disappear_and_unreadable_source_is_partial() {
 }
 
 #[test]
-fn current_search_timeout_propagates_but_ordinary_failure_keeps_unverified_candidate() {
+fn current_search_timeout_propagates_but_ordinary_failure_drops_the_candidate() {
     let old = b"pub struct OldName;";
     let current = b"pub struct NewName;";
     let (root, cache, store) = search::tests::fixture(&[("lib.rs", old)]);
@@ -288,8 +318,7 @@ fn current_search_timeout_propagates_but_ordinary_failure_keeps_unverified_candi
     )
     .unwrap();
     assert!(truncated);
-    assert!(!ordinary_hits.is_empty());
-    assert!(ordinary_hits.iter().all(|hit| hit.differs));
+    assert!(ordinary_hits.is_empty(), "{ordinary_hits:?}");
     assert_eq!(coverage["current_source_unsearched"], 1);
     assert_eq!(coverage["current_source_recheck"]["status"], "incomplete");
 }

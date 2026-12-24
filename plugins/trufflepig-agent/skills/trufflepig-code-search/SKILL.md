@@ -72,14 +72,17 @@ Combine `file:`, `lang:rust|ts|js|csharp|php|luau|dm|text`, and
 query containing `c#` in shell commands. `file:` matches root-relative paths it
 prefixes when some indexed path continues the value at `/`, `.`, or its end;
 otherwise it matches a substring starting at a path-component boundary
-(`file:script/host` matches `script/host.rs`, never `ghost.rs`). It never uses
-glob syntax. Repeat `file:` to accept multiple paths; quote a negative-filter
-query as a whole, for example `trufflepig-agent search 'name -file:tests/'`.
-Docs and configuration use `text`.
+(`file:script/host` matches `script/host.rs`, never `ghost.rs`). `*` (any
+characters, `/` included) and `?` make it a glob: `'file:ui/*.ts'`. Repeat
+`file:` to accept multiple paths; quote a negative-filter query as a whole, for
+example `trufflepig-agent search 'name -file:tests/'`. Docs and configuration
+use `text`. `re:PATTERN kind:file` matches paths instead of contents.
 Workspace search covers the current checkout (home member) first and widens to
 all members only after complete, readable home coverage with no hits from a
-configured root. Incomplete, unavailable, unreadable, or linked-worktree homes
-never widen implicitly; the coverage line's `scope` says which members were searched.
+configured root, and only when no `file:` value names a path home has.
+Incomplete, unavailable, unreadable, or linked-worktree homes never widen
+implicitly; the coverage line's `scope` says which members were searched, and
+`not searched` members prove nothing about absence.
 Use `ws:all` to search every member or `in:MEMBER` for a named dependency.
 Outside a workspace, run from the project root so a subdirectory does not become
 an accidental separate index. Retain that scope for follow-up calls.
@@ -139,9 +142,12 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
   `trufflepig-agent -n 100 more abc@4` or `trufflepig-agent -b 2000 more abc@4`.
 - For an exhaustive list, raise the page size once (`trufflepig-agent -n 100 refs
   NAME`) instead of paging repeatedly; `refs` ends with `refs: T sites in F files`.
+  `N hits omitted, narrow with ...` counts matches left out. For `refs A::b`,
+  ``N unresolved `b` sites left out`` may be uses of `A::b`: check them with `refs b`.
 - Partial coverage or candidate truncation prevents a claim of exhaustive absence.
-  `partial (N unsearched)` counts files a search could not read (`--json` samples them). Semantic/rerank
-  unavailability does not itself invalidate lexical results.
+  `partial (N unsearched)` counts files a search could not read (`--json` samples them);
+  a `re:` search that ran out of time keeps the hits it found this way. Semantic/rerank
+  unavailability, printed with its reason, does not itself invalidate lexical results.
 - See the [retrieval contract](https://github.com/usips/trufflepig/blob/master/docs/retrieval-contract.md) for query
   matching, file filters, coverage, and pagination details, and the
   [CLI contract](https://github.com/usips/trufflepig/blob/master/docs/cli.md) for command and option syntax.
@@ -168,9 +174,9 @@ body, categories, and 4 KiB limit in the
 do not copy a second template here. The wrapper adds call metadata,
 never source output. If reporting fails, state that once and continue the fallback.
 
-For a complete empty search, refine terms or try one exact or `re:` search before a
-bounded fallback; `warming` with a `served from` footer is an answer. For busy,
-failed, or cache-less calls, follow [recovery](references/recovery.md#empty-busy-and-failed-calls):
+For a complete empty search, run the command its footer suggests if there is one, else
+refine terms or try one exact or `re:` search before a bounded fallback; `warming`
+with a `served from` footer is an answer. For busy, failed, or cache-less calls, follow [recovery](references/recovery.md#empty-busy-and-failed-calls):
 retry at most once, never loop, strip rejected flags, or restart services, and
 never replay an ambiguous write.
 

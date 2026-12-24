@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use tp_index::results::{
     ResultEntry,
-    result_lines::{index_progress_summary, unconfigured},
+    result_lines::{index_progress_summary, lane_summary, unconfigured},
 };
 
 /// Ranks retrieval-lane statuses so the summary can report the worst member.
@@ -21,13 +21,13 @@ fn status_rank(status: &str) -> u8 {
 }
 
 /// `MEMBER complete|partial (N unsearched: KIND)[ truncated]; ...; semantic
-/// STATUS; rerank unavailable`. A worktree answered by its parent reads
+/// STATUS (REASON); rerank unavailable (REASON)`. A worktree answered by its parent reads
 /// `MEMBER@WT warming → served from MEMBER index (N files differ)`; warming and
 /// unavailable members add their reason. Never-configured lanes are omitted.
 pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
     let mut parts = Vec::with_capacity(values.len() + 2);
-    let mut semantic: Option<&str> = None;
-    let mut rerank_unavailable = false;
+    let mut semantic: Option<(&str, Option<&str>)> = None;
+    let mut rerank: Option<Option<&str>> = None;
     for value in values {
         let member = value["member"].as_str().unwrap_or("?");
         let name = match value["worktree"].as_str() {
@@ -54,10 +54,13 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
                 part
             }
             "timed_out" => format!("{name} timed out"),
-            _ => match value["reason"].as_str() {
-                Some(reason) => format!("{name} {state} ({reason})"),
-                None => format!("{name} {state}"),
-            },
+            _ => {
+                let state = state.replace('_', " ");
+                match value["reason"].as_str() {
+                    Some(reason) => format!("{name} {state} ({reason})"),
+                    None => format!("{name} {state}"),
+                }
+            }
         };
         if let Some(progress) = value.get("index_progress").and_then(index_progress_summary) {
             part.push_str("; ");
@@ -76,20 +79,25 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
         let issues = &value["issues"];
         if let Some(status) = issues["semantic_status"].as_str()
             && !unconfigured(issues["semantic_reason"].as_str())
-            && semantic.is_none_or(|current| status_rank(status) > status_rank(current))
+            && semantic.is_none_or(|(current, _)| status_rank(status) > status_rank(current))
         {
-            semantic = Some(status);
+            semantic = Some((status, issues["semantic_reason"].as_str()));
         }
-        rerank_unavailable |= issues["rerank_status"].as_str() == Some("unavailable")
-            && !unconfigured(issues["rerank_reason"].as_str());
+        let rerank_reason = issues["rerank_reason"].as_str();
+        if rerank.is_none()
+            && issues["rerank_status"].as_str() == Some("unavailable")
+            && !unconfigured(rerank_reason)
+        {
+            rerank = Some(rerank_reason);
+        }
     }
-    if let Some(status) = semantic
+    if let Some((status, reason)) = semantic
         && status != "ready"
     {
-        parts.push(format!("semantic {status}"));
+        parts.push(lane_summary("semantic", status, reason));
     }
-    if rerank_unavailable {
-        parts.push("rerank unavailable".to_owned());
+    if let Some(reason) = rerank {
+        parts.push(lane_summary("rerank", "unavailable", reason));
     }
     parts.join("; ")
 }

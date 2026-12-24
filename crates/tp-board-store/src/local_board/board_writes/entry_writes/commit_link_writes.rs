@@ -8,6 +8,7 @@ use super::{
 };
 use crate::commit_trailers::coauthors_prove_claim;
 use crate::local_board::board_queries::worker_reads::worker_for_address;
+use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use tp_board_domain::board_actor::{BoardActor, claim_vendor};
 use tp_board_domain::board_protocol::WorkerAddress;
@@ -346,8 +347,8 @@ fn ensure_scan_plan_link(
 }
 
 /// A validated unlink receipt prevents scans from restoring an explicit removal.
-fn task_link_suppressed(
-    tx: &Transaction<'_>,
+pub(in crate::local_board) fn task_link_suppressed(
+    tx: &Connection,
     repo: &RepoKey,
     oid: &tp_kernel::identity::GitOid,
     task: TaskId,

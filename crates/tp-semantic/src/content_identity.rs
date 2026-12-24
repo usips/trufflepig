@@ -2,6 +2,7 @@
 //! Preparation computes them in every build and the embedding cache stores
 //! vectors under them, so one definition keeps both in agreement.
 use super::{DIMENSIONS, INPUT_VERSION, MODEL_REVISION};
+use crate::semantic_error::{Result, SemanticError};
 use sha2::{Digest, Sha256};
 
 /// The exact pooling and normalization contract used by the pinned model.
@@ -17,6 +18,21 @@ pub struct ContentKey([u8; 32]);
 impl ContentKey {
     pub fn of(text: &str) -> Self {
         Self(digest(text).into())
+    }
+
+    /// Reads the form [`content_key`] returns.
+    pub fn parse(hex: &str) -> Result<Self> {
+        let malformed = || SemanticError::msg("malformed content key");
+        let (digits, []) = hex.as_bytes().as_chunks::<2>() else {
+            return Err(malformed());
+        };
+        let digits: &[[u8; 2]; 32] = digits.try_into().map_err(|_| malformed())?;
+        let mut bytes = [0; 32];
+        for (byte, [high, low]) in bytes.iter_mut().zip(digits) {
+            let value = |digit: u8| char::from(digit).to_digit(16).ok_or_else(malformed);
+            *byte = (value(*high)? * 16 + value(*low)?) as u8;
+        }
+        Ok(Self(bytes))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -76,5 +92,17 @@ mod tests {
         assert_eq!(ContentKey::from_bytes(key.as_bytes()), Some(key));
         assert_eq!(ContentKey::from_bytes(&key.as_bytes()[1..]), None);
         assert_ne!(key, ContentKey::of("fn b() {}"));
+    }
+
+    #[test]
+    fn parsed_content_keys_equal_the_digest_they_spell() {
+        let key = content_key("fn a() {}");
+        assert_eq!(
+            ContentKey::parse(&key).unwrap(),
+            ContentKey::of("fn a() {}")
+        );
+        for malformed in ["", "zz", &key[..62], &format!("{key}00")] {
+            assert!(ContentKey::parse(malformed).is_err(), "{malformed}");
+        }
     }
 }

@@ -308,6 +308,8 @@ impl DaemonHandler for SystemRouter {
             }
             let base = base.clone();
             clock.running = Some(std::thread::spawn(move || {
+                // Moving and collecting vectors reads whole databases.
+                tp_runtime::background_priority::lower_current_thread();
                 let home = std::env::var_os("HOME").map(PathBuf::from);
                 sweep(&base, home.as_deref(), SystemTime::now(), SWEEP_GRACE);
             }));

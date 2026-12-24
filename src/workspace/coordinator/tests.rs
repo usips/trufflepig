@@ -47,6 +47,7 @@ impl ServedWorkspace {
             config_path: config.path.clone(),
             config_id: config.id.clone(),
             cache: coordinator.clone(),
+            warmup: Default::default(),
         };
         let (serve_root, serve_cache) = (root.path().to_owned(), coordinator.clone());
         let thread = std::thread::spawn(move || {
@@ -224,6 +225,7 @@ fn coordinator_deadline_starts_at_accept() {
         config_path: workspace.config.path.clone(),
         config_id: workspace.config.id.clone(),
         cache: workspace.coordinator.clone(),
+        warmup: Default::default(),
     };
     let error = handler
         .request(AcceptedRequest {
@@ -306,6 +308,7 @@ fn current_path_show_and_continuation_bypass_a_blocked_workspace_cache() {
         config_path: config.path.clone(),
         config_id: config.id.clone(),
         cache: coordinator_cache,
+        warmup: Default::default(),
     };
     let third = handler
         .request(AcceptedRequest {

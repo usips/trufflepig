@@ -1,6 +1,8 @@
 //! Shared test harness: runtime repo root, target-backed scratch dirs, Git
-//! fixtures, unlinked-executable runner, and zero-backlog socket helper.
+//! fixtures, copied- and unlinked-executable runners, and zero-backlog socket helper.
 //! Never listed as a normal dependency of any production crate.
+#[cfg(target_os = "linux")]
+pub mod copied_executable;
 pub mod git_fixture;
 pub mod git_version;
 #[cfg(target_os = "linux")]

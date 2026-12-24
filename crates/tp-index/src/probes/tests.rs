@@ -123,29 +123,24 @@ fn probes_pass_after_a_definition_is_inserted_before_published_ones() -> Result<
 
 #[cfg(feature = "semantic")]
 #[test]
-fn probes_legacy_semantic_cache_is_unverified_not_corruption() -> Result<()> {
+fn probes_fail_on_an_invalid_stored_vector() -> Result<()> {
+    use tp_semantic::{
+        DIMENSIONS, Embedding, content_key,
+        embedding_store::{EmbeddingStore, StoreLocation},
+    };
     let directory = tp_test_support::try_scratch_dir()?;
-    let conn = Connection::open(directory.path().join("embeddings.sqlite"))?;
-    conn.execute_batch(
-        "CREATE TABLE embeddings(key TEXT PRIMARY KEY,vector BLOB,touched INTEGER)",
-    )?;
-    let report = semantic_probe::check(directory.path());
-    assert!(matches!(report.outcome, ProbeOutcome::Incomplete));
-    assert_eq!(report.unverified, 1);
-    Ok(())
-}
-
-#[cfg(feature = "semantic")]
-#[test]
-fn probes_invalid_semantic_vector_fails_even_with_old_provenance() -> Result<()> {
-    let directory = tp_test_support::try_scratch_dir()?;
-    let conn = Connection::open(directory.path().join("embeddings.sqlite"))?;
-    conn.execute_batch("CREATE TABLE embeddings(key TEXT PRIMARY KEY,vector BLOB,touched INTEGER);
-        CREATE TABLE embedding_provenance(key TEXT PRIMARY KEY,model_revision TEXT,input_version TEXT);
-        INSERT INTO embeddings VALUES('key',x'00',1);
-        INSERT INTO embedding_provenance VALUES('key','old','old')")?;
-    let report = semantic_probe::check(directory.path());
-    assert!(matches!(report.outcome, ProbeOutcome::Failed));
+    let cache = directory.path();
+    let absent = semantic_probe::check(cache, cache);
+    assert!(matches!(absent.outcome, ProbeOutcome::Unavailable));
+    let vector = Embedding::from_values(&[1.0; DIMENSIONS])?;
+    EmbeddingStore::open(&StoreLocation::resolve(cache, cache)?)?
+        .put_many([(content_key("a").as_str(), &vector)])?;
+    let valid = semantic_probe::check(cache, cache);
+    assert!(matches!(valid.outcome, ProbeOutcome::Passed));
+    Connection::open(cache.join("vectors-00000001.sqlite3"))?
+        .execute("UPDATE vectors SET vector=x'00'", [])?;
+    let invalid = semantic_probe::check(cache, cache);
+    assert!(matches!(invalid.outcome, ProbeOutcome::Failed));
     Ok(())
 }
 

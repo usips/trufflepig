@@ -11,6 +11,8 @@ mod file_facts;
 mod index_checkpoint;
 mod index_deadline;
 mod index_pass;
+#[cfg(feature = "semantic")]
+pub(crate) mod index_readiness;
 mod inheritance;
 mod interning;
 mod live_facts;
@@ -47,6 +49,8 @@ pub(crate) use contents::ContentReader;
 pub(crate) use contents::insert_content;
 pub use contents::read_content;
 pub(crate) use contents::undamaged;
+#[cfg(test)]
+pub(crate) use facts::MAX_CANDIDATES;
 pub(crate) use file_facts::call_edges;
 pub use file_facts::{FileOccurrence, file_occurrences};
 pub use index_checkpoint::{

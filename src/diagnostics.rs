@@ -7,6 +7,7 @@ mod delivery;
 mod journal;
 mod ledger;
 mod records;
+pub(crate) mod segments;
 pub mod sessions;
 #[cfg(test)]
 mod tests;

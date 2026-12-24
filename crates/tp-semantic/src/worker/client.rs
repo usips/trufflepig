@@ -1,7 +1,7 @@
-use super::{WorkerStatus, lease, protocol};
-use crate::{runtime_config::InferenceConfig, semantic_error::Result};
+use super::{WorkerStatus, lease, protocol, request_clock::RequestClock};
 #[cfg(feature = "semantic")]
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::runtime_config::InferenceConfig;
+use crate::semantic_error::Result;
 use std::{
     io::{self, ErrorKind},
     os::{
@@ -11,16 +11,14 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-#[cfg(feature = "semantic")]
-use tp_kernel::coded_error::CodedContext;
 
 const IO_SLICE: Duration = Duration::from_millis(25);
 
-/// End-to-end deadline for one rerank request through the shared worker.
+/// Longest exchange of one rerank request with the shared worker.
 pub const RERANK_DEADLINE: Duration = Duration::from_millis(1500);
 
-/// Score (query, document) pairs through the shared worker within `budget`,
-/// capped at [`RERANK_DEADLINE`]. Never loads a model in this process.
+/// Score (query, document) pairs through the shared worker. `budget` covers the
+/// whole call and [`RERANK_DEADLINE`] the exchange. Never loads a model in this process.
 #[cfg(feature = "semantic")]
 pub fn rerank_query(
     cache_identity: &Path,
@@ -28,30 +26,18 @@ pub fn rerank_query(
     documents: &[String],
     budget: Duration,
 ) -> Result<Vec<f32>> {
-    let started = Instant::now();
-    let deadline_instant = started + budget.min(RERANK_DEADLINE);
+    let caller_deadline = Instant::now() + budget;
     protocol::validate_rerank_inputs(query, documents)?;
     let config = InferenceConfig::load()?;
     let cache = super::lease::worker_cache_dir()?;
-    let remaining = deadline_instant.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(coded!(SemanticTimeout, "request exceeded its deadline before send").into());
-    }
-    let deadline_ms = SystemTime::now()
-        .checked_add(remaining)
-        .with_coded_context(|| coded!(SemanticWorker, "system clock overflow"))?
-        .duration_since(UNIX_EPOCH)
-        .with_coded_context(|| coded!(SemanticWorker, "system clock precedes unix epoch"))?
-        .as_millis() as u64;
-    let request = protocol::WorkerRequest::new(
-        &config,
-        protocol::WorkerCommand::Rerank {
-            root_id: cache_identity.to_string_lossy().into_owned(),
-            query: query.to_owned(),
-            documents: documents.to_vec(),
-            deadline_ms,
-        },
-    );
+    let clock = RequestClock::start(&config, RERANK_DEADLINE).within(caller_deadline);
+    let deadline_instant = clock.deadline;
+    let request = clock.request(protocol::WorkerCommand::Rerank {
+        root_id: cache_identity.to_string_lossy().into_owned(),
+        query: query.to_owned(),
+        documents: documents.to_vec(),
+        deadline_ms: clock.unix_deadline_ms()?,
+    });
     let mut stream = match connect(&cache, deadline_instant) {
         Ok(stream) => stream,
         Err(error)
@@ -128,14 +114,11 @@ pub(super) fn configure_io(stream: &UnixStream, deadline: Instant) -> io::Result
     stream.set_write_timeout(Some(timeout))
 }
 
-pub(super) fn request_status(
-    cache: &Path,
-    config: &InferenceConfig,
-    deadline: Instant,
-) -> Result<WorkerStatus> {
+pub(super) fn request_status(cache: &Path, clock: &RequestClock) -> Result<WorkerStatus> {
+    let deadline = clock.deadline;
     let mut stream = connect(cache, deadline)?;
     configure_io(&stream, deadline)?;
-    let request = protocol::WorkerRequest::new(config, protocol::WorkerCommand::Status);
+    let request = clock.request(protocol::WorkerCommand::Status);
     protocol::write_request_with_deadline(&mut stream, &request, deadline)?;
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         protocol::WorkerReply::Status(status) => Ok(*status),

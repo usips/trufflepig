@@ -8,6 +8,8 @@ pub enum WorkerState {
     NotRunning,
     Loading,
     Ready,
+    /// The last model load failed; `error` says why and requests retry it.
+    Failed,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

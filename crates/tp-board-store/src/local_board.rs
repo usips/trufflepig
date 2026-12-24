@@ -33,9 +33,9 @@ use tp_board_domain::{
     board_protocol::{
         AuthorityRole, AuthoritySource, BOARD_API, BOARD_WRITE_RECEIPT_RETENTION_SECS, BoardChange,
         BoardError, BoardErrorCode, BoardOp, BoardReceipt, BoardReceiptState, BoardReply,
-        BoardRequest, BoardRequestKey, BoardResult, CommitLinkResult, EntryRecord, EventRecord,
-        FeedbackVia, LinkedCommit, ProgressInput, ReadScope, RepoRegistration, ReviewVerdict,
-        RevisionSource, SessionRecord, WorkerAddress,
+        BoardRequest, BoardRequestKey, BoardResult, CommitLinkGaps, CommitLinkResult, EntryRecord,
+        EventRecord, FeedbackVia, LinkedCommit, ProgressInput, ReadScope, RepoRegistration,
+        ReviewVerdict, RevisionSource, SessionRecord, WorkerAddress,
     },
     board_vocabulary::EntryKind,
 };
@@ -59,6 +59,17 @@ impl BoardBackend for LocalBoard {
     }
     fn max_seq(&self) -> Result<EventSeq, BoardError> {
         max_seq(self.reader.as_ref().unwrap_or(&self.conn))
+    }
+    fn commit_link_gaps(
+        &self,
+        repo_key: &RepoKey,
+        commits: &[LinkedCommit],
+    ) -> Result<CommitLinkGaps, BoardError> {
+        board_queries::commit_link_gaps::commit_link_gaps(
+            self.reader.as_ref().unwrap_or(&self.conn),
+            repo_key,
+            commits,
+        )
     }
     fn linked_commit_oids(
         &self,

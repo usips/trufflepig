@@ -30,8 +30,8 @@ mod tests;
 /// Fused hits eligible for cross-encoder scoring, from the top of the fused order.
 pub const RERANK_WINDOW: usize = crate::semantic_runtime::RERANK_WINDOW;
 
-/// Scores (query, document) pairs within `budget` (capped by the worker's own
-/// deadline); implemented by `SemanticSession` over the shared worker and by
+/// Scores (query, document) pairs within `budget`, of which the worker exchange
+/// takes at most its own deadline; implemented by `SemanticSession` over the shared worker and by
 /// tests with fakes that never contact inference.
 pub trait RerankScorer {
     fn score(
@@ -92,7 +92,7 @@ impl RerankOutcome {
     }
 }
 
-/// Reranks one root's fused hits in place under the worker's rerank deadline.
+/// Reranks one root's fused hits in place within the query deadline's remainder.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal search pipeline stage takes borrowed store, policy, scorer, and output buffers"
@@ -106,6 +106,7 @@ pub(super) fn apply(
     hits: &mut [Hit],
     coverage: &mut serde_json::Value,
     trace: &mut RetrievalTrace,
+    deadline: &QueryDeadline,
 ) {
     let window = hits.len().min(RERANK_WINDOW);
     let stage = RerankStage {
@@ -113,7 +114,7 @@ pub(super) fn apply(
         policy,
         cache,
         scorer,
-        budget: crate::semantic_runtime::RERANK_DEADLINE,
+        budget: deadline.remaining(),
     };
     let window = &mut hits[..window];
     let (outcome, _) = stage.run(
@@ -128,7 +129,7 @@ pub(super) fn apply(
 /// One rerank of the top of a ranking assembled outside one root's search (a
 /// merged multi-root ranking, or a parent-index answer after its worktree
 /// recheck), as a single scorer request whose budget is the query deadline's
-/// remainder, capped by the worker's rerank deadline.
+/// remainder; the worker's client caps the exchange itself.
 pub struct FinalRerank<'a> {
     pub query: &'a Query,
     /// Worker scheduling identity for the request.
@@ -151,10 +152,7 @@ impl FinalRerank<'_> {
     ) -> (RerankOutcome, Vec<bool>) {
         let started = Instant::now();
         let text = &self.query.text;
-        let budget = self
-            .deadline
-            .remaining()
-            .min(crate::semantic_runtime::RERANK_DEADLINE);
+        let budget = self.deadline.remaining();
         if budget.is_zero() && !text.is_empty() && !items.is_empty() {
             trace.record(Lane::Rerank, started, &[], LaneOutcome::Failed, false);
             let reason = coded!(SemanticTimeout, "query deadline expired before rerank");
@@ -163,6 +161,7 @@ impl FinalRerank<'_> {
         let prior = PathPrior::for_query(self.query);
         let policy = FusionPolicy {
             lane_weights: true,
+            any_term_weight: 1.0,
             identifier_tier: ConceptQuery::parse(text).identifier.is_some(),
             prior: &prior,
             prior_from_lane: 0,

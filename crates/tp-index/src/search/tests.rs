@@ -582,3 +582,34 @@ fn map_of_one_file_lists_its_functions_and_a_prefix_lists_one_row_per_file() {
     assert_eq!(names("src/lib.rs"), ["Bucket", "refill"]);
     assert_eq!(names("src/"), ["Bucket, refill"]);
 }
+
+#[test]
+fn free_text_definitions_use_the_name_index() {
+    let (_root, _cache, store) = fixture(&[("lib.rs", b"fn hello() {}\nfn other() {}\n")]);
+    // Reading every definition for one name costs seconds on a cold cache.
+    let plan = |text: &str| -> String {
+        let query = Query::parse(text).unwrap();
+        let sql = exact_hits_sql(&query, &query.path.bind(&store.conn).unwrap());
+        store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(params![query.text, "", "", 1], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n")
+    };
+    assert!(
+        plan("hello").contains("definition_name (name_id=?)"),
+        "{}",
+        plan("hello")
+    );
+    let query = Query::parse("hello").unwrap();
+    let paths = query.path.bind(&store.conn).unwrap();
+    assert_eq!(exact_hits(&store, &query, &paths).unwrap().hits.len(), 1);
+    let filters = Query::parse("kind:function").unwrap();
+    assert_eq!(exact_hits(&store, &filters, &paths).unwrap().hits.len(), 1);
+}

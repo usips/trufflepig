@@ -31,8 +31,8 @@ New databases use `auto_vacuum=INCREMENTAL`; a discarded database gets one
 The tables, the facts encoding, and how queries read them are in the
 [layout contract](index-layout-contract.md).
 
-A seed copies only extraction facts, up to 512 MiB as stored, and embeddings. The
-embeddings copy stops 250 ms before the seed deadline, so the facts still publish.
+A seed copies only extraction facts, up to 512 MiB as stored. Vectors need no copy:
+checkouts share a [store](vector-stores.md).
 
 ## Corruption recovery
 

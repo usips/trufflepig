@@ -1,4 +1,6 @@
-//! Local Git scans; only accepted complete scans advance edge-local digests.
+//! Local Git scans. Each scan lists every plan commit, asks the Board which links
+//! are missing, and writes a bounded number of them. Stored links are the only
+//! progress record; an edge-local digest skips repositories whose refs did not move.
 use crate::board_store_error::Result;
 use crate::commit_trailers::attributed_to;
 use std::collections::HashMap;
@@ -12,16 +14,21 @@ use tp_board_domain::board_protocol::{
     WorkerAddress,
 };
 use tp_kernel::coded_error::ErrorChain;
+use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::HarnessLabel;
 
+mod commit_link_pass;
 mod commit_scanner;
 mod commit_warnings;
 #[cfg(test)]
 mod tests;
-use commit_scanner::{collect_tips, scan_log};
+use commit_link_pass::{LinkPass, link_missing};
+use commit_scanner::{collect_tips, list_plan_commits, scan_log};
 pub use commit_warnings::suppress_linked_warnings;
 
 const COMMIT_LIMIT: usize = 2000;
+/// Commits one Git listing returns; about 2 MiB of the 8 MiB output bound.
+const LISTING_PAGE: usize = 10_000;
 const MISSING_REPOSITORY_GRACE: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug, Default)]
@@ -48,7 +55,15 @@ pub struct UnlinkedScan {
 #[derive(Default)]
 pub struct RepoIngestor {
     completed: HashMap<(RepoKey, PathBuf), CompletedScan>,
+    /// Commits the Board refused, with the warning; retried when the plans change.
+    rejected: HashMap<(RepoKey, PathBuf), RejectedCommits>,
     missing: HashMap<(RepoKey, PathBuf), Instant>,
+}
+
+#[derive(Default)]
+struct RejectedCommits {
+    plans: Vec<PlanId>,
+    warnings: HashMap<GitOid, String>,
 }
 
 struct CompletedScan {
@@ -198,14 +213,26 @@ impl RepoIngestor {
             return Ok(());
         }
         report.scanned += 1;
-        let mut scan = scan_log(registration, &tips, since, true, deadline)?;
-        let commits: Vec<LinkedCommit> = scan
-            .records
-            .into_iter()
-            .filter(|record| !record.commit.plans.is_empty())
-            .map(|record| record.commit)
-            .collect();
-        let result = link_scanned_commits(backend, actor, commits, &mut scan.warnings)?;
+        let mut scan = list_plan_commits(registration, &tips, since, LISTING_PAGE, deadline)?;
+        let settled = collect_tips(registration, deadline)?.digest == tips.digest;
+        let rejected = self.rejected.entry(key.clone()).or_default();
+        if rejected.plans != stamp.plans {
+            *rejected = RejectedCommits {
+                plans: stamp.plans.clone(),
+                warnings: HashMap::new(),
+            };
+        }
+        let LinkPass {
+            linked: result,
+            remaining,
+        } = link_missing(
+            backend,
+            actor,
+            registration,
+            &mut scan,
+            &mut rejected.warnings,
+            deadline,
+        )?;
         report.inserted += result.inserted;
         append_scan_diagnostics(
             backend,
@@ -218,11 +245,16 @@ impl RepoIngestor {
             },
             report,
         )?;
-        if !scan.complete {
-            return Err(coded!(BoardScan, "commit scan exceeds {COMMIT_LIMIT} records").into());
+        if remaining > 0 {
+            return Err(coded!(
+                BoardScan,
+                "linking older commits: {remaining} left for later passes"
+            )
+            .into());
         }
-        if collect_tips(registration, deadline)?.digest != tips.digest {
-            return Err(coded!(BoardScan, "Git tips changed during scan").into());
+        if !settled {
+            // Refs moved while listing; the next pass sees another digest.
+            return Ok(());
         }
         record_scan(backend, actor, registration, None)?;
         report.completed.push(registration.clone());
@@ -274,51 +306,6 @@ fn append_scan_diagnostics(
     Ok(())
 }
 
-fn link_scanned_commits(
-    backend: &mut dyn BoardBackend,
-    actor: &BoardActor,
-    commits: Vec<LinkedCommit>,
-    warnings: &mut Vec<String>,
-) -> Result<tp_board_domain::board_protocol::CommitLinkResult> {
-    let mut result = tp_board_domain::board_protocol::CommitLinkResult::default();
-    let system_actor = BoardActor::new(
-        actor.user.clone(),
-        actor.host.clone(),
-        HarnessLabel::parse("system")?,
-        "ingest",
-    )?;
-    for commit in commits {
-        let oid = commit.oid.clone();
-        let request = BoardRequest::system(
-            system_actor.clone(),
-            BoardOp::LinkCommits {
-                commits: vec![commit],
-            },
-        )
-        .with_system_origin("ingest")?;
-        let reply = match backend.handle(&request) {
-            Ok(reply) => reply,
-            Err(error) if error.code.is_domain_answer() => {
-                warnings.push(format!("board_scan: commit {oid} rejected: {error}"));
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let BoardResult::CommitsLinked(linked) = reply.result else {
-            return Err(coded!(BoardScan, "unexpected commit-link reply").into());
-        };
-        result.inserted += linked.inserted;
-        result.unknown_plans.extend(linked.unknown_plans);
-        result.unknown_tasks.extend(linked.unknown_tasks);
-        result.unknown_workers.extend(linked.unknown_workers);
-    }
-    let mut seen_workers = std::collections::HashSet::with_capacity(result.unknown_workers.len());
-    result
-        .unknown_workers
-        .retain(|worker| seen_workers.insert(worker.clone()));
-    Ok(result)
-}
-
 fn record_scan(
     backend: &mut dyn BoardBackend,
     actor: &BoardActor,
@@ -356,7 +343,7 @@ pub fn find_unlinked(
 ) -> Result<UnlinkedScan> {
     let deadline = Instant::now() + timeout;
     let tips = collect_tips(registration, deadline)?;
-    let scan = scan_log(registration, &tips, since, false, deadline)?;
+    let scan = scan_log(registration, &tips, since, deadline)?;
     let mut scan_error = (!scan.complete)
         .then(|| format!("board_scan: unlinked scan exceeds {COMMIT_LIMIT} records"));
     if collect_tips(registration, deadline)?.digest != tips.digest {

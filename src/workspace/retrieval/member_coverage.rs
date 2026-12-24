@@ -9,11 +9,12 @@ use tp_kernel::path_codec::encode_path;
 /// Excluded (binary, oversized) files, parse failures (still lexically
 /// searchable), and semantic lane status do not make lexical coverage partial;
 /// they stay in `issues`.
-const UNSEARCHED: [(&str, &str); 5] = [
+const UNSEARCHED: [(&str, &str); 6] = [
     ("walk_failures", "walk_error"),
     ("truncated_files", "fact_limit"),
     ("live_read_failures", "read_error"),
     ("live_walk_failures", "walk_error"),
+    ("live_unscanned_files", "deadline"),
     ("current_source_unsearched", "current_source_recheck"),
 ];
 /// Paths listed for unsearched files with a recorded index status.
@@ -66,6 +67,7 @@ pub(super) fn coverage_issues(coverage: &Value) -> Value {
         "live_read_failures",
         "live_walk_failures",
         "live_excluded_files",
+        "live_unscanned_files",
         "semantic_failures",
         "semantic_pending",
     ] {
@@ -75,11 +77,13 @@ pub(super) fn coverage_issues(coverage: &Value) -> Value {
     }
     for key in [
         "unsearched_paths",
+        "live_scan",
         "semantic_status",
         "semantic_reason",
         "semantic_preparation_error",
         "rerank_status",
         "rerank_reason",
+        "rerank_window",
         "current_source_recheck",
         "current_source_semantic",
         "worktree_semantic",

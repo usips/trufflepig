@@ -25,3 +25,5 @@ pub mod semantic_preparation;
 pub mod semantic_runtime;
 pub mod source;
 pub mod store;
+#[cfg(feature = "semantic")]
+pub mod vector_upkeep;

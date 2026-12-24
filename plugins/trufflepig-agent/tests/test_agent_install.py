@@ -62,7 +62,8 @@ print(json.dumps({{"hits": [], "truncated": False}}))
         self.assertIn("codex", forwarded["args"])
         self.assertNotIn("--session", forwarded["args"])
         self.assertEqual(forwarded["session"], "install-test-session")
-        self.assertTrue(any(call["args"][-2:] == ["board", "pending"] for call in calls))
+        # This session never used the Board, so the wrapper polls no notices for it.
+        self.assertFalse(any(call["args"][-2:] == ["board", "pending"] for call in calls))
 
         audit = self.root / "state/trufflepig/agent-audit/codex.jsonl"
         records = [json.loads(line) for line in audit.read_text().splitlines()]

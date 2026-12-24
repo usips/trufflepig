@@ -42,12 +42,15 @@ pub(super) struct QueuedConnection {
     pub(super) ticket: AdmissionTicket,
 }
 
+/// How long a worker that lost an executor thread keeps reporting why.
+const REPLACE_PROCESS_DELAY: Duration = Duration::from_secs(30);
+
 impl scheduler::RootIdent for QueuedConnection {
     fn root_id(&self) -> &str {
         match &self.request.command {
             WorkerCommand::Embed { root_id, .. } => root_id,
             WorkerCommand::Rerank { root_id, .. } => root_id,
-            WorkerCommand::Status | WorkerCommand::Stop => "",
+            WorkerCommand::Status | WorkerCommand::Stop | WorkerCommand::Warm => "",
         }
     }
 }
@@ -96,6 +99,8 @@ pub(super) struct WorkerRuntime {
     load_error: Option<String>,
     load_retry: LoadRetry,
     dropped_commands: u64,
+    /// When the executor thread was found gone; it never comes back in this process.
+    executor_lost: Option<Instant>,
     executor_send: SyncSender<ExecutorCommand>,
     executor_receive: Receiver<ExecutorEvent>,
     rerank_lane: RerankLane,
@@ -157,6 +162,7 @@ impl WorkerRuntime {
             load_error: None,
             load_retry: LoadRetry::default(),
             dropped_commands: 0,
+            executor_lost: None,
             executor_send,
             executor_receive,
             rerank_lane,
@@ -243,7 +249,8 @@ impl WorkerRuntime {
             }
             self.unload_idle();
             self.rerank_lane.unload_idle();
-            if self.should_idle_exit(Instant::now()) {
+            if self.should_idle_exit(Instant::now()) || self.should_replace_process(Instant::now())
+            {
                 self.lifecycle = WorkerLifecycle::Stopping;
             }
             if !did_work {
@@ -259,12 +266,7 @@ impl WorkerRuntime {
         let request = match request {
             Ok(request) => request,
             Err(error) => {
-                let _ = write_reply(
-                    &mut stream,
-                    &WorkerReply::Error {
-                        message: format!("protocol: {error}"),
-                    },
-                );
+                refuse(&mut stream, format!("protocol: {error}"));
                 return;
             }
         };
@@ -278,6 +280,11 @@ impl WorkerRuntime {
                     &mut stream,
                     &WorkerReply::Status(Box::new(self.status(handshake_match))),
                 );
+            }
+            WorkerCommand::Warm => {
+                if handshake_match {
+                    self.warm(Instant::now());
+                }
             }
             WorkerCommand::Stop => {
                 // The socket and private cache authenticate this control operation;
@@ -295,35 +302,32 @@ impl WorkerRuntime {
                 deadline_ms,
             } => {
                 if !handshake_match {
-                    let _ = write_reply(
+                    refuse(
                         &mut stream,
-                        &WorkerReply::Error {
-                            message:
-                                "handshake_mismatch: protocol, build, config, or model changed"
-                                    .into(),
-                        },
+                        "handshake_mismatch: protocol, build, config, or model changed".into(),
                     );
                     return;
                 }
                 if class == RequestClass::Background && self.background_roots.contains(&root_id) {
-                    let _ = write_reply(
+                    refuse(
                         &mut stream,
-                        &WorkerReply::Error {
-                            message: "semantic_root_busy: one outstanding batch per root".into(),
-                        },
+                        "semantic_root_busy: one outstanding batch per root".into(),
                     );
+                    return;
+                }
+                // A batch that cannot run must not fill the queue and hide the cause.
+                if !self.embed_state.is_loaded()
+                    && !self.load_retry.is_ready(Instant::now())
+                    && let Some(error) = &self.load_error
+                {
+                    refuse(&mut stream, error.clone());
                     return;
                 }
                 let bytes = protocol::raw_input_bytes(&texts);
                 let ticket = match self.admission.try_admit(texts.len(), bytes) {
                     Ok(ticket) => ticket,
                     Err(error) => {
-                        let _ = write_reply(
-                            &mut stream,
-                            &WorkerReply::Error {
-                                message: error.to_string(),
-                            },
-                        );
+                        refuse(&mut stream, error.to_string());
                         return;
                     }
                 };
@@ -498,12 +502,32 @@ impl WorkerRuntime {
         now.saturating_duration_since(self.last_activity) >= idle_unload.saturating_mul(2)
     }
 
+    /// Whether this process lost an executor thread long enough ago to give way to
+    /// a new worker, which the next request starts. The delay keeps a crash that
+    /// repeats at every start from reloading models in a loop.
+    fn should_replace_process(&self, now: Instant) -> bool {
+        [self.executor_lost, self.rerank_lane.executor_lost()]
+            .into_iter()
+            .flatten()
+            .any(|lost| now.saturating_duration_since(lost) >= REPLACE_PROCESS_DELAY)
+    }
+
     /// Starts loading a configured embedder on the executor thread so the first
     /// query need not pay for a cold start within its 500 ms deadline.
     pub(super) fn start_eager_load(&mut self, now: Instant) {
         if self.config.model_dir.is_some() && self.embed_state == EmbedLaneState::Unloaded {
             self.start_loader(now);
         }
+    }
+
+    /// Restarts the idle timers and loads what is unloaded, except a model whose
+    /// last load failed: only a request that needs it retries that.
+    fn warm(&mut self, now: Instant) {
+        self.last_used = Some(now);
+        if self.load_error.is_none() {
+            self.start_eager_load(now);
+        }
+        self.rerank_lane.warm(now);
     }
 
     fn start_loader(&mut self, now: Instant) {
@@ -525,6 +549,10 @@ impl WorkerRuntime {
 
     fn record_load_failure(&mut self, error: String, now: Instant) {
         self.embed_state = EmbedLaneState::Unloaded;
+        while let Some(mut item) = self.scheduler.pop() {
+            refuse(&mut item.stream, error.clone());
+        }
+        self.background_roots.clear();
         self.load_error = Some(error);
         self.load_retry.failed(now);
     }
@@ -565,6 +593,7 @@ impl WorkerRuntime {
                         } => (root_id, deadline_ms, class),
                         WorkerCommand::Status
                         | WorkerCommand::Stop
+                        | WorkerCommand::Warm
                         | WorkerCommand::Rerank { .. } => (String::new(), 0, RequestClass::Query),
                     };
                     if class == RequestClass::Background {
@@ -598,13 +627,27 @@ impl WorkerRuntime {
                         self.embed_state = EmbedLaneState::Unloaded;
                     }
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // Nothing can load again in this process, so waiting work must not
+                    // sit behind a load that never finishes.
+                    if self.executor_lost.is_none() {
+                        self.executor_lost = Some(Instant::now());
+                        let error = self
+                            .load_error
+                            .take()
+                            .unwrap_or_else(|| "semantic_worker: inference executor exited".into());
+                        self.record_load_failure(error, Instant::now());
+                    }
+                    break;
+                }
             }
         }
     }
 
     fn status(&self, handshake_match: bool) -> WorkerStatus {
         let state = match self.embed_state {
+            EmbedLaneState::Unloaded if self.load_error.is_some() => WorkerState::Failed,
             EmbedLaneState::Unloaded | EmbedLaneState::Loading => WorkerState::Loading,
             EmbedLaneState::Idle | EmbedLaneState::Executing => WorkerState::Ready,
         };
@@ -689,6 +732,11 @@ fn trim_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn trim_allocator() {}
 
+/// Answers one request with an error, best effort: the peer may have left.
+fn refuse(stream: &mut UnixStream, message: String) {
+    let _ = write_reply(stream, &WorkerReply::Error { message });
+}
+
 pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -697,199 +745,4 @@ pub(super) fn now_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixStream;
-
-    fn queued_query(config: &InferenceConfig) -> (QueuedConnection, UnixStream) {
-        let (stream, peer) = UnixStream::pair().unwrap();
-        let request = WorkerRequest::new(
-            config,
-            WorkerCommand::Embed {
-                class: RequestClass::Query,
-                root_id: "test-root".into(),
-                texts: vec!["query".into()],
-                deadline_ms: now_ms() + 10_000,
-            },
-        );
-        let ticket = AdmissionController::default().try_admit(1, 5).unwrap();
-        (
-            QueuedConnection {
-                request,
-                stream,
-                ticket,
-            },
-            peer,
-        )
-    }
-
-    fn loaded_runtime(config: InferenceConfig) -> (WorkerRuntime, Receiver<ExecutorCommand>) {
-        let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
-        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        runtime.executor_receive = receive;
-        runtime.executor_send = send;
-        runtime.embed_state = EmbedLaneState::Loading;
-        events.send(ExecutorEvent::Loaded(Ok(()))).unwrap();
-        runtime.poll_executor();
-        (runtime, commands)
-    }
-
-    #[test]
-    fn loaded_model_stays_resident_without_idle_unload() {
-        let (mut runtime, commands) = loaded_runtime(InferenceConfig::default());
-        runtime.last_used = Some(Instant::now() - Duration::from_secs(24 * 60 * 60));
-        runtime.unload_idle();
-        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
-        assert!(commands.try_recv().is_err());
-    }
-
-    #[test]
-    fn loaded_model_unloads_without_a_completed_query() {
-        let (mut runtime, commands) = loaded_runtime(InferenceConfig {
-            idle_unload_seconds: Some(600),
-            ..InferenceConfig::default()
-        });
-        assert!(runtime.last_used.is_some());
-        runtime.last_used = Some(Instant::now() - Duration::from_secs(600));
-        runtime.unload_idle();
-        assert_eq!(runtime.embed_state, EmbedLaneState::Unloaded);
-        assert!(matches!(commands.try_recv(), Ok(ExecutorCommand::Unload)));
-        assert!(!runtime.should_idle_exit(Instant::now()));
-        runtime.last_activity = Instant::now() - Duration::from_secs(1200);
-        assert!(runtime.should_idle_exit(Instant::now()));
-    }
-
-    #[test]
-    fn startup_loads_a_configured_embedder_once_without_a_request() {
-        let unconfigured = InferenceConfig::default();
-        let handshake = Handshake::for_config(&unconfigured);
-        let mut runtime = WorkerRuntime::new(unconfigured, PathBuf::new(), handshake).unwrap();
-        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        runtime.executor_send = send;
-        runtime.start_eager_load(Instant::now());
-        assert_eq!(runtime.embed_state, EmbedLaneState::Unloaded);
-        assert!(commands.try_recv().is_err());
-
-        let config = InferenceConfig {
-            model_dir: Some("/models/embedder".into()),
-            ..InferenceConfig::default()
-        };
-        let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config, PathBuf::new(), handshake).unwrap();
-        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        runtime.executor_send = send;
-        runtime.start_eager_load(Instant::now());
-        runtime.start_eager_load(Instant::now());
-        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(ExecutorCommand::Load { .. })
-        ));
-        assert!(commands.try_recv().is_err());
-        assert_eq!(runtime.status(true).state, WorkerState::Loading);
-    }
-
-    #[test]
-    fn failed_gpu_load_retries_after_cooldown_without_a_retry_storm() {
-        let config = InferenceConfig::default();
-        let handshake = Handshake::for_config(&config);
-        let mut runtime = WorkerRuntime::new(config.clone(), PathBuf::new(), handshake).unwrap();
-        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        runtime.executor_receive = receive;
-        runtime.executor_send = send;
-        runtime.embed_state = EmbedLaneState::Loading;
-
-        events
-            .send(ExecutorEvent::Loaded(
-                Err("cuda_unavailable: no GPU".into()),
-            ))
-            .unwrap();
-        runtime.poll_executor();
-        let status = runtime.status(true);
-        assert_eq!(status.error.as_deref(), Some("cuda_unavailable: no GPU"));
-        assert!(!status.loaded);
-        let retry_at = runtime.load_retry.retry_at().unwrap();
-
-        let (item, _peer) = queued_query(&config);
-        runtime.process_at(item, retry_at - Duration::from_nanos(1));
-        assert!(commands.try_recv().is_err());
-
-        let (item, _peer) = queued_query(&config);
-        runtime.process_at(item, retry_at);
-        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(ExecutorCommand::Load { .. })
-        ));
-        assert!(commands.try_recv().is_err());
-
-        let (item, _peer) = queued_query(&config);
-        runtime.process_at(item, retry_at);
-        assert!(commands.try_recv().is_err());
-
-        events.send(ExecutorEvent::Loaded(Ok(()))).unwrap();
-        runtime.poll_executor();
-        let status = runtime.status(true);
-        assert!(status.loaded);
-        assert!(status.error.is_none());
-    }
-
-    #[test]
-    fn embed_lane_state_tracks_execution_and_ignores_stale_unload_while_loading() {
-        let config = InferenceConfig::default();
-        let (mut runtime, commands) = loaded_runtime(config.clone());
-        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        runtime.executor_receive = receive;
-
-        let (item, _peer) = queued_query(&config);
-        runtime.process_at(item, Instant::now());
-        assert_eq!(runtime.embed_state, EmbedLaneState::Executing);
-        assert_eq!(runtime.status(true).pending, 1);
-        assert!(!runtime.embed_state.can_dispatch());
-
-        let Ok(ExecutorCommand::Execute(running)) = commands.try_recv() else {
-            panic!("expected Execute command");
-        };
-        let mut raw = vec![0.0_f32; crate::DIMENSIONS];
-        raw[0] = 1.0;
-        let embedding = Embedding::from_values(&raw).unwrap();
-        events
-            .send(ExecutorEvent::Completed(Box::new(CompletedEmbed {
-                request: running.request,
-                stream: running.stream,
-                inflight: running.inflight,
-                result: Ok(vec![embedding]),
-            })))
-            .unwrap();
-        runtime.poll_executor();
-        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
-        assert_eq!(runtime.status(true).pending, 0);
-
-        runtime.embed_state = EmbedLaneState::Loading;
-        events.send(ExecutorEvent::Unloaded).unwrap();
-        runtime.poll_executor();
-        assert_eq!(runtime.embed_state, EmbedLaneState::Loading);
-    }
-
-    #[test]
-    fn full_executor_channel_sheds_embed_and_counts_drop() {
-        let config = InferenceConfig::default();
-        let (mut runtime, _commands) = loaded_runtime(config.clone());
-        let (send, _blocked) = mpsc::sync_channel(0);
-        runtime.executor_send = send;
-
-        let (item, mut peer) = queued_query(&config);
-        runtime.process_at(item, Instant::now());
-
-        assert_eq!(runtime.embed_state, EmbedLaneState::Idle);
-        assert_eq!(runtime.dropped_commands, 1);
-        let deadline = Instant::now() + Duration::from_millis(500);
-        match protocol::read_reply_with_deadline(&mut peer, deadline).unwrap() {
-            WorkerReply::Error { message } => assert!(message.contains("queue full")),
-            other => panic!("expected Error reply, got {other:?}"),
-        }
-    }
-}
+mod tests;

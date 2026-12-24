@@ -45,18 +45,13 @@ impl SemanticSession {
 
     #[cfg(feature = "semantic")]
     fn query(&self, directory: &Path, text: &str) -> Result<Embedding> {
-        use super::{content_key, embedding_cache::EmbeddingCache};
+        use super::{content_key, query_vectors};
         let key = content_key(text);
-        let mut cache_locked = false;
-        match EmbeddingCache::open_query(directory) {
-            Ok(cache) => match cache.get(&key) {
-                Ok(Some(vector)) => return Ok(vector),
-                Ok(None) => {}
-                Err(error) if error.is_sqlite_busy() => cache_locked = true,
-                Err(_) => {}
-            },
-            Err(error) => cache_locked = error.is_sqlite_busy(),
-        }
+        let cache_locked = match query_vectors::get(directory, &key) {
+            Ok(Some(vector)) => return Ok(vector),
+            Ok(None) => false,
+            Err(error) => error.is_sqlite_busy(),
+        };
         if self.no_daemon {
             if cache_locked {
                 return Err(coded!(
@@ -74,9 +69,7 @@ impl SemanticSession {
         let vector = super::worker::embed_query(directory, text)?;
         // Inference has already met the query deadline. Persistence is an
         // optimization and must not turn a valid vector into a failed query.
-        if let Ok(mut cache) = EmbeddingCache::open_query_writer(directory) {
-            let _ = cache.put(&key, &vector);
-        }
+        let _ = query_vectors::put(directory, &key, &vector);
         Ok(vector)
     }
 
@@ -85,8 +78,8 @@ impl SemanticSession {
         Err(super::unavailable())
     }
 
-    /// Scores (query, document) pairs through the shared worker within
-    /// `budget` (capped at its rerank deadline). Never loads a model here.
+    /// Scores (query, document) pairs through the shared worker within `budget`;
+    /// the exchange takes at most its rerank deadline. Never loads a model here.
     pub fn rerank(
         &self,
         cache_identity: &Path,
@@ -133,12 +126,12 @@ mod tests {
     #[cfg(feature = "semantic")]
     #[test]
     fn semantic_no_daemon_reads_cached_query_without_model() -> Result<()> {
-        use super::super::{content_key, embedding_cache::EmbeddingCache};
+        use super::super::{content_key, query_vectors};
         let directory = tp_test_support::try_scratch_dir()?;
         let mut values = vec![0.0_f32; super::super::DIMENSIONS];
         values[0] = 1.0;
         let embedding = Embedding::from_values(&values)?;
-        EmbeddingCache::open(directory.path())?.put(&content_key("cached"), &embedding)?;
+        query_vectors::put(directory.path(), &content_key("cached"), &embedding)?;
         let mut session = SemanticSession::new();
         session.set_no_daemon(true);
         assert_eq!(

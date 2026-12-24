@@ -7,7 +7,7 @@ use std::{
     io::Write,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 use tp_kernel::{
@@ -18,7 +18,7 @@ use tp_runtime::{
     daemon_transport::{SOCKET_NAME, running, stop},
     workspace_config::WorkspaceConfig,
 };
-use tp_test_support::GitFixture;
+use tp_test_support::{GitFixture, copied_executable::spawn_copied};
 
 const QUERY: &str = "re:background_tile file:crates/lunatic-client-app/";
 const FILE: &str = "crates/lunatic-client-app/src/frame/passes.rs";
@@ -105,7 +105,12 @@ impl LinkedWorkspace {
 
     #[track_caller]
     fn run(&self, binary: &Path, words: &[&str]) -> String {
-        let output = self.command(binary).args(words).output().unwrap();
+        let mut command = self.command(binary);
+        command
+            .args(words)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = spawn_copied(&mut command).wait_with_output().unwrap();
         assert!(
             output.status.success(),
             "{words:?}: {}",
@@ -159,7 +164,7 @@ struct IndexDaemon(Child);
 
 impl IndexDaemon {
     fn start(command: &mut Command, cache: &Path) -> Self {
-        let mut daemon = Self(command.spawn().unwrap());
+        let mut daemon = Self(spawn_copied(command));
         wait_for_socket(&mut daemon.0, cache);
         daemon
     }
@@ -248,13 +253,9 @@ fn coordinator_startup_displaces_a_replaced_listener() {
     let mut pending = UnixStream::connect(workspace.owner_cache.join(SOCKET_NAME)).unwrap();
     pending.write_all(&1_u32.to_be_bytes()).unwrap();
     let started = Instant::now();
-    let mut successor = IndexDaemon(
-        workspace
-            .command(&binary)
-            .arg("workspace-serve")
-            .spawn()
-            .unwrap(),
-    );
+    let mut successor = IndexDaemon(spawn_copied(
+        workspace.command(&binary).arg("workspace-serve"),
+    ));
     let status = wait_for_exit(&mut old.0, Duration::from_secs(8))
         .expect("the startup contender stopped the old coordinator");
     assert!(status.success(), "old coordinator exited with {status}");

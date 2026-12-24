@@ -5,6 +5,7 @@
 //! created or written, and a root that may sit on an unmounted volume does not
 //! count as deleted ([`vanished_root`]). Removals respect the daemon and writer leases.
 
+mod cache_upkeep;
 mod history_sweep;
 mod unmarked_diagnostics;
 mod vanished_root;
@@ -66,6 +67,10 @@ pub struct SweepReport {
     pub removed_diagnostics: Vec<PathBuf>,
     /// History caches of deleted repositories.
     pub removed_histories: Vec<PathBuf>,
+    /// Diagnostics segments compressed after they closed.
+    pub compressed_segments: usize,
+    #[cfg(feature = "semantic")]
+    pub vectors: tp_index::vector_upkeep::VectorUpkeep,
 }
 
 /// Pure over `base` and the user's `home`; never errors on one entry.
@@ -92,7 +97,12 @@ pub fn sweep(base: &Path, home: Option<&Path>, now: SystemTime, grace: Duration)
             }
         }
     }
+    report.compressed_segments = cache_upkeep::compress_diagnostics(base);
     report.removed_histories = history_sweep::sweep_histories(base, home, now, grace);
+    #[cfg(feature = "semantic")]
+    {
+        report.vectors = cache_upkeep::maintain_vectors(base, home, now);
+    }
     report
 }
 

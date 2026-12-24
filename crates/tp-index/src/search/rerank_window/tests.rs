@@ -7,6 +7,7 @@ use tp_runtime::query_deadline::QueryDeadline;
 const NEUTRAL: &PathPrior = &PathPrior::neutral();
 const UNTIERED: FusionPolicy = FusionPolicy {
     lane_weights: true,
+    any_term_weight: 1.0,
     identifier_tier: false,
     prior: NEUTRAL,
     prior_from_lane: 0,
@@ -201,6 +202,7 @@ fn rerank_scores_a_filename_hit_from_the_file_head() {
         &mut hits,
         &mut coverage,
         &mut trace,
+        &QueryDeadline::start(),
     );
     assert_eq!(coverage["rerank_status"], "ready");
     assert_eq!(coverage["rerank_window"], 1);
@@ -225,6 +227,7 @@ fn rerank_leaves_a_hit_without_a_content_row_unscored_below_scored_hits() {
         &mut hits,
         &mut coverage,
         &mut trace,
+        &QueryDeadline::start(),
     );
     let paths: Vec<_> = hits.iter().map(|hit| hit.path.as_ref()).collect();
     assert_eq!(paths, ["a.md", "excluded.bin"]);
@@ -298,6 +301,7 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
     let prior = PathPrior::neutral();
     let policy = FusionPolicy {
         lane_weights: true,
+        any_term_weight: 1.0,
         identifier_tier: true,
         prior: &prior,
         prior_from_lane: 0,
@@ -326,6 +330,7 @@ fn fusion_preserves_phrase_evidence_for_a_qualified_caller_during_reranking() {
         &mut hits,
         &mut coverage,
         &mut trace,
+        &QueryDeadline::start(),
     );
     assert_eq!(hits[0].path.as_ref(), "src/caller.rs");
     assert_eq!(hits[0].provenance(), Some("phrase"));
