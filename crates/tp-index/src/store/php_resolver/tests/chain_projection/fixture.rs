@@ -1,4 +1,5 @@
 use crate::store::Store;
+use crate::store::tests::occurrence_rows::materialize_occurrences;
 use rusqlite::{OptionalExtension, params};
 
 pub(super) const XF_ALIAS_SOURCE: &str = r#"<?php
@@ -133,6 +134,7 @@ pub(super) fn occurrences(
     role: &str,
     provenance: &str,
 ) -> Vec<SqlOccurrence> {
+    materialize_occurrences(&fixture.store.conn);
     let mut statement = fixture
         .store
         .conn
@@ -158,6 +160,7 @@ pub(super) fn occurrences(
 }
 
 pub(super) fn placeholder_occurrences(fixture: &IndexedFixture, path: &str) -> Vec<SqlOccurrence> {
+    materialize_occurrences(&fixture.store.conn);
     let mut statement = fixture
         .store
         .conn
@@ -195,6 +198,7 @@ pub(super) fn definition_count(fixture: &IndexedFixture, path: &str, kind: &str)
 }
 
 pub(super) fn no_internal_markers_or_synthetic_definitions(fixture: &IndexedFixture) {
+    materialize_occurrences(&fixture.store.conn);
     let markers: i64 = fixture
         .store
         .conn

@@ -1,9 +1,13 @@
+mod facts_damage;
 mod incremental;
 mod inheritance_cache;
+mod occurrence_reads;
+pub(super) mod occurrence_rows;
 mod publication;
 mod seed;
 
 use super::*;
+use occurrence_rows::materialize_occurrences;
 use std::os::unix::ffi::OsStringExt;
 use tp_kernel::path_codec::{decode_path, encode_path};
 
@@ -91,7 +95,7 @@ fn extraction_contract_revision_rebuilds_unchanged_language_facts() {
                     revision,
                     grammar,
                     old_version,
-                    super::extraction_blob::encode_extraction(facts).unwrap()
+                    super::facts::encode_extraction(facts)
                 ],
             )
             .unwrap();
@@ -200,13 +204,11 @@ fn failed_publication_keeps_complete_previous_snapshot() {
     std::fs::write(store.root.join("README.md"), "replacement").unwrap();
     assert!(store.index().is_err());
     assert_eq!(store.generation().unwrap(), generation);
-    let text: String = store
-        .conn
-        .query_row("SELECT CAST(bytes AS TEXT) FROM contents", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(text, "original");
+    let revision = ContentRevision::of(b"original").to_string();
+    assert_eq!(
+        read_content(&store.conn, &revision).unwrap().unwrap(),
+        b"original"
+    );
     let hits: i64 = store
         .conn
         .query_row(
@@ -259,6 +261,7 @@ fn global_candidates_refresh_for_unchanged_callers() {
     std::fs::write(store.root.join("caller.rs"), "fn caller() { target(); }").unwrap();
     std::fs::write(store.root.join("target.rs"), "pub fn target() {}\n").unwrap();
     store.index().unwrap();
+    materialize_occurrences(&store.conn);
     let (resolved, candidates): (Option<i64>, String) = store
         .conn
         .query_row(
@@ -271,6 +274,7 @@ fn global_candidates_refresh_for_unchanged_callers() {
     assert_ne!(candidates, "[]");
     std::fs::write(store.root.join("target.rs"), "pub fn replacement() {}\n").unwrap();
     store.index().unwrap();
+    materialize_occurrences(&store.conn);
     let candidates: String = store
         .conn
         .query_row(
@@ -337,10 +341,11 @@ fn modules_preserve_require_uncertainty_and_resolve_static_relative_imports() {
     .unwrap();
     let coverage = store.index().unwrap();
     assert_eq!(coverage.parse_failures, 0);
+    materialize_occurrences(&store.conn);
     let import_target: Option<i64> = store
         .conn
         .query_row(
-            "SELECT target FROM occurrences WHERE role='import_path'",
+            "SELECT target FROM occurrence_facts WHERE role='import_path'",
             [],
             |row| row.get(0),
         )
@@ -386,6 +391,7 @@ fn configuration_alias_changes_refresh_module_candidates() {
     .unwrap();
     store.index().unwrap();
     let query = "SELECT files.path FROM occurrence_facts AS occurrences JOIN definitions ON definitions.id=json_extract(occurrences.candidates,'$[0]') JOIN files ON files.id=definitions.file_id WHERE occurrences.role='import_path'";
+    materialize_occurrences(&store.conn);
     let first: String = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
     assert_eq!(first, "first/util.ts");
     std::fs::write(
@@ -394,6 +400,7 @@ fn configuration_alias_changes_refresh_module_candidates() {
     )
     .unwrap();
     store.index().unwrap();
+    materialize_occurrences(&store.conn);
     let second: String = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
     assert_eq!(second, "second/util.ts");
 }
@@ -430,6 +437,7 @@ fn luau_alias_rojo_and_conditional_dm_include_have_candidate_edges() {
     .unwrap();
     std::fs::write(store.root.join("feature.dm"), "/obj/feature\n").unwrap();
     store.index().unwrap();
+    materialize_occurrences(&store.conn);
     let count: i64 = store.conn.query_row("SELECT count(*) FROM occurrence_facts WHERE role IN ('require','include') AND target IS NULL AND candidates<>'[]'", [], |row| row.get(0)).unwrap();
     assert_eq!(count, 3);
     let edges: i64 = store
@@ -482,4 +490,25 @@ fn linked_worktree_git_file_is_not_indexed() {
         .unwrap();
     assert_eq!(paths, ["lib.rs"]);
     assert_eq!(store.coverage().unwrap().total_files, 1);
+}
+
+/// `mod inner` starts where the file does, so only its name tells it apart.
+#[test]
+fn a_file_module_is_not_confused_with_its_inline_modules() {
+    let (_directory, mut store) = fixture();
+    std::fs::write(store.root.join("lib.rs"), "mod inner {}\nfn rest() {}\n").unwrap();
+    std::fs::write(store.root.join("caller.ts"), "import './lib.rs';\n").unwrap();
+    store.index().unwrap();
+    let edges: Vec<(String, String)> = store
+        .conn
+        .prepare(
+            "SELECT s.name,t.name FROM relationships r JOIN definitions s ON s.id=r.source
+             JOIN definitions t ON t.id=r.target WHERE r.kind='import'",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(edges, [("caller.ts".into(), "lib.rs".into())]);
 }

@@ -33,11 +33,10 @@ impl EmbeddingSnapshot {
         })
     }
 
-    pub fn get(&self, key: &str) -> Result<Option<Embedding>> {
+    pub fn get(&self, key: &ContentKey) -> Result<Option<Embedding>> {
         let Some(db) = &self.db else {
             return Ok(None);
         };
-        let key = ContentKey::parse(key)?;
         let read = || -> Result<Option<Embedding>> {
             let mut statement = db.prepare_cached("SELECT vector FROM vectors WHERE key=?1")?;
             let mut rows = statement.query([key.as_bytes()])?;

@@ -29,8 +29,8 @@ impl Store {
         let result = self.index_pass(resolve_staged, deadline);
         if let Err(error) = &result
             && deadline.is_none()
-            && live_index::is_index_corrupt(error)
-            && live_index::fails_quick_check(&self.conn)
+            && (error.is_damaged_contents()
+                || live_index::is_index_corrupt(error) && live_index::fails_quick_check(&self.conn))
         {
             self.replace_corrupt_index()
                 .context("quarantine corrupt index after failed pass")?;
@@ -61,6 +61,11 @@ impl Store {
             return Ok(None);
         }
         check_slice(&mut checkpoint, deadline)?;
+        // A bounded slice leaves it to a full pass; readers compute keys meanwhile.
+        #[cfg(feature = "semantic")]
+        if deadline.is_none() {
+            super::region_keys::refresh(&self.conn)?;
+        }
         let capture_started_ms = publish::timestamp_ms()?;
         let observation =
             scan::TreeObservation::observe(&self.conn, &self.index_root, &self.cache, deadline)
@@ -83,8 +88,7 @@ impl Store {
         let (directory, mut staged) = open_staged(&self.cache, deadline)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let staged_path = directory.path().join(live_index::INDEX_NAME);
-        let regions_current = self
-            .regions_current()
+        let regions_current = regions_current(&self.conn)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         let live_index = self.cache.join(live_index::INDEX_NAME);
         let inputs = scan::StageInputs {
@@ -215,19 +219,6 @@ impl Store {
             && self.publication()?.is_some())
     }
 
-    /// Whether the live regions were built by this binary's region construction.
-    fn regions_current(&self) -> Result<bool> {
-        let stored: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM meta WHERE key='regions_contract'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(stored.is_some_and(|stored| stored == regions::contract()))
-    }
-
     fn next_publication_identity(&self) -> Result<(String, i64)> {
         let index_epoch = self.conn.query_row(
             "SELECT value FROM meta WHERE key='index_epoch'",
@@ -236,6 +227,18 @@ impl Store {
         )?;
         Ok((index_epoch, self.generation()? + 1))
     }
+}
+
+/// Whether the live regions were built by this binary's region construction.
+pub(super) fn regions_current(conn: &Connection) -> Result<bool> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='regions_contract'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.is_some_and(|stored| stored == regions::contract()))
 }
 
 /// Creates the disposable staged database inside a fresh `stage-*` directory.

@@ -28,7 +28,7 @@ const STALLED_SLICES_BEFORE_MAINTENANCE: u32 = 3;
 #[cfg(test)]
 thread_local! {
     /// Test budget: a slice fails with `timed_out:` once it has saved this many files.
-    static TEST_SAVE_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    pub(super) static TEST_SAVE_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) struct IndexCheckpoint {
@@ -511,11 +511,10 @@ fn is_stale_stage(entry: &std::fs::DirEntry, retained: &Path) -> Result<bool> {
 
 fn contract_revision() -> String {
     let schema = blake3::hash(include_bytes!("schema.rs")).to_hex();
-    let references = blake3::hash(include_bytes!("resolve.rs")).to_hex();
     let modules = blake3::hash(include_bytes!("module_resolver.rs")).to_hex();
     let php = blake3::hash(include_bytes!("php_resolver.rs")).to_hex();
     format!(
-        "index-checkpoint-{CHECKPOINT_SCHEMA_REVISION};schema-{schema};extractor-{};php-resolver-{}-{php};reference-resolver-{references};module-resolver-{modules}",
+        "index-checkpoint-{CHECKPOINT_SCHEMA_REVISION};schema-{schema};extractor-{};php-resolver-{}-{php};module-resolver-{modules}",
         scan::extraction_cache_version(),
         php_resolver::SHARED_RESOLVER_REVISION
     )

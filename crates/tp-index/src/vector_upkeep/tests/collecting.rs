@@ -64,12 +64,15 @@ fn incomplete_states() -> Vec<(&'static str, MakeIncomplete)> {
             )
             .unwrap();
         }),
-        ("missing the bytes of a file", |checkouts, name| {
-            Connection::open(checkouts.cache(name).join("index.sqlite3"))
-                .unwrap()
-                .execute("DELETE FROM contents", [])
-                .unwrap();
-        }),
+        (
+            "missing the key and the bytes of a region",
+            |checkouts, name| {
+                Connection::open(checkouts.cache(name).join("index.sqlite3"))
+                    .unwrap()
+                    .execute_batch("DELETE FROM contents; UPDATE regions SET content_key=NULL;")
+                    .unwrap();
+            },
+        ),
         ("not a database", |checkouts, name| {
             let cache = checkouts.cache(name);
             remove_index(&cache);
@@ -160,4 +163,24 @@ fn a_cache_not_named_after_its_root_protects_every_store() {
     fs::write(renamed.join("cache-root"), root).unwrap();
     fs::write(renamed.join("index.lock"), "").unwrap();
     assert_deferred(&checkouts, "renamed", &[renamed]);
+}
+
+/// Keys written under another model must be computed again, not trusted.
+#[test]
+fn keys_of_another_contract_do_not_make_vectors_look_unused() {
+    let checkouts = Checkouts::new();
+    checkouts.index("main");
+    checkouts.prepare("main");
+    Connection::open(checkouts.cache("main").join("index.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "UPDATE regions SET content_key=zeroblob(32);
+             UPDATE meta SET value='another model' WHERE key='region_key_contract';",
+        )
+        .unwrap();
+    for report in collect_for_days(&checkouts) {
+        assert_eq!(report.deferred, [], "{report:?}");
+    }
+    assert!(checkouts.has("fn shared() {}\n"));
+    assert_eq!(checkouts.recorded_unused(), 0);
 }

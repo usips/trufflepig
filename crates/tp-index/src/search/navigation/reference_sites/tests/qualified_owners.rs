@@ -1,14 +1,14 @@
 use super::super::{
     reference_query, reference_summary, references, references_with_limit,
-    site_owner::{CUT_CANDIDATES, written_owner},
+    site_owner::written_owner,
 };
-use crate::search::tests::fixture;
+use crate::{search::tests::fixture, store::MAX_CANDIDATES};
 
 #[test]
 fn qualified_refs_judge_sites_whose_candidate_list_was_cut() {
     // More `new` definitions than one candidate list holds, as in any large crate.
     let mut crowd = String::new();
-    for index in 0..CUT_CANDIDATES + 6 {
+    for index in 0..MAX_CANDIDATES + 6 {
         crowd.push_str(&format!(
             "pub struct T{index};\nimpl T{index} {{ pub fn new() -> Self {{ T{index} }} }}\n"
         ));

@@ -232,7 +232,7 @@ fn published_source(
             );
         }
         let size: i64 = conn.query_row(
-            "SELECT length(bytes) FROM contents WHERE revision=?1",
+            "SELECT length FROM contents WHERE revision=?1",
             [&revision],
             |row| row.get(0),
         )?;
@@ -243,11 +243,15 @@ fn published_source(
             )
             .into());
         }
-        let bytes: Vec<u8> = conn.query_row(
-            "SELECT bytes FROM contents WHERE revision=?1",
-            [&revision],
-            |row| row.get(0),
-        )?;
+        let bytes = tp_index::store::read_content(conn, &revision)
+            .map_err(|error| {
+                if error.is_damaged_contents() {
+                    coded!(HistoryUnavailable, "published source identity mismatch").into()
+                } else {
+                    crate::HistoryError::from(error)
+                }
+            })?
+            .with_coded_context(|| coded!(HistoryUnavailable, "path has no published source"))?;
         if tp_kernel::identity::ContentRevision::of(&bytes)
             != tp_kernel::identity::ContentRevision::parse(&revision)?
         {

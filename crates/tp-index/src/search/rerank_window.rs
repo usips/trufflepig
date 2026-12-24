@@ -11,7 +11,11 @@ use super::{
     path_prior::PathPrior,
     telemetry::{Lane, LaneOutcome, RetrievalTrace},
 };
-use crate::{index_error::Result, results::Hit, store::Store};
+use crate::{
+    index_error::Result,
+    results::Hit,
+    store::{Store, read_content},
+};
 use rusqlite::OptionalExtension;
 use std::{
     path::Path,
@@ -286,22 +290,29 @@ impl RerankStage<'_> {
 /// content, including one replaced from current source, yields `None`; only a
 /// snapshot read error fails.
 fn indexed_body(store: &Store, hit: &Hit) -> Result<Option<String>> {
-    let mut statement = store.conn.prepare_cached(
-        "SELECT substr(c.bytes, ?2 + 1, ?3 - ?2) FROM contents c
-         WHERE c.revision = COALESCE(?4, (SELECT revision FROM files WHERE path = ?1))",
-    )?;
-    let (start, end) = if hit.start == hit.end {
-        (0_i64, BODY_CLAMP_BYTES as i64)
-    } else {
-        (hit.start as i64, hit.end as i64)
+    let published: Option<String> = match hit.revision() {
+        Some(revision) => Some(revision.to_owned()),
+        None => store
+            .conn
+            .prepare_cached("SELECT revision FROM files WHERE path=?1")?
+            .query_row([hit.path.as_ref()], |row| row.get(0))
+            .optional()?
+            .flatten(),
     };
-    let body: Option<Vec<u8>> = statement
-        .query_row(
-            rusqlite::params![hit.path.as_ref(), start, end, hit.revision()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(body.as_deref().and_then(clamp_document))
+    let (start, end) = if hit.start == hit.end {
+        (0, BODY_CLAMP_BYTES)
+    } else {
+        (hit.start_usize(), hit.end_usize())
+    };
+    let Some(revision) = published else {
+        return Ok(None);
+    };
+    let source = read_content(&store.conn, &revision)?;
+    Ok(source.and_then(|source| {
+        // A span past the end reads what is there, as `substr` would.
+        let end = end.min(source.len());
+        clamp_document(source.get(start..end).unwrap_or_default())
+    }))
 }
 
 /// Clamps a body to `BODY_CLAMP_BYTES` on a UTF-8 char boundary. An empty

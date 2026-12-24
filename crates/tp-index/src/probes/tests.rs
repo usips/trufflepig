@@ -61,7 +61,7 @@ fn probes_detect_corrupt_cached_extraction_on_unchanged_source() -> Result<()> {
 fn probes_detect_published_definition_drift_on_unchanged_source() -> Result<()> {
     let (directory, store) = fixture()?;
     store.conn.execute(
-        "UPDATE definitions SET name='incorrect' WHERE kind='function'",
+        "UPDATE names SET name='incorrect' WHERE id=(SELECT name_id FROM definition_rows LIMIT 1)",
         [],
     )?;
     let report = doctor(
@@ -149,7 +149,7 @@ fn probes_foreign_key_failure_is_reported() -> Result<()> {
     let (directory, store) = fixture()?;
     store.conn.execute_batch(
         "PRAGMA foreign_keys=OFF;
-        INSERT INTO definitions(file_id,name,kind,start,end) VALUES(99999,'broken','function',0,1)",
+        INSERT INTO regions(file_id,name,kind,start,end) VALUES(99999,'broken','function',0,1)",
     )?;
     let report = sql_probe(
         &directory.path().join("cache"),

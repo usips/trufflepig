@@ -20,6 +20,7 @@ impl ContentKey {
         Self(digest(text).into())
     }
 
+    /// Reads the form [`content_key`] returns.
     pub fn parse(hex: &str) -> Result<Self> {
         let malformed = || SemanticError::msg("malformed content key");
         let (digits, []) = hex.as_bytes().as_chunks::<2>() else {
@@ -34,20 +35,29 @@ impl ContentKey {
         Ok(Self(bytes))
     }
 
-    #[cfg(feature = "semantic")]
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         bytes.try_into().ok().map(Self)
     }
 
-    #[cfg(feature = "semantic")]
-    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// The form [`content_key`] returns.
+    pub fn to_hex(self) -> String {
+        format!("{:x}", sha2::digest::Output::<Sha256>::from(self.0))
     }
 }
 
 /// Keys bind source content to every input that can change its vector.
 pub fn content_key(text: &str) -> String {
-    format!("{:x}", digest(text))
+    ContentKey::of(text).to_hex()
+}
+
+/// Identifies those inputs apart from the text. Stored keys are valid only while
+/// it holds.
+pub fn key_contract() -> String {
+    content_key("")
 }
 
 fn digest(text: &str) -> sha2::digest::Output<Sha256> {
@@ -73,6 +83,16 @@ fn digest(text: &str) -> sha2::digest::Output<Sha256> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_and_spelled_keys_name_the_same_digest() {
+        let key = ContentKey::of("fn a() {}");
+        assert_eq!(key.to_hex(), content_key("fn a() {}"));
+        assert_eq!(key.to_hex().len(), 64);
+        assert_eq!(ContentKey::from_bytes(key.as_bytes()), Some(key));
+        assert_eq!(ContentKey::from_bytes(&key.as_bytes()[1..]), None);
+        assert_ne!(key, ContentKey::of("fn b() {}"));
+    }
 
     #[test]
     fn parsed_content_keys_equal_the_digest_they_spell() {

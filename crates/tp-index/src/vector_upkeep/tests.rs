@@ -106,7 +106,7 @@ impl Checkouts {
     fn has(&self, text: &str) -> bool {
         EmbeddingSnapshot::open(&self.location())
             .unwrap()
-            .get(&content_key(text))
+            .get(&tp_semantic::ContentKey::of(text))
             .unwrap()
             .is_some()
     }

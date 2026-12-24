@@ -603,7 +603,7 @@ fn free_text_definitions_use_the_name_index() {
             .join("\n")
     };
     assert!(
-        plan("hello").contains("definition_name (name=?)"),
+        plan("hello").contains("definition_name (name_id=?)"),
         "{}",
         plan("hello")
     );

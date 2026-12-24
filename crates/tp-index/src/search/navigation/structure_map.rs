@@ -105,7 +105,7 @@ fn file_outline(store: &Store, path: &str) -> Result<Vec<Hit>> {
     let mut stmt = store.conn.prepare(&format!(
         "SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container,'structural_map'
          FROM definitions d
-         JOIN files f ON f.id=d.file_id
+         JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition
          JOIN contents c ON c.revision=f.revision
          WHERE f.path=?1
            AND d.kind IN ({})
@@ -136,26 +136,28 @@ fn file_outline(store: &Store, path: &str) -> Result<Vec<Hit>> {
 fn directory_outline(store: &Store, paths: &BoundPathFilter) -> Result<Vec<Hit>> {
     let mut stmt = store.conn.prepare(&format!(
         "WITH scoped AS (
-             SELECT f.id,f.path,f.revision,length(c.bytes) AS size,
-                    1+length(CAST(c.bytes AS TEXT))
-                     -length(replace(CAST(c.bytes AS TEXT),char(10),''))
-                     -(substr(c.bytes,-1)=x'0a') AS last_line
+             SELECT f.id,f.path,f.revision,c.length AS size,c.last_line,f.first_definition,
+                    f.last_definition
              FROM files f JOIN contents c ON c.revision=f.revision
              WHERE 1{}
              ORDER BY f.path
              LIMIT ?1
          )
-         SELECT s.path,s.revision,s.size,s.last_line,d.name
+         SELECT s.path,s.revision,s.size,s.last_line,n.name
          FROM scoped s
-         LEFT JOIN definitions d ON d.file_id=s.id AND (
-             (d.kind IN ('addon','struct','class','trait','type','enum','interface','record',
-                         'delegate','xenforo_class_extension')
-              AND coalesce(d.container,'')<>?2)
-             OR (d.container IS NULL AND d.kind IN ('function','constant','macro'))
-             OR (d.container IS NULL AND d.kind='module' AND NOT (d.start=0 AND d.name=s.path)))
+         LEFT JOIN definition_rows d ON d.id BETWEEN s.first_definition AND s.last_definition-1 AND (
+             (d.kind_id IN (SELECT id FROM definition_kinds WHERE kind IN (
+                  'addon','struct','class','trait','type','enum','interface','record','delegate',
+                  'xenforo_class_extension'))
+              AND coalesce(d.container_id,0) IS NOT (SELECT id FROM names WHERE name=?2))
+             OR (d.container_id IS NULL AND d.kind_id IN (
+                  SELECT id FROM definition_kinds
+                  WHERE kind IN ('function','constant','macro','module'))))
+         LEFT JOIN names n ON n.id=d.name_id
+         LEFT JOIN definition_kinds k ON k.id=d.kind_id
          ORDER BY s.path,
-                  CASE WHEN d.kind='module' THEN 2
-                       WHEN d.kind IN ('function','constant','macro') THEN 1 ELSE 0 END,
+                  CASE WHEN k.kind='module' THEN 2
+                       WHEN k.kind IN ('function','constant','macro') THEN 1 ELSE 0 END,
                   d.start,d.id",
         paths.sql_clause("f.path")
     ))?;

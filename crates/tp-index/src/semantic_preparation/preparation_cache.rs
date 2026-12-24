@@ -10,7 +10,10 @@ use std::{
 };
 use tp_semantic::Embedding;
 #[cfg(feature = "semantic")]
-use tp_semantic::embedding_store::{EmbeddingSnapshot, EmbeddingStore, StoreLocation};
+use tp_semantic::{
+    ContentKey,
+    embedding_store::{EmbeddingSnapshot, EmbeddingStore, StoreLocation},
+};
 
 const RUN_RETENTION: i64 = 256;
 const PREPARATION_DATABASE: &str = "preparation.sqlite3";
@@ -462,7 +465,7 @@ impl PreparationCache {
         #[cfg(feature = "semantic")]
         {
             let CachedSnapshot::Semantic(snapshot) = snapshot;
-            Ok(snapshot.get(key)?.is_some())
+            Ok(snapshot.get(&ContentKey::parse(key)?)?.is_some())
         }
         #[cfg(not(feature = "semantic"))]
         {

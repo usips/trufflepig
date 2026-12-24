@@ -10,6 +10,7 @@ use tp_runtime::query_deadline::QueryDeadline;
 
 mod admission_refusal_tests;
 mod board_lane_tests;
+mod build_wait_tests;
 mod cross_root_admission_tests;
 mod failures;
 mod frame_ingress;
@@ -63,6 +64,15 @@ impl Served {
         pool: PoolSize,
         handler: TestDaemon,
     ) -> Self {
+        Self::serve(tier, watching, pool, handler)
+    }
+
+    fn serve<H: DaemonHandler>(
+        tier: AdmissionTier,
+        watching: bool,
+        pool: PoolSize,
+        handler: H,
+    ) -> Self {
         let scratch = scratch();
         let root = scratch.path().join("repo");
         let cache = scratch.path().join("cache");
@@ -77,7 +87,7 @@ impl Served {
                 spool: None,
                 idle_timeout: None,
             };
-            serve(&serve_root, &serve_cache, &profile, handler)
+            super::serve(&serve_root, &serve_cache, &profile, handler)
         });
         let started = Instant::now();
         while !cache.join(SOCKET_NAME).exists() {

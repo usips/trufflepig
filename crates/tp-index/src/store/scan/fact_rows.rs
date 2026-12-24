@@ -1,7 +1,17 @@
-//! Inserts one file's extracted facts into a staged or in-memory index.
+//! Inserts one file's extracted facts into a staged build as plain rows: every
+//! definition, and only the occurrences and relationships a resolver reads.
+//! The rest stays in the file's facts blob.
 use crate::index_error::Result;
+use crate::store::definition_id::{MODULE_ORDINAL, definition_id};
+use crate::store::facts::MAX_CANDIDATES;
 use rusqlite::{Transaction, params};
-use tp_extract::Extraction;
+use tp_extract::{Extraction, Occurrence, RelationshipKind, SourceLanguage};
+
+/// Whether a resolver may read or rewrite this occurrence: the module resolver
+/// takes path roles, and the PHP resolvers take whole PHP files.
+fn is_resolver_input(language: SourceLanguage, occurrence: &Occurrence) -> bool {
+    language == SourceLanguage::Php || occurrence.role.is_module_path()
+}
 
 /// Inserts one file's extracted facts with statements compiled once per connection.
 pub(in crate::store) fn insert_facts(
@@ -9,37 +19,40 @@ pub(in crate::store) fn insert_facts(
     file_id: i64,
     extraction: &Extraction,
 ) -> Result<()> {
-    let mut ids = Vec::with_capacity(extraction.definitions.len());
     let mut definitions = tx.prepare_cached(
-        "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO definitions(id,file_id,name,kind,start,end,container) VALUES(?1,?2,?3,?4,?5,?6,?7)",
     )?;
-    for definition in &extraction.definitions {
-        ids.push(definitions.insert(params![
+    for (ordinal, definition) in (0..).zip(&extraction.definitions) {
+        definitions.execute(params![
+            definition_id(file_id, ordinal),
             file_id,
             definition.name.as_ref(),
             definition.kind.as_str(),
             i64::from(definition.start),
             i64::from(definition.end),
             definition.container.as_deref()
-        ])?);
+        ])?;
     }
     let mut occurrences = tx.prepare_cached(
-        "INSERT INTO occurrences(file_id,name,start,end,role,target,candidates,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO occurrences(file_id,ordinal,name,start,end,role,target,candidates,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?;
     let mut candidates = String::new();
-    for occurrence in &extraction.occurrences {
-        let target = occurrence
-            .target_usize()
-            .and_then(|index| ids.get(index))
-            .copied();
-        candidate_json(&ids, &occurrence.candidates, &mut candidates);
+    let count = extraction.definitions.len();
+    let known = |index: u32| ((index as usize) < count).then(|| definition_id(file_id, index));
+    for (ordinal, occurrence) in (0_u32..).zip(&extraction.occurrences) {
+        if !is_resolver_input(extraction.language, occurrence) {
+            continue;
+        }
+        let ids = occurrence.candidates.iter().copied().filter_map(known);
+        write_candidates(ids.take(MAX_CANDIDATES), &mut candidates);
         occurrences.execute(params![
             file_id,
+            ordinal,
             occurrence.name.as_ref(),
             i64::from(occurrence.start),
             i64::from(occurrence.end),
             occurrence.role.as_str(),
-            target,
+            occurrence.target.and_then(|index| known(index.as_u32())),
             candidates,
             occurrence.provenance.as_str()
         ])?;
@@ -48,13 +61,13 @@ pub(in crate::store) fn insert_facts(
         "INSERT INTO relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
     )?;
     for relationship in &extraction.relationships {
-        let Some(source) = ids.get(relationship.source_usize()) else {
+        if relationship.kind == RelationshipKind::Calls {
+            continue;
+        }
+        let Some(source) = known(relationship.source) else {
             continue;
         };
-        let target = relationship
-            .target_usize()
-            .and_then(|index| ids.get(index))
-            .copied();
+        let target = relationship.target.and_then(|index| known(index.as_u32()));
         relationships.execute(params![
             source,
             target,
@@ -76,23 +89,23 @@ pub(in crate::store) fn insert_module_definition(
     length: usize,
 ) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,?2,'module',0,?3,NULL)",
+        "INSERT INTO definitions(id,file_id,name,kind,start,end,container) VALUES(?1,?2,?3,'module',0,?4,NULL)",
     )?
-    .execute(params![file_id, path, length as i64])?;
+    .execute(params![
+        definition_id(file_id, MODULE_ORDINAL),
+        file_id,
+        path,
+        length as i64
+    ])?;
     Ok(())
 }
 
-/// Writes up to 64 resolved candidate ids as a JSON array into `buffer`;
-/// readers parse the column as JSON, so an empty set is `[]`.
-fn candidate_json(ids: &[i64], indexes: &[u32], buffer: &mut String) {
+/// Writes candidate ids as a JSON array into `buffer`; an empty set is `[]`.
+pub(in crate::store) fn write_candidates(ids: impl Iterator<Item = i64>, buffer: &mut String) {
     use std::fmt::Write;
     buffer.clear();
     buffer.push('[');
-    let resolved = indexes
-        .iter()
-        .filter_map(|&index| ids.get(index as usize))
-        .take(64);
-    for (position, id) in resolved.enumerate() {
+    for (position, id) in ids.enumerate() {
         if position > 0 {
             buffer.push(',');
         }
@@ -106,15 +119,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn candidate_json_keeps_resolved_ids_up_to_the_bound() {
-        let mut buffer = String::new();
-        candidate_json(&[10, 20], &[], &mut buffer);
+    fn candidates_are_a_json_array_in_order() {
+        let mut buffer = String::from("stale");
+        write_candidates([].into_iter(), &mut buffer);
         assert_eq!(buffer, "[]");
-        candidate_json(&[10, 20], &[1, 7, 0], &mut buffer);
+        write_candidates([20, 10].into_iter(), &mut buffer);
         assert_eq!(buffer, "[20,10]");
-        let ids: Vec<i64> = (0..100).collect();
-        let indexes: Vec<u32> = (0..100).collect();
-        candidate_json(&ids, &indexes, &mut buffer);
-        assert_eq!(serde_json::from_str::<Vec<i64>>(&buffer).unwrap().len(), 64);
     }
 }

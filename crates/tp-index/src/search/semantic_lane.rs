@@ -7,7 +7,7 @@ use super::{
 use crate::{
     index_error::Result,
     results::Hit,
-    store::{Store, region_bodies::RegionBodies},
+    store::{Store, region_keys::RegionKeys},
 };
 use std::{path::Path, time::Duration};
 use tp_kernel::coded_error::format_chain;
@@ -122,17 +122,17 @@ fn retrieve(
     deadline: &QueryDeadline,
 ) -> Result<bool> {
     use std::collections::BinaryHeap;
-    use tp_semantic::{SemanticHit, content_key, embedding_store::EmbeddingSnapshot};
+    use tp_semantic::{SemanticHit, embedding_store::EmbeddingSnapshot};
     const FILE_LIMIT: usize = 1000;
     let vectors = EmbeddingSnapshot::open(&vector_store(store, directory)?)?;
     let mut statement = store.conn.prepare(&format!(
-        "SELECT r.id,r.file_id,f.revision,r.start,r.end FROM regions r JOIN files f ON f.id=r.file_id
+        "SELECT r.id,r.file_id,f.revision,r.start,r.end,r.content_key FROM regions r JOIN files f ON f.id=r.file_id
          WHERE f.revision IS NOT NULL{}
          AND (?1='' OR f.language=?1) AND (?2='' OR r.kind=?2) ORDER BY r.file_id,r.id",
         paths.sql_clause("f.path")
     ))?;
     let mut rows = statement.query(rusqlite::params![query.language, query.kind])?;
-    let mut bodies = RegionBodies::new(&store.conn)?;
+    let mut keys = RegionKeys::new(&store.conn)?;
     let mut heap = BinaryHeap::with_capacity(FILE_LIMIT + 1);
     let mut previous_file = None;
     let mut best: Option<SemanticHit> = None;
@@ -157,7 +157,10 @@ fn retrieve(
         }
         let id = row.get::<_, i64>(0)? as u64;
         let file: i64 = row.get(1)?;
-        let body = bodies.read(
+        let key = keys.key(
+            row.get_ref(5)?
+                .as_blob_or_null()
+                .map_err(rusqlite::Error::from)?,
             row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?,
             row.get(3)?,
             row.get(4)?,
@@ -173,7 +176,7 @@ fn retrieve(
             previous_file = Some(file);
             missing = false;
         }
-        if let Some(candidate) = vectors.get(&content_key(&body))? {
+        if let Some(candidate) = vectors.get(&key)? {
             embedded += 1;
             let hit = SemanticHit {
                 id,

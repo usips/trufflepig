@@ -64,6 +64,8 @@ struct PendingRow<'a> {
 #[derive(Clone)]
 struct RegistrationEvidence {
     file_id: i64,
+    /// The add-on directory whose class_extensions.xml declares the row.
+    addon_directory: String,
     row_index: usize,
     tag_span: Range<usize>,
     base_name: String,

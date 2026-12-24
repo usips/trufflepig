@@ -791,10 +791,6 @@ class Acceptance:
             BASE_PHP,
             *XENFORO_FIXTURE_PHP_FILES,
         )))
-        occurrence_names = tuple(dict.fromkeys((
-            *XFCP_REFERENCE_FIXTURES.keys(),
-            *PARENT_CALL_FIXTURES.keys(),
-        )))
         try:
             connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
             rows = connection.execute(
@@ -805,14 +801,13 @@ class Acceptance:
                 f"SELECT path, status FROM files WHERE path IN ({fixture_placeholders})",
                 fixture_paths,
             ).fetchall()
-            occurrence_placeholders = ",".join("?" for _ in fixture_paths)
-            name_placeholders = ",".join("?" for _ in occurrence_names)
+            # Names stay in the files' facts; the refs checks cover them.
             occurrence_rows = connection.execute(
-                "SELECT f.path, o.name, o.role, o.provenance, o.target, o.candidates "
-                "FROM occurrences o JOIN files f ON f.id=o.file_id "
-                f"WHERE f.path IN ({occurrence_placeholders}) "
-                f"AND o.name IN ({name_placeholders})",
-                (*fixture_paths, *occurrence_names),
+                "SELECT f.path, p.value, r.target, r.candidates "
+                "FROM occurrence_resolutions r JOIN files f ON f.id=r.file_id "
+                "JOIN provenances p ON p.id=r.provenance_id "
+                f"WHERE f.path IN ({fixture_placeholders})",
+                fixture_paths,
             ).fetchall()
         except sqlite3.Error:
             self.failures.append("php_index_metrics")
@@ -832,38 +827,32 @@ class Acceptance:
         self.check("xfcp_chain_php_complete", all(
             fixture_statuses.get(path) == "complete" for path in XENFORO_FIXTURE_PHP_FILES))
 
-        expected_occurrences: dict[tuple[str, str], tuple[int, str, str | None]] = {}
-        for name, files in XFCP_REFERENCE_FIXTURES.items():
-            for path, count in files.items():
-                expected_occurrences[(path, name)] = (
-                    count, XFCP_OCCURRENCE_PROVENANCE_PREFIX, None,
-                )
-        for name, files in PARENT_CALL_FIXTURES.items():
-            for path, count in files.items():
-                expected_occurrences[(path, name)] = (
-                    count, PARENT_CALL_OCCURRENCE_PROVENANCE_PREFIX, "call",
-                )
+        # Resolver rows expected per (path, provenance prefix).
+        expected_occurrences: dict[tuple[str, str], int] = {}
+        for fixtures, prefix in (
+            (XFCP_REFERENCE_FIXTURES, XFCP_OCCURRENCE_PROVENANCE_PREFIX),
+            (PARENT_CALL_FIXTURES, PARENT_CALL_OCCURRENCE_PROVENANCE_PREFIX),
+        ):
+            for files in fixtures.values():
+                for path, count in files.items():
+                    key = (path, prefix)
+                    expected_occurrences[key] = expected_occurrences.get(key, 0) + count
 
         observed_occurrences: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
         for row in occurrence_rows:
-            path, name, role, provenance = row[:4]
-            key = (str(path), str(name))
-            expected = expected_occurrences.get(key)
-            if (expected is not None
-                    and (expected[2] is None or role == expected[2])
-                    and role != "declaration"
-                    and str(provenance).startswith(expected[1])):
-                observed_occurrences.setdefault(key, []).append(row)
+            for path, prefix in expected_occurrences:
+                if row[0] == path and str(row[1]).startswith(prefix):
+                    observed_occurrences.setdefault((path, prefix), []).append(row)
 
         occurrence_counts_match = all(
-            len(observed_occurrences.get(key, [])) == expected[0]
-            for key, expected in expected_occurrences.items()
+            len(observed_occurrences.get(key, [])) == count
+            for key, count in expected_occurrences.items()
         )
         self.check("xfcp_occurrence_facts_present", occurrence_counts_match)
         selected_occurrences = [row for facts in observed_occurrences.values() for row in facts]
         candidate_occurrences = []
         candidate_ids: set[int] = set()
-        for _, _, _, _, target, encoded_candidates in selected_occurrences:
+        for _, _, target, encoded_candidates in selected_occurrences:
             try:
                 candidates = json.loads(encoded_candidates)
             except (json.JSONDecodeError, TypeError):
@@ -873,16 +862,12 @@ class Acceptance:
                 candidate_ids.update(candidate for candidate in candidates
                                      if isinstance(candidate, int) and not isinstance(candidate, bool))
 
-        self.counts["xfcp_source_occurrences"] = sum(
-            len(observed_occurrences.get((path, name), []))
-            for name, files in XFCP_REFERENCE_FIXTURES.items()
-            for path in files
-        )
-        self.counts["php_parent_call_occurrences"] = sum(
-            len(observed_occurrences.get((path, name), []))
-            for name, files in PARENT_CALL_FIXTURES.items()
-            for path in files
-        )
+        for label, wanted in (
+            ("xfcp_source_occurrences", XFCP_OCCURRENCE_PROVENANCE_PREFIX),
+            ("php_parent_call_occurrences", PARENT_CALL_OCCURRENCE_PROVENANCE_PREFIX),
+        ):
+            self.counts[label] = sum(len(facts) for (_, prefix), facts
+                                     in observed_occurrences.items() if prefix == wanted)
         self.counts["candidate_occurrences"] = len(candidate_occurrences)
         self.counts["candidate_ids"] = sum(len(candidates)
                                             for _, candidates in candidate_occurrences)
@@ -906,15 +891,13 @@ class Acceptance:
         self.check("xfcp_candidate_ids_indexed", candidate_ids == indexed_candidate_ids)
         connection.close()
 
-        placeholder_uses = [row for row in selected_occurrences
-                            if row[0] == EXTENSION_PHP and row[1] == XFCP_NAME
-                            and row[2] != "declaration"
-                            and str(row[3]).startswith(XFCP_OCCURRENCE_PROVENANCE_PREFIX)]
+        placeholder_uses = observed_occurrences.get(
+            (EXTENSION_PHP, XFCP_OCCURRENCE_PROVENANCE_PREFIX), [])
         self.counts["xfcp_placeholder_use_facts"] = len(placeholder_uses)
         placeholder_candidate_use = False
         for row in placeholder_uses:
             try:
-                placeholder_candidate_use |= row[4] is None and bool(json.loads(row[5]))
+                placeholder_candidate_use |= row[2] is None and bool(json.loads(row[3]))
             except (json.JSONDecodeError, TypeError):
                 continue
         self.check("xfcp_placeholder_index_provenance", placeholder_candidate_use)

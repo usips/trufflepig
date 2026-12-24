@@ -79,10 +79,10 @@ fn views_of_another_revision_do_not_block_the_rebuild() {
         {
             let conn = raw(&cache);
             conn.execute_batch(
-                "PRAGMA foreign_keys=OFF; DROP VIEW occurrence_facts;
-                 ALTER TABLE occurrences RENAME TO occurrence_rows;
-                 CREATE VIEW occurrences AS SELECT * FROM occurrence_rows;
-                 CREATE VIEW newer AS SELECT name FROM occurrences;",
+                "PRAGMA foreign_keys=OFF;
+                 ALTER TABLE names RENAME TO name_rows;
+                 CREATE VIEW names AS SELECT * FROM name_rows;
+                 CREATE VIEW newer AS SELECT name FROM names;",
             )
             .unwrap();
             let revision = if older_build_dropped_tables {
@@ -151,7 +151,7 @@ fn unstamped_legacy_index_is_discarded() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(columns, 11);
+    assert_eq!(columns, 13);
 }
 
 #[test]
@@ -220,4 +220,24 @@ fn corruption_found_by_an_unbounded_pass_is_quarantined_for_the_next_pass() {
     assert_eq!(store.generation().unwrap(), 0);
     store.index().unwrap();
     assert_eq!(store.generation().unwrap(), 1);
+}
+
+#[test]
+fn a_current_index_opens_while_another_connection_holds_the_write_lock() {
+    let (_directory, root, cache) = indexed_fixture();
+    let publisher = raw(&cache);
+    publisher
+        .execute_batch("BEGIN IMMEDIATE; UPDATE meta SET value='2' WHERE key='generation';")
+        .unwrap();
+
+    let deadline = QueryDeadline::after(Duration::from_secs(1));
+    let store = Store::open_for_reconcile(&root, &cache, deadline).unwrap();
+    assert_eq!(
+        store.generation().unwrap(),
+        1,
+        "readers see the last commit"
+    );
+    assert_eq!(pragma(&store.conn, "foreign_keys"), 1);
+    publisher.execute_batch("COMMIT;").unwrap();
+    assert_eq!(store.generation().unwrap(), 2);
 }

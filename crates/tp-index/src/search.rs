@@ -30,7 +30,7 @@ pub use declarations::InvocationDirectory;
 pub(crate) use declarations::similar_members;
 pub use empty_answer::{explain_empty, shell_quoted};
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
-use hit_row_reader::HitRowReader;
+use hit_row_reader::{HitColumns, HitRowReader};
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
 pub use import_trail::{ImportHop, trace_import};
 pub use navigation::context_entry;
@@ -544,11 +544,16 @@ fn exact_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<L
 }
 
 fn exact_hits_sql(query: &Query, paths: &BoundPathFilter) -> String {
-    // A `?1='' OR` test would keep SQLite off `definition_name`.
+    // A `?1='' OR` test would keep SQLite off the name and kind indexes.
     let named = if query.text.is_empty() {
         "?1=''"
     } else {
         "d.name=?1"
+    };
+    let of_kind = if query.kind.is_empty() {
+        "?3=''"
+    } else {
+        "d.kind=?3"
     };
     format!(
         "WITH ranked AS (
@@ -562,7 +567,7 @@ fn exact_hits_sql(query: &Query, paths: &BoundPathFilter) -> String {
              JOIN contents c ON c.revision=f.revision
              WHERE {named}{}
                AND (?2='' OR f.language=?2)
-               AND (?3='' OR d.kind=?3)
+               AND {of_kind}
          )
          SELECT path,revision,start,end,name,kind,container,provenance
          FROM ranked

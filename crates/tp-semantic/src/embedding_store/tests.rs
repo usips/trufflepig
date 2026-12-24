@@ -30,7 +30,7 @@ fn store_with(location: &StoreLocation, texts: &[&str]) -> EmbeddingStore {
 fn has(location: &StoreLocation, text: &str) -> bool {
     EmbeddingSnapshot::open(location)
         .unwrap()
-        .get(&content_key(text))
+        .get(&ContentKey::of(text))
         .unwrap()
         .is_some()
 }
@@ -50,7 +50,7 @@ fn snapshots_ignore_later_writes_and_a_missing_store_is_empty() {
     store
         .put_many([(content_key("b").as_str(), &vector(1))])
         .unwrap();
-    assert!(earlier.get(&content_key("b")).unwrap().is_none());
+    assert!(earlier.get(&ContentKey::of("b")).unwrap().is_none());
     assert!(has(&location, "a") && has(&location, "b"));
 }
 
@@ -64,7 +64,7 @@ fn an_invalid_row_is_a_miss_that_the_next_write_repairs() {
         .execute("UPDATE vectors SET vector=zeroblob(3072)", [])
         .unwrap();
     let snapshot = EmbeddingSnapshot::open(&location).unwrap();
-    assert!(snapshot.get(&content_key("a")).unwrap().is_none());
+    assert!(snapshot.get(&ContentKey::of("a")).unwrap().is_none());
     assert_eq!(snapshot.invalid_vectors(), 1);
     drop(snapshot);
     store
@@ -154,7 +154,7 @@ fn a_damaged_store_is_set_aside_and_keeps_its_readable_vectors() {
     let snapshot = EmbeddingSnapshot::open(&location).unwrap();
     let damaged = texts
         .iter()
-        .any(|text| snapshot.get(&content_key(text)).is_err());
+        .any(|text| snapshot.get(&ContentKey::of(text)).is_err());
     assert!(damaged, "a reader meets the damage and reports it");
     drop(snapshot);
     let store = EmbeddingStore::open(&location).unwrap();

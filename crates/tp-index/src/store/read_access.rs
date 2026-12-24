@@ -42,6 +42,7 @@ impl Store {
         }
         let database = cache.join("index.sqlite3");
         if !database.is_file() {
+            super::request_republish(&cache);
             return Err(index_warming().into());
         }
         let conn = Connection::open_with_flags(
@@ -62,6 +63,7 @@ impl Store {
             "cache belongs to another repository root",
         )?;
         if generation <= 0 {
+            super::request_republish(&cache);
             return Err(index_warming().into());
         }
         super::cache_retention::record_cache_use(&cache);
@@ -93,7 +95,7 @@ impl Store {
                 .join(cache),
         };
         let conn = Connection::open_in_memory()?;
-        super::schema::create_in_memory(&conn)?;
+        super::schema::create_live(&conn)?;
         super::publish::create_journal(&conn)?;
         Ok(Self {
             conn,
@@ -122,6 +124,39 @@ impl Store {
         self.result_sets = std::cell::OnceCell::new();
         Ok(self)
     }
+}
+
+/// Whether the next pass over `cache` writes a whole index: none is published,
+/// or this build derives every file's rows differently. An index that cannot
+/// be examined answers false, and the pass itself reports why.
+pub fn needs_full_build(cache: &Path) -> bool {
+    let database = cache.join("index.sqlite3");
+    if !database.is_file() {
+        return true;
+    }
+    let examined = (|| -> Result<bool> {
+        let conn = Connection::open_with_flags(
+            &database,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(READ_BUSY_TIMEOUT)?;
+        let (_, generation) = published_state(&conn)?;
+        Ok(generation <= 0 || !super::index_pass::regions_current(&conn)?)
+    })();
+    examined.unwrap_or_else(|error| is_index_warming(&error))
+}
+
+/// Whether a process holds the writer lease of `cache`. The answer may be old by
+/// the time it is used, so it only advises. A lease that cannot be examined
+/// answers false, and the pass itself reports why.
+pub fn is_index_writer_active(cache: &Path) -> bool {
+    let lease = std::fs::OpenOptions::new()
+        .write(true)
+        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE));
+    lease.is_ok_and(|lease| {
+        fs2::FileExt::try_lock_exclusive(&lease)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+    })
 }
 
 /// [`Store::open_read`]'s unpublished-index answer.

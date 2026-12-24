@@ -7,6 +7,8 @@ use tp_runtime::{
     request_pool::{RequestClass, RequestLane},
 };
 
+mod build_queue_tests;
+
 fn ask(daemon: &RootDaemon, root: &Path, cache: &Path, words: &[&str]) -> Result<String> {
     ask_by(daemon, root, cache, words, QueryDeadline::start())
 }

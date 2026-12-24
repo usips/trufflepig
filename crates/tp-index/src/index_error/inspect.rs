@@ -66,6 +66,15 @@ impl IndexError {
         })
     }
 
+    /// Whether stored source bytes failed their length or checksum.
+    pub fn is_damaged_contents(&self) -> bool {
+        match self {
+            Self::DamagedContents => true,
+            Self::Context { source, .. } => source.is_damaged_contents(),
+            _ => false,
+        }
+    }
+
     pub fn has_io_error(&self, predicate: impl Fn(&std::io::Error) -> bool + Copy) -> bool {
         match self {
             Self::Io(error) => predicate(error),

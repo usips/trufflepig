@@ -2,24 +2,33 @@
 
 mod cache_access;
 mod cache_retention;
+mod contents;
 pub(crate) mod current_source;
-pub(crate) mod extraction_blob;
+mod definition_id;
+pub(crate) mod facts;
+mod facts_reader;
+mod file_facts;
 mod index_checkpoint;
 mod index_deadline;
 mod index_pass;
 #[cfg(feature = "semantic")]
 pub(crate) mod index_readiness;
 mod inheritance;
+mod interning;
+mod live_facts;
 mod live_index;
 mod module_config;
 mod module_resolver;
+mod occurrence_lookup;
 mod php_resolver;
 mod publish;
 mod read_access;
 #[cfg(feature = "semantic")]
 pub(crate) mod region_bodies;
+#[cfg(feature = "semantic")]
+pub(crate) mod region_keys;
 mod regions;
-mod resolve;
+mod republish_request;
 mod scan;
 mod schema;
 pub mod seed;
@@ -33,10 +42,22 @@ pub use cache_access::{
     index_cache_unavailable, is_index_cache_unavailable, preflight_results_cache,
 };
 pub use cache_retention::{has_obsolete_index, last_cache_use, remove_obsolete_index};
+pub(crate) use contents::ContentReader;
+#[cfg(all(test, feature = "semantic"))]
+pub(crate) use contents::insert_content;
+pub use contents::read_content;
+#[cfg(test)]
+pub(crate) use facts::MAX_CANDIDATES;
+pub(crate) use file_facts::call_edges;
+pub use file_facts::{FileOccurrence, file_occurrences};
 pub use index_checkpoint::{
     IndexProgress, IndexProgressPhase, read_index_progress, sweep_stale_stages,
 };
-pub use read_access::{is_index_cannot_open, is_index_warming};
+pub(crate) use occurrence_lookup::{NamedFile, OccurrenceLookup, OccurrenceSite};
+pub use read_access::{
+    is_index_cannot_open, is_index_warming, is_index_writer_active, needs_full_build,
+};
+pub use republish_request::{request_republish, take_republish_request};
 use rusqlite::{Connection, OptionalExtension};
 pub(crate) use scan::{MAX_SOURCE_BYTES, extraction_cache_version};
 pub use seed::{ensure_seeded, ensure_seeded_until, ensure_seeded_within, read_seed_outcome};
@@ -412,9 +433,9 @@ impl Store {
     }
 }
 
-/// The full resolver pass over a staged index.
+/// The full resolver pass over a staged index. Global name candidates need none:
+/// readers derive them from the definitions ([`occurrence_lookup`]).
 fn resolve_all(staged: &mut Connection) -> Result<()> {
-    resolve::references(staged)?;
     php_resolver::resolve(staged)?;
     module_resolver::resolve(staged)
 }

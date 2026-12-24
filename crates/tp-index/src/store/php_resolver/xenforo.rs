@@ -8,6 +8,8 @@ mod manifest;
 use super::hierarchy_index::{PhpHierarchyIndex, PhpParentCandidate};
 use super::php_names::{PhpClassCandidate, PhpClassIndex};
 use crate::index_error::{IndexError, Result};
+use crate::store::contents::{ContentReader, read_content};
+use crate::store::definition_id::{MODULE_ORDINAL, file_definitions};
 use crate::store::inheritance::DerivedBudget;
 pub(super) use alias_names::canonicalize_class_name;
 pub(super) use alias_source::AliasSource;
@@ -19,6 +21,11 @@ const MAX_METADATA_FILES: usize = 10_000;
 const MAX_METADATA_FACTS: usize = 200_000;
 const MAX_CANDIDATES: usize = 64;
 const MAX_METADATA_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+/// The shortest element that declares an extension, so one file's definitions
+/// always fit its id range.
+const SHORTEST_EXTENSION: &str = r#"<extension from_class="a" to_class="b"/>"#;
+const _: () =
+    assert!(MAX_METADATA_SOURCE_BYTES / SHORTEST_EXTENSION.len() < MODULE_ORDINAL as usize);
 
 struct AddonManifest {
     file_id: i64,
@@ -155,13 +162,17 @@ pub(super) fn resolve(
 }
 
 pub(super) fn load_alias_source(conn: &Connection) -> Result<AliasSource> {
-    let source: Option<Vec<u8>> = conn
+    let revision: Option<String> = conn
         .query_row(
-            "SELECT c.bytes FROM files f JOIN contents c ON c.revision=f.revision WHERE f.path='src/XF.php' AND f.language='php'",
+            "SELECT revision FROM files WHERE path='src/XF.php' AND language='php' AND revision IS NOT NULL",
             [],
             |row| row.get(0),
         )
         .optional()?;
+    let source = match revision {
+        Some(revision) => read_content(conn, &revision)?,
+        None => None,
+    };
     Ok(AliasSource::parse(source.as_deref().unwrap_or_default()))
 }
 
@@ -181,8 +192,9 @@ fn metadata_file_count(transaction: &Transaction<'_>) -> Result<usize> {
 
 fn load_manifests(transaction: &Transaction<'_>) -> Result<Vec<AddonManifest>> {
     let mut statement = transaction.prepare(
-        "SELECT f.id,f.path,length(c.bytes),c.bytes FROM files f JOIN contents c ON c.revision=f.revision WHERE f.path LIKE 'src/addons/%/addon.json' ORDER BY f.path",
+        "SELECT f.id,f.path,c.length,c.revision FROM files f JOIN contents c ON c.revision=f.revision WHERE f.path LIKE 'src/addons/%/addon.json' ORDER BY f.path",
     )?;
+    let mut sources = ContentReader::new(transaction)?;
     let mut rows = statement.query([])?;
     let mut manifests = Vec::new();
     let mut total_requirements = 0_usize;
@@ -198,11 +210,11 @@ fn load_manifests(transaction: &Transaction<'_>) -> Result<Vec<AddonManifest>> {
         if source_len > MAX_METADATA_SOURCE_BYTES as i64 {
             continue;
         }
-        let source: Vec<u8> = row.get(3)?;
+        let source = sources.read(row.get_ref(3)?.as_str()?)?;
         let Some((id, directory)) = addon_location(&path, "/addon.json") else {
             continue;
         };
-        let Ok(requirements) = manifest::parse_manifest(&source) else {
+        let Ok(requirements) = manifest::parse_manifest(source) else {
             continue;
         };
         total_requirements = total_requirements.saturating_add(requirements.len());
@@ -226,8 +238,9 @@ fn load_extension_files(
     transaction: &Transaction<'_>,
 ) -> Result<(Vec<ExtensionFile>, Vec<ExtensionFileIssue>)> {
     let mut statement = transaction.prepare(
-        "SELECT f.id,f.path,length(c.bytes),c.bytes FROM files f JOIN contents c ON c.revision=f.revision WHERE f.path LIKE 'src/addons/%/!_data/class_extensions.xml' ESCAPE '!' ORDER BY f.path",
+        "SELECT f.id,f.path,c.length,c.revision FROM files f JOIN contents c ON c.revision=f.revision WHERE f.path LIKE 'src/addons/%/!_data/class_extensions.xml' ESCAPE '!' ORDER BY f.path",
     )?;
+    let mut sources = ContentReader::new(transaction)?;
     let mut rows = statement.query([])?;
     let mut files = Vec::new();
     let mut issues = Vec::new();
@@ -241,7 +254,7 @@ fn load_extension_files(
         let file_id = row.get(0)?;
         let path: String = row.get(1)?;
         let source_len: i64 = row.get(2)?;
-        let source: Vec<u8> = row.get(3)?;
+        let source = sources.read(row.get_ref(3)?.as_str()?)?;
         let Some((addon_id, directory)) = addon_location(&path, "/_data/class_extensions.xml")
         else {
             continue;
@@ -255,7 +268,7 @@ fn load_extension_files(
             });
             continue;
         }
-        let Ok(extensions) = class_extensions::parse(&source) else {
+        let Ok(extensions) = class_extensions::parse(source) else {
             // A malformed tail invalidates the file's earlier declarations too.
             issues.push(ExtensionFileIssue {
                 file_id,
@@ -703,11 +716,28 @@ fn insert_definition(
     start: usize,
     end: usize,
 ) -> Result<i64> {
+    // Metadata files hold no extracted definitions; ids continue the file's range.
+    let range = file_definitions(file_id);
     transaction.execute(
-        "INSERT INTO definitions(file_id,name,kind,start,end,container) VALUES(?1,?2,?3,?4,?5,?6)",
-        params![file_id, name, kind, start as i64, end as i64, container],
+        "INSERT INTO definitions(id,file_id,name,kind,start,end,container)
+         VALUES((SELECT coalesce(max(id)+1,?7) FROM definitions WHERE id>=?7 AND id<?8),?1,?2,?3,?4,?5,?6)",
+        params![
+            file_id,
+            name,
+            kind,
+            start as i64,
+            end as i64,
+            container,
+            range.start(),
+            range.end()
+        ],
     )?;
-    Ok(transaction.last_insert_rowid())
+    let id = transaction.last_insert_rowid();
+    IndexError::ensure(
+        id < *range.end(),
+        "XenForo metadata file exceeds the definition limit",
+    )?;
+    Ok(id)
 }
 
 #[expect(

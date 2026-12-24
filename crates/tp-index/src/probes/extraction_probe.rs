@@ -2,7 +2,7 @@ use super::{ProbeName, ProbeOutcome, ProbeResult};
 use crate::{
     index_error::Result,
     source,
-    store::{Store, extraction_blob::decode_extraction, extraction_cache_version},
+    store::{Store, extraction_cache_version, facts::decode_extraction},
 };
 use rusqlite::OptionalExtension;
 use std::{
@@ -113,7 +113,7 @@ fn published_definitions_match(
     }
     let mut query = conn.prepare(
         "SELECT d.name,d.kind,d.start,d.end,d.container FROM definitions d
-         JOIN files f ON f.id=d.file_id WHERE f.path=?1
+         JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition WHERE f.path=?1
          AND NOT (d.kind='module' AND d.name=f.path AND d.start=0 AND d.container IS NULL)
          ORDER BY d.id LIMIT 1025",
     )?;

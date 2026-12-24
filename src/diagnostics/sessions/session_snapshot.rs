@@ -1,3 +1,4 @@
+use super::snapshot_facts::{SnapshotFact, snapshot_facts};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -6,7 +7,7 @@ use tp_history::source_diff::{
     DeclarationRelation, FingerprintFact, FingerprintLines, correspond_fingerprints,
     diff_fingerprints, fingerprint_lines,
 };
-use tp_index::store::{PublicationObservations, Store};
+use tp_index::store::{PublicationObservations, Store, read_content};
 use tp_kernel::identity::{ByteSpan, ContentRevision};
 use tp_kernel::path_codec::encode_path;
 
@@ -56,11 +57,6 @@ pub(super) fn capture(store: &mut Store, capacity: u64) -> Result<SessionSnapsho
     let mut consumed = 1024_u64;
     let mut files =
         transaction.prepare("SELECT id,path,revision,status FROM files ORDER BY path")?;
-    let mut facts = transaction.prepare(
-        "SELECT 'declaration',name,kind,container,start,end FROM definitions WHERE file_id=?1
-         UNION ALL SELECT 'occurrence',name,role,NULL,start,end FROM occurrences WHERE file_id=?1
-         ORDER BY 5,6,1",
-    )?;
     let rows = files.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -72,14 +68,12 @@ pub(super) fn capture(store: &mut Store, capacity: u64) -> Result<SessionSnapsho
     for row in rows {
         let (id, path, revision, status) = row?;
         let bytes: Vec<u8> = match revision.as_ref() {
-            Some(revision) => transaction.query_row(
-                "SELECT bytes FROM contents WHERE revision=?1",
-                [revision],
-                |row| row.get(0),
-            )?,
+            Some(revision) => read_content(&transaction, revision)?
+                .ok_or_else(|| anyhow::anyhow!("published contents missing for {path}"))?,
             None => Vec::new(),
         };
-        let count: i64 = transaction.query_row("SELECT (SELECT count(*) FROM definitions WHERE file_id=?1)+(SELECT count(*) FROM occurrences WHERE file_id=?1)", [id], |row| row.get(0))?;
+        let facts = snapshot_facts(&transaction, id)?;
+        let count = facts.len();
         let line_count = bytes.iter().filter(|&&byte| byte == b'\n').count() + 1;
         ensure!(
             consumed
@@ -94,23 +88,24 @@ pub(super) fn capture(store: &mut Store, capacity: u64) -> Result<SessionSnapsho
                 .map(ContentRevision::parse)
                 .transpose()?,
             status,
-            facts: Vec::with_capacity(count as usize),
+            facts: Vec::with_capacity(count),
             lines: fingerprint_lines(&bytes),
         };
-        let mut rows = facts.query([id])?;
-        while let Some(row) = rows.next()? {
-            let category: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            let kind: String = row.get(2)?;
-            let container: Option<String> = row.get(3)?;
-            let start = row.get::<_, i64>(4)? as usize;
-            let end = row.get::<_, i64>(5)? as usize;
+        for fact in facts {
+            let SnapshotFact {
+                category,
+                name,
+                kind,
+                container,
+                start,
+                end,
+            } = fact;
             let content = bytes
                 .get(start..end)
                 .ok_or_else(|| anyhow::anyhow!("invalid baseline occurrence span"))?;
-            let key = serde_json::to_vec(&(category.as_str(), name, kind, container))?;
+            let key = serde_json::to_vec(&(category, name, kind, container))?;
             file.facts.push(SessionFact {
-                category,
+                category: category.to_owned(),
                 fact: FingerprintFact {
                     key: ContentRevision::of(&key),
                     span: ByteSpan::new(start, end)?,
@@ -123,7 +118,6 @@ pub(super) fn capture(store: &mut Store, capacity: u64) -> Result<SessionSnapsho
         ensure!(consumed <= capacity, "session baseline capacity exhausted");
         snapshot.files.insert(path, file);
     }
-    drop(facts);
     drop(files);
     transaction.commit()?;
     Ok(snapshot)

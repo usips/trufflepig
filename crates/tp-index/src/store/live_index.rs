@@ -2,26 +2,32 @@
 //! quarantine, and space reclamation after publication. The index is a
 //! rebuildable cache, so another revision or a corrupt file is replaced, never
 //! migrated ([storage contract](../../docs/index-storage-contract.md)).
+mod quarantine;
 mod space_reclamation;
 
 pub(super) use space_reclamation::reclaim_after_publish;
 
 use super::{cache_access, index_deadline, publish, schema};
-use crate::index_error::{IndexContext, IndexError, Result};
+use crate::index_error::{IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
 
+use quarantine::quarantine_unless_leased;
+pub(super) use quarantine::{quarantine, remove_if_present, try_writer_lease};
+
 pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.
 const QUARANTINE_NAME: &str = "index.corrupt.sqlite3";
 /// Auto-vacuum applies only before an empty file's first write, so it precedes
-/// WAL; its header write needs no sync. Then the writer page cache, and the WAL
-/// size kept after a checkpoint resets it.
-const WRITER_PRAGMAS: &str = "PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
-     PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
-     PRAGMA cache_size=-8192; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=67108864;";
+/// WAL; its header write needs no sync.
+const CREATION_PRAGMAS: &str = "PRAGMA synchronous=OFF; PRAGMA auto_vacuum=INCREMENTAL;
+     PRAGMA journal_mode=WAL;";
+/// Settings of this connection only: sync, the writer page cache, and the WAL
+/// size kept after a checkpoint resets it. None of them writes the file.
+const WRITER_PRAGMAS: &str = "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;
+     PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=67108864;";
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
 /// Opens and initializes the writer connection. A corrupt index is quarantined
@@ -77,16 +83,17 @@ fn initialize(
         None => conn.busy_timeout(index_deadline::SQLITE_DEFAULT_BUSY_TIMEOUT)?,
     }
     conn.execute_batch(WRITER_PRAGMAS)?;
-    ensure_schema_revision(conn, cache)?;
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1)",
-        [uuid::Uuid::new_v4().to_string()],
-    )?;
-    let stored_root: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key='root'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
+    let current = is_initialized(conn)?;
+    if !current {
+        conn.execute_batch(CREATION_PRAGMAS)?;
+        conn.execute_batch(WRITER_PRAGMAS)?;
+        ensure_schema_revision(conn, cache)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('index_epoch',?1)",
+            [uuid::Uuid::new_v4().to_string()],
+        )?;
+    }
+    let stored_root = meta_value(conn, "root")?;
     let encoded_root = encode_path(root);
     IndexError::ensure(
         stored_root
@@ -94,14 +101,35 @@ fn initialize(
             .is_none_or(|stored| stored == &encoded_root),
         "cache belongs to another repository root",
     )?;
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('root',?1)",
-        [&encoded_root],
-    )?;
+    if stored_root.is_none() {
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('root',?1)",
+            [&encoded_root],
+        )?;
+    }
     if let Some(deadline) = deadline {
         index_deadline::check(deadline)?;
     }
     Ok(())
+}
+
+/// Whether this build's writer finished creating the index. Such an index opens
+/// without a write, so opening never waits for a publication's write lock.
+fn is_initialized(conn: &Connection) -> Result<bool> {
+    let journal: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    let auto_vacuum: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    Ok(journal == "wal"
+        && auto_vacuum == AUTO_VACUUM_INCREMENTAL
+        && stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION
+        && meta_value(conn, "index_epoch")?.is_some())
+}
+
+fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?)
 }
 
 /// Creates the schema in an empty database. A database stamped with another
@@ -226,55 +254,6 @@ fn enable_incremental_vacuum(conn: &Connection) -> Result<()> {
 /// Whether SQLite reported the database file corrupt or not a database.
 pub(super) fn is_index_corrupt(error: &IndexError) -> bool {
     error.is_sqlite_corrupt()
-}
-
-/// Quarantines the index when the writer lease is free; false when another writer holds it.
-fn quarantine_unless_leased(cache: &Path) -> Result<bool> {
-    match try_writer_lease(cache)? {
-        Some(_lease) => quarantine(cache).map(|()| true),
-        None => Ok(false),
-    }
-}
-
-/// The writer lease (`index.lock`) when no other writer holds it.
-pub(super) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE))
-        .context("open index writer lease")?;
-    match fs2::FileExt::try_lock_exclusive(&lock) {
-        Ok(()) => Ok(Some(lock)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error).context("lock index writer lease"),
-    }
-}
-
-/// Moves the index and its WAL aside as the single retained quarantine and
-/// removes the shared-memory file. The caller holds the writer lease.
-pub(super) fn quarantine(cache: &Path) -> Result<()> {
-    for suffix in ["", "-wal"] {
-        let from = cache.join(format!("{INDEX_NAME}{suffix}"));
-        let to = cache.join(format!("{QUARANTINE_NAME}{suffix}"));
-        match std::fs::rename(&from, &to) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                remove_if_present(&to)?;
-            }
-            Err(error) => return Err(error).context("quarantine corrupt index"),
-        }
-    }
-    remove_if_present(&cache.join(format!("{INDEX_NAME}-shm")))
-}
-
-pub(super) fn remove_if_present(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("remove {}", path.display())),
-    }
 }
 
 /// Whether an integrity check finds the open index damaged.

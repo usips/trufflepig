@@ -1,4 +1,10 @@
 //! Populate an unpublished in-memory store with current source files.
+use super::contents::{insert_content, read_content};
+use super::facts::{FactsView, encode_extraction};
+use super::live_facts::{
+    extracted_definitions, extracted_relationships, occurrence_names, write_definitions,
+    write_name_files, write_relationships,
+};
 use super::{Store, regions, scan};
 use crate::index_error::Result;
 use rusqlite::{OptionalExtension, params};
@@ -21,12 +27,6 @@ pub(crate) fn register_paths<'a>(
     drop(register);
     tx.commit()?;
     Ok(())
-}
-
-/// Assigns global name candidates to unresolved occurrences among the files read
-/// so far, as indexing does before module and PHP resolution.
-pub(crate) fn resolve_name_candidates(store: &mut Store) -> Result<()> {
-    super::resolve::references(&mut store.conn)
 }
 
 /// Records why a registered path has no searchable current-byte snapshot.
@@ -61,20 +61,10 @@ pub(crate) fn insert(
 ) -> Result<()> {
     let revision = ContentRevision::of(bytes).to_string();
     let tx = store.conn.unchecked_transaction()?;
-    let inserted = tx.execute(
-        "INSERT OR IGNORE INTO contents(revision,bytes) VALUES(?1,?2)",
-        params![revision, bytes],
-    )?;
-    if inserted == 0 {
-        let stored: Vec<u8> = tx
-            .query_row(
-                "SELECT bytes FROM contents WHERE revision=?1",
-                [&revision],
-                |row| row.get(0),
-            )
-            .with_coded_context(|| {
-                coded!(SourceRevisionCollision, "current content row disappeared")
-            })?;
+    if !insert_content(&tx, &revision, bytes)? {
+        let stored = read_content(&tx, &revision)?.with_coded_context(|| {
+            coded!(SourceRevisionCollision, "current content row disappeared")
+        })?;
         if stored.as_slice() != bytes {
             return Err(coded!(
                 SourceRevisionCollision,
@@ -123,10 +113,27 @@ pub(crate) fn insert(
             tx.last_insert_rowid()
         }
     };
-    scan::insert_facts(&tx, file_id, extraction)?;
-    if extraction.language != "text" {
-        scan::insert_module_definition(&tx, file_id, path, bytes.len())?;
-    }
+    let facts = encode_extraction(extraction);
+    let names = occurrence_names(&FactsView::parse(&facts)?)?;
+    let facts_id: i64 = tx.query_row(
+        "INSERT INTO extraction_cache(revision,grammar,version,facts) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(revision,grammar,version) DO UPDATE SET facts=excluded.facts RETURNING id",
+        params![
+            revision,
+            scan::grammar(path),
+            scan::extraction_cache_version(),
+            facts
+        ],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "UPDATE files SET facts_id=?2 WHERE id=?1",
+        params![file_id, facts_id],
+    )?;
+    let definitions = extracted_definitions(path, bytes.len(), extraction);
+    write_definitions(&tx, file_id, &definitions)?;
+    write_name_files(&tx, file_id, &[], &names)?;
+    write_relationships(&tx, file_id, extracted_relationships(file_id, extraction))?;
     regions::insert(&tx, file_id, path, bytes, &extraction.definitions)?;
     tx.commit()?;
     Ok(())
@@ -179,13 +186,8 @@ mod tests {
         let store = Store::unpublished(&root, &directory.path().join("cache")).unwrap();
         let bytes = b"pub fn expected() {}\n";
         let revision = ContentRevision::of(bytes).to_string();
-        store
-            .conn
-            .execute(
-                "INSERT INTO contents(revision,bytes) VALUES(?1,?2)",
-                params![revision, b"different bytes"],
-            )
-            .unwrap();
+        store.conn.execute("DELETE FROM contents", []).unwrap();
+        insert_content(&store.conn, &revision, b"different bytes").unwrap();
 
         let error = insert(
             &store,

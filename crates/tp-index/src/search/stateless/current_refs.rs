@@ -33,8 +33,7 @@ pub(super) fn refs_root(
     let query = search::reference_query(text)?;
     let mut prefilter = LiteralPrefilter::for_name(&query.text)
         .ok_or_else(|| IndexError::from(coded!(Usage, "refs NAME")))?;
-    let mut store =
-        Store::unpublished(root, cache_exclusion)?.with_query_deadline(deadline.clone());
+    let store = Store::unpublished(root, cache_exclusion)?.with_query_deadline(deadline.clone());
     validate_cache_exclusion(&store.root, cache_exclusion)?;
     let mut current = CurrentCoverage::default();
     let start = store.root.clone();
@@ -72,7 +71,6 @@ pub(super) fn refs_root(
     if deadline.cancelled() {
         return Err(coded!(TimedOut, "stateless current-source refs were cancelled").into());
     }
-    store::current_source::resolve_name_candidates(&mut store)?;
     let mut set = if refused {
         ResultSet {
             generation: 0,

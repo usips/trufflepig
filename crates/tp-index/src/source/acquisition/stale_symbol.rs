@@ -74,7 +74,8 @@ fn is_stale_source(error: &IndexError) -> bool {
     ErrorCode::StaleSource.matches(error)
 }
 
-/// Waits while a daemon serves this index for a generation after `seen`. A
+/// Asks a daemon serving this index to reconcile now, then waits for a
+/// generation after `seen`. A
 /// worktree read through a parent's index is never fixed by a republish.
 fn await_republish(store: &Store, seen: i64) -> Result<bool> {
     if store.root != store.index_root() {
@@ -87,6 +88,7 @@ fn await_republish(store: &Store, seen: i64) -> Result<bool> {
     if !serving {
         return Ok(false);
     }
+    crate::store::request_republish(store.index_cache());
     let started = Instant::now();
     loop {
         if let Some(deadline) = store.query_deadline() {

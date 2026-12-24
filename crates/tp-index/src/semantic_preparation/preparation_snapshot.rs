@@ -5,7 +5,7 @@ use super::{
     EmbeddingInput, PublishedGeneration, SNAPSHOT_WINDOW, classify_units, preparation_cache,
 };
 use crate::index_error::{IndexContext, Result};
-use crate::store::region_bodies::RegionBodies;
+use crate::store::{region_bodies::RegionBodies, region_keys::RegionKeys};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, path::Path, time::Duration};
 use tp_semantic::content_key;
@@ -84,26 +84,31 @@ pub(super) fn snapshot_units(
     Ok((observed, units))
 }
 
+/// Every region's content key at `expected`; a build that stored them reads no text.
 pub(super) fn snapshot_content_keys(
     index: &mut Connection,
     expected: i64,
     total: usize,
 ) -> Result<(i64, HashSet<String>)> {
-    let mut offset = 0;
+    let transaction = index.unchecked_transaction()?;
+    let observed = read_generation(&transaction)?;
     let mut keys = HashSet::with_capacity(total);
-    loop {
-        let (observed, units) = snapshot_units(index, expected, offset)?;
-        if observed != expected {
-            return Ok((observed, keys));
+    if observed == expected {
+        let mut region_keys = RegionKeys::new(&transaction)?;
+        let mut statement = transaction.prepare(
+            "SELECT r.content_key,f.revision,r.start,r.end FROM regions r
+             JOIN files f ON f.id=r.file_id WHERE f.revision IS NOT NULL ORDER BY f.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let stored = row.get_ref(0)?.as_blob_or_null()?;
+            let revision = row.get_ref(1)?.as_str()?;
+            let key = region_keys.key(stored, revision, row.get(2)?, row.get(3)?)?;
+            keys.insert(key.to_hex());
         }
-        if units.is_empty() {
-            break;
-        }
-        let count = units.len();
-        keys.extend(units.into_iter().map(|unit| unit.content_key));
-        offset += count;
     }
-    Ok((expected, keys))
+    transaction.commit()?;
+    Ok((observed, keys))
 }
 
 pub(super) fn open_index(root: &Path, cache: &Path) -> Result<Connection> {

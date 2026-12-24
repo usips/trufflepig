@@ -5,7 +5,11 @@ use super::{
     BoundPathFilter, PathFilter, Query, QueryMode, declarations, file_hits, fts_terms,
     lexical_hits, live, path_filter,
 };
-use crate::{index_error::Result, results::Hit, store::Store};
+use crate::{
+    index_error::Result,
+    results::Hit,
+    store::{OccurrenceLookup, Store},
+};
 use rusqlite::params;
 use std::path::Path;
 use tp_runtime::query_deadline::QueryDeadline;
@@ -132,11 +136,11 @@ impl EmptyProbe<'_> {
             }
         }
         let name = super::reference_target_name(self.query);
-        let uses: i64 = self.store.conn.query_row(
-            "SELECT count(*) FROM occurrences WHERE name=?1",
-            [name],
-            |row| row.get(0),
-        )?;
+        let mut lookup = OccurrenceLookup::new(&self.store.conn, name)?;
+        let mut uses = 0;
+        for file in lookup.files("", "")? {
+            uses += lookup.spans(&file)?.len();
+        }
         if uses > 0 {
             let plural = if uses == 1 { "" } else { "s" };
             return Ok(Some(format!(
@@ -144,9 +148,10 @@ impl EmptyProbe<'_> {
             )));
         }
         let mut statement = self.store.conn.prepare(
-            "SELECT DISTINCT name FROM definitions
-             WHERE name=?1 COLLATE NOCASE AND kind NOT IN ('import','variable','parameter')
-             ORDER BY name LIMIT ?2",
+            "SELECT DISTINCT n.name FROM names n CROSS JOIN definition_rows d ON d.name_id=n.id
+             JOIN definition_kinds k ON k.id=d.kind_id
+             WHERE n.name=?1 COLLATE NOCASE AND k.kind NOT IN ('import','variable','parameter')
+             ORDER BY n.name LIMIT ?2",
         )?;
         let spelled = statement
             .query_map(params![name, EXAMPLE_FILES as i64], |row| {

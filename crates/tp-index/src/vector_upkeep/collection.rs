@@ -5,7 +5,7 @@ use crate::{
     index_error::Result,
     store::{
         index_readiness::{CompleteIndex, IndexReadiness, index_readiness},
-        region_bodies::RegionBodies,
+        region_keys::RegionKeys,
     },
 };
 use std::collections::HashSet;
@@ -89,42 +89,27 @@ fn try_collect(
     Ok(Some(store.collect(&live.keys, now, still_current)?))
 }
 
-/// Content keys in use. Checkouts share most revisions, so each region of one
-/// revision is hashed once.
+/// Content keys in use by the regions of every index added.
 #[derive(Default)]
 struct LiveKeys {
     keys: HashSet<ContentKey>,
-    hashed: HashSet<RegionText>,
-}
-
-/// A region's text, which its content revision and span determine.
-#[derive(PartialEq, Eq, Hash)]
-struct RegionText {
-    revision: String,
-    start: u32,
-    end: u32,
 }
 
 impl LiveKeys {
+    /// A key an index stored under another model or input contract would make vectors
+    /// in use look unused, so keys are read only through [`RegionKeys`].
     fn add(&mut self, index: &CompleteIndex) -> Result<()> {
         let mut statement = index.conn.prepare(
-            "SELECT f.revision,r.start,r.end FROM regions r JOIN files f ON f.id=r.file_id
-             WHERE f.revision IS NOT NULL ORDER BY r.file_id,r.id",
+            "SELECT r.content_key,f.revision,r.start,r.end FROM regions r
+             JOIN files f ON f.id=r.file_id WHERE f.revision IS NOT NULL ORDER BY r.file_id,r.id",
         )?;
-        let mut bodies = RegionBodies::new(&index.conn)?;
+        let mut region_keys = RegionKeys::new(&index.conn)?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            let region = RegionText {
-                revision: row.get(0)?,
-                start: row.get(1)?,
-                end: row.get(2)?,
-            };
-            if self.hashed.contains(&region) {
-                continue;
-            }
-            let body = bodies.read(&region.revision, region.start, region.end)?;
-            self.keys.insert(ContentKey::of(&body));
-            self.hashed.insert(region);
+            let stored = row.get_ref(0)?.as_blob_or_null()?;
+            let revision = row.get_ref(1)?.as_str()?;
+            self.keys
+                .insert(region_keys.key(stored, revision, row.get(2)?, row.get(3)?)?);
         }
         Ok(())
     }

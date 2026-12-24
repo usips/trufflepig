@@ -1,12 +1,12 @@
 //! Decides which unresolved sites of a qualified `refs A::b` belong to `A`.
-use crate::{index_error::Result, search::qualified_name::QualifiedName, store::Store};
-use std::collections::HashMap;
+use crate::{
+    index_error::Result,
+    search::qualified_name::QualifiedName,
+    store::{OccurrenceSite, Store},
+};
+use std::{collections::HashMap, rc::Rc};
 
-/// Longest candidate list the resolver stores. A list this long was cut, so it
-/// neither proves nor rules out an owner.
-pub(super) const CUT_CANDIDATES: usize = 64;
-
-/// Whose definition an unresolved site of `refs A::b` names.
+/// Whose definition a site of `refs A::b` names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SiteOwner {
     Named,
@@ -15,12 +15,13 @@ pub(super) enum SiteOwner {
     Unknown,
 }
 
-/// Judges unresolved sites from the owner their source writes and from complete
+/// Judges resolved sites from their target, and others from the owner their source writes and from complete
 /// candidate lists; sites share few lists, so each is checked once.
 pub(super) struct SiteOwners<'a> {
     store: &'a Store,
     name: &'a QualifiedName,
-    lists: HashMap<String, bool>,
+    lists: HashMap<Rc<[i64]>, bool>,
+    definitions: HashMap<i64, bool>,
 }
 
 impl<'a> SiteOwners<'a> {
@@ -29,29 +30,35 @@ impl<'a> SiteOwners<'a> {
             store,
             name,
             lists: HashMap::new(),
+            definitions: HashMap::new(),
         }
     }
 
-    pub(super) fn judge(
+    /// `source` loads the bytes of the site's file, which only unresolved sites need.
+    pub(super) fn judge<'s>(
         &mut self,
-        source: &[u8],
-        start: usize,
-        candidates: &str,
+        site: &OccurrenceSite,
+        source: impl FnOnce() -> rusqlite::Result<&'s [u8]>,
     ) -> Result<SiteOwner> {
-        let written = written_owner(source, start);
+        let owned = |named| {
+            if named {
+                SiteOwner::Named
+            } else {
+                SiteOwner::Other
+            }
+        };
+        if let Some(target) = site.target {
+            return self.names_owner(target).map(owned);
+        }
+        let written = written_owner(source()?, site.start as usize);
         if written
             .as_ref()
             .is_some_and(|owner| owner.name == self.name.owner_hint().as_bytes())
         {
             return Ok(SiteOwner::Named);
         }
-        let listed = candidates.bytes().filter(|&byte| byte == b',').count() + 1;
-        if candidates != "[]" && listed < CUT_CANDIDATES {
-            return Ok(if self.list_names_owner(candidates)? {
-                SiteOwner::Named
-            } else {
-                SiteOwner::Other
-            });
+        if !site.candidates.is_empty() && !site.candidates_cut {
+            return self.list_names_owner(&site.candidates).map(owned);
         }
         Ok(match written {
             Some(owner) if owner.scoped && owner.name != b"Self" => SiteOwner::Other,
@@ -59,25 +66,33 @@ impl<'a> SiteOwners<'a> {
         })
     }
 
-    pub(super) fn list_names_owner(&mut self, candidates: &str) -> Result<bool> {
+    fn list_names_owner(&mut self, candidates: &Rc<[i64]>) -> Result<bool> {
         if let Some(&known) = self.lists.get(candidates) {
             return Ok(known);
         }
-        let ids: Vec<i64> = serde_json::from_str(candidates)?;
         let mut names_owner = false;
-        for id in ids {
-            let (path, container): (String, Option<String>) = self.store.conn.query_row(
-                "SELECT f.path,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if self.name.matches(&path, container.as_deref()).is_some() {
-                names_owner = true;
+        for &id in candidates.iter() {
+            names_owner = self.names_owner(id)?;
+            if names_owner {
                 break;
             }
         }
-        self.lists.insert(candidates.to_owned(), names_owner);
+        self.lists.insert(Rc::clone(candidates), names_owner);
         Ok(names_owner)
+    }
+
+    fn names_owner(&mut self, id: i64) -> Result<bool> {
+        if let Some(&known) = self.definitions.get(&id) {
+            return Ok(known);
+        }
+        let mut statement = self.store.conn.prepare_cached(
+            "SELECT f.path,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
+        )?;
+        let (path, container): (String, Option<String>) =
+            statement.query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let named = self.name.matches(&path, container.as_deref()).is_some();
+        self.definitions.insert(id, named);
+        Ok(named)
     }
 }
 

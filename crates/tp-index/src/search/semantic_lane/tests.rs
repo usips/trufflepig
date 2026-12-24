@@ -196,8 +196,11 @@ fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
     cache_vector(cache.path(), "y", &vector);
     let original_bodies = store
         .conn
-        .prepare("SELECT CAST(substr(c.bytes,r.start+1,r.end-r.start) AS TEXT) FROM regions r JOIN files f ON f.id=r.file_id JOIN contents c ON c.revision=f.revision")?
-        .query_map([], |row| row.get::<_, String>(0))?
+        .prepare("SELECT start,\"end\" FROM regions")?
+        .query_map([], |row| {
+            Ok(row.get::<_, u32>(0)? as usize..row.get::<_, u32>(1)? as usize)
+        })?
+        .map(|span| Ok(String::from_utf8_lossy(&source[span?]).into_owned()))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for body in &original_bodies {
         cache_vector(cache.path(), body, &vector);
@@ -223,10 +226,7 @@ fn semantic_region_limit_is_per_file() -> crate::index_error::Result<()> {
         )?;
     }
     let other_revision = blake3::hash(b"y").to_hex().to_string();
-    transaction.execute(
-        "INSERT INTO contents(revision,bytes) VALUES(?1,?2)",
-        rusqlite::params![other_revision, b"y".as_slice()],
-    )?;
+    crate::store::insert_content(&transaction, &other_revision, b"y")?;
     transaction.execute(
         "INSERT INTO files(path,revision,language,status,bytes) VALUES(?1,?2,?3,?4,?5)",
         rusqlite::params!["other.txt", other_revision, "text", "read", 1_i64],
