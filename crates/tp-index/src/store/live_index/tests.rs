@@ -71,6 +71,41 @@ fn mismatched_schema_revision_reads_as_warming_then_rebuilds() {
     Store::open_read(&root, &cache, QueryDeadline::after(Duration::from_secs(5))).unwrap();
 }
 
+/// Another revision may use names of this one's tables for views.
+#[test]
+fn views_of_another_revision_do_not_block_the_rebuild() {
+    for older_build_dropped_tables in [false, true] {
+        let (_directory, root, cache) = indexed_fixture();
+        {
+            let conn = raw(&cache);
+            conn.execute_batch(
+                "PRAGMA foreign_keys=OFF; DROP VIEW occurrence_facts;
+                 ALTER TABLE occurrences RENAME TO occurrence_rows;
+                 CREATE VIEW occurrences AS SELECT * FROM occurrence_rows;
+                 CREATE VIEW newer AS SELECT name FROM occurrences;",
+            )
+            .unwrap();
+            let revision = if older_build_dropped_tables {
+                for name in [true, false]
+                    .into_iter()
+                    .flat_map(|virtual_only| table_names(&conn, virtual_only).unwrap())
+                {
+                    conn.execute_batch(&format!("DROP TABLE IF EXISTS {name};"))
+                        .unwrap();
+                }
+                0
+            } else {
+                schema::INDEX_SCHEMA_REVISION + 1
+            };
+            conn.pragma_update(None, "user_version", revision).unwrap();
+        }
+        let mut store = Store::open(&root, &cache).unwrap();
+        store.index().unwrap();
+        assert_eq!(store.generation().unwrap(), 1);
+        Store::open_read(&root, &cache, QueryDeadline::after(Duration::from_secs(5))).unwrap();
+    }
+}
+
 #[test]
 fn mismatched_schema_revision_waits_for_a_free_writer_lease() {
     let (_directory, root, cache) = indexed_fixture();
