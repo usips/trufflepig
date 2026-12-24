@@ -205,9 +205,11 @@ pub(crate) fn similar_members(
 ) -> Result<Vec<String>> {
     let words: Vec<&str> = wanted.split('_').filter(|word| word.len() > 2).collect();
     let mut statement = store.conn.prepare(
-        "SELECT DISTINCT name,container FROM definitions
-         WHERE instr(container,?1)>0
-           AND kind NOT IN ('import','variable','parameter') ORDER BY name",
+        "WITH owners AS MATERIALIZED (SELECT id,name FROM names WHERE instr(name,?1)>0)
+         SELECT DISTINCT n.name,o.name FROM definition_rows d
+         JOIN owners o ON o.id=d.container_id JOIN names n ON n.id=d.name_id
+         JOIN definition_kinds k ON k.id=d.kind_id
+         WHERE k.kind NOT IN ('import','variable','parameter') ORDER BY n.name",
     )?;
     let mut rows = statement.query([owner])?;
     let mut found: Vec<(usize, String)> = Vec::with_capacity(16);

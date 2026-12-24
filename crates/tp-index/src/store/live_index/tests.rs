@@ -116,7 +116,7 @@ fn unstamped_legacy_index_is_discarded() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(columns, 11);
+    assert_eq!(columns, 13);
 }
 
 #[test]

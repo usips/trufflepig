@@ -5,7 +5,7 @@
 use crate::{
     index_error::Result,
     results::{Hit, Snippet},
-    store::Store,
+    store::{ContentReader, Store},
 };
 use std::cmp::Reverse;
 
@@ -41,15 +41,14 @@ pub(super) fn attach(store: &Store, terms: &[String], hits: &mut [Hit]) -> Resul
     );
     pending.sort_unstable_by(|a, b| a.revision().cmp(&b.revision()));
 
-    let mut statement = store
-        .conn
-        .prepare_cached("SELECT bytes FROM contents WHERE revision=?1")?;
+    let mut contents = ContentReader::new(&store.conn)?;
     for group in pending.chunk_by_mut(|a, b| a.revision() == b.revision()) {
-        let mut rows = statement.query([group[0].revision()])?;
-        let Some(row) = rows.next()? else {
+        let Some(revision) = group[0].revision() else {
             continue;
         };
-        let bytes = row.get_ref(0)?.as_blob()?;
+        let Some(bytes) = contents.find(revision)? else {
+            continue;
+        };
         for hit in group {
             let snippet = preview(
                 bytes,

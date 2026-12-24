@@ -1,19 +1,19 @@
 //! `refs NAME [file:P] [lang:L] [kind:K]`: occurrence sites ordered declaration
 //! first, then other non-test sites, imports, and test sites, each tier in path
 //! order. Sites sharing a `path:line` collapse into one row marked `×N`.
-use super::definition_target;
+use super::{definition_target, site_filter::SiteFilter};
 use crate::{
     index_error::Result,
     results::{self, DefinitionTarget, MAX_HITS, ResultSet},
     search::{
-        BoundPathFilter, HitRowReader, Query, path_class::is_test_path,
+        BoundPathFilter, HitColumns, HitRowReader, Query, path_class::is_test_path,
         qualified_name::QualifiedName, snippets,
     },
-    store::Store,
+    store::{OccurrenceLookup, OccurrenceSite, Store},
 };
-use rusqlite::params;
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -155,78 +155,58 @@ fn collect_priority_sites(
     paths: &BoundPathFilter,
     max_sites: usize,
 ) -> Result<CollectedSites> {
-    let mut stmt = store.conn.prepare(&format!(
-        "SELECT f.path,f.revision,o.start,o.end,o.name,o.role,NULL,o.provenance,
-                o.target,o.candidates,
-                EXISTS(SELECT 1 FROM definitions t
-                       WHERE t.file_id=o.file_id AND t.kind='module' AND t.name IN ('tests','test')
-                         AND t.start<=o.start AND t.end>=o.end),
-                (SELECT t.kind FROM definitions t WHERE t.id=o.target)
-         FROM occurrence_facts o
-         JOIN files f ON f.id=o.file_id
-         JOIN contents c ON c.revision=f.revision
-         WHERE o.name=?1{}
-           AND (?2='' OR f.language=?2)
-           AND (?3='' OR o.role=?3 OR EXISTS(
-                SELECT 1 FROM definitions t
-                WHERE t.kind=?3
-                  AND (t.id=o.target OR t.id IN (SELECT value FROM json_each(o.candidates)))))
-           AND (?5='' OR EXISTS(
-                SELECT 1 FROM definitions t JOIN files tf ON tf.id=t.file_id
-                WHERE (t.id=o.target OR t.id IN (SELECT value FROM json_each(o.candidates)))
-                  AND instr(coalesce(t.container,'')||'/'||replace(tf.path,'-','_'),?5)>0))
-         ORDER BY f.path,o.start,o.id
-         LIMIT ?4",
-        paths.sql_clause("f.path")
-    ))?;
+    let mut lookup = OccurrenceLookup::new(&store.conn, &name.name)?;
+    let mut filter = SiteFilter::new(&store.conn, &query.kind, name.owner_hint());
     let mut hit_rows = HitRowReader::new(store)?;
-    let rows = stmt.query_map(
-        params![
-            name.name,
-            query.language,
-            query.kind,
-            i64::MAX,
-            name.owner_hint()
-        ],
-        |r| {
-            Ok(Site {
-                hit: hit_rows.read(r)?,
-                target: r.get(8)?,
-                candidates: r.get(9)?,
-                in_test_module: r.get(10)?,
-                target_kind: r.get(11)?,
-                candidate_ids: Vec::new(),
-            })
-        },
-    )?;
     let mut priority_sites: [Vec<Site>; 4] = std::array::from_fn(|_| Vec::new());
     let mut retained = 0usize;
     let mut total = 0usize;
     let mut files = 0usize;
-    let mut last_path: Box<str> = Box::default();
-    for row in rows {
-        let mut site = row?;
-        site.candidate_ids = serde_json::from_str(&site.candidates)?;
-        if name.is_qualified() && !site_matches_qualifier(store, name, &site)? {
-            continue;
+    for file in lookup.files(&paths.sql_clause("f.path"), &query.language)? {
+        let counted = total;
+        for occurrence in lookup.sites(&file)? {
+            if !filter.accepts(&occurrence)?
+                || name.is_qualified() && !site_matches_qualifier(store, name, &occurrence)?
+            {
+                continue;
+            }
+            total += 1;
+            let priority = site_tier(
+                &occurrence.role,
+                &file.path,
+                occurrence.in_test_module,
+                occurrence.target_kind.as_deref(),
+            );
+            if retained < max_sites {
+                retained += 1;
+            } else if let Some(worst) = (usize::from(priority) + 1..priority_sites.len())
+                .rev()
+                .find(|tier| !priority_sites[*tier].is_empty())
+            {
+                priority_sites[worst].pop();
+            } else {
+                continue;
+            }
+            // Only retained sites need source bytes, for their line numbers.
+            let hit = hit_rows.hit(&HitColumns {
+                path: &file.path,
+                revision: &file.revision,
+                start: occurrence.start as usize,
+                end: occurrence.end as usize,
+                name: &name.name,
+                kind: &occurrence.role,
+                container: None,
+                provenance: &occurrence.provenance,
+            })?;
+            priority_sites[usize::from(priority)].push(Site {
+                hit,
+                target: occurrence.target,
+                in_test_module: occurrence.in_test_module,
+                target_kind: occurrence.target_kind,
+                candidate_ids: occurrence.candidates,
+            });
         }
-        total += 1;
-        // Rows arrive in path order.
-        if total == 1 || last_path != site.hit.path {
-            files += 1;
-            last_path.clone_from(&site.hit.path);
-        }
-        let priority = site.tier() as usize;
-        if retained < max_sites {
-            priority_sites[priority].push(site);
-            retained += 1;
-        } else if let Some(worst) = (priority + 1..priority_sites.len())
-            .rev()
-            .find(|tier| !priority_sites[*tier].is_empty())
-        {
-            priority_sites[worst].pop();
-            priority_sites[priority].push(site);
-        }
+        files += usize::from(total > counted);
     }
     Ok(CollectedSites {
         sites: priority_sites.into_iter().flatten().collect(),
@@ -240,7 +220,7 @@ fn collect_priority_sites(
 #[derive(Default)]
 struct ResolvedDefinitions {
     targets: HashMap<i64, DefinitionTarget>,
-    lists: HashMap<Vec<i64>, Arc<[DefinitionTarget]>>,
+    lists: HashMap<Rc<[i64]>, Arc<[DefinitionTarget]>>,
 }
 
 impl ResolvedDefinitions {
@@ -253,7 +233,7 @@ impl ResolvedDefinitions {
         Ok(target)
     }
 
-    fn list(&mut self, store: &Store, ids: Vec<i64>) -> Result<Arc<[DefinitionTarget]>> {
+    fn list(&mut self, store: &Store, ids: Rc<[i64]>) -> Result<Arc<[DefinitionTarget]>> {
         if let Some(known) = self.lists.get(&ids) {
             return Ok(Arc::clone(known));
         }
@@ -270,14 +250,13 @@ fn collapse_site_rows(store: &Store, sites: Vec<Site>) -> Result<Vec<crate::resu
     let mut hits: Vec<crate::results::Hit> = Vec::with_capacity(sites.len().min(128));
     let mut rows: HashMap<SiteKey, usize> = HashMap::with_capacity(sites.len());
     let mut definitions = ResolvedDefinitions::default();
-    for mut site in sites {
-        site.candidate_ids.sort_unstable();
+    for site in sites {
         let key = SiteKey {
             path: site.hit.path.clone(),
             line: site.hit.start_line,
             role: site.hit.kind.clone(),
             target: site.target,
-            candidates: site.candidate_ids.clone(),
+            candidates: Rc::clone(&site.candidate_ids),
         };
         if let Some(&index) = rows.get(&key) {
             let row = &mut hits[index];
@@ -298,7 +277,13 @@ fn collapse_site_rows(store: &Store, sites: Vec<Site>) -> Result<Vec<crate::resu
             .map(|id| definitions.target(store, id))
             .transpose()?;
         let mut others = site.candidate_ids;
-        others.retain(|id| Some(*id) != site.target);
+        if site.target.is_some_and(|target| others.contains(&target)) {
+            others = others
+                .iter()
+                .copied()
+                .filter(|id| Some(*id) != site.target)
+                .collect();
+        }
         let extras = hit.extras_mut();
         extras.resolution = Some(resolution.into());
         extras.target = target;
@@ -332,40 +317,52 @@ struct SiteKey {
     line: u32,
     role: Box<str>,
     target: Option<i64>,
-    candidates: Vec<i64>,
+    candidates: Rc<[i64]>,
 }
 
 struct Site {
     hit: crate::results::Hit,
     target: Option<i64>,
-    candidates: String,
     in_test_module: bool,
-    target_kind: Option<String>,
-    candidate_ids: Vec<i64>,
+    target_kind: Option<Box<str>>,
+    /// By path and position, and shared by sites with equal lists.
+    candidate_ids: Rc<[i64]>,
 }
 
 impl Site {
     /// 0 declaration, 1 other code, 2 import, 3 any test site (tests go last
     /// whatever their role). A `use` binding's declaration counts as an import.
     fn tier(&self) -> u8 {
-        let declaration = self.hit.kind.as_ref() == "declaration";
-        let imports = self.hit.kind.as_ref() == "import"
-            || declaration && self.target_kind.as_deref() == Some("import");
-        if self.in_test_module || is_test_path(&self.hit.path) {
-            3
-        } else if declaration && !imports {
-            0
-        } else if imports {
-            2
-        } else {
-            1
-        }
+        site_tier(
+            &self.hit.kind,
+            &self.hit.path,
+            self.in_test_module,
+            self.target_kind.as_deref(),
+        )
+    }
+}
+
+fn site_tier(role: &str, path: &str, in_test_module: bool, target_kind: Option<&str>) -> u8 {
+    let declaration = role == "declaration";
+    let imports = role == "import" || declaration && target_kind == Some("import");
+    if in_test_module || is_test_path(path) {
+        3
+    } else if declaration && !imports {
+        0
+    } else if imports {
+        2
+    } else {
+        1
     }
 }
 
 /// A qualified `refs A::b` keeps sites whose target or a candidate is `b` owned by `A`.
-fn site_matches_qualifier(store: &Store, name: &QualifiedName, site: &Site) -> Result<bool> {
-    for id in site.target.iter().chain(&site.candidate_ids) {
+fn site_matches_qualifier(
+    store: &Store,
+    name: &QualifiedName,
+    site: &OccurrenceSite,
+) -> Result<bool> {
+    for id in site.target.iter().chain(site.candidates.iter()) {
         let (path, container): (String, Option<String>) = store.conn.query_row(
             "SELECT f.path,d.container FROM definitions d JOIN files f ON f.id=d.file_id WHERE d.id=?1",
             [id],

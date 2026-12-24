@@ -1,13 +1,20 @@
-//! Applies a [`PublicationDiff`] inside the publication transaction: rows of
-//! removed files and of each differing (file, table) pair are deleted by
-//! `file_id` and reinserted from the staged index in live id space.
-use super::fact_digest::translate_candidates;
-use super::occurrence_interning::{intern_candidates, intern_provenance};
-use super::publication_diff::PublicationDiff;
+//! Applies a [`PublicationDiff`] inside the publication transaction, writing
+//! only rows that differ. An empty live index takes the same path.
+use super::publication_diff::{PublicationDiff, StagedFile};
+use super::resolver_rows;
+use super::stored_blobs::{
+    ReplacedFacts, add_contents, add_extraction_cache, drop_stale_contents,
+    drop_stale_extraction_cache, facts_to_replace,
+};
 use crate::index_error::Result;
+use crate::store::definition_id::file_definitions;
+use crate::store::facts::{FactsError, FactsView};
+use crate::store::interning::intern_name;
+use crate::store::live_facts::{
+    DefinitionRow, occurrence_names, write_definitions, write_name_files,
+};
 use crate::store::scan::{extraction_cache_version, grammar};
-use rusqlite::{Connection, params};
-use std::collections::HashSet;
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// Lexical documents deleted and inserted by one publication.
 pub(super) struct DocumentChurn {
@@ -15,61 +22,60 @@ pub(super) struct DocumentChurn {
 }
 
 pub(super) fn apply(tx: &Connection, diff: &PublicationDiff) -> Result<DocumentChurn> {
-    let removed: Vec<i64> = diff.removed.iter().map(|file| file.id).collect();
-    let live_ids = |indexes: &[usize]| -> Vec<i64> {
-        indexes
-            .iter()
-            .filter_map(|index| diff.files[*index].previous.as_ref().map(|live| live.id))
-            .chain(removed.iter().copied())
-            .collect()
-    };
-    for file_id in live_ids(&diff.dirty_relationships) {
-        tx.prepare_cached("DELETE FROM main.relationships WHERE file_id=?1")?
-            .execute([file_id])?;
-    }
-    for file_id in live_ids(&diff.dirty_occurrences) {
-        tx.prepare_cached("DELETE FROM main.occurrences WHERE file_id=?1")?
-            .execute([file_id])?;
-    }
-    for (_, rewrite) in &diff.definition_rewrites {
-        for id in &rewrite.deleted {
-            tx.prepare_cached("DELETE FROM main.definitions WHERE id=?1")?
-                .execute([id])?;
-        }
-    }
-    let restaged: Vec<usize> = (0..diff.files.len())
-        .filter(|index| diff.files[*index].restaged)
-        .collect();
+    // Postings are found through the old facts, so keep those about to change.
+    let replaced = facts_to_replace(tx)?;
     let mut changed_documents = 0;
-    for file_id in live_ids(&restaged) {
-        changed_documents += tx
-            .prepare_cached("DELETE FROM main.documents WHERE rowid IN (SELECT id FROM main.regions WHERE file_id=?1)")?
-            .execute([file_id])?;
-        tx.prepare_cached("DELETE FROM main.regions WHERE file_id=?1")?
-            .execute([file_id])?;
-    }
-    for file_id in &removed {
-        tx.prepare_cached("DELETE FROM main.definitions WHERE file_id=?1")?
-            .execute([file_id])?;
-        tx.prepare_cached("DELETE FROM main.files WHERE id=?1")?
-            .execute([file_id])?;
+    for file in &diff.removed {
+        changed_documents += delete_regions(tx, file.id)?;
+        delete_file(tx, file.id, file.facts_id, &replaced)?;
     }
     write_files(tx, diff)?;
-    write_definitions(tx, diff)?;
-    for index in &diff.dirty_occurrences {
-        write_occurrences(tx, diff, *index)?;
+    add_contents(tx, diff)?;
+    add_extraction_cache(tx)?;
+    write_names(tx, diff, &replaced)?;
+    for file in &diff.files {
+        if !file.facts_stand() || file.takes_synthetic_definitions() {
+            write_definitions(tx, file.live_id, &staged_definitions(tx, file.id)?)?;
+        }
     }
-    for index in &diff.dirty_relationships {
-        write_relationships(tx, diff, *index)?;
+    resolver_rows::write(tx, diff)?;
+    for file in diff.files.iter().filter(|file| file.restaged) {
+        if let Some(live) = &file.previous {
+            changed_documents += delete_regions(tx, live.id)?;
+        }
+        changed_documents += write_regions(tx, file)?;
     }
-    for index in &restaged {
-        changed_documents += write_regions(tx, diff, *index)?;
-    }
-    write_contents(tx, diff)?;
-    write_extraction_cache(tx, diff)?;
+    drop_stale_contents(tx, diff)?;
+    drop_stale_extraction_cache(tx, diff)?;
     Ok(DocumentChurn {
         changed: changed_documents,
     })
+}
+
+fn delete_regions(tx: &Connection, file_id: i64) -> Result<usize> {
+    let documents = tx
+        .prepare_cached("DELETE FROM main.documents WHERE rowid IN (SELECT id FROM main.regions WHERE file_id=?1)")?
+        .execute([file_id])?;
+    tx.prepare_cached("DELETE FROM main.regions WHERE file_id=?1")?
+        .execute([file_id])?;
+    Ok(documents)
+}
+
+fn delete_file(
+    tx: &Connection,
+    file_id: i64,
+    facts_id: Option<i64>,
+    replaced: &ReplacedFacts,
+) -> Result<()> {
+    let old = old_facts(tx, facts_id, replaced)?;
+    move_names(tx, file_id, &old, &[])?;
+    let range = file_definitions(file_id);
+    tx.prepare_cached("DELETE FROM main.definition_rows WHERE id BETWEEN ?1 AND ?2")?
+        .execute([range.start(), range.end()])?;
+    resolver_rows::delete(tx, file_id)?;
+    tx.prepare_cached("DELETE FROM main.files WHERE id=?1")?
+        .execute([file_id])?;
+    Ok(())
 }
 
 fn write_files(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
@@ -100,80 +106,123 @@ fn write_files(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
     Ok(())
 }
 
-fn write_definitions(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
-    for (index, rewrite) in &diff.definition_rewrites {
-        for (id, start, end) in &rewrite.moved {
-            tx.prepare_cached("UPDATE main.definitions SET start=?2,end=?3 WHERE id=?1")?
-                .execute(params![id, start, end])?;
+/// Points each changed file at its facts and moves its name postings.
+fn write_names(tx: &Connection, diff: &PublicationDiff, replaced: &ReplacedFacts) -> Result<()> {
+    let version = extraction_cache_version();
+    let first_load = diff.is_first_load();
+    let mut postings = Vec::new();
+    for file in diff.files.iter().filter(|file| !file.facts_stand()) {
+        let facts_id: Option<i64> = match &file.revision {
+            Some(revision) => tx
+                .prepare_cached("SELECT id FROM main.extraction_cache WHERE revision=?1 AND grammar=?2 AND version=?3")?
+                .query_row(params![revision, grammar(&file.path), version], |row| row.get(0))
+                .optional()?,
+            None => None,
+        };
+        let facts = stored_facts(tx, facts_id)?;
+        let module_references = match &facts {
+            Some(facts) => FactsView::parse(facts)?.has_module_references(),
+            None => false,
+        };
+        tx.prepare_cached("UPDATE main.files SET facts_id=?2,module_references=?3 WHERE id=?1")?
+            .execute(params![file.live_id, facts_id, module_references])?;
+        let new = match &facts {
+            Some(facts) => names_in(facts)?,
+            None => Vec::new(),
+        };
+        if first_load {
+            postings.reserve(new.len());
+            for name in new {
+                postings.push((intern_name(tx, name)?, file.live_id));
+            }
+        } else {
+            let previous = file.previous.as_ref().and_then(|live| live.facts_id);
+            let old = old_facts(tx, previous, replaced)?;
+            move_names(tx, file.live_id, &old, &new)?;
         }
-        let file_id = diff.files[*index].live_id;
-        for (staged_id, live_id) in &rewrite.inserted {
-            tx.prepare_cached(
-                "INSERT INTO main.definitions(id,file_id,name,kind,start,end,container)
-                 SELECT ?2,?3,name,kind,start,end,container FROM staged.definitions WHERE id=?1",
-            )?
-            .execute(params![staged_id, live_id, file_id])?;
-        }
+    }
+    // Sorted inserts fill the table's pages; random ones would leave a third empty.
+    postings.sort_unstable();
+    let mut insert =
+        tx.prepare_cached("INSERT OR IGNORE INTO main.name_files(name_id,file_id) VALUES(?1,?2)")?;
+    for (name, file) in postings {
+        insert.execute([name, file])?;
     }
     Ok(())
 }
 
-fn write_occurrences(tx: &Connection, diff: &PublicationDiff, index: usize) -> Result<()> {
-    let file = &diff.files[index];
-    let mut select = tx.prepare_cached(
-        "SELECT name,start,end,role,target,candidates,provenance FROM staged.occurrences WHERE file_id=?1 ORDER BY id",
-    )?;
-    let mut insert = tx.prepare_cached(
-        "INSERT INTO main.occurrences(file_id,name,start,end,role,target,candidate_set,provenance_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-    )?;
-    let mut candidates = String::new();
-    let mut rows = select.query([file.id])?;
-    while let Some(row) = rows.next()? {
-        translate_candidates(
-            &row.get::<_, String>(5)?,
-            &diff.definitions,
-            &mut candidates,
-        )?;
-        insert.execute(params![
-            file.live_id,
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, String>(3)?,
-            diff.definitions.get_optional(row.get(4)?)?,
-            intern_candidates(tx, &candidates)?,
-            intern_provenance(tx, &row.get::<_, String>(6)?)?
-        ])?;
-    }
-    Ok(())
+/// What a file's postings were built from.
+enum OldFacts {
+    /// The file had no facts, so it has no postings.
+    Absent,
+    Stored(Vec<u8>),
+    /// The row is gone, so nothing says which postings to drop.
+    Lost,
 }
 
-fn write_relationships(tx: &Connection, diff: &PublicationDiff, index: usize) -> Result<()> {
-    let file = &diff.files[index];
-    let mut select = tx.prepare_cached(
-        "SELECT source,target,kind,start,end,provenance FROM staged.relationships WHERE file_id=?1 ORDER BY rowid",
-    )?;
-    let mut insert = tx.prepare_cached(
-        "INSERT INTO main.relationships(source,target,kind,file_id,start,end,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-    )?;
-    let mut rows = select.query([file.id])?;
-    while let Some(row) = rows.next()? {
-        insert.execute(params![
-            diff.definitions.get(row.get(0)?)?,
-            diff.definitions.get_optional(row.get(1)?)?,
-            row.get::<_, String>(2)?,
-            file.live_id,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)?,
-            row.get::<_, String>(5)?
-        ])?;
+fn old_facts(tx: &Connection, id: Option<i64>, replaced: &ReplacedFacts) -> Result<OldFacts> {
+    let Some(id) = id else {
+        return Ok(OldFacts::Absent);
+    };
+    if let Some(facts) = replaced.get(&id) {
+        return Ok(OldFacts::Stored(facts.clone()));
     }
-    Ok(())
+    Ok(stored_facts(tx, Some(id))?.map_or(OldFacts::Lost, OldFacts::Stored))
+}
+
+/// Replaces the postings of the `old` facts with those of the `new` facts.
+/// Without readable old facts every posting of the file is dropped first.
+fn move_names(tx: &Connection, file_id: i64, old: &OldFacts, new: &[&str]) -> Result<()> {
+    let old = match old {
+        OldFacts::Absent => Some(Vec::new()),
+        OldFacts::Stored(facts) => names_in(facts).ok(),
+        OldFacts::Lost => None,
+    };
+    let old = match old {
+        Some(names) => names,
+        None => {
+            tx.prepare_cached("DELETE FROM main.name_files WHERE file_id=?1")?
+                .execute([file_id])?;
+            Vec::new()
+        }
+    };
+    write_name_files(tx, file_id, &old, new)
+}
+
+fn names_in(facts: &[u8]) -> std::result::Result<Vec<&str>, FactsError> {
+    occurrence_names(&FactsView::parse(facts)?)
+}
+
+fn stored_facts(tx: &Connection, id: Option<i64>) -> Result<Option<Vec<u8>>> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(tx
+        .prepare_cached("SELECT facts FROM main.extraction_cache WHERE id=?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?)
+}
+
+fn staged_definitions(tx: &Connection, file_id: i64) -> Result<Vec<DefinitionRow>> {
+    let range = file_definitions(file_id);
+    let mut statement = tx.prepare_cached(
+        "SELECT id-?1,start,end,name,kind,container FROM staged.definitions WHERE id BETWEEN ?1 AND ?2 ORDER BY id",
+    )?;
+    let rows = statement.query_map([range.start(), range.end()], |row| {
+        Ok(DefinitionRow {
+            ordinal: row.get(0)?,
+            start: row.get(1)?,
+            end: row.get(2)?,
+            name: row.get(3)?,
+            kind: row.get(4)?,
+            container: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Inserts a restaged file's regions and their documents under fresh region ids.
-fn write_regions(tx: &Connection, diff: &PublicationDiff, index: usize) -> Result<usize> {
-    let file = &diff.files[index];
+fn write_regions(tx: &Connection, file: &StagedFile) -> Result<usize> {
     let mut select = tx.prepare_cached(
         "SELECT r.start,r.end,r.name,r.kind,d.name,d.expanded,d.body,d.path
          FROM staged.regions r JOIN staged.documents d ON d.id=r.id WHERE r.file_id=?1 ORDER BY r.id",
@@ -204,71 +253,4 @@ fn write_regions(tx: &Connection, diff: &PublicationDiff, index: usize) -> Resul
         inserted += 1;
     }
     Ok(inserted)
-}
-
-/// Adds bytes of restaged revisions and prunes revisions no file references.
-fn write_contents(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
-    let current: HashSet<&str> = diff
-        .files
-        .iter()
-        .filter_map(|file| file.revision.as_deref())
-        .collect();
-    for revision in diff
-        .files
-        .iter()
-        .filter(|file| file.restaged)
-        .filter_map(|file| file.revision.as_deref())
-    {
-        tx.prepare_cached(
-            "INSERT OR IGNORE INTO main.contents(revision,bytes) SELECT revision,bytes FROM staged.contents WHERE revision=?1",
-        )?
-        .execute([revision])?;
-    }
-    let superseded = diff
-        .files
-        .iter()
-        .filter_map(|file| file.previous.as_ref())
-        .chain(&diff.removed)
-        .filter_map(|live| live.revision.as_deref())
-        .filter(|revision| !current.contains(revision));
-    for revision in superseded {
-        tx.prepare_cached("DELETE FROM main.contents WHERE revision=?1")?
-            .execute([revision])?;
-    }
-    Ok(())
-}
-
-/// Keeps exactly the current extraction version's rows for current files.
-fn write_extraction_cache(tx: &Connection, diff: &PublicationDiff) -> Result<()> {
-    let version = extraction_cache_version();
-    let needed: HashSet<(&str, &str)> = diff
-        .files
-        .iter()
-        .filter(|file| file.status != "cancelled")
-        .filter_map(|file| Some((file.revision.as_deref()?, grammar(&file.path))))
-        .collect();
-    let mut stale = Vec::new();
-    let mut statement = tx.prepare("SELECT revision,grammar,version FROM main.extraction_cache")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let (revision, grammar, row_version): (String, String, i64) =
-            (row.get(0)?, row.get(1)?, row.get(2)?);
-        if row_version != version || !needed.contains(&(revision.as_str(), grammar.as_str())) {
-            stale.push((revision, grammar, row_version));
-        }
-    }
-    for (revision, grammar, row_version) in stale {
-        tx.prepare_cached(
-            "DELETE FROM main.extraction_cache WHERE revision=?1 AND grammar=?2 AND version=?3",
-        )?
-        .execute(params![revision, grammar, row_version])?;
-    }
-    tx.execute_batch(
-        "INSERT OR REPLACE INTO main.extraction_cache(revision,grammar,version,facts)
-         SELECT s.revision,s.grammar,s.version,s.facts FROM staged.extraction_cache s
-         LEFT JOIN main.extraction_cache m
-           ON m.revision=s.revision AND m.grammar=s.grammar AND m.version=s.version
-         WHERE m.facts IS NOT s.facts;",
-    )?;
-    Ok(())
 }

@@ -161,7 +161,8 @@ impl SeedCollection {
             Some("method") => {
                 let mut stmt = store.conn.prepare(
                     "SELECT owner.id FROM definitions member
-                     JOIN definitions owner ON owner.file_id=member.file_id
+                     JOIN files f ON f.id=member.file_id
+                     JOIN definitions owner ON owner.id BETWEEN f.first_definition AND f.last_definition
                        AND owner.kind IN ('class','interface','trait','enum')
                        AND owner.start<=member.start AND owner.end>=member.end
                      WHERE member.id=?1 ORDER BY owner.end-owner.start,owner.id LIMIT 1",
@@ -182,7 +183,7 @@ impl SeedCollection {
 fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     let mut seeds = SeedCollection::new();
     let mut stmt = store.conn.prepare(
-        "SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id
+        "SELECT d.id FROM definitions d JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition
          WHERE f.path=?1 AND f.revision=?2 AND d.start<=?3 AND d.end>=?4
            AND d.kind IN ('class','interface','trait','enum')
          ORDER BY d.end-d.start,d.start,d.id LIMIT ?5",
@@ -230,9 +231,12 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
     }
 
     let mut stmt = store.conn.prepare(
-        "SELECT o.target,o.candidates FROM occurrence_facts o JOIN files f ON f.id=o.file_id
+        "SELECT r.target,r.candidates FROM files f
+         JOIN synthetic_occurrences o ON o.file_id=f.id
+         JOIN occurrence_resolutions r ON r.file_id=o.file_id AND r.ordinal=o.ordinal
          WHERE f.path=?1 AND f.revision=?2 AND o.role='xenforo_extension_implementation'
-           AND o.start<?4 AND ?3<o.end ORDER BY o.start,o.end,o.id LIMIT ?5",
+           AND o.start<?4 AND ?3<o.start+o.length
+         ORDER BY o.start,o.length,o.ordinal LIMIT ?5",
     )?;
     let rows = stmt.query_map(
         params![
@@ -266,7 +270,7 @@ fn class_seeds(store: &Store, hit: &Hit) -> Result<SeedCollection> {
 
 fn target_definition_ids(store: &Store, target: &DefinitionTarget) -> Result<Vec<i64>> {
     let mut stmt = store.conn.prepare(
-        "SELECT d.id FROM definitions d JOIN files f ON f.id=d.file_id
+        "SELECT d.id FROM definitions d JOIN files f ON d.id BETWEEN f.first_definition AND f.last_definition
          WHERE f.path=?1 AND f.revision=?2 AND d.start=?3 AND d.end=?4 AND d.name=?5
          ORDER BY d.id LIMIT ?6",
     )?;
@@ -295,13 +299,15 @@ fn relationships_for_class(
          WHERE (r.kind='framework_parent_candidate' AND (r.source=?1 OR r.target=?1))
             OR (r.kind='php_extends_candidate' AND r.source=?1)
             OR (r.kind='inheritance_issue' AND (r.source=?1 OR r.source IN (
-                 SELECT d.id FROM definitions d JOIN definitions owner ON owner.id=?1
-                 WHERE d.kind='method' AND d.file_id=owner.file_id
+                 SELECT d.id FROM definitions owner JOIN files f ON f.id=owner.file_id
+                 JOIN definitions d ON d.id BETWEEN f.first_definition AND f.last_definition
+                 WHERE owner.id=?1 AND d.kind='method'
                    AND d.start>=owner.start AND d.start<=owner.end AND d.end<=owner.end
                    AND lower(d.container)=lower(?2))))
             OR (r.kind='php_parent_call_candidate' AND r.source IN (
-                 SELECT d.id FROM definitions d JOIN definitions owner ON owner.id=?1
-                 WHERE d.kind='method' AND d.file_id=owner.file_id
+                 SELECT d.id FROM definitions owner JOIN files f ON f.id=owner.file_id
+                 JOIN definitions d ON d.id BETWEEN f.first_definition AND f.last_definition
+                 WHERE owner.id=?1 AND d.kind='method'
                    AND d.start>=owner.start AND d.start<=owner.end AND d.end<=owner.end
                    AND lower(d.container)=lower(?2)))
          ORDER BY f.path,r.start,r.end,r.kind,r.source,r.target LIMIT ?3",

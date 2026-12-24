@@ -47,10 +47,9 @@ pub fn refs_file(
     extraction: &Extraction,
     deadline: &QueryDeadline,
 ) -> Result<(Vec<Hit>, bool)> {
-    let mut current = Store::unpublished(&parent.root, parent.results_cache())?
+    let current = Store::unpublished(&parent.root, parent.results_cache())?
         .with_query_deadline(deadline.clone());
     current_source::insert(&current, path, bytes, extraction)?;
-    current_source::resolve_name_candidates(&mut current)?;
     // The caller already bound `query.path` against the full parent index.
     let single_query = Query {
         text: query.text.clone(),

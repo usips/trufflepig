@@ -1,5 +1,5 @@
 use crate::store::Store;
-use crate::store::extraction_blob::{decode_extraction, encode_extraction};
+use crate::store::facts::{decode_extraction, encode_extraction};
 use crate::store::seed::{SeedOutcome, ensure_seeded, ensure_seeded_with_limit, read_seed_outcome};
 use rusqlite::{Connection, params};
 use std::fs;
@@ -73,7 +73,7 @@ fn plant_marker(member_cache: &Path) {
     });
     conn.execute(
         "UPDATE extraction_cache SET facts=?1 WHERE revision=?2 AND grammar='rs' AND version=?3",
-        params![encode_extraction(&extraction).unwrap(), revision, version],
+        params![encode_extraction(&extraction), revision, version],
     )
     .unwrap();
 }

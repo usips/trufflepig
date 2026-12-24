@@ -103,9 +103,11 @@ fn fixture() -> (tempfile::TempDir, Store) {
     store
         .conn
         .execute(
-            "UPDATE definitions SET container='XF\\Permission\\Builder'
-             WHERE kind='method' AND name='unrelated'
-               AND file_id=(SELECT id FROM files WHERE path='src/Fixture/OtherBuilder.php')",
+            "UPDATE definition_rows
+             SET container_id=(SELECT id FROM names WHERE name='XF\\Permission\\Builder')
+             WHERE id=(SELECT id FROM definitions
+                       WHERE kind='method' AND name='unrelated'
+                         AND file_id=(SELECT id FROM files WHERE path='src/Fixture/OtherBuilder.php'))",
             [],
         )
         .unwrap();

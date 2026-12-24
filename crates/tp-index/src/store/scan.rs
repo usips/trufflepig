@@ -9,17 +9,19 @@ mod scan_tally;
 mod tree_observation;
 
 pub(crate) use extraction_reuse::extraction_cache_version;
-pub(super) use extraction_reuse::grammar;
-pub(super) use fact_rows::{insert_facts, insert_module_definition};
+pub(super) use extraction_reuse::{MAX_FACTS, grammar, limit_facts};
+pub(super) use fact_rows::write_candidates;
+use fact_rows::{insert_facts, insert_module_definition};
 #[cfg(test)]
 pub(super) use file_stat::TEST_PASS_START_SKEW_NS;
 pub(super) use tree_observation::{StatRefresh, TreeObservation};
 
+use super::contents::{insert_content, read_content};
 use super::{Coverage, index_checkpoint::IndexCheckpoint, index_deadline, regions};
 use crate::index_error::{IndexContext, Result};
 use extraction_reuse::{cached_extraction, insert_extraction_cache, published_extraction};
 use file_stat::FileStat;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use scan_tally::ScanTally;
 use std::path::Path;
 use tp_extract::Extraction;
@@ -108,18 +110,14 @@ pub(super) fn stage(
             }
         };
         if let (false, Some(source)) = (stable, source) {
-            if extraction.status != "cancelled" {
-                insert_extraction_cache(
-                    &transaction,
-                    revision,
-                    &file.path,
-                    cache_version,
-                    &extraction,
-                )?;
-            }
-            transaction
-                .prepare_cached("INSERT OR IGNORE INTO contents(revision,bytes) VALUES(?1,?2)")?
-                .execute(params![revision, source])?;
+            insert_extraction_cache(
+                &transaction,
+                revision,
+                &file.path,
+                cache_version,
+                &extraction,
+            )?;
+            insert_content(&transaction, revision, source)?;
         }
         insert_facts(&transaction, file_id, &extraction)?;
         if extraction.language != "text" {
@@ -252,10 +250,7 @@ fn insert_file(
 
 /// The published bytes of `revision`; observation reuses a revision only while they exist.
 fn published_source(previous: &Connection, revision: &str) -> Result<Vec<u8>> {
-    previous
-        .prepare_cached("SELECT bytes FROM contents WHERE revision=?1")?
-        .query_row([revision], |row| row.get(0))
-        .optional()?
+    read_content(previous, revision)?
         .with_context(|| format!("published contents missing for revision {revision}"))
 }
 
@@ -265,8 +260,8 @@ fn copy_published_contents(conn: &Connection, live_index: &Path) -> Result<()> {
     let live_index = live_index.to_str().context("non-UTF8 cache directory")?;
     conn.execute("ATTACH DATABASE ?1 AS live_index", [live_index])?;
     let copied = conn.execute_batch(
-        "INSERT OR IGNORE INTO main.contents(revision,bytes)
-         SELECT revision,bytes FROM live_index.contents
+        "INSERT OR IGNORE INTO main.contents(revision,length,last_line,bytes)
+         SELECT revision,length,last_line,bytes FROM live_index.contents
          WHERE revision IN (SELECT revision FROM main.files WHERE revision IS NOT NULL)
            AND revision NOT IN (SELECT revision FROM main.contents);",
     );

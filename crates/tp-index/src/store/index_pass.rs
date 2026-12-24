@@ -29,8 +29,8 @@ impl Store {
         let result = self.index_pass(resolve_staged, deadline);
         if let Err(error) = &result
             && deadline.is_none()
-            && live_index::is_index_corrupt(error)
-            && live_index::fails_quick_check(&self.conn)
+            && (error.is_damaged_contents()
+                || live_index::is_index_corrupt(error) && live_index::fails_quick_check(&self.conn))
         {
             self.replace_corrupt_index()
                 .context("quarantine corrupt index after failed pass")?;

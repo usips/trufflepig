@@ -1,5 +1,6 @@
 //! An id-free rendering of a live index, table by table, so an incremental
 //! index can be compared with a full rebuild of the same tree.
+use crate::store::tests::occurrence_rows::materialize_occurrences;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 
@@ -17,14 +18,15 @@ fn definition_key(alias: &str, path: &str) -> String {
 /// Every table's rows as sorted strings; ids, generation, and stat columns are
 /// left out because they record when and how a row was written.
 pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<String>> {
+    materialize_occurrences(conn);
     let target = definition_key("t", "tf.path");
     let source = definition_key("s", "sf.path");
-    let queries: [(&str, String); 10] = [
+    let queries: [(&str, String); 12] = [
         (
             "files",
-            "SELECT path||'|'||coalesce(revision,'-')||'|'||language||'|'||status||'|'||bytes FROM files".into(),
+            "SELECT path||'|'||coalesce(revision,'-')||'|'||language||'|'||status||'|'||bytes||'|'||module_references FROM files".into(),
         ),
-        ("contents", "SELECT revision||'|'||hex(bytes) FROM contents".into()),
+        ("contents", "SELECT revision||'|'||length||'|'||last_line||'|'||hex(bytes) FROM contents".into()),
         (
             "extraction_cache",
             "SELECT revision||'|'||grammar||'|'||version||'|'||hex(facts) FROM extraction_cache".into(),
@@ -69,6 +71,16 @@ pub(super) fn canonical_index(conn: &Connection) -> BTreeMap<&'static str, Vec<S
         (
             "regions_without_documents",
             "SELECT r.id FROM regions r WHERE r.id NOT IN (SELECT rowid FROM documents)".into(),
+        ),
+        (
+            "name_files",
+            "SELECT n.name||'|'||f.path FROM name_files p JOIN names n ON n.id=p.name_id JOIN files f ON f.id=p.file_id".into(),
+        ),
+        (
+            "files_without_their_facts",
+            "SELECT f.path FROM files f LEFT JOIN extraction_cache c ON c.id=f.facts_id
+             WHERE f.revision IS NOT c.revision"
+                .into(),
         ),
         (
             "meta",

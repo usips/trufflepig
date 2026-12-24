@@ -4,12 +4,16 @@
 //! occurrences (one identifier-shaped token), phrase and all-terms lanes (two
 //! or more terms), the any-term lane, and filenames.
 use super::{
-    BoundPathFilter, HitRowReader, LaneHits, Query, declarations, file_hits, file_ranking,
-    lexical_hits,
+    BoundPathFilter, HitColumns, HitRowReader, LaneHits, Query, declarations, file_hits,
+    file_ranking, lexical_hits,
     qualified_name::QualifiedName,
     telemetry::{Lane, LaneOutcome, RetrievalTrace},
 };
-use crate::{index_error::Result, results::Hit, store::Store};
+use crate::{
+    index_error::Result,
+    results::Hit,
+    store::{NamedFile, OccurrenceLookup, Store},
+};
 use rusqlite::params;
 
 #[cfg(test)]
@@ -193,50 +197,82 @@ fn occurrence_hits(
     paths: &BoundPathFilter,
     identifier: &IdentifierToken,
 ) -> Result<LaneHits> {
-    let mut statement = store.conn.prepare(&format!(
-        "WITH matched AS (
-             SELECT o.file_id,r.start,r.end,r.name,r.kind,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY o.file_id
-                        ORDER BY CASE WHEN o.role='declaration' THEN 0
-                                      WHEN o.role IN ('import','import_path') THEN 2
-                                      ELSE 1 END,o.start,o.id
-                    ) AS file_rank,
-                    COUNT(*) OVER (PARTITION BY o.file_id) AS uses
-             FROM occurrences o
-             JOIN files f ON f.id=o.file_id
-             JOIN regions r
-               ON r.file_id=o.file_id AND r.start<=o.start AND o.end<=r.end
-             WHERE o.name=?1{}
-               AND (?2='' OR f.language=?2)
-               AND (?3='' OR r.kind=?3)
-               AND (?4 IS NULL OR o.file_id IN (SELECT file_id FROM occurrences WHERE name=?4))
-         )
-         SELECT f.path,f.revision,m.start,m.end,m.name,m.kind,NULL,
-                'identifier_occurrence'
-         FROM matched m
-         JOIN files f ON f.id=m.file_id
-         JOIN contents c ON c.revision=f.revision
-         WHERE m.file_rank=1
-         ORDER BY m.uses DESC,f.path,m.start
-         LIMIT ?5",
-        paths.sql_clause("f.path")
-    ))?;
+    let limit = file_ranking::FILE_CANDIDATE_LIMIT;
+    let mut lookup = OccurrenceLookup::new(&store.conn, &identifier.name)?;
+    let mut regions = store.conn.prepare_cached(
+        "SELECT start,\"end\",name,kind FROM regions
+         WHERE file_id=?1 AND (?2='' OR kind=?2) ORDER BY id",
+    )?;
+    let mut matched: Vec<MatchedFile> = Vec::new();
+    for file in lookup.files(&paths.sql_clause("f.path"), &query.language)? {
+        if let Some(qualifier) = &identifier.qualifier
+            && !lookup.file_has(&file, qualifier)?
+        {
+            continue;
+        }
+        let mut spans = lookup.spans(&file)?;
+        spans.sort_by_key(|span| match span.role.as_ref() {
+            "declaration" => 0,
+            "import" | "import_path" => 2,
+            _ => 1,
+        });
+        let regions = regions
+            .query_map(params![file.id, query.kind], |row| {
+                Ok(NamedRegion {
+                    start: row.get(0)?,
+                    end: row.get(1)?,
+                    name: row.get(2)?,
+                    kind: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut within = spans.iter().filter_map(|span| {
+            regions
+                .iter()
+                .find(|region| region.start <= span.start && span.end <= region.end)
+        });
+        let Some(region) = within.next().cloned() else {
+            continue;
+        };
+        matched.push(MatchedFile {
+            uses: 1 + within.count(),
+            file,
+            region,
+        });
+    }
+    // Files arrive in path order, which a stable sort keeps among equals.
+    matched.sort_by_key(|found| std::cmp::Reverse(found.uses));
     let mut reader = HitRowReader::new(store)?;
-    let mut hits = statement
-        .query_map(
-            params![
-                identifier.name,
-                query.language,
-                query.kind,
-                identifier.qualifier,
-                (file_ranking::FILE_CANDIDATE_LIMIT + 1) as i64
-            ],
-            |row| reader.read(row),
-        )?
+    let mut hits = matched
+        .iter()
+        .take(limit + 1)
+        .map(|found| {
+            reader.hit(&HitColumns {
+                path: &found.file.path,
+                revision: &found.file.revision,
+                start: found.region.start as usize,
+                end: found.region.end as usize,
+                name: &found.region.name,
+                kind: &found.region.kind,
+                container: None,
+                provenance: "identifier_occurrence",
+            })
+        })
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(super::cap_hits(
-        &mut hits,
-        file_ranking::FILE_CANDIDATE_LIMIT,
-    ))
+    Ok(super::cap_hits(&mut hits, limit))
+}
+
+/// A file with the identifier, and the region around its best occurrence.
+struct MatchedFile {
+    file: NamedFile,
+    region: NamedRegion,
+    uses: usize,
+}
+
+#[derive(Clone)]
+struct NamedRegion {
+    name: Box<str>,
+    kind: Box<str>,
+    start: u32,
+    end: u32,
 }

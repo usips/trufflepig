@@ -48,12 +48,9 @@ fn publication_reads_hold_one_generation_across_another_writer() {
         .with_publication(|conn, publication| -> crate::index_error::Result<()> {
             std::fs::write(writer.root.join("file.txt"), "after").unwrap();
             writer.index()?;
-            let bytes: Vec<u8> = conn.query_row(
-                "SELECT contents.bytes FROM files JOIN contents USING(revision)",
-                [],
-                |row| row.get(0),
-            )?;
-            assert_eq!(bytes, b"before");
+            let revision: String =
+                conn.query_row("SELECT revision FROM files", [], |row| row.get(0))?;
+            assert_eq!(read_content(conn, &revision)?.unwrap(), b"before");
             assert_eq!(publication, &first);
             Ok(())
         })
@@ -315,29 +312,48 @@ fn publish_while_query_never_locks() {
     assert!(publication_result.unwrap() > 1);
 }
 
+const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 #[test]
 fn publication_copies_staged_columns_by_name() {
     let (directory, mut store) = fixture();
     let staged_path = directory.path().join("permuted.sqlite3");
     let staged = rusqlite::Connection::open(&staged_path).unwrap();
+    let extraction = tp_extract::extract("lib.rs", b"fn a(){a()}");
+    let alpha = extraction.definitions.first().unwrap();
+    assert_eq!(alpha.name.as_ref(), "a");
+    let occurrences = extraction.occurrences.len();
     staged
         .execute_batch(
-            "CREATE TABLE contents(bytes BLOB NOT NULL,revision TEXT PRIMARY KEY);
+            "CREATE TABLE contents(bytes BLOB NOT NULL,last_line INTEGER,length INTEGER,revision TEXT PRIMARY KEY);
              CREATE TABLE files(stat_device INTEGER,stat_inode INTEGER,stat_ctime_ns INTEGER,stat_mtime_ns INTEGER,stat_size INTEGER,bytes INTEGER,status TEXT,language TEXT,revision TEXT,path TEXT,id INTEGER PRIMARY KEY);
              CREATE TABLE definitions(container TEXT,end INTEGER,start INTEGER,kind TEXT,name TEXT,file_id INTEGER,id INTEGER PRIMARY KEY);
-             CREATE TABLE occurrences(provenance TEXT,candidates TEXT,target INTEGER,role TEXT,end INTEGER,start INTEGER,name TEXT,file_id INTEGER,id INTEGER PRIMARY KEY);
+             CREATE TABLE occurrences(provenance TEXT,candidates TEXT,target INTEGER,role TEXT,end INTEGER,start INTEGER,name TEXT,ordinal INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
              CREATE TABLE relationships(provenance TEXT,end INTEGER,start INTEGER,file_id INTEGER,kind TEXT,target INTEGER,source INTEGER);
-             CREATE TABLE regions(body TEXT,kind TEXT,name TEXT,end INTEGER,start INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
+             CREATE TABLE regions(kind TEXT,name TEXT,end INTEGER,start INTEGER,file_id INTEGER,id INTEGER PRIMARY KEY);
              CREATE TABLE documents(path TEXT,body TEXT,expanded TEXT,name TEXT,id INTEGER PRIMARY KEY);
-             CREATE TABLE extraction_cache(facts TEXT,version INTEGER,grammar TEXT,revision TEXT);
-             INSERT INTO contents VALUES(x'6162','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
-             INSERT INTO files VALUES(9,8,7,6,2,2,'read','rust','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','lib.rs',5);
-             INSERT INTO definitions VALUES(NULL,2,0,'function','alpha',5,9);
-             INSERT INTO occurrences VALUES('syntax','[9]',9,'call',2,0,'alpha',5,11);
-             INSERT INTO relationships VALUES('syntax',2,0,5,'calls',9,9);
-             INSERT INTO regions VALUES('ab','file','lib.rs',2,0,5,13);
+             CREATE TABLE extraction_cache(facts BLOB,version INTEGER,grammar TEXT,revision TEXT);
+             CREATE TABLE restaged(file_id INTEGER PRIMARY KEY);
+             INSERT INTO contents VALUES(x'6162',4,3,'REVISION');
+             INSERT INTO files VALUES(9,8,7,6,2,2,'read','rust','REVISION','lib.rs',1);
+             INSERT INTO definitions VALUES(NULL,2,0,'function','a',1,131072);
+             INSERT INTO occurrences VALUES('derived','[131072]',NULL,'added',7,3,'made',NULL,1,11);
+             INSERT INTO relationships VALUES('syntax',2,0,1,'overrides',131072,131072);
+             INSERT INTO regions VALUES('file','lib.rs',2,0,1,13);
              INSERT INTO documents VALUES('lib.rs','ab','lib rs ab','lib.rs',13);
-             INSERT INTO extraction_cache VALUES('{}',1,'rs','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
+             INSERT INTO restaged VALUES(1);"
+                .replace("REVISION", REVISION)
+                .as_str(),
+        )
+        .unwrap();
+    staged
+        .execute(
+            "INSERT INTO extraction_cache VALUES(?1,?2,'rs',?3)",
+            rusqlite::params![
+                facts::encode_extraction(&extraction),
+                extraction_cache_version(),
+                REVISION
+            ],
         )
         .unwrap();
     drop(staged);
@@ -377,9 +393,9 @@ fn publication_copies_staged_columns_by_name() {
     assert_eq!(
         file,
         (
-            5,
+            1,
             "lib.rs".into(),
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            REVISION.into(),
             "rust".into(),
             "read".into(),
             2
@@ -394,38 +410,49 @@ fn publication_copies_staged_columns_by_name() {
         )
         .unwrap();
     assert_eq!(stat, (2, 6, 7, 8, 9));
-    assert_permuted_publication_rows(&store);
+    assert_permuted_publication_rows(&store, occurrences);
 }
 
-fn assert_permuted_publication_rows(store: &Store) {
-    let occurrence: (i64, String, String, String) = store
-        .conn
-        .query_row(
-            "SELECT file_id,name,candidates,provenance FROM occurrence_facts WHERE id=11",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .unwrap();
+fn assert_permuted_publication_rows(store: &Store, extracted: usize) {
+    let row = |sql: &str| -> String {
+        store
+            .conn
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+    };
+    let first = 1_i64 << 17;
     assert_eq!(
-        occurrence,
-        (5, "alpha".into(), "[9]".into(), "syntax".into())
+        row("SELECT id||name||kind||start||\"end\"||coalesce(container,'-') FROM definitions"),
+        format!("{first}afunction02-")
     );
-    let matched: i64 = store
-        .conn
-        .query_row(
-            "SELECT rowid FROM documents WHERE documents MATCH 'expanded:rs'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(matched, 13);
-    let version: i64 = store
-        .conn
-        .query_row(
-            "SELECT version FROM extraction_cache WHERE revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(
+        row("SELECT source||kind||target||file_id||start||\"end\"||provenance FROM relationships"),
+        format!("{first}overrides{first}102syntax")
+    );
+    assert_eq!(
+        row(
+            "SELECT s.ordinal||n.name||s.start||s.length||s.role FROM synthetic_occurrences s JOIN names n ON n.id=s.name_id"
+        ),
+        format!("{extracted}made34added")
+    );
+    assert_eq!(
+        row(
+            "SELECT r.ordinal||r.candidates||p.value FROM occurrence_resolutions r JOIN provenances p ON p.id=r.provenance_id"
+        ),
+        format!("{extracted}[{first}]derived")
+    );
+    assert_eq!(
+        row(
+            "SELECT r.file_id||r.start||r.\"end\"||r.name||r.kind FROM regions r JOIN documents d ON d.rowid=r.id WHERE documents MATCH 'expanded:rs'"
+        ),
+        "102lib.rsfile"
+    );
+    assert_eq!(
+        row("SELECT length||','||last_line||','||hex(bytes) FROM contents"),
+        "3,4,6162"
+    );
+    assert_eq!(
+        row("SELECT CAST(f.facts_id=c.id AS TEXT) FROM files f,extraction_cache c"),
+        "1"
+    );
 }

@@ -1,4 +1,4 @@
-use crate::store::extraction_blob::{decode_extraction, encode_extraction};
+use crate::store::facts::{decode_extraction, encode_extraction};
 use crate::store::{Store, live_index, php_resolver, scan, schema};
 use rusqlite::{Connection, params};
 use tp_extract::{Extraction, Occurrence, php_markers::MARKER_KIND};
@@ -88,7 +88,7 @@ fn extraction_revision_rebuilds_markerless_php_cache_facts() {
         .conn
         .execute(
             "INSERT INTO extraction_cache(revision,grammar,version,facts) VALUES(?1,'php',?2,?3)",
-            params![revision, prior_version, encode_extraction(&stale).unwrap()],
+            params![revision, prior_version, encode_extraction(&stale)],
         )
         .unwrap();
 
@@ -174,7 +174,7 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         .conn
         .execute(
             "UPDATE extraction_cache SET facts=?1 WHERE revision=?2 AND grammar='php' AND version=?3",
-            params![encode_extraction(&extraction).unwrap(), revision, cache_version],
+            params![encode_extraction(&extraction), revision, cache_version],
         )
         .unwrap();
 
@@ -207,15 +207,18 @@ fn resolver_revision_rebuild_reuses_extraction_cache() {
         .unwrap();
     assert_eq!(published_fingerprint, current_fingerprint);
     assert_eq!(scan::extraction_cache_version(), cache_version);
-    let probes: i64 = fixture
+    let child: i64 = fixture
         .store
         .conn
-        .query_row(
-            "SELECT count(*) FROM occurrence_facts o JOIN files f ON f.id=o.file_id WHERE f.path=?1 AND o.role='reference' AND o.provenance='test_fixture' AND o.name='resolver_revision_cache_probe'",
-            [CHILD_PATH],
-            |row| row.get(0),
-        )
+        .query_row("SELECT id FROM files WHERE path=?1", [CHILD_PATH], |row| {
+            row.get(0)
+        })
         .unwrap();
+    let probes = crate::store::file_occurrences(&fixture.store.conn, child)
+        .unwrap()
+        .iter()
+        .filter(|occurrence| occurrence.name.as_ref() == "resolver_revision_cache_probe")
+        .count();
     assert_eq!(
         probes, 1,
         "the unchanged PHP extraction cache entry was reused"

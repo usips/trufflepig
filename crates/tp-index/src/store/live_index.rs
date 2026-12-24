@@ -2,16 +2,20 @@
 //! quarantine, and space reclamation after publication. The index is a
 //! rebuildable cache, so another revision or a corrupt file is replaced, never
 //! migrated ([storage contract](../../docs/index-storage-contract.md)).
+mod quarantine;
 mod space_reclamation;
 
 pub(super) use space_reclamation::reclaim_after_publish;
 
 use super::{cache_access, index_deadline, publish, schema};
-use crate::index_error::{IndexContext, IndexError, Result};
+use crate::index_error::{IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 use tp_kernel::path_codec::encode_path;
 use tp_runtime::query_deadline::QueryDeadline;
+
+use quarantine::quarantine_unless_leased;
+pub(super) use quarantine::{quarantine, remove_if_present, try_writer_lease};
 
 pub(super) const INDEX_NAME: &str = "index.sqlite3";
 /// The most recent corrupt index, kept for inspection; each quarantine replaces it.
@@ -176,7 +180,13 @@ fn discard_tables(conn: &Connection) -> Result<()> {
             if stored_revision(conn)? == schema::INDEX_SCHEMA_REVISION {
                 return Ok(());
             }
-            conn.execute_batch("DROP VIEW IF EXISTS occurrence_facts;")?;
+            let views: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type='view'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for name in views {
+                conn.execute_batch(&format!("DROP VIEW \"{}\";", name.replace('"', "\"\"")))?;
+            }
             // Virtual tables first: dropping one removes its shadow tables.
             for virtual_only in [true, false] {
                 for name in table_names(conn, virtual_only)? {
@@ -232,55 +242,6 @@ fn enable_incremental_vacuum(conn: &Connection) -> Result<()> {
 /// Whether SQLite reported the database file corrupt or not a database.
 pub(super) fn is_index_corrupt(error: &IndexError) -> bool {
     error.is_sqlite_corrupt()
-}
-
-/// Quarantines the index when the writer lease is free; false when another writer holds it.
-fn quarantine_unless_leased(cache: &Path) -> Result<bool> {
-    match try_writer_lease(cache)? {
-        Some(_lease) => quarantine(cache).map(|()| true),
-        None => Ok(false),
-    }
-}
-
-/// The writer lease (`index.lock`) when no other writer holds it.
-pub(super) fn try_writer_lease(cache: &Path) -> Result<Option<std::fs::File>> {
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE))
-        .context("open index writer lease")?;
-    match fs2::FileExt::try_lock_exclusive(&lock) {
-        Ok(()) => Ok(Some(lock)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error).context("lock index writer lease"),
-    }
-}
-
-/// Moves the index and its WAL aside as the single retained quarantine and
-/// removes the shared-memory file. The caller holds the writer lease.
-pub(super) fn quarantine(cache: &Path) -> Result<()> {
-    for suffix in ["", "-wal"] {
-        let from = cache.join(format!("{INDEX_NAME}{suffix}"));
-        let to = cache.join(format!("{QUARANTINE_NAME}{suffix}"));
-        match std::fs::rename(&from, &to) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                remove_if_present(&to)?;
-            }
-            Err(error) => return Err(error).context("quarantine corrupt index"),
-        }
-    }
-    remove_if_present(&cache.join(format!("{INDEX_NAME}-shm")))
-}
-
-pub(super) fn remove_if_present(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("remove {}", path.display())),
-    }
 }
 
 /// Whether an integrity check finds the open index damaged.

@@ -1,16 +1,15 @@
 //! Publishes a staged index into the live index in one transaction
 //! ([publication storage](../../docs/index-storage-contract.md#publication-storage)).
-//! An empty live index receives every staged row; otherwise only the rows of
-//! added, removed, and differing files change.
-mod definition_matching;
+//! Only rows of added, removed, and differing files change.
 mod diff_writes;
-mod fact_digest;
 mod observation_journal;
-mod occurrence_interning;
 mod publication_diff;
+mod resolver_rows;
+mod stored_blobs;
 
 pub(super) use observation_journal::{create_journal, observations_since};
 
+use super::interning::prune_interned;
 use super::{Coverage, Publication, regions};
 use crate::index_error::{IndexError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -34,8 +33,8 @@ pub(super) fn publish(
             .to_str()
             .ok_or_else(|| IndexError::msg("non-UTF8 cache directory"))?],
     )?;
-    // The diff deletes children before parents; per-row foreign key probes of
-    // unindexed relationship columns would make each deletion scan the table.
+    // Files are inserted and deleted together with their rows; per-row foreign
+    // key probes would only repeat what the diff already guarantees.
     let result = conn
         .execute_batch("PRAGMA foreign_keys=OFF;")
         .map_err(Into::into)
@@ -56,14 +55,11 @@ fn publish_attached(
 ) -> Result<()> {
     let transaction = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     observation_journal::append_observations(&transaction, publication)?;
-    let live_files: i64 =
-        transaction.query_row("SELECT count(*) FROM main.files", [], |row| row.get(0))?;
-    if live_files == 0 {
-        replace_all(&transaction)?;
+    let diff = publication_diff::plan(&transaction)?;
+    let churn = diff_writes::apply(&transaction, &diff)?;
+    if diff.is_first_load() {
         set_meta(&transaction, "documents_churn", "0")?;
     } else {
-        let diff = publication_diff::plan(&transaction)?;
-        let churn = diff_writes::apply(&transaction, &diff)?;
         compact_documents(&transaction, churn.changed)?;
     }
     transaction
@@ -85,32 +81,8 @@ fn publish_attached(
     Ok(())
 }
 
-/// Copies every staged row, ids included, into an index that holds no files.
-fn replace_all(tx: &Connection) -> Result<()> {
-    tx.execute_batch(
-        "DELETE FROM relationships; DELETE FROM occurrences; DELETE FROM definitions;
-         DELETE FROM documents; DELETE FROM regions; DELETE FROM contents; DELETE FROM extraction_cache;
-         INSERT INTO contents(revision,bytes) SELECT revision,bytes FROM staged.contents;
-         INSERT INTO files(id,path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device)
-             SELECT id,path,revision,language,status,bytes,stat_size,stat_mtime_ns,stat_ctime_ns,stat_inode,stat_device FROM staged.files;
-         INSERT INTO definitions(id,file_id,name,kind,start,end,container)
-             SELECT id,file_id,name,kind,start,end,container FROM staged.definitions;
-         INSERT INTO relationships(source,target,kind,file_id,start,end,provenance)
-             SELECT source,target,kind,file_id,start,end,provenance FROM staged.relationships;
-         INSERT INTO regions(id,file_id,start,end,name,kind)
-             SELECT id,file_id,start,end,name,kind FROM staged.regions;
-         INSERT INTO documents(rowid,name,expanded,body,path)
-             SELECT rowid,name,expanded,body,path FROM staged.documents;
-         INSERT INTO extraction_cache(revision,grammar,version,facts)
-             SELECT revision,grammar,version,facts FROM staged.extraction_cache;
-         DELETE FROM contents WHERE revision NOT IN (SELECT revision FROM files WHERE revision IS NOT NULL);",
-    )?;
-    tx.execute_batch(occurrence_interning::REPLACE_OCCURRENCES)?;
-    Ok(())
-}
-
 /// Bounds FTS5 delete markers to a quarter of the documents, amortizing each
-/// `optimize` and candidate-list prune over the churn that made it necessary.
+/// `optimize` and interned-text prune over the churn that made it necessary.
 fn compact_documents(tx: &Connection, changed: usize) -> Result<()> {
     if changed == 0 {
         return Ok(());
@@ -127,7 +99,7 @@ fn compact_documents(tx: &Connection, changed: usize) -> Result<()> {
     let total: i64 = tx.query_row("SELECT count(*) FROM main.regions", [], |row| row.get(0))?;
     let churn = if churn.saturating_mul(OPTIMIZE_CHURN_DIVISOR) >= total.max(1) {
         tx.execute_batch("INSERT INTO main.documents(documents) VALUES('optimize');")?;
-        occurrence_interning::prune_candidate_sets(tx)?;
+        prune_interned(tx)?;
         0
     } else {
         churn
