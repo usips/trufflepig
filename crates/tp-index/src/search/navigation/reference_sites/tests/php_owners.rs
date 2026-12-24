@@ -1,5 +1,5 @@
 //! PHP `refs A::b`: every use of `b` is listed, omitted, undecided, or shown to be another class's.
-use super::super::{reference_query, references_with_limit};
+use super::super::{reference_query, references, references_with_limit, site_owner::on_php_value};
 use crate::{
     results::{MAX_HITS, omitted_hits},
     search::tests::fixture,
@@ -172,4 +172,76 @@ fn a_type_named_like_a_php_keyword_still_owns_its_calls() {
         undecided: 2,
     };
     assert_tally(&store, "Thing", "ghost", expected, 1);
+}
+
+#[test]
+fn a_call_on_a_value_is_a_candidate_for_its_file_and_undecided_elsewhere() {
+    let (_root, _cache, store) = fixture(&[
+        (
+            "job.php",
+            b"<?php\nclass Job { public function run() {} }\n",
+        ),
+        (
+            "local.php",
+            b"<?php\nclass Local {\n  public function run() {}\n  function again() { $this->run(); }\n}\nfunction drive($job, $class) {\n  $job->run();\n  $class::run();\n}\n",
+        ),
+    ]);
+    // Local declares it and is a candidate for all three calls.
+    let local = Tally {
+        owned: 4,
+        undecided: 0,
+    };
+    assert_tally(&store, "Local", "run", local, 1);
+    // `$this` is a Local, so only the calls on values may be Job's.
+    let job = Tally {
+        owned: 1,
+        undecided: 2,
+    };
+    assert_tally(&store, "Job", "run", job, 2);
+    let set = references(&store, &reference_query("Local::run").unwrap()).unwrap();
+    let resolutions: Vec<_> = set
+        .hits
+        .iter()
+        .map(|hit| (hit.start_line, hit.resolution().unwrap()))
+        .collect();
+    assert_eq!(
+        resolutions,
+        [
+            (3, "resolved"),
+            (4, "candidate"),
+            (7, "candidate"),
+            (8, "candidate")
+        ],
+        "one candidate does not resolve a call"
+    );
+}
+
+#[test]
+fn php_receivers_are_read_from_the_source() {
+    for text in [
+        "$job->",
+        "$job?->",
+        "$this->job->",
+        "make()->",
+        "(new Job)->",
+        "$jobs[0] -> ",
+        "$class::",
+        "make()::",
+        "$not_this->",
+    ] {
+        assert!(on_php_value(text.as_bytes(), text.len()), "{text}");
+    }
+    for text in [
+        "$this->",
+        "$this?->",
+        "$this::",
+        "Job::",
+        "\\App\\Job::",
+        "self::",
+        "parent::",
+        "",
+        "return ",
+    ] {
+        assert!(!on_php_value(text.as_bytes(), text.len()), "{text}");
+    }
 }
