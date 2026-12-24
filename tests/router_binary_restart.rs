@@ -20,6 +20,7 @@ use tp_kernel::request_context::RequestContext;
 use tp_runtime::daemon_transport::daemon_wire_protocol::{self, DaemonReply};
 use tp_runtime::daemon_transport::{request_by, running, stop};
 use tp_runtime::query_deadline::QueryDeadline;
+use tp_test_support::copied_executable::spawn_copied;
 
 const RESTART_EXIT_STATUS: i32 = 75;
 
@@ -94,7 +95,7 @@ impl PrivateRouter {
                 .env("INVOCATION_ID", "router-binary-restart-test");
         }
         let mut router = Self {
-            child: command.spawn().unwrap(),
+            child: spawn_copied(&mut command),
             runtime,
             daemon_cache: directory.join("root-cache"),
         };
