@@ -21,11 +21,11 @@ pub use board_progress::{
 pub use board_records::{
     BoardChange, BoardReceipt, BoardReceiptState, BoardReply, BoardResult, BoardSearchHit,
     BoardSearchReply, BoardSearchSource, ByeOutcome, ByeReply, COAUTHOR_LIMIT, ClaimEndReason,
-    ClaimRecord, CommitClaimBasis, CommitClaimLink, CommitCoauthor, CommitLinkResult,
-    CommitPlanLink, EntryCapabilities, EntryRecord, EntryState, EntryView, EventRecord,
-    FeedbackMetadata, FeedbackRecord, FeedbackVia, GrantRecord, GrantSource, InboxReply, InboxWait,
-    LINK_LIMIT, LinkedCommit, ManualCommitLink, PendingNotice, PendingNoticeKind,
-    PendingNoticeReason, PendingReply, PlanLifecycleState, PlanRecord, PlanView,
+    ClaimRecord, CommitClaimBasis, CommitClaimLink, CommitCoauthor, CommitLinkGaps,
+    CommitLinkResult, CommitPlanLink, EntryCapabilities, EntryRecord, EntryState, EntryView,
+    EventRecord, FeedbackMetadata, FeedbackRecord, FeedbackVia, GrantRecord, GrantSource,
+    InboxReply, InboxWait, LINK_LIMIT, LinkedCommit, ManualCommitLink, PendingNotice,
+    PendingNoticeKind, PendingNoticeReason, PendingReply, PlanLifecycleState, PlanRecord, PlanView,
     ProjectMemberRecord, ProjectRecord, ProposalRecord, RecentCall, RepoRegistration,
     RepoScanTarget, ReviewEvidence, RevisionDiff, RevisionRecord, RevisionSource, SessionRecord,
     TaskRecord, TaskView, WORKER_FILE_LIMIT, WORKER_FILE_PATH_LIMIT, WORKER_REF_LIMIT,
@@ -72,6 +72,12 @@ pub trait BoardBackend: Send {
         request: &BoardRequest,
     ) -> std::result::Result<BoardReply, BoardError>;
     fn max_seq(&self) -> std::result::Result<crate::board_ids::EventSeq, BoardError>;
+    /// Compares listed commits of one repository with the stored links, writing nothing.
+    fn commit_link_gaps(
+        &self,
+        repo_key: &crate::board_ids::RepoKey,
+        commits: &[LinkedCommit],
+    ) -> std::result::Result<CommitLinkGaps, BoardError>;
     fn linked_commit_oids(
         &self,
         repo_key: &crate::board_ids::RepoKey,

@@ -122,55 +122,6 @@ fn unlinked_lookup_filters_by_vendor_and_true_plan_trailer_presence() {
 }
 
 #[test]
-fn capped_scan_links_bounded_records_without_advancing_digest() {
-    let fixture = GitFixture::new();
-    let message = linked_message("bulk linked");
-    let mut stream = Vec::new();
-    for ordinal in 0..=COMMIT_LIMIT {
-        writeln!(
-            stream,
-            "commit refs/heads/main\ncommitter Fixture <fixture@example.test> {} +0000\ndata {}\n{}\n",
-            1_700_000_000 + ordinal,
-            message.len(),
-            message
-        )
-        .unwrap();
-    }
-    let mut child = Command::new("git")
-        .current_dir(&fixture.root)
-        .args(["fast-import", "--quiet"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&stream).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let target = target(&fixture);
-    let mut ingestor = RepoIngestor::default();
-    let mut backend = TestBackend::default();
-    for _ in 0..2 {
-        let report = ingestor
-            .ingest(
-                &mut backend,
-                &actor(),
-                std::slice::from_ref(&target),
-                Duration::from_secs(10),
-            )
-            .unwrap();
-        assert_eq!(report.inserted, COMMIT_LIMIT as u64);
-        assert_eq!(report.errors.len(), 1);
-    }
-    assert_eq!(backend.requests, 2 * COMMIT_LIMIT);
-    assert!(ingestor.completed.is_empty());
-}
-
-#[test]
 fn scan_survives_long_bodies() {
     let fixture = GitFixture::new();
     let body = "lorem ipsum dolor sit amet, consectetur adipiscing elit\n".repeat(100);
@@ -209,12 +160,14 @@ fn scan_survives_long_bodies() {
     let registration = fixture.registration();
     let deadline = Instant::now() + Duration::from_secs(30);
     let tips = commit_scanner::collect_tips(&registration, deadline).unwrap();
-    let scan =
-        commit_scanner::scan_log(&registration, &tips, 1_700_000_000, true, deadline).unwrap();
-    assert!(
-        scan.complete,
-        "a full window of long-body commits must scan completely"
-    );
+    let scan = commit_scanner::list_plan_commits(
+        &registration,
+        &tips,
+        1_700_000_000,
+        LISTING_PAGE,
+        deadline,
+    )
+    .unwrap();
     assert_eq!(scan.records.len(), COMMIT_LIMIT);
 }
 

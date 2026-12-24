@@ -29,7 +29,7 @@ fn grep_budget_exhaustion_warns_instead_of_failing() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let tips = commit_scanner::collect_tips(&registration, deadline).unwrap();
     commit_scanner::expire_next_auxiliary_budget();
-    let scan = commit_scanner::scan_log(&registration, &tips, 1_700_000_000, true, deadline);
+    let scan = commit_scanner::scan_log(&registration, &tips, 1_700_000_000, deadline);
     assert!(
         scan.is_ok(),
         "the successful main scan must survive an exhausted grep budget: {:?}",

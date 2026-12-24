@@ -37,8 +37,9 @@ pub use board_plan_records::{
 };
 pub use board_project_records::{ProjectMemberRecord, ProjectRecord};
 pub use board_repo_records::{
-    COAUTHOR_LIMIT, CommitClaimBasis, CommitClaimLink, CommitCoauthor, CommitLinkResult,
-    CommitPlanLink, LINK_LIMIT, LinkedCommit, RepoRegistration, RepoScanTarget, WORKER_REF_LIMIT,
+    COAUTHOR_LIMIT, CommitClaimBasis, CommitClaimLink, CommitCoauthor, CommitLinkGaps,
+    CommitLinkResult, CommitPlanLink, LINK_LIMIT, LinkedCommit, RepoRegistration, RepoScanTarget,
+    WORKER_REF_LIMIT,
 };
 pub use board_search_records::{BoardSearchHit, BoardSearchReply, BoardSearchSource};
 pub use board_task_records::TaskView;

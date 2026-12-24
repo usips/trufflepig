@@ -233,6 +233,15 @@ impl BoardBackend for BoardHostBackendAccess<'_> {
     fn max_seq(&self) -> std::result::Result<EventSeq, BoardError> {
         self.0.max_seq_by(&self.1).map_err(BoardError::from)
     }
+    fn commit_link_gaps(
+        &self,
+        repo_key: &tp_board_domain::board_ids::RepoKey,
+        commits: &[tp_board_domain::board_protocol::LinkedCommit],
+    ) -> std::result::Result<tp_board_domain::board_protocol::CommitLinkGaps, BoardError> {
+        self.0
+            .commit_link_gaps_by(repo_key, commits, &self.1)
+            .map_err(BoardError::from)
+    }
     fn linked_commit_oids(
         &self,
         repo_key: &tp_board_domain::board_ids::RepoKey,

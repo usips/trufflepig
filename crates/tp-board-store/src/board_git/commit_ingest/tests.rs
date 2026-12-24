@@ -1,5 +1,6 @@
 mod coauthor_records;
 mod commit_records;
+mod link_progress;
 mod linked_warning_cache;
 mod repository_paths;
 mod scan_cache;
@@ -11,7 +12,7 @@ use crate::repo_identity::tests::FixtureRegistration;
 use std::collections::BTreeSet;
 use tp_board_domain::board_ids::EventSeq;
 use tp_board_domain::board_protocol::{
-    BoardError, BoardErrorCode, BoardReply, CommitLinkResult, WorkerAddress,
+    BoardError, BoardErrorCode, BoardReply, CommitLinkGaps, CommitLinkResult, WorkerAddress,
 };
 use tp_kernel::identity::GitOid;
 use tp_kernel::request_context::ActorOrigin;
@@ -21,6 +22,7 @@ use tp_test_support::GitFixture;
 struct TestBackend {
     linked: Vec<LinkedCommit>,
     requests: usize,
+    gap_reads: std::cell::Cell<usize>,
     request_actors: Vec<BoardActor>,
     request_origins: Vec<Option<ActorOrigin>>,
     fail_next_link: bool,
@@ -86,6 +88,37 @@ impl BoardBackend for TestBackend {
     }
     fn max_seq(&self) -> std::result::Result<EventSeq, BoardError> {
         Ok(EventSeq::new(0))
+    }
+    fn commit_link_gaps(
+        &self,
+        repo_key: &RepoKey,
+        commits: &[LinkedCommit],
+    ) -> std::result::Result<CommitLinkGaps, BoardError> {
+        self.gap_reads.set(self.gap_reads.get() + 1);
+        let mut gaps = CommitLinkGaps::default();
+        for commit in commits {
+            let stored = self
+                .linked
+                .iter()
+                .any(|linked| &linked.repo_key == repo_key && linked.oid == commit.oid);
+            let mut known = false;
+            for link in &commit.plans {
+                if self.unknown_plans.contains(&link.plan_id) {
+                    gaps.unknown.unknown_plans.push(link.plan_id);
+                } else {
+                    known = true;
+                }
+            }
+            if known && !stored {
+                gaps.linkable.insert(commit.oid.clone());
+            }
+        }
+        if !commits.is_empty() {
+            gaps.unknown
+                .unknown_workers
+                .clone_from(&self.unknown_workers);
+        }
+        Ok(gaps)
     }
     fn linked_commit_oids(
         &self,
