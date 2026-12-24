@@ -41,21 +41,7 @@ pub fn run_unlinked(child_test: &str) {
         .env(RELEASE, &release)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let spawn_deadline = Instant::now() + Duration::from_secs(1);
-    let mut child = loop {
-        match command.spawn() {
-            Ok(child) => break child,
-            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) => {
-                let remaining = spawn_deadline.saturating_duration_since(Instant::now());
-                assert!(
-                    !remaining.is_zero(),
-                    "copied test executable remained ETXTBSY for 1 second: {error}"
-                );
-                std::thread::sleep(Duration::from_millis(10).min(remaining));
-            }
-            Err(error) => panic!("failed to spawn copied test process: {error}"),
-        }
-    };
+    let mut child = super::copied_executable::spawn_copied(&mut command);
 
     let ready_deadline = Instant::now() + Duration::from_secs(10);
     while !ready.exists() && Instant::now() < ready_deadline && child.try_wait().unwrap().is_none()
