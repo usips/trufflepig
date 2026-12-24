@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use tree_sitter::{Node, ParseOptions, Parser};
@@ -75,7 +76,13 @@ impl AliasSource {
             return parsed;
         }
         let started = Instant::now();
-        let mut cancelled = |_: &tree_sitter::ParseState| started.elapsed() >= MAX_ALIAS_PARSE_TIME;
+        let mut cancelled = |_: &tree_sitter::ParseState| {
+            if started.elapsed() >= MAX_ALIAS_PARSE_TIME {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
         let options = ParseOptions::new().progress_callback(&mut cancelled);
         let tree =
             parser.parse_with_options(&mut |offset, _| &source[offset..], None, Some(options));
@@ -168,10 +175,8 @@ fn collect_xf_hooks(
     let Some(body) = class.child_by_field_name("body") else {
         return;
     };
-    for index in 0..body.named_child_count() {
-        let Some(method) = body.named_child(index) else {
-            continue;
-        };
+    let mut cursor = body.walk();
+    for method in body.named_children(&mut cursor) {
         if method.kind() != "method_declaration" {
             continue;
         }
@@ -194,11 +199,11 @@ fn parse_aliasable_hook(method: Node<'_>, source: &[u8]) -> Option<Vec<Aliasable
     let mut entries =
         Vec::<AliasableNamespace>::with_capacity(array.named_child_count().min(MAX_ALIAS_ENTRIES));
     let mut keyed_positions = std::collections::HashMap::<String, usize>::new();
-    for index in 0..array.named_child_count() {
+    let mut cursor = array.walk();
+    for initializer in array.named_children(&mut cursor) {
         if entries.len() == MAX_ALIAS_ENTRIES {
             return None;
         }
-        let initializer = array.named_child(index)?;
         if initializer.kind() != "array_element_initializer" {
             return None;
         }
@@ -240,11 +245,11 @@ fn parse_aliasable_hook(method: Node<'_>, source: &[u8]) -> Option<Vec<Aliasable
 fn parse_unaliasable_hook(method: Node<'_>, source: &[u8]) -> Option<Vec<String>> {
     let array = literal_return_array(method)?;
     let mut namespaces = Vec::with_capacity(array.named_child_count().min(MAX_ALIAS_ENTRIES));
-    for index in 0..array.named_child_count() {
+    let mut cursor = array.walk();
+    for initializer in array.named_children(&mut cursor) {
         if namespaces.len() == MAX_ALIAS_ENTRIES {
             return None;
         }
-        let initializer = array.named_child(index)?;
         if initializer.kind() != "array_element_initializer" || initializer.named_child_count() != 1
         {
             return None;
@@ -257,8 +262,8 @@ fn parse_unaliasable_hook(method: Node<'_>, source: &[u8]) -> Option<Vec<String>
 fn literal_return_array<'tree>(method: Node<'tree>) -> Option<Node<'tree>> {
     let body = method.child_by_field_name("body")?;
     let mut return_expression = None;
-    for index in 0..body.named_child_count() {
-        let statement = body.named_child(index)?;
+    let mut cursor = body.walk();
+    for statement in body.named_children(&mut cursor) {
         if statement.kind() == "comment" {
             continue;
         }

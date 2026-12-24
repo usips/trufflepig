@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
-use super::super::ancestor_path::SyntaxSite;
+use super::super::ancestor_path::{SyntaxSite, walk_sites};
 use super::super::bindings::text;
 
 pub(super) fn binding_scope(site: &SyntaxSite<'_, '_>, kind: &str) -> Range<usize> {
@@ -112,9 +112,41 @@ pub(super) fn join(parent: Option<&str>, child: &str) -> String {
     }
 }
 
-/// Whether a preprocessor block encloses the site or is the site itself.
-pub(super) fn has_conditional_ancestor(site: &SyntaxSite<'_, '_>) -> bool {
-    std::iter::once(site.node)
-        .chain(site.ancestors())
-        .any(|candidate| candidate.kind().starts_with("preproc_"))
+/// The spans from each outermost `#if` to its `#endif`, in source order. The grammar
+/// puts directives beside the code they guard, not around it. An open span reaches
+/// the end of the file.
+pub(super) fn conditional_spans(root: Node<'_>, source: &[u8]) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    if !source.contains(&b'#') {
+        return spans;
+    }
+    let (mut depth, mut start) = (0_usize, 0);
+    walk_sites(root, |site| {
+        match site.node.kind() {
+            "preproc_if" => {
+                if depth == 0 {
+                    start = site.node.start_byte();
+                }
+                depth += 1;
+            }
+            "preproc_endif" if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    spans.push(start..site.node.end_byte());
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    if depth > 0 {
+        spans.push(start..source.len());
+    }
+    spans
+}
+
+/// Whether one of the sorted `spans` holds `offset`.
+pub(super) fn is_conditional(spans: &[Range<usize>], offset: usize) -> bool {
+    let after = spans.partition_point(|span| span.start <= offset);
+    after > 0 && offset < spans[after - 1].end
 }

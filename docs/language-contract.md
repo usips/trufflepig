@@ -25,7 +25,7 @@ with unresolved references rather than proving new targets.
 Tree-sitter ABI compatibility is a supported range. `Parser` implements `Sync`,
 but parsing mutates it exclusively. Cancellation yields `None`, not an available
 partial tree; reset before the next independent parse.
-[Tree-sitter API](https://docs.rs/tree-sitter/0.25.10/tree_sitter/struct.Parser.html)
+[Tree-sitter API](https://docs.rs/tree-sitter/0.27.3/tree_sitter/struct.Parser.html)
 
 ## Rust
 
@@ -67,9 +67,9 @@ methods, constructors, properties, fields, locals, parameters, and identifier
 occurrences with original-byte spans. Razor `.cshtml` files remain text-searchable
 without C# structural extraction.
 
-The pinned `tree-sitter-c-sharp` 0.23.5 grammar reports `parse_error` on BTCPayServer
-list/slice property patterns such as `[.. { } multis]`; recognized facts remain
-partial and references at those sites remain unresolved.
+The pinned `tree-sitter-c-sharp` 0.25.1 grammar reports `parse_error` where `#if`
+blocks split one declaration, as in RobustToolbox's `GameController.cs`; recognized
+facts remain partial there.
 
 Lexical local and parameter references may resolve only when one visible binding
 is unique. Overloads, members, partial type merges, inheritance, qualified names,

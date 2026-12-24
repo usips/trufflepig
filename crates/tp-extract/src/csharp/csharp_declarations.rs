@@ -9,9 +9,7 @@ use super::super::{
     DefIndex, Definition, DefinitionKind, Extraction, Occurrence, OccurrenceRole, Provenance,
     byte_u32,
 };
-use super::csharp_scopes::{
-    binding_scope, display_name, has_conditional_ancestor, identifier_tokens, join,
-};
+use super::csharp_scopes::{binding_scope, display_name, identifier_tokens, join};
 
 #[derive(Clone, Copy)]
 enum SymbolVisibility {
@@ -250,7 +248,6 @@ fn add_symbol(
     let definition = result.definitions.len();
     let scope = binding_scope(site, kind.as_str());
     let token = name.byte_range();
-    let conditional = has_conditional_ancestor(site);
     let hoisted = !matches!(visibility, SymbolVisibility::LexicalResolvable);
     let resolvable = !matches!(visibility, SymbolVisibility::NonResolvableHoisted);
     bindings.push(Binding {
@@ -258,7 +255,7 @@ fn add_symbol(
         token: token.clone(),
         visible: if hoisted { scope.start } else { token.end },
         scope,
-        resolvable: resolvable && !conditional,
+        resolvable,
         blocks_before: false,
         function_boundary: None,
         namespaces,

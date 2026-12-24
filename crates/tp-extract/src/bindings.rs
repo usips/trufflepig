@@ -204,7 +204,7 @@ fn collect<'tree>(
     let mut static_container: Option<&str> = None;
     // An `impl` header names its items' container (`impl Trait for A`), which
     // `sym:A::b` reads; `extern` block items carry the foreign-item marker `map` omits.
-    if node.kind() == "foreign_mod_item" || is_unsafe_extern_block(node) {
+    if node.kind() == "foreign_mod_item" {
         static_container = Some(super::FOREIGN_ITEM_CONTAINER);
     } else if node.kind() == "impl_item" {
         owned_container = Some(impl_header_container(node, source));
@@ -374,18 +374,6 @@ fn impl_header_container(node: Node<'_>, source: &[u8]) -> String {
     String::from_utf8_lossy(&source[node.start_byte()..header_end])
         .trim()
         .into()
-}
-
-/// Rust 2024 `unsafe extern "C" { .. }` parses in the pinned grammar as an
-/// ERROR ending in `extern_modifier`, followed by a block statement.
-fn is_unsafe_extern_block(node: Node<'_>) -> bool {
-    node.kind() == "expression_statement"
-        && node.prev_named_sibling().is_some_and(|error| {
-            error.is_error()
-                && error
-                    .named_child(error.named_child_count().saturating_sub(1))
-                    .is_some_and(|last| last.kind() == "extern_modifier")
-        })
 }
 
 /// The names one `use` declaration binds.

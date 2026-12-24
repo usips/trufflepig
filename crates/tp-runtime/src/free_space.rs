@@ -22,7 +22,7 @@ mod tests {
 
     #[test]
     fn a_missing_path_is_an_error_and_a_real_one_has_a_size() {
-        assert!(available_space(&std::env::temp_dir()).is_ok());
+        assert!(available_space(tp_test_support::scratch_dir().path()).is_ok());
         let missing = available_space(Path::new("/nonexistent/trufflepig")).unwrap_err();
         assert_eq!(missing.kind(), ErrorKind::NotFound);
     }

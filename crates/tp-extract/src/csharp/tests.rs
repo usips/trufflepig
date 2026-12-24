@@ -9,24 +9,20 @@ fn pinned_grammar_defines_every_reference_kind() {
 }
 
 #[test]
-fn unsupported_list_slice_property_pattern_keeps_references_unresolved() {
+fn list_slice_property_pattern_resolves_only_the_parameter() {
     let source = br#"class PatternProbe {
     static bool Matches(Value value) =>
         value is [Value.CountValue { Count: var cnt }, .. { } multis];
 }"#;
     let extracted = extract(source);
-    assert_eq!(extracted.status, "parse_error");
-    let references: Vec<_> = extracted
+    assert_eq!(extracted.status, "complete");
+    let resolved: Vec<_> = extracted
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.role != "declaration")
+        .filter(|occurrence| occurrence.role != "declaration" && occurrence.target.is_some())
+        .map(|occurrence| occurrence.name.as_ref())
         .collect();
-    assert!(!references.is_empty());
-    assert!(
-        references
-            .iter()
-            .all(|occurrence| occurrence.target.is_none())
-    );
+    assert_eq!(resolved, ["value"]);
 }
 
 #[test]
@@ -230,6 +226,32 @@ fn conditional_definitions_do_not_resolve_outside_preprocessor_branches() {
         .unwrap();
     assert_eq!(reference.target, None);
     assert!(!reference.candidates.is_empty());
+}
+
+#[test]
+fn definitions_after_a_closed_or_nested_preprocessor_branch_follow_the_outer_one() {
+    let source = br#"class C {
+    void Run() {
+#if A
+#if B
+        int inner = 1;
+#endif
+        int outer = 2;
+#else
+        int other = 3;
+#endif
+        int always = 4;
+        inner = outer = other = always = 5;
+    }
+}"#;
+    let extracted = extract(source);
+    let resolved: Vec<_> = extracted
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.role != "declaration" && occurrence.target.is_some())
+        .map(|occurrence| occurrence.name.as_ref())
+        .collect();
+    assert_eq!(resolved, ["always"]);
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod csharp_scopes;
 mod tests;
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use tree_sitter::{Language, ParseOptions, Parser};
@@ -40,7 +41,13 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
         return result;
     }
     let started = Instant::now();
-    let mut cancelled = |_: &tree_sitter::ParseState| started.elapsed() >= budget;
+    let mut cancelled = |_: &tree_sitter::ParseState| {
+        if started.elapsed() >= budget {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
     let options = ParseOptions::new().progress_callback(&mut cancelled);
     let tree = parser.parse_with_options(&mut |offset, _| &source[offset..], None, Some(options));
     let Some(tree) = tree else {
@@ -69,6 +76,10 @@ fn extract_with_deadline(source: &[u8], budget: Duration) -> Extraction {
         &mut declarations,
         &mut owners,
     );
+    let conditional = csharp_scopes::conditional_spans(tree.root_node(), source);
+    for binding in &mut bindings {
+        binding.resolvable &= !csharp_scopes::is_conditional(&conditional, binding.token.start);
+    }
     declarations.sort_by_key(|range| (range.start, range.end));
     let index = super::binding_index::BindingIndex::new(bindings, &result);
     let mut fields = csharp_references::TypeFields::default();
