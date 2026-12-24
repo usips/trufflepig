@@ -1,6 +1,6 @@
 //! Brings the source bytes that resolvers read into a staged build.
 use crate::index_error::Result;
-use crate::store::contents::{ContentReader, insert_content};
+use crate::store::contents::{ContentReader, copy_content};
 use crate::store::module_config::{is_module_config, rojo_project};
 use crate::store::php_resolver::is_php_input;
 use rusqlite::{Connection, OptionalExtension};
@@ -28,7 +28,7 @@ pub(super) fn copy_resolver_sources(conn: &Connection, live: &Connection) -> Res
     }
     let mut published = ContentReader::new(live)?;
     for revision in &wanted {
-        insert_content(&transaction, revision, published.read(revision)?)?;
+        copy_content(&mut published, &transaction, revision)?;
     }
     // The project file's name is itself configuration, copied above.
     if let Some(project) = rojo_project(&transaction)? {
@@ -41,7 +41,7 @@ pub(super) fn copy_resolver_sources(conn: &Connection, live: &Connection) -> Res
             )
             .optional()?;
         if let Some(revision) = revision {
-            insert_content(&transaction, &revision, published.read(&revision)?)?;
+            copy_content(&mut published, &transaction, &revision)?;
         }
     }
     transaction.commit()?;

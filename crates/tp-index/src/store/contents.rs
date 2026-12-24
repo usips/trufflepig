@@ -26,6 +26,37 @@ pub(crate) fn insert_content(conn: &Connection, revision: &str, source: &[u8]) -
     Ok(inserted == 1)
 }
 
+/// Copies `revision` between databases as stored, once its bytes are checked;
+/// a damaged frame is replaced by one from the file on disk.
+pub(super) fn copy_content(
+    source: &mut ContentReader<'_>,
+    target: &Connection,
+    revision: &str,
+) -> Result<()> {
+    source.read(revision)?;
+    if source.recovered {
+        insert_content(target, revision, &source.bytes)?;
+        return Ok(());
+    }
+    let mut select = source
+        .conn
+        .prepare_cached("SELECT length,last_line,bytes FROM contents WHERE revision=?1")?;
+    let mut rows = select.query([revision])?;
+    if let Some(row) = rows.next()? {
+        target
+            .prepare_cached(
+                "INSERT OR IGNORE INTO contents(revision,length,last_line,bytes) VALUES(?1,?2,?3,?4)",
+            )?
+            .execute(params![
+                revision,
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get_ref(2)?.as_blob()?
+            ])?;
+    }
+    Ok(())
+}
+
 /// The number of the last line; a final newline does not start another.
 fn last_line(source: &[u8]) -> i64 {
     let newlines = memchr::memchr_iter(b'\n', source).count() as i64;
@@ -58,6 +89,8 @@ pub(crate) struct ContentReader<'conn> {
     decompressor: zstd::bulk::Decompressor<'static>,
     revision: Option<Box<str>>,
     bytes: Vec<u8>,
+    /// `bytes` came from the file on disk because the stored ones are damaged.
+    recovered: bool,
 }
 
 impl<'conn> ContentReader<'conn> {
@@ -68,6 +101,7 @@ impl<'conn> ContentReader<'conn> {
             decompressor: zstd::bulk::Decompressor::new()?,
             revision: None,
             bytes: Vec::new(),
+            recovered: false,
         })
     }
 
@@ -111,6 +145,7 @@ impl<'conn> ContentReader<'conn> {
         let Some(decompressed) = found else {
             return Ok(false);
         };
+        self.recovered = !decompressed;
         if !decompressed {
             report_damage(self.conn, revision);
             self.bytes = undamaged_source(self.conn, revision)?;

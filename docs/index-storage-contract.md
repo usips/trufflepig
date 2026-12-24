@@ -147,7 +147,7 @@ writer never does: that would refuse readers until it ends. A bounded slice skip
 | --- | --- | --- | --- | --- |
 | Writer | WAL | NORMAL | 8 MiB | none |
 | Reader | WAL (read-only, `query_only`) | n/a | 2 MiB | 256 MiB |
-| Staged build | OFF | OFF | 4 MiB | none |
+| Staged build | OFF | OFF | 16 MiB | none |
 
 `synchronous=NORMAL` can lose the last publication on power loss but never
 corrupts the WAL; the next reconcile republishes it.

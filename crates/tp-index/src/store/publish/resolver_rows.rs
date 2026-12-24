@@ -10,7 +10,7 @@ use crate::store::live_facts::{RelationshipRow, write_relationships};
 use crate::store::scan::write_candidates;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
-use tp_extract::Occurrence;
+use tp_extract::{Occurrence, php_markers};
 
 /// An occurrence whose target, candidates, or provenance a resolver changed.
 #[derive(Debug, Eq, PartialEq)]
@@ -82,9 +82,9 @@ fn staged_relationships(
     file: &StagedFile,
 ) -> Result<Vec<RelationshipRow>> {
     let mut statement = tx.prepare_cached(
-        "SELECT source,target,start,end,kind,provenance FROM staged.relationships WHERE file_id=?1",
+        "SELECT source,target,start,end,kind,provenance FROM staged.relationships WHERE file_id=?1 AND kind<>?2",
     )?;
-    let mut rows = statement.query([file.id])?;
+    let mut rows = statement.query(params![file.id, php_markers::MARKER_KIND])?;
     let mut wanted = Vec::new();
     while let Some(row) = rows.next()? {
         let mut relationship = RelationshipRow::from_row(row)?;
