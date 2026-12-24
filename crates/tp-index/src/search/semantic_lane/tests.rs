@@ -1,4 +1,6 @@
 #[cfg(feature = "semantic")]
+mod scan_budget;
+#[cfg(feature = "semantic")]
 use crate::{
     search::{self, Query},
     store::Store,

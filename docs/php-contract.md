@@ -119,7 +119,8 @@ runtime class definitions do not become source declarations.
 
 The three parent-link kinds remain candidate evidence; naming a target class
 does not establish the exact runtime chain. `inheritance_issue` reports
-incomplete evidence, not an alternative parent. Expansion is bounded to 64
+incomplete evidence, not an alternative parent. Any PHP candidate list cut at its limit ends its occurrence's
+provenance with `php_candidates_truncated`. Expansion is bounded to 64
 classes per chain including the base, 64 parent-call candidates, and 64 visited
 classes per traversal including the caller. A 200,000-item derived-stage budget
 covers bounded preparation and publication and is charged before retaining

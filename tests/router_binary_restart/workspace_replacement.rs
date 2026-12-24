@@ -387,5 +387,13 @@ fn current_router_recovers_indexed_worktree_refs_from_a_replaced_coordinator() {
     assert_eq!(page["hits"][0]["member"], "decoy", "{page}");
     assert_eq!(page["hits"][0]["name"], "background_tile_decoy", "{page}");
     decoy.assert_stopped("member daemon");
-    assert!(running(&decoy_cache), "the successor member daemon answers");
+    // The published index answered while the successor was still starting.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !running(&decoy_cache) {
+        assert!(
+            Instant::now() < deadline,
+            "the member daemon has no successor"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

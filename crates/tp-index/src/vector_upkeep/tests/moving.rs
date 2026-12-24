@@ -89,3 +89,19 @@ fn a_cache_that_cannot_be_moved_is_reported_and_kept() {
     let kept = fs::read(checkouts.cache("lane").join(LEGACY_DATABASE)).unwrap();
     assert_eq!(kept, garbage);
 }
+
+#[test]
+fn a_running_move_is_visible_from_every_checkout() {
+    let checkouts = Checkouts::new();
+    checkouts.index("main");
+    checkouts.index("lane");
+    let moving = |name| is_moving(&checkouts.root(name), &checkouts.cache(name));
+    assert!(!moving("main"), "a store without imports");
+    write_legacy(&checkouts.cache("main"), &["fn shared() {}\n"]);
+    checkouts.upkeep(0);
+    assert!(!moving("main") && !moving("lane"));
+    let import = FileLock::exclusive(&checkouts.location().directory().join(IMPORT_LOCK)).unwrap();
+    assert!(moving("main") && moving("lane"));
+    drop(import);
+    assert!(!moving("lane"));
+}

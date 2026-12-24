@@ -6,6 +6,7 @@
 //! Seeding never writes to stdout or stderr: each attempt that does work is
 //! recorded in `<worktree cache>/seed-outcome.json` ([`read_seed_outcome`]).
 
+use super::live_index::WriterLease;
 use super::{live_index, schema};
 use crate::index_error::{IndexContext, IndexError, Result};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -470,7 +471,7 @@ fn seedable_fact_bytes(source: &Path, deadline: &QueryDeadline) -> Result<Option
 }
 
 /// Same lease as `Store::index`, so a racing daemon's first scan waits for the seed.
-fn lock_index_writer(worktree_cache: &Path) -> std::io::Result<File> {
+fn lock_index_writer(worktree_cache: &Path) -> std::io::Result<WriterLease> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -478,7 +479,7 @@ fn lock_index_writer(worktree_cache: &Path) -> std::io::Result<File> {
         .write(true)
         .open(worktree_cache.join(super::index_checkpoint::WRITER_LEASE_FILE))?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
-    Ok(lock)
+    Ok(WriterLease::locked(lock))
 }
 
 /// Builds the staged index from meta and the member's extraction facts.

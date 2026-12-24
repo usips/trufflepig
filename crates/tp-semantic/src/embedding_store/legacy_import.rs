@@ -1,6 +1,6 @@
 //! Moves the vectors of a per-root `embeddings.sqlite` into the store, because
 //! computing them again takes GPU hours.
-use super::{BATCH_ROWS, EmbeddingStore, VectorRow, store_file::keep};
+use super::{EmbeddingStore, VectorRow, store_file::keep};
 use crate::{
     DIMENSIONS, INPUT_VERSION, MODEL_REVISION,
     content_identity::{ContentKey, MODEL_MANIFEST, NORMALIZATION},
@@ -13,6 +13,11 @@ use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 pub const LEGACY_DATABASE: &str = "embeddings.sqlite";
 const LEGACY_SCHEMA_VERSION: i64 = 2;
+/// Rows per transaction, about 13 MB. Keys are random, so each transaction rewrites
+/// most of the key index: small batches write several times the size of the vectors.
+const MOVE_ROWS: usize = 4096;
+/// Holds one transaction, which would otherwise spill to the log and be written twice.
+const MOVE_CACHE: &str = "PRAGMA cache_size=-32768;";
 
 /// What became of one per-root vector cache.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,20 +53,25 @@ impl EmbeddingStore {
         {
             return Ok(kept.map_or(LegacyImport::Moved { added: 0 }, LegacyImport::Kept));
         }
-        // The caller deletes the source afterwards, so commits must reach the disk.
-        self.db.execute_batch("PRAGMA synchronous=FULL;")?;
+        self.db.execute_batch(MOVE_CACHE)?;
         let imported = self.copy_legacy(&path);
-        self.db.execute_batch("PRAGMA synchronous=NORMAL;")?;
+        self.db.execute_batch(super::store_file::WRITER_CACHE)?;
         let imported = imported?;
         if imported != LegacyImport::Absent {
             let kept = match &imported {
                 LegacyImport::Kept(reason) => Some(reason.as_str()),
                 _ => None,
             };
-            self.db.execute(
+            // The caller deletes the source afterwards. Syncing the log with this commit
+            // makes every earlier one durable too, without a sync for each batch, which
+            // would slow every other reader of the disk.
+            self.db.execute_batch("PRAGMA synchronous=FULL;")?;
+            let recorded = self.db.execute(
                 "INSERT OR REPLACE INTO imports VALUES(?1,?2,?3)",
                 params![source, stamp, kept],
-            )?;
+            );
+            self.db.execute_batch("PRAGMA synchronous=NORMAL;")?;
+            recorded?;
         }
         Ok(imported)
     }
@@ -167,14 +177,14 @@ fn read_batch(source: &Connection, after: i64) -> Result<(Vec<VectorRow>, Option
     )?;
     let mut rows = statement.query(params![
         after,
-        BATCH_ROWS as i64,
+        MOVE_ROWS as i64,
         MODEL_REVISION,
         INPUT_VERSION,
         DIMENSIONS as i64,
         NORMALIZATION,
         format!("{:x}", Sha256::digest(MODEL_MANIFEST)),
     ])?;
-    let mut batch = Vec::with_capacity(BATCH_ROWS);
+    let mut batch = Vec::with_capacity(MOVE_ROWS);
     let mut last = None;
     while let Some(row) = rows.next()? {
         last = Some(row.get(0)?);

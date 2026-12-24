@@ -148,6 +148,19 @@ pub fn needs_full_build(cache: &Path) -> bool {
     examined.unwrap_or_else(|error| is_index_warming(&error))
 }
 
+/// Whether a process holds the writer lease of `cache`. The answer may be old by
+/// the time it is used, so it only advises. A lease that cannot be examined
+/// answers false, and the pass itself reports why.
+pub fn is_index_writer_active(cache: &Path) -> bool {
+    let lease = std::fs::OpenOptions::new()
+        .write(true)
+        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE));
+    lease.is_ok_and(|lease| {
+        fs2::FileExt::try_lock_exclusive(&lease)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+    })
+}
+
 /// [`Store::open_read`]'s unpublished-index answer.
 fn index_warming() -> tp_kernel::coded_error::CodedError {
     coded!(IndexWarming, "initial index is not published")

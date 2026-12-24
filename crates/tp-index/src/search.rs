@@ -338,6 +338,7 @@ pub fn search_prepared(
             &mut hits,
             &mut coverage,
             trace,
+            &semantic_lane::scan_deadline(deadline),
         )?;
     }
     #[cfg(not(feature = "semantic"))]

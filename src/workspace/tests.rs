@@ -19,7 +19,7 @@ fn source_text(value: &Value) -> String {
 
 #[test]
 fn default_budget_has_fair_order_and_complete_member_provenance() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let budget = OutputBudget::new(600).unwrap();
     let output = fixture
         .run("pack", &["search", "sym:SharedThing", "ws:all"])
@@ -56,7 +56,7 @@ fn default_budget_has_fair_order_and_complete_member_provenance() {
 
 #[test]
 fn unselected_queries_search_home_and_widen_without_home_hits() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let home = fixture.json("engine", &["search", "sym:SharedThing"]);
     let members: Vec<_> = home["hits"]
         .as_array()
@@ -125,7 +125,7 @@ fn duplicate_paths_route_show_and_context_to_the_recorded_member() {
 
 #[test]
 fn pagination_keeps_original_order_when_the_home_member_changes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let first = fixture.json(
         "upstream",
         &["--limit", "1", "search", "sym:SharedThing", "ws:all"],
@@ -147,7 +147,7 @@ fn pagination_keeps_original_order_when_the_home_member_changes() {
 
 #[test]
 fn explicit_scopes_limit_members_and_unavailable_members_remain_visible() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let scoped = fixture.json("engine", &["search", "sym:SharedThing", "in:upstream"]);
     assert_eq!(scoped["hits"].as_array().unwrap().len(), 1);
     assert_eq!(scoped["hits"][0]["member"], "upstream");
@@ -249,83 +249,78 @@ fn expired_query_deadline_answers_timed_out() {
     );
 }
 
-#[test]
-fn member_slices_end_before_the_original_budget_and_later_members_get_the_remainder() {
-    let fixture = Fixture::new();
-    let mut selected_caches = Vec::with_capacity(3);
-    let mut _writer_leases = Vec::with_capacity(3);
-    for member in ["engine", "pack", "upstream"] {
-        let root = fixture.root.path().join(member);
-        let cache = super::hashed_member_cache(&root, Some(fixture.cache.path())).unwrap();
-        fs::create_dir_all(&cache).unwrap();
-        let lease = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(cache.join("index.lock"))
-            .unwrap();
-        fs2::FileExt::lock_exclusive(&lease).unwrap();
-        selected_caches.push((root, cache));
-        _writer_leases.push(lease);
-    }
+/// Holds `member`'s writer lease, as another process indexing it would.
+fn hold_writer(fixture: &Fixture, member: &str) -> fs::File {
+    let cache = fixture.member_cache(member);
+    fs::create_dir_all(&cache).unwrap();
+    let lease = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(cache.join("index.lock"))
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lease).unwrap();
+    lease
+}
 
-    // Each member's slice is capped at the original deadline minus 250 ms of headroom,
-    // so the first member takes the remainder and later members get little or none.
-    let budget = std::time::Duration::from_millis(750);
-    let mut started = None;
-    let mut original_deadline = None;
+#[test]
+fn a_budget_within_the_reserve_starts_no_member_maintenance() {
+    let fixture = Fixture::new();
+    // Free members would each publish an index if any slice were left to them.
     let error = search_all_with_deadline(&fixture, || {
-        let deadline = tp_runtime::query_deadline::QueryDeadline::after(budget);
-        started = Some(std::time::Instant::now());
-        original_deadline = Some(deadline.clone());
-        deadline
+        tp_runtime::query_deadline::QueryDeadline::after(std::time::Duration::from_millis(200))
     })
     .unwrap_err();
-    let elapsed = started.expect("deadline factory ran").elapsed();
-    let original_deadline = original_deadline.expect("original deadline was captured");
-    // Under load the first member's slice can expire before it answers, which reports
-    // `timed_out` instead of `workspace_unavailable`.
-    let unavailable = error.to_string()
-        == "workspace_unavailable: no selected member has an available published index; inspect ws status or use --no-daemon";
     assert!(
-        unavailable || tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
+        error.to_string().starts_with("workspace_unavailable: ")
+            || tp_kernel::coded_error::ErrorCode::TimedOut.is_code_of(&error),
         "{error:#}"
     );
-    assert!(
-        !original_deadline.expired(),
-        "member warming leaves the original response headroom: {error:#}"
-    );
-    assert!(
-        elapsed < budget,
-        "member slices end before the original budget: {elapsed:?} vs {budget:?}"
-    );
-
-    for (index, (root, cache)) in selected_caches.iter().enumerate() {
-        let database = cache.join("index.sqlite3");
-        if index == 0 {
-            assert!(
-                !unavailable || database.is_file(),
-                "first member setup ran: {database:?}"
-            );
-        } else {
-            assert!(
-                !database.exists(),
-                "later member got a renewed slice: {database:?}"
-            );
-        }
-        let error = Store::open_read(
-            root,
-            cache,
-            tp_runtime::query_deadline::QueryDeadline::after(std::time::Duration::from_millis(100)),
-        )
-        .err()
-        .expect("every writer-locked member remains unpublished");
+    for member in ["engine", "pack", "upstream"] {
         assert!(
-            tp_index::store::is_index_warming(&error),
-            "published read remains warming for {root:?}: {error:#}"
+            !fixture.member_cache(member).join("index.sqlite3").exists(),
+            "{member} got a renewed slice"
         );
     }
+}
+
+#[test]
+fn a_member_whose_writer_is_held_costs_the_others_no_answers() {
+    let fixture = Fixture::new();
+    Store::open(
+        &fixture.root.path().join("pack"),
+        &fixture.member_cache("pack"),
+    )
+    .unwrap()
+    .index()
+    .unwrap();
+    // The first member waits for its writer until its slice ends.
+    let _writer = hold_writer(&fixture, "engine");
+    let deadline =
+        tp_runtime::query_deadline::QueryDeadline::after(std::time::Duration::from_secs(60));
+    let page = search_all_with_deadline(&fixture, || deadline.clone()).unwrap();
+    assert!(!deadline.expired(), "the slice ends before the budget");
+    let page: Value = serde_json::from_str(&page).unwrap();
+    let state = |member: &str| {
+        page["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["member"] == member)
+            .map(|row| row["state"].clone())
+            .unwrap()
+    };
+    assert_eq!(state("engine"), "warming", "{page}");
+    assert_eq!(state("pack"), "searched", "{page}");
+    assert!(
+        page["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["member"] == "pack" && hit["name"] == "SharedThing"),
+        "{page}"
+    );
 }
 
 #[test]
@@ -501,7 +496,7 @@ fn selector_only_queries_and_cache_root_boundaries_are_safe() -> anyhow::Result<
 
 #[test]
 fn lines_format_prefixes_member_and_summarizes_coverage() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::published();
     let output = fixture
         .run(
             "pack",
@@ -709,7 +704,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
         "pub fn run_here() {}\nfn call() { run_here(); }\n",
     )
     .unwrap();
-    // `--no-daemon` `show` reads the published index, which `refs` builds first.
+    fixture.publish(&["engine"]);
     let refs = fixture
         .run(
             "engine",
@@ -770,6 +765,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
         "pub fn packed() {}\n",
     )
     .unwrap();
+    fixture.publish(&["pack", "upstream"]);
     let widened = fixture
         .run("engine", &["--format", "lines", "map", "only_pack.rs"])
         .unwrap();
@@ -777,6 +773,7 @@ fn member_navigation_reads_every_word_and_ranks_from_the_invocation_directory() 
     assert!(widened.contains("engine complete"), "{widened}");
     assert!(widened.contains("no home hits"), "{widened}");
     fs::write(engine.join("no_items.rs"), "// no outline items\n").unwrap();
+    fixture.publish(&["engine"]);
     let empty = fixture
         .run("engine", &["--format", "lines", "map", "no_items.rs"])
         .unwrap();

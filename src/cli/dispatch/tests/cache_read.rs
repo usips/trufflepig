@@ -86,7 +86,11 @@ fn actual_no_daemon_read_serves_published_hits_while_another_writer_holds_lease(
         &no_daemon_search(root.path(), cache.path(), "sym:published_hit"),
         false,
     )?;
-    assert!(started.elapsed() < Duration::from_secs(1), "{output}");
+    // Waiting for the held lease would spend the whole maintenance slice.
+    assert!(
+        started.elapsed() < tp_index::store::INLINE_MAINTENANCE_MAX,
+        "{output}"
+    );
     let response: serde_json::Value = serde_json::from_str(&output)?;
     assert_eq!(
         response["hits"].as_array().map(Vec::len),

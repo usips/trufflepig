@@ -81,6 +81,9 @@ pub trait DaemonHandler: Send + Sync + 'static {
     fn reconcile(&self) -> Result<()> {
         Ok(())
     }
+    /// The maintenance thread is done, so `reconcile` will not run again. The
+    /// process may still answer accepted requests for a while.
+    fn maintenance_ended(&self) {}
     /// Periodic maintenance on the maintenance thread.
     fn idle(&self) {}
     /// Checked after each `idle`: an error stops the server, which drains
@@ -242,6 +245,7 @@ pub(super) fn serve<H: DaemonHandler>(
             .name(format!("{}-reconciler", profile.name))
             .spawn(move || {
                 reconciler::run(maintenance, &handler, &admission, &state);
+                handler.maintenance_ended();
                 drop(finished);
             })?;
     }

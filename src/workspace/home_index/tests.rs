@@ -580,8 +580,7 @@ fn parent_view_handles_survive_worktree_publication() {
 #[test]
 fn warming_or_unavailable_home_never_widens() {
     let fixture = Fixture::git_backed();
-    fixture.json("engine", &["search", "sym:SharedThing", "in:pack"]);
-    fixture.json("engine", &["search", "sym:SharedThing", "in:upstream"]);
+    fixture.publish(&["pack", "upstream"]);
     let elsewhere = tp_test_support::scratch_dir();
     let worktree = fixture.worktree("engine", &elsewhere.path().join("wt-l2"));
     let text = search_without_waiting(
@@ -712,7 +711,7 @@ fn unextractable_worktree_file_falls_back_to_unverified_parent_bytes() {
 #[test]
 fn hash_check_catches_changes_git_divergence_misses() {
     let fixture = Fixture::git_backed();
-    fixture.json("engine", &["search", "sym:SharedThing", "ws:all"]);
+    fixture.publish(&["engine", "pack", "upstream"]);
     // The parent index lags its HEAD: lines move in a commit it has not indexed.
     let engine = fixture.root.path().join("engine");
     fs::write(

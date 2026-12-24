@@ -2,7 +2,10 @@
 //! the publication, else stage the current files into a disposable database,
 //! resolve, and publish the difference into the live index
 //! ([coherent publication](../../docs/index-contract.md#coherent-publication)).
+mod change_check;
+
 use super::index_checkpoint::IndexCheckpoint;
+use super::live_index::WriterLease;
 use super::published_contract::{regions_current, rows_current};
 use super::staged_build::open_staged;
 use super::{
@@ -10,21 +13,24 @@ use super::{
     publish, republish_request, scan, schema,
 };
 use crate::index_error::{IndexContext, IndexError, Result};
+use change_check::{ObservedTree, PreparationNeed};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeSet;
+use std::time::Instant;
 use tp_kernel::{coded_error::ErrorChain, path_codec::encode_path};
 use tp_runtime::query_deadline::QueryDeadline;
 
 impl Store {
-    /// Stages and publishes while `_writer_lock` holds the writer lease. A
+    /// Stages and publishes while `writer_lock` holds the writer lease. A
     /// corrupt live index found by an unbounded pass is quarantined and
     /// recreated; the next pass rebuilds it.
     pub(super) fn index_leased(
         &mut self,
-        _writer_lock: std::fs::File,
+        writer_lock: std::fs::File,
         resolve_staged: impl FnOnce(&mut Connection) -> Result<()>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
+        let _lease = WriterLease::locked(writer_lock);
         let damaged = republish_request::take_damaged(&self.cache);
         let result = self.index_pass(resolve_staged, &damaged, deadline);
         if !matches!(result, Ok(Some(_))) {
@@ -57,8 +63,21 @@ impl Store {
         damaged: &BTreeSet<String>,
         deadline: Option<&QueryDeadline>,
     ) -> Result<Option<Coverage>> {
+        let slice_started = Instant::now();
+        let observed = match deadline {
+            Some(deadline) if !index_checkpoint::has_retained_stage(&self.cache) => {
+                match self.observe_before_preparing(damaged, deadline)? {
+                    PreparationNeed::Unchanged(coverage) => return Ok(Some(coverage)),
+                    PreparationNeed::Changed(observed) => Some(*observed),
+                }
+            }
+            _ => None,
+        };
         let mut checkpoint =
             IndexCheckpoint::open(&self.conn, &self.index_root, &self.cache, deadline)?;
+        if let Some(deadline) = deadline {
+            checkpoint.count_slice_from(slice_started, deadline);
+        }
         index_checkpoint::cleanup_stale_stages(&self.cache, deadline)
             .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
         if deadline.is_some() && checkpoint.maintenance_required() {
@@ -70,15 +89,15 @@ impl Store {
         if deadline.is_none() {
             super::region_keys::refresh(&self.conn)?;
         }
-        let capture_started_ms = publish::timestamp_ms()?;
-        let observation = scan::TreeObservation::observe(
-            &self.conn,
-            &self.index_root,
-            &self.cache,
-            damaged,
-            deadline,
-        )
-        .map_err(|error| interrupted(&mut checkpoint, deadline, error))?;
+        let ObservedTree {
+            capture_started_ms,
+            observation,
+        } = match observed {
+            Some(observed) => observed,
+            None => self
+                .observe_tree(damaged, deadline)
+                .map_err(|error| interrupted(&mut checkpoint, deadline, error))?,
+        };
         if let Some((coverage, scan_fingerprint)) = observation.unchanged_tally()
             && self
                 .is_unchanged_and_refresh(&scan_fingerprint, &coverage, &observation.stat_refresh())
@@ -199,38 +218,6 @@ impl Store {
         checkpoint
             .mark_complete()
             .context("index published; clearing its preparation failed")
-    }
-
-    fn is_unchanged_and_refresh(
-        &self,
-        scan_fingerprint: &str,
-        coverage: &Coverage,
-        stat_refresh: &scan::StatRefresh,
-    ) -> Result<bool> {
-        let fingerprint =
-            scan::resolved_fingerprint(scan_fingerprint, php_resolver::SHARED_RESOLVER_REVISION);
-        let unchanged = self.publication_unchanged(&fingerprint, coverage)?;
-        if unchanged {
-            stat_refresh.apply(&self.conn)?;
-        }
-        Ok(unchanged)
-    }
-
-    /// Whether the published index already matches this scan.
-    fn publication_unchanged(&self, fingerprint: &str, coverage: &Coverage) -> Result<bool> {
-        let previous: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM meta WHERE key='fingerprint'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if previous.as_deref() != Some(fingerprint) {
-            return Ok(false);
-        }
-        Ok(self.coverage()?.walk_failures == coverage.walk_failures
-            && self.publication()?.is_some())
     }
 
     fn published_state(&self) -> Result<scan::PublishedState> {
