@@ -7,19 +7,25 @@ use tp_runtime::query_deadline::QueryDeadline;
 pub(super) const SQLITE_PROGRESS_STEPS: i32 = 4_096;
 pub(super) const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const SQLITE_DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
-const INLINE_MAINTENANCE_MAX: Duration = Duration::from_secs(2);
+/// Longest maintenance slice one inline read spends; a read that waits for a held
+/// writer lease lasts at least this long.
+pub const INLINE_MAINTENANCE_MAX: Duration = Duration::from_secs(2);
 const INLINE_MAINTENANCE_RESERVE: Duration = Duration::from_millis(250);
 
 pub(super) fn inline_maintenance_eligibility() -> Duration {
     INLINE_MAINTENANCE_MAX.saturating_sub(INLINE_MAINTENANCE_RESERVE)
 }
 
+/// The next member's maintenance slice within what `deadline` has left.
 pub fn inline_maintenance_deadline(deadline: &QueryDeadline) -> QueryDeadline {
-    let remaining = deadline
-        .remaining()
+    deadline.capped(inline_slice(deadline.remaining()))
+}
+
+/// Every slice leaves [`INLINE_MAINTENANCE_RESERVE`] of the original budget.
+fn inline_slice(remaining: Duration) -> Duration {
+    remaining
         .saturating_sub(INLINE_MAINTENANCE_RESERVE)
-        .min(INLINE_MAINTENANCE_MAX);
-    deadline.capped(remaining)
+        .min(INLINE_MAINTENANCE_MAX)
 }
 
 pub(super) fn check(deadline: &QueryDeadline) -> Result<()> {
@@ -73,4 +79,27 @@ pub(super) fn classify(deadline: &QueryDeadline, error: IndexError) -> IndexErro
 
 pub(super) fn is_deadline_interruption(error: &IndexError) -> bool {
     ErrorCode::TimedOut.is_anywhere_in_failure(error) || error.is_sqlite_interrupted()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slices_share_the_original_budget_and_never_renew_it() {
+        let ms = Duration::from_millis;
+        for (budget, slices) in [
+            (ms(750), [ms(500), Duration::ZERO, Duration::ZERO]),
+            (ms(5_000), [ms(2_000), ms(2_000), ms(750)]),
+            (ms(20_000), [ms(2_000); 3]),
+            (ms(250), [Duration::ZERO; 3]),
+        ] {
+            let mut remaining = budget;
+            for slice in slices {
+                assert_eq!(inline_slice(remaining), slice, "{budget:?} {remaining:?}");
+                remaining -= slice;
+                assert!(remaining >= INLINE_MAINTENANCE_RESERVE, "{budget:?}");
+            }
+        }
+    }
 }

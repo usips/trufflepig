@@ -42,7 +42,7 @@ fn publish_member_index(fixture: &SeedMemoFixture) {
         .unwrap();
 }
 
-fn hold_writer_lease(cache: &std::path::Path) -> std::fs::File {
+fn hold_writer_lease(cache: &std::path::Path) -> WriterLease {
     fs::create_dir_all(cache).unwrap();
     let lock = OpenOptions::new()
         .create(true)
@@ -52,7 +52,7 @@ fn hold_writer_lease(cache: &std::path::Path) -> std::fs::File {
         .open(cache.join("index.lock"))
         .unwrap();
     lock.lock_exclusive().unwrap();
-    lock
+    WriterLease::locked(lock)
 }
 
 fn query_seed(fixture: &SeedMemoFixture) -> SeedOutcome {

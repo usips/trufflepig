@@ -67,7 +67,7 @@ use tp_kernel::identity::ContentRevision;
 use tp_runtime::query_deadline::QueryDeadline;
 pub use worktree_seed_source::linked_worktree_main_checkout;
 
-pub use index_deadline::inline_maintenance_deadline;
+pub use index_deadline::{INLINE_MAINTENANCE_MAX, inline_maintenance_deadline};
 
 const INDEX_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
