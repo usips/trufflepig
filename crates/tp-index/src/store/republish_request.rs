@@ -1,5 +1,6 @@
-//! A marker in the index cache by which a reader that found the index behind
-//! the working tree asks the serving daemon to reconcile without pacing.
+//! A marker in the index cache by which a reader that found the index missing or
+//! behind the working tree asks the serving daemon to reconcile without pacing
+//! and ahead of daemons nobody waits for.
 use std::{fs, path::Path};
 
 const REPUBLISH_MARKER: &str = "republish-requested";

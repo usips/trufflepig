@@ -351,6 +351,9 @@ pub(super) fn run<H: DaemonHandler>(
     };
     // The initial scan runs at normal priority: it is what a fresh root's first
     // queries wait for. Later reconciles yield to interactive work.
+    if !wait_to_reconcile(&maintenance, handler, state) {
+        return;
+    }
     let Some(initial) = survive(state, || handler.reconcile()) else {
         return;
     };
@@ -384,7 +387,12 @@ pub(super) fn run<H: DaemonHandler>(
         if tp_index::store::take_republish_request(&maintenance.cache) {
             schedule.republish_requested(Instant::now());
         }
-        if schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel)) {
+        // A refused pass stays due, so asking again needs no new event.
+        let due = schedule.due(Instant::now(), dirty.swap(false, Ordering::AcqRel));
+        let Some(start) = survive(state, || due && handler.may_reconcile()) else {
+            return;
+        };
+        if start {
             if maintenance.watching && !maintenance.root.is_dir() {
                 eprintln!(
                     "trufflepig: root {} is gone; daemon exiting",
@@ -439,6 +447,27 @@ pub(super) fn run<H: DaemonHandler>(
             None => state.wake.wait_maintenance(idle_wait),
         }
     }
+}
+
+/// Waits until the handler may run its first reconcile; false when the server
+/// stops or a watched root disappears first.
+fn wait_to_reconcile<H: DaemonHandler>(
+    maintenance: &Maintenance,
+    handler: &Arc<H>,
+    state: &ServerState,
+) -> bool {
+    while !state.stopping() {
+        if maintenance.watching && !maintenance.root.is_dir() {
+            state.stop();
+            return false;
+        }
+        match survive(state, || handler.may_reconcile()) {
+            None => return false,
+            Some(true) => return true,
+            Some(false) => std::thread::sleep(PACED_WAIT),
+        }
+    }
+    false
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]

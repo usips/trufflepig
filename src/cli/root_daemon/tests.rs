@@ -1,3 +1,4 @@
+use super::build_slots::tests::eventually;
 use super::*;
 use crate::cli_errors::{ErrorCodeExt, is_index_warming};
 use tp_index::store::Store;
@@ -67,6 +68,47 @@ fn root_daemon_answers_index_warming_until_the_first_publication() {
         serde_json::from_str(&ask(&daemon, &root, &cache, &["search", "sym:warmed"]).unwrap())
             .unwrap();
     assert_eq!(found["hits"][0]["name"], "warmed", "{found}");
+}
+
+#[test]
+fn a_first_build_waits_for_a_slot_and_an_incremental_pass_does_not() {
+    let root = tp_test_support::scratch_dir();
+    let base = tp_test_support::scratch_dir();
+    let cache = base.path().join("cache");
+    std::fs::create_dir(&cache).unwrap();
+    std::fs::write(root.path().join("lib.rs"), "pub fn queued() {}\n").unwrap();
+    let options = parse(&["--diagnostics".to_owned(), "off".to_owned()]).unwrap();
+    let mut daemon = RootDaemon::open(root.path(), &cache, &options);
+    daemon.build = Some(Mutex::new(BuildQueue::new(base.path())));
+    let (root, cache) = (
+        root.path().canonicalize().unwrap(),
+        cache.canonicalize().unwrap(),
+    );
+    let builders = || [(); 2].map(|()| eventually(|| BuildSlots::new(base.path()).try_take(false)));
+
+    let others = builders();
+    assert!(!daemon.may_reconcile());
+    let error = ask(&daemon, &root, &cache, &["search", "sym:queued"]).unwrap_err();
+    assert!(is_index_warming(&error), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("waiting for another index build"),
+        "{error:#}"
+    );
+    ask(&daemon, &root, &cache, &["show", "lib.rs"]).unwrap();
+    assert!(!daemon.may_reconcile());
+    drop(others);
+    assert!(
+        BuildSlots::new(base.path()).try_take(false).is_none(),
+        "the search put this daemon ahead of background builds"
+    );
+
+    eventually(|| daemon.may_reconcile().then_some(()));
+    daemon.reconcile().unwrap();
+    let _others = builders();
+    std::fs::write(root.join("lib.rs"), "pub fn edited() {}\n").unwrap();
+    assert!(daemon.may_reconcile(), "an incremental pass needs no slot");
+    daemon.reconcile().unwrap();
+    ask(&daemon, &root, &cache, &["search", "sym:edited"]).unwrap();
 }
 
 #[test]
