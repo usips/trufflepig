@@ -1,5 +1,5 @@
 # Exact pinned stable toolchain for this workspace (rust-standards §Toolchain).
-# Bump in one dedicated commit alongside CI.
+# Bump in one dedicated commit.
 [toolchain]
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]
