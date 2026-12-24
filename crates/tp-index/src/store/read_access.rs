@@ -152,13 +152,7 @@ pub fn needs_full_build(cache: &Path) -> bool {
 /// the time it is used, so it only advises. A lease that cannot be examined
 /// answers false, and the pass itself reports why.
 pub fn is_index_writer_active(cache: &Path) -> bool {
-    let lease = std::fs::OpenOptions::new()
-        .write(true)
-        .open(cache.join(super::index_checkpoint::WRITER_LEASE_FILE));
-    lease.is_ok_and(|lease| {
-        fs2::FileExt::try_lock_exclusive(&lease)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
-    })
+    super::live_index::try_writer_lease(cache).is_ok_and(|lease| lease.is_none())
 }
 
 /// [`Store::open_read`]'s unpublished-index answer.
