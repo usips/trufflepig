@@ -110,7 +110,9 @@ resolution, package exports, and compiler project references are not implemented
 ## Luau
 
 Extraction records functions, table methods, local bindings, type declarations,
-module export syntax, and `require` occurrences. Local bindings can resolve;
+module export syntax, and `require` occurrences. A table contains the functions
+declared on it by `function Job:run()`, `function Job.run()` or `Job.run = function`,
+so `Job::run` names each of them. Local bindings can resolve;
 `require` calls and module exports remain runtime candidate evidence. A spelling
 match does not prove that the builtin `require` is unshadowed or exports static.
 
