@@ -67,6 +67,11 @@ pub trait DaemonHandler: Send + Sync + 'static {
     /// loop: waiting clients queue in the listen backlog while it runs, and
     /// no request races it.
     fn on_bound(&self) {}
+    /// Whether `reconcile` may start now. A refusal is asked again shortly, and
+    /// the maintenance thread keeps answering stops meanwhile.
+    fn may_reconcile(&self) -> bool {
+        true
+    }
     /// Reconciles the served root; runs at startup and when changes are due.
     fn reconcile(&self) -> Result<()> {
         Ok(())

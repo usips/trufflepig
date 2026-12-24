@@ -1,5 +1,6 @@
 //! The per-root index daemon: query workers read the published index while the
 //! maintenance thread reconciles, schedules preparation, and runs probes.
+mod build_slots;
 mod request_classification;
 pub(crate) use request_classification::{
     ClassifiedDaemonRequest, classify as classify_daemon_request,
@@ -8,12 +9,14 @@ pub(crate) use request_classification::{
 use super::{
     Arguments, dispatch::local_with_session, emission, parse, semantic_commands::PreparationHandle,
 };
+use crate::cli_errors::{CodedContext, is_index_warming};
 use crate::{
     daemon::{self, AcceptedRequest, DaemonHandler},
     diagnostics::DiagnosticQueue,
 };
 use anyhow::Result;
 use arc_swap::ArcSwapOption;
+use build_slots::{BuildSlot, BuildSlots};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -22,7 +25,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tp_index::{semantic_runtime::SemanticSession, store::Store};
+use tp_index::{
+    semantic_runtime::SemanticSession,
+    store::{Store, needs_full_build, take_republish_request},
+};
 
 const PREPARATION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
@@ -42,7 +48,13 @@ pub(super) fn serve(root: &Path, cache: &Path, options: &Arguments) -> Result<()
     let _heartbeat = history_cache
         .as_ref()
         .and_then(|path| tp_history::history_worker::Heartbeat::start(root, path).ok());
-    daemon::serve(root, cache, RootDaemon::open(root, cache, options))
+    let mut root_daemon = RootDaemon::open(root, cache, options);
+    // An isolated cache is outside the base the other daemons share.
+    root_daemon.build = super::cache_base()
+        .ok()
+        .filter(|base| cache.starts_with(base))
+        .map(|base| Mutex::new(BuildQueue::new(&base)));
+    daemon::serve(root, cache, root_daemon)
 }
 
 /// Per-root daemon state; requests hold no lock across their dispatch.
@@ -56,6 +68,26 @@ pub(crate) struct RootDaemon {
     log_queue: ArcSwapOption<DiagnosticQueue>,
     journal_opened: AtomicBool,
     maintenance: Mutex<MaintenanceClock>,
+    /// Absent when nothing limits this daemon's whole-index builds.
+    build: Option<Mutex<BuildQueue>>,
+    waiting_to_build: AtomicBool,
+}
+
+struct BuildQueue {
+    slots: BuildSlots,
+    /// A reader has met the missing index since the last build.
+    asked: bool,
+    held: Option<BuildSlot>,
+}
+
+impl BuildQueue {
+    fn new(cache_base: &Path) -> Self {
+        Self {
+            slots: BuildSlots::new(cache_base),
+            asked: false,
+            held: None,
+        }
+    }
 }
 
 struct MaintenanceClock {
@@ -77,6 +109,8 @@ impl RootDaemon {
                 last_probe: Instant::now(),
                 last_preparation_check: Instant::now(),
             }),
+            build: None,
+            waiting_to_build: AtomicBool::new(false),
         }
     }
 
@@ -144,13 +178,43 @@ impl DaemonHandler for RootDaemon {
         {
             self.reopen_journal();
         }
-        output
+        match output {
+            Err(error)
+                if is_index_warming(&error) && self.waiting_to_build.load(Ordering::Acquire) =>
+            {
+                Err(error
+                    .with_coded_context(|| coded!(IndexWarming, "waiting for another index build")))
+            }
+            output => output,
+        }
+    }
+
+    /// Whole-index builds wait for a slot; incremental passes never do.
+    fn may_reconcile(&self) -> bool {
+        let Some(mut build) = self.build.as_ref().and_then(|build| build.lock().ok()) else {
+            return true;
+        };
+        if !needs_full_build(&self.cache) {
+            return true;
+        }
+        build.asked |= take_republish_request(&self.cache);
+        let asked = build.asked;
+        build.held = build.slots.try_take(asked);
+        let granted = build.held.is_some();
+        self.waiting_to_build.store(!granted, Ordering::Release);
+        granted
     }
 
     fn reconcile(&self) -> Result<()> {
         if !self.journal_opened.swap(true, Ordering::AcqRel) {
             self.reopen_journal();
         }
+        // Frees the slot however the pass ends.
+        let _slot = self.build.as_ref().and_then(|build| {
+            let mut build = build.lock().ok()?;
+            build.asked = false;
+            build.held.take()
+        });
         Store::open(&self.root, &self.cache)?.index()?;
         schedule_pending_preparation(&self.preparation, &self.root, &self.cache)
     }
