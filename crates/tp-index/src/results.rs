@@ -23,8 +23,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use stored_payload::{
-    MAX_SET_BYTES, MAX_SETS, OMITTED_HITS_KEY, decode, encode_bounded, matched_hits, omitted_hits,
-    omitted_hits_summary, record_omitted_hits,
+    MAX_SET_BYTES, MAX_SETS, MAX_STORE_BYTES, OMITTED_HITS_KEY, decode, encode_bounded,
+    eviction_sql, matched_hits, omitted_hits, omitted_hits_summary, record_omitted_hits,
 };
 
 /// Most bytes one set may take before compression.

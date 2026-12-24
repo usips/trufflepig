@@ -1,6 +1,6 @@
 //! Encoding and size bounds shared by both result databases. A set is
-//! zstd-compressed JSON of at most [`MAX_SET_BYTES`]; with a fixed number of sets
-//! per database, no set can crowd out another one.
+//! zstd-compressed JSON of at most [`MAX_SET_BYTES`]. A database keeps its newest
+//! sets, up to [`MAX_SETS`] and [`MAX_STORE_BYTES`].
 
 use super::{MAX_BYTES, ResultEntry};
 use crate::index_error::Result;
@@ -11,13 +11,28 @@ use tp_kernel::coded_error::CodedContext;
 /// Most compressed bytes one set may occupy.
 pub const MAX_SET_BYTES: usize = 2 * 1024 * 1024;
 /// Sets one result database retains; the oldest leave first.
-pub const MAX_SETS: usize = 50;
+pub const MAX_SETS: usize = 200;
+/// Most compressed bytes the retained sets of one database occupy together.
+pub const MAX_STORE_BYTES: usize = 64 * 1024 * 1024;
 /// Coverage key `{count, narrow_with}`: exactly how many matched hits (`refs`
 /// sites) the set left out, and the query words that would admit them.
 pub const OMITTED_HITS_KEY: &str = "omitted_hits";
 
 const NARROWING_WORDS: &str = "file:PREFIX, lang:LANG or kind:KIND";
 const COMPRESSION_LEVEL: i32 = 1;
+
+/// The statement that evicts the oldest sets of `table` past both bounds. Row ids
+/// give the insertion order: timestamps tie for every set saved in one second.
+pub fn eviction_sql(table: &str) -> String {
+    format!(
+        "DELETE FROM {table} WHERE rowid IN (
+            SELECT rowid FROM (
+                SELECT rowid,count(*) OVER newest AS sets,sum(length(payload)) OVER newest AS bytes
+                FROM {table}
+                WINDOW newest AS (ORDER BY rowid DESC ROWS UNBOUNDED PRECEDING))
+            WHERE sets>{MAX_SETS} OR bytes>{MAX_STORE_BYTES})"
+    )
+}
 
 /// Encodes `build(keep)` for the largest `keep <= hits` found to fit the bounds,
 /// shrinking in proportion to the overflow. Returns the payload and `keep`.

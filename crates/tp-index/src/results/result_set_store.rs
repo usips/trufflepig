@@ -1,7 +1,7 @@
 //! `<cache>/results.sqlite3`: persisted result sets, apart from the published
 //! index so saving a query's results never waits behind a publication.
 use super::{
-    MAX_HITS, MAX_SETS, PackedEntries, ResultEntry, StoredResultSet, decode, encode_bounded,
+    MAX_HITS, PackedEntries, ResultEntry, StoredResultSet, decode, encode_bounded, eviction_sql,
     matched_hits, now, record_omitted_hits,
 };
 use crate::index_error::{IndexContext, IndexError, Result};
@@ -85,8 +85,8 @@ impl ResultSetStore {
         Ok(store)
     }
 
-    /// Persists at most [`MAX_HITS`] entries and evicts the oldest sets past
-    /// [`MAX_SETS`]. Entries that do not fit are counted in the coverage.
+    /// Persists at most [`MAX_HITS`] entries and evicts the oldest sets with
+    /// [`eviction_sql`]. Entries that do not fit are counted in the coverage.
     pub fn save(&self, set: StoredResultSet) -> Result<String> {
         self.ensure_live()?;
         let StoredResultSet {
@@ -135,12 +135,7 @@ impl ResultSetStore {
             )
         })?;
         let evicted = execute_sql(&self.conn, self.deadline.as_ref(), || {
-            tx.execute(
-                "DELETE FROM result_sets WHERE id IN (
-                    SELECT id FROM result_sets WHERE id<>?1
-                    ORDER BY created DESC,id DESC LIMIT -1 OFFSET ?2)",
-                params![id, MAX_SETS as i64 - 1],
-            )
+            tx.execute(&eviction_sql("result_sets"), [])
         })?;
         commit(&self.conn, self.deadline.as_ref(), tx)?;
         if expired + evicted > 0 {

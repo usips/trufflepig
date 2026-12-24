@@ -63,9 +63,9 @@ a path error.
 `more <cursor>` names its result set and next ordinal explicitly; JSON carries
 the bare cursor as `next`. Pagination keeps original ranking and revisions, and
 persisted sets survive daemon restart until their ten-minute expiry. Expiration
-and eviction produce explicit errors. Each database keeps the newest 50 sets of at
-most 10,000 hits, 32 MiB plain and 2 MiB compressed each, so a large set never evicts
-another one early (`crates/tp-index/src/results/stored_payload.rs`). Entries are stored as locators over
+and eviction produce explicit errors. Each database keeps the newest 200 sets, by order of insertion,
+within 64 MiB compressed; a set holds at most 10,000 hits, 32 MiB plain and 2 MiB compressed
+(`crates/tp-index/src/results/stored_payload.rs`). Entries are stored as locators over
 shared tables and expand per page (`crates/tp-index/src/results/packed_entries.rs`). Matches left out
 of a `refs` answer or a saved set are counted exactly in coverage as `omitted_hits: {count, narrow_with}`;
 lines read `N hits omitted, narrow with ...`. Other capped searches report `truncated` alone. Eviction returns up

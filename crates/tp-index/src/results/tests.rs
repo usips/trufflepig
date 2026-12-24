@@ -62,7 +62,7 @@ fn expired_evicted_and_invalid_handles_never_redirect() {
             .contains("expired_result")
     );
     assert!(handle(&store, &format!("{id}:0")).is_err());
-    for _ in 0..51 {
+    for _ in 0..=MAX_SETS {
         let set = query(&store, "sym:beta");
         save(&store, set).unwrap();
     }
@@ -73,7 +73,7 @@ fn expired_evicted_and_invalid_handles_never_redirect() {
         .conn
         .query_row("SELECT count(*) FROM result_sets", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(count, 50);
+    assert_eq!(count, MAX_SETS as i64);
 }
 
 #[test]

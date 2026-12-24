@@ -309,7 +309,7 @@ impl WorkspaceResults {
         &self.deadline
     }
     /// Persists at most [`results::MAX_HITS`] entries and evicts the oldest sets
-    /// past [`results::MAX_SETS`]. Entries that do not fit are counted in their
+    /// with [`results::eviction_sql`]. Entries that do not fit are counted in their
     /// member's coverage row.
     pub fn save(&self, set: WorkspaceSet) -> Result<String> {
         check_deadline(&self.deadline)?;
@@ -368,12 +368,7 @@ impl WorkspaceResults {
             )
         })?;
         execute_workspace_sql(&self.conn, &self.deadline, || {
-            tx.execute(
-                "DELETE FROM workspace_results WHERE id IN (
-                    SELECT id FROM workspace_results WHERE id<>?1
-                    ORDER BY expires DESC,id DESC LIMIT -1 OFFSET ?2)",
-                params![id, results::MAX_SETS as i64 - 1],
-            )
+            tx.execute(&results::eviction_sql("workspace_results"), [])
         })?;
         check_deadline(&self.deadline)?;
         // Retry COMMIT while RAII rollback remains available; after success, Drop sees autocommit.

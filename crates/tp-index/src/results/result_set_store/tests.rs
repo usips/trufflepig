@@ -1,4 +1,5 @@
 mod bound_tests;
+mod eviction_tests;
 
 use super::*;
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
@@ -176,31 +177,6 @@ fn schema_is_versioned_and_incremental() {
         result_set_schema::RESULT_SCHEMA_VERSION
     );
     assert_eq!(pragma(&store.conn, "auto_vacuum"), 2, "incremental");
-}
-
-#[test]
-fn eviction_removes_oldest_sets_past_the_count_limit() {
-    let scratch = tp_test_support::scratch_dir();
-    let store = ResultSetStore::open(scratch.path()).unwrap();
-    let mut ids = Vec::with_capacity(MAX_SETS);
-    for created in 0..MAX_SETS {
-        let id = store.save(set()).unwrap();
-        store
-            .conn
-            .execute(
-                "UPDATE result_sets SET created=?1 WHERE id=?2",
-                params![created as i64, id],
-            )
-            .unwrap();
-        ids.push(id);
-    }
-
-    let newest = store.save(set()).unwrap();
-
-    assert_eq!(row_count(&store.conn), MAX_SETS as i64);
-    assert!(store.load(&ids[0]).is_err());
-    assert!(store.load(&ids[1]).is_ok());
-    assert!(store.load(&newest).is_ok());
 }
 
 #[test]

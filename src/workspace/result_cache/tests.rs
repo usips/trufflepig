@@ -1,5 +1,6 @@
 mod damaged_store;
 mod deadline;
+mod eviction;
 mod progress_refresh;
 
 use super::*;
@@ -31,7 +32,7 @@ fn workspace_result_retention_expiry_and_corrupt_ownership_are_explicit() -> Res
         "UPDATE workspace_results SET expires=?1 WHERE id=?2",
         params![results::now() + 1, first],
     )?;
-    for _ in 0..50 {
+    for _ in 0..results::MAX_SETS {
         results.save(empty_set())?;
     }
     assert!(
@@ -44,7 +45,7 @@ fn workspace_result_retention_expiry_and_corrupt_ownership_are_explicit() -> Res
     let count: i64 = results
         .conn
         .query_row("SELECT count(*) FROM workspace_results", [], |r| r.get(0))?;
-    assert_eq!(count, 50);
+    assert_eq!(count, results::MAX_SETS as i64);
     let expired = results.save(empty_set())?;
     results.conn.execute(
         "UPDATE workspace_results SET expires=0 WHERE id=?1",
