@@ -25,17 +25,20 @@ pub mod telemetry;
 #[cfg(test)]
 mod tests;
 pub use declarations::InvocationDirectory;
+pub(crate) use declarations::similar_members;
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
 use hit_row_reader::HitRowReader;
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
 pub use import_trail::{ImportHop, trace_import};
 pub use navigation::context_entry;
+pub(crate) use navigation::nearest_paths;
 pub use navigation::{
     REFERENCE_COVERAGE_KEYS, context, map, map_miss, outline_extracted, reference_hit_tier,
     reference_query, reference_summary, reference_target_name, references,
     refs_requires_cross_file_resolution, update_reference_counts,
 };
 pub use path_filter::{BoundPathFilter, PathFilter};
+pub(crate) use qualified_name::owner_name;
 pub use rerank_window::{FinalRerank, RerankOutcome, RerankScorer};
 pub use stateless::LiteralPrefilter;
 

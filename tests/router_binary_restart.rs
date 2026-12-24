@@ -223,7 +223,7 @@ fn detached_router_keeps_serving_after_a_replacement() {
     assert_eq!(status.code(), Some(0));
 }
 
-const REPLACED_REFUSAL: &str = "daemon: router_binary_replaced: executable /opt/trufflepig (deleted) for cache /cache/root was deleted after the system router started; restart the owning unit with `systemctl --user restart trufflepig-system.service`";
+const REPLACED_REFUSAL: &str = "router_binary_replaced: executable /opt/trufflepig (deleted) for cache /cache/root was deleted after the system router started; restart the owning unit with `systemctl --user restart trufflepig-system.service`";
 
 /// A router stub that refuses every request as `router_binary_replaced`.
 struct ReplacedRouterStub {

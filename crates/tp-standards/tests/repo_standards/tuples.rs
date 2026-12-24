@@ -50,7 +50,6 @@ const GRANDFATHERED: &[TupleDebt] = &[
     TupleDebt { path: "crates/tp-board-store/src/local_board/mutation_dispatch/tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-web/src/reader_pool.rs", count: 1 },
     TupleDebt { path: "crates/tp-board-web/src/web_endpoint/tests.rs", count: 1 },
-    TupleDebt { path: "crates/tp-kernel/src/coded_error.rs", count: 1 },
     TupleDebt { path: "crates/tp-runtime/src/daemon_transport/tests/reply_timeout_tests.rs", count: 1 },
     TupleDebt { path: "crates/tp-extract/src/binding_index.rs", count: 1 },
     TupleDebt { path: "crates/tp-extract/src/dreammaker.rs", count: 1 },

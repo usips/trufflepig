@@ -6,7 +6,7 @@ Each notice has ``seq``, ``kind``, ``reason``, and exactly one ``entry`` or ``ev
 Projections read only typed IDs, task refs, kind, model, and age; Board text and reason are omitted.
 State lives in ``notices.json`` under the caller's private state directory.
 Its notifier watermark is separate from the Board inbox cursor and keyed by full actor identity.
-Session markers record actors that said hello or claimed, so hooks bye only those sessions."""
+Session markers record actors that wrote to the Board, so only those poll and are sent a bye."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -81,12 +81,17 @@ def pending_after(actor: str, state_dir: Path) -> int | None:
 
 def should_poll_pending(*, actor: str, state_dir: Path,
                         now: float | None = None) -> bool:
-    """Atomically allow one pending poll per actor per 60 seconds."""
+    """Atomically allow one pending poll per actor per 60 seconds.
+
+    Only actors that opened a Board session through the wrapper poll: the Board refuses
+    `pending` for any other, and most sessions never touch it."""
     if not _valid_actor(actor):
         return False
     current = time.time() if now is None else now
     try:
         with _locked_state(state_dir) as state:
+            if _session_record(state["sessions"].get(actor)) is None:
+                return False
             previous = state["polls"].get(actor)
             if isinstance(previous, (int, float)) and current - previous < POLL_INTERVAL_SECONDS:
                 return False
@@ -164,7 +169,7 @@ def _session_record(value: object) -> dict | None:
 
 def remember_board_session(*, actor: str, state_dir: Path, owner: str | None = None,
                            now: float | None = None) -> None:
-    """Record that this actor said hello or claimed, so lifecycle hooks may send its bye."""
+    """Record that this actor wrote to the Board, so it polls notices and hooks may send its bye."""
     if not _valid_actor(actor):
         return
     current = time.time() if now is None else now
@@ -184,7 +189,7 @@ def remember_board_session(*, actor: str, state_dir: Path, owner: str | None = N
 
 
 def board_session_known(*, actor: str, state_dir: Path) -> bool:
-    """Whether this actor said hello or claimed since its last bye; raises OSError when
+    """Whether this actor wrote to the Board since its last bye; raises OSError when
     the state is unreadable, so callers choose how to fail."""
     if not _valid_actor(actor):
         return False

@@ -166,7 +166,7 @@ fn stateless_member_pages_round_robin_and_preserve_coverage_and_fallback_metadat
     let partial_lines = stateless_page_members(&parts, &partial_meta, 3, &lines_budget)?;
     assert!(
         partial_lines.contains(
-            "coverage: first@wt partial (2 unsearched: deadline; paths: a.rs (deadline), b.rs (deadline)) truncated; second unavailable (root missing); scope selected"
+            "coverage: first@wt partial (2 unsearched: deadline) truncated; second unavailable (root missing); scope selected"
         ),
         "{partial_lines}"
     );

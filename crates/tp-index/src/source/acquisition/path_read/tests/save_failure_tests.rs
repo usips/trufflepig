@@ -1,4 +1,4 @@
-use super::{blocked_cache, page, source_bytes, test_directory};
+use super::{CUT_BUDGET, blocked_cache, cut_page, source_bytes, test_directory};
 use crate::{source::show, store::Store};
 use std::{
     fs,
@@ -157,7 +157,11 @@ fn permission_refused_result_cache_still_uses_stateless_fallback() {
     let store = Store::unpublished(&root, &cache).unwrap();
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o555)).unwrap();
 
-    let result = show(&store, "path:src.rs", &OutputBudget::new(20_000).unwrap());
+    let result = show(
+        &store,
+        "path:src.rs",
+        &OutputBudget::new(CUT_BUDGET).unwrap(),
+    );
 
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
     let output = result.unwrap();
@@ -175,7 +179,7 @@ fn blocked_non_directory_cache_keeps_the_existing_stateless_fallback() {
     let cache = blocked_cache(directory.path());
     let store = Store::unpublished(&root, &cache).unwrap();
 
-    let output = page(&store, "path:src.rs");
+    let output = cut_page(&store, "path:src.rs");
 
     assert!(output["next"].as_str().unwrap().starts_with("read:path:"));
     assert_eq!(output["source"], "current_file");

@@ -412,6 +412,25 @@ impl WorkspaceResults {
         let mut set = packed.into_window(id, offset..offset + max_count)?;
         check_deadline(&self.deadline)?;
         refresh_index_progress(&mut set, &self.deadline)?;
+        let mut text = self.fit_page(&set, total, id, offset, limit, budget)?;
+        if budget.format == OutputFormat::Lines {
+            results::result_lines::append_lanes(&mut text, &Value::Array(set.coverage));
+        }
+        Ok(text)
+    }
+
+    /// Fits the leading hits of `set`, the window at `offset` of a set of `total`.
+    fn fit_page(
+        &self,
+        set: &WorkspaceSet,
+        total: usize,
+        id: &str,
+        offset: usize,
+        limit: usize,
+        budget: &OutputBudget,
+    ) -> Result<String> {
+        let available = total - offset;
+        let max_count = set.hits.len();
         let mut coverage_line = match &set.scope {
             Some(scope) => format!("{}; scope {scope}", member_coverage_summary(&set.coverage)),
             None => member_coverage_summary(&set.coverage),
@@ -423,7 +442,7 @@ impl WorkspaceResults {
             check_deadline(&self.deadline)?;
             match budget.format {
                 OutputFormat::Json => Ok(budget.encode(&page_value(
-                    &set,
+                    set,
                     &PageCursor { id, offset, total },
                     count,
                     detail,

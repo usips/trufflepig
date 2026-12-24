@@ -199,7 +199,7 @@ fn protected_search_roots(
             roots
                 .iter()
                 .find(|root| root.name() == name)
-                .with_coded_context(|| coded!(InvalidMember, "member {name} is not configured"))?,
+                .with_coded_context(|| crate::workspace::member_not_configured(config, name))?,
         ),
         Some(WorkspaceSelector::All) | None => {
             Ok(roots.into_iter().map(|root| root.root).collect())
@@ -231,7 +231,7 @@ fn protected_owner_roots(
         roots
             .iter()
             .find(|root| root.name() == name)
-            .with_coded_context(|| coded!(InvalidMember, "member {name} is not configured"))?
+            .with_coded_context(|| crate::workspace::member_not_configured(config, name))?
     } else {
         roots
             .iter()

@@ -26,7 +26,7 @@ or `--root DIR`).
 - A plain, `sym:`, or `refs` miss with no parent-index candidate refreshes
   divergence, prefilters up to 4,096 divergent files against query literals, and
   re-extracts at most 64 matching files. Exceeding caps, a failed Git probe, or
-  an unchecked file makes coverage partial and truncated (naming up to five
+  an unchecked file makes coverage partial and truncated (`--json` names up to five
   `unsearched_paths`): absence is not exhaustive and workspace home does not
   widen.
 - Fallback reads reuse divergence for five seconds; `show`/`ctx` handles keep

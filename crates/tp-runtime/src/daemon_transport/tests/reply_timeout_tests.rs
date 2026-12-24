@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
-use tp_kernel::coded_error::{CodedFailure, ErrorChain};
+use tp_kernel::coded_error::{CodedError, CodedFailure, ErrorChain};
 
 mod legacy_wire_tests;
 
@@ -341,7 +341,7 @@ fn malformed_reply_timeout_failure_prefix_stays_an_ordinary_failure() {
             DaemonReplyTimeout::from_error(&error).is_none(),
             "{message}"
         );
-        assert_eq!(error.to_string(), format!("daemon: {message}"));
+        assert_eq!(error.to_string(), message);
     }
 
     let error = DaemonReply::Failure {
@@ -350,7 +350,7 @@ fn malformed_reply_timeout_failure_prefix_stays_an_ordinary_failure() {
     .into_result()
     .unwrap_err();
     assert!(DaemonReplyTimeout::from_error(&error).is_none());
-    assert_eq!(error.to_string(), "daemon: timed_out");
+    assert_eq!(error.to_string(), "timed_out");
 }
 
 #[test]
@@ -363,7 +363,8 @@ fn ordinary_failure_message_keeps_its_existing_display() {
     assert_eq!(message, "request: handler failed");
 
     let error = DaemonReply::Failure { message }.into_result().unwrap_err();
-    assert_eq!(error.to_string(), "daemon: request: handler failed");
+    assert_eq!(error.to_string(), "request: handler failed");
+    assert!(error.uncoded_relayed().is_some(), "typed as relayed");
     assert!(DaemonReplyTimeout::from_error(&error).is_none());
 }
 
@@ -425,4 +426,32 @@ fn daemon_spool_timeout_removes_claimed_request_and_preserves_reply() {
     assert!(!request_path.exists());
     assert!(!claimed_path.exists());
     assert_eq!(fs::read(reply_path).unwrap(), b"preserve result");
+}
+
+#[test]
+fn relayed_failures_and_transport_failures_stay_distinguishable() {
+    let relayed = DaemonReply::Failure {
+        message: "no_definition: no indexed definition named `x`".to_owned(),
+    }
+    .into_result()
+    .unwrap_err();
+    assert_eq!(
+        relayed.to_string(),
+        "no_definition: no indexed definition named `x`"
+    );
+    assert!(relayed.coded_error().is_some_and(CodedError::is_relayed));
+
+    // A second hop leaves the text unchanged.
+    let again = DaemonReply::from_result(Err(relayed))
+        .into_result()
+        .unwrap_err();
+    assert_eq!(
+        again.to_string(),
+        "no_definition: no indexed definition named `x`"
+    );
+
+    let transport = RuntimeError::from(std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+        .context("read daemon frame length");
+    assert!(transport.uncoded_relayed().is_none());
+    assert!(!transport.coded_error().is_some_and(CodedError::is_relayed));
 }

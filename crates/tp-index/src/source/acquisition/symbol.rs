@@ -228,6 +228,64 @@ fn no_definition(store: &Store, query: &Query, origin: &InvocationDirectory) -> 
             ));
         }
     }
-    message.push_str(&format!("; try `refs {name}` or `search '{name}'`"));
+    match name.rsplit_once("::") {
+        Some((owner, member)) => {
+            message.push_str(&qualified_miss_advice(store, owner, member, origin)?);
+        }
+        None => message.push_str(&format!("; try `refs {name}` or `search '{name}'`")),
+    }
     Ok(message)
+}
+
+/// Owners or members listed when a qualified name has no definition.
+const QUALIFIED_SUGGESTIONS: usize = 4;
+
+/// For a missing `OWNER::MEMBER`: the owners that do define `MEMBER`, then the members
+/// of `OWNER` whose names share the most words with it.
+fn qualified_miss_advice(
+    store: &Store,
+    owner: &str,
+    member: &str,
+    origin: &InvocationDirectory,
+) -> Result<String> {
+    let named = Query {
+        text: member.to_owned(),
+        mode: crate::search::QueryMode::ExactSymbol,
+        ..Query::default()
+    };
+    let mut elsewhere: Vec<String> = Vec::with_capacity(QUALIFIED_SUGGESTIONS);
+    for hit in crate::search::definitions(store, &named, origin)?.hits {
+        if matches!(hit.kind.as_ref(), "import" | "variable" | "parameter") {
+            continue;
+        }
+        let target = match crate::search::owner_name(hit.container()) {
+            Some(owner) => format!("`show 'sym:{owner}::{member}'`"),
+            None => format!(
+                "`show path:{}:{}-{}`",
+                hit.path, hit.start_line, hit.end_line
+            ),
+        };
+        if !elsewhere.contains(&target) {
+            elsewhere.push(target);
+        }
+        if elsewhere.len() == QUALIFIED_SUGGESTIONS {
+            break;
+        }
+    }
+    let owner = owner.rsplit("::").next().unwrap_or(owner);
+    let similar = crate::search::similar_members(store, owner, member, QUALIFIED_SUGGESTIONS)?;
+    let mut advice = String::new();
+    if !elsewhere.is_empty() {
+        advice.push_str(&format!(
+            "; `{member}` is defined elsewhere: {}",
+            elsewhere.join(", ")
+        ));
+    }
+    if !similar.is_empty() {
+        advice.push_str(&format!("; `{owner}` has {}", similar.join(", ")));
+    }
+    if advice.is_empty() {
+        advice = format!("; try `search '{member}'`");
+    }
+    Ok(advice)
 }

@@ -18,7 +18,7 @@ fn busy_gateway(database: &Path, error: BoardTransportError) -> FakeGateway {
 }
 
 fn relayed_busy(detail: &str) -> BoardTransportError {
-    CodedError::from_relayed(format!("daemon: daemon_busy: {detail}"))
+    CodedError::from_relayed(format!("daemon_busy: {detail}"))
         .expect("daemon busy refusal is a typed relayed error")
         .into()
 }

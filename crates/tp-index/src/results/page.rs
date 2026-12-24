@@ -72,6 +72,23 @@ pub fn page(
     budget: &OutputBudget,
 ) -> Result<String> {
     let (set, total) = load_window(store, id, offset, limit.min(budget.limit))?;
+    let mut text = fit_page(store, &set, total, id, offset, limit, budget)?;
+    if budget.format == OutputFormat::Lines {
+        result_lines::append_lanes(&mut text, &set.coverage);
+    }
+    Ok(text)
+}
+
+/// Fits the leading hits of `set`, the window at `offset` of a set of `total`.
+fn fit_page(
+    store: &Store,
+    set: &StoredResultSet,
+    total: usize,
+    id: &str,
+    offset: usize,
+    limit: usize,
+    budget: &OutputBudget,
+) -> Result<String> {
     let available = total - offset;
     let max_count = set.hits.len();
     let compact_live = set.coverage["endpoint"] != "published_working_tree";
@@ -80,7 +97,7 @@ pub fn page(
         |count: usize, detail: HitDetail, candidate_limit: Option<usize>| -> Result<String> {
             match budget.format {
                 OutputFormat::Json => Ok(budget.encode(&page_value(
-                    &set,
+                    set,
                     id,
                     store.root.as_path(),
                     &PageSlice {
@@ -137,7 +154,7 @@ pub fn page(
         if max_count > 0
             && budget.format == OutputFormat::Json
             && let Some(text) = fit_trimmed_single_hit(
-                &set,
+                set,
                 id,
                 store.root.as_path(),
                 &PageSlice {

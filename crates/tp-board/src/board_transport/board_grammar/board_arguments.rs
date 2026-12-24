@@ -3,6 +3,7 @@
 //! its own arguments; board never parses the global command line.
 use super::BoardOptions;
 use std::path::PathBuf;
+use tp_board_domain::board_ids::BoardRef;
 use tp_kernel::output_format::OutputFormat;
 
 /// Board request fields, independent of the CLI's global argument type.
@@ -37,6 +38,18 @@ impl BoardArguments {
             (Some("board"), Some("show")) if words.len() == 2 => Some(200),
             (Some("board"), Some("search")) => Some(50),
             _ => None,
+        }
+    }
+
+    /// Reads `board P7`, `board P7.3`, `board P7@12`, and `board E512` as `board show REF`.
+    pub fn expand_reference(words: &mut Vec<String>) {
+        if words.len() == 2
+            && words[0] == "board"
+            && words[1]
+                .parse::<BoardRef>()
+                .is_ok_and(|reference| !matches!(reference, BoardRef::Commit(_)))
+        {
+            words.insert(1, "show".to_owned());
         }
     }
 

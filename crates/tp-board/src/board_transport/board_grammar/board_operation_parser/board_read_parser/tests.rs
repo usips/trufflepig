@@ -212,3 +212,21 @@ fn board_search_round_trip_preserves_raw_query_and_plan_scope() {
         assert!(board_parse(&options, None).is_err(), "{words:?}");
     }
 }
+
+#[test]
+fn a_bare_board_reference_reads_as_show() {
+    for reference in ["P7", "P7.3", "P7@12", "E512"] {
+        let mut words = vec!["board".to_owned(), reference.to_owned()];
+        BoardArguments::expand_reference(&mut words);
+        assert_eq!(words, ["board", "show", reference]);
+    }
+    for kept in [
+        &["board", "bogus"][..],
+        &["board", "P7", "note"],
+        &["feedback", "P7"],
+    ] {
+        let mut words: Vec<String> = kept.iter().map(|word| (*word).to_owned()).collect();
+        BoardArguments::expand_reference(&mut words);
+        assert_eq!(words, kept);
+    }
+}

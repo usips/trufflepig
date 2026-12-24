@@ -45,7 +45,7 @@ fn the_most_specific_code_in_the_chain_wins() {
         .with_coded_context(|| coded!(StaleSource, "changed"))
         .with_coded_context(|| coded!(TimedOut, "query deadline expired"));
     assert_eq!(error_outcome(&error), Outcome::Stale);
-    let relayed = relayed("daemon: budget_too_small: need 900");
+    let relayed = relayed("budget_too_small: need 900");
     assert_eq!(error_outcome(&relayed), Outcome::BudgetTooSmall);
 }
 
@@ -53,15 +53,15 @@ fn the_most_specific_code_in_the_chain_wins() {
 fn codes_inside_relayed_text_name_outcomes_by_precedence() {
     for (text, outcome) in [
         (
-            "daemon: timed_out: waited 5 s; index_cache_unavailable",
+            "timed_out: waited 5 s; index_cache_unavailable",
             Outcome::Unavailable,
         ),
         (
-            "daemon: timed_out: member: index_cache_unavailable: cannot open",
+            "timed_out: member: index_cache_unavailable: cannot open",
             Outcome::Unavailable,
         ),
         (
-            "daemon: semantic_fallback_output_too_large: does not fit: budget_too_small: need 900",
+            "semantic_fallback_output_too_large: does not fit: budget_too_small: need 900",
             Outcome::BudgetTooSmall,
         ),
         (
@@ -72,10 +72,7 @@ fn codes_inside_relayed_text_name_outcomes_by_precedence() {
             "search 'invalid_limit usage: stale_source' found nothing",
             Outcome::Stale,
         ),
-        (
-            "daemon: internal_error: bad usage: x",
-            Outcome::InvalidInput,
-        ),
+        ("internal_error: bad usage: x", Outcome::InvalidInput),
     ] {
         assert_eq!(error_outcome(&relayed(text)), outcome, "{text}");
     }
@@ -92,7 +89,7 @@ fn free_text_that_is_not_a_code_names_no_outcome() {
     for text in [
         "Resource temporarily unavailable (os error 11)",
         "see usage below; stale_sources were skipped",
-        "daemon: timed_out: Stale_source xinvalid_limit",
+        "timed_out: Stale_source xinvalid_limit",
     ] {
         assert_eq!(error_outcome(&relayed(text)), Outcome::Failure, "{text}");
     }

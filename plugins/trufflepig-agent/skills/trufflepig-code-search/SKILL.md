@@ -132,7 +132,7 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
   (`current file` for explicit path reads). Cite path and line.
 - `next:` is a display label, not part of the command or cursor. For
   `next: more SET@OFFSET`, run `trufflepig-agent more SET@OFFSET`; for
-  `next: show read:H@B`, run `trufflepig-agent show read:H@B`. An adjacent
+  `next: show read:H@B` or `next: show path:FILE:N-M`, run it the same way. An adjacent
   `hint:` line is optional advice, separate from the cursor: `-n N raises the
   page size` when the page cap cut results, `-b N raises the token budget` when
   the budget did. For example, widen `next: more abc@4` with
@@ -140,15 +140,16 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
 - For an exhaustive list, raise the page size once (`trufflepig-agent -n 100 refs
   NAME`) instead of paging repeatedly; `refs` ends with `refs: T sites in F files`.
 - Partial coverage or candidate truncation prevents a claim of exhaustive absence.
-  `partial (N unsearched)` names files a search could not read. Semantic/rerank
+  `partial (N unsearched)` counts files a search could not read (`--json` samples them). Semantic/rerank
   unavailability does not itself invalidate lexical results.
 - See the [retrieval contract](https://github.com/usips/trufflepig/blob/master/docs/retrieval-contract.md) for query
   matching, file filters, coverage, and pagination details, and the
   [CLI contract](https://github.com/usips/trufflepig/blob/master/docs/cli.md) for command and option syntax.
 - Keep the configured token budget (600 by default, workspace override when set;
-  `show` defaults to 1500).
+  `show` defaults to 2500; no row cap).
   A short page with `next:` is budget-limited, not necessarily the last match.
   Page deliberately or use `--budget 3000` when required evidence cannot fit.
+- A failure prints once, on stderr, and names the command to run instead: use it as given.
 - A budget error permits one larger-budget retry. `stale_result`, `stale_source`,
   or an expired handle requires a fresh search or an explicitly current path read.
 - Paths are percent-encoded. Preserve escapes, including `%20`, `%25`, and `%3A`.

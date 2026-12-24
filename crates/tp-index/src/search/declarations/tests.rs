@@ -1,4 +1,5 @@
 use super::*;
+mod qualified_miss_tests;
 use crate::search::{PathFilter, search, tests::fixture};
 use tp_kernel::output_format::OutputFormat;
 use tp_runtime::output::OutputBudget;

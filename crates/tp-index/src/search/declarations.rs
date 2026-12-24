@@ -196,5 +196,40 @@ fn qualified_hits_with_limit(
     Ok(LaneHits { hits, truncated })
 }
 
+/// Names of up to `limit` members of `owner` that share a word with `wanted`, closest first.
+pub(crate) fn similar_members(
+    store: &Store,
+    owner: &str,
+    wanted: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let words: Vec<&str> = wanted.split('_').filter(|word| word.len() > 2).collect();
+    let mut statement = store.conn.prepare(
+        "SELECT DISTINCT name,container FROM definitions
+         WHERE instr(container,?1)>0
+           AND kind NOT IN ('import','variable','parameter') ORDER BY name",
+    )?;
+    let mut rows = statement.query([owner])?;
+    let mut found: Vec<(usize, String)> = Vec::with_capacity(16);
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let container: Option<String> = row.get(1)?;
+        if super::qualified_name::owner_name(container.as_deref()).as_deref() != Some(owner) {
+            continue;
+        }
+        let shared = name.split('_').filter(|word| words.contains(word)).count();
+        if shared > 0 {
+            found.push((shared, name));
+        }
+    }
+    found.sort_by_key(|(shared, name)| (std::cmp::Reverse(*shared), name.len()));
+    found.dedup();
+    Ok(found
+        .into_iter()
+        .take(limit)
+        .map(|(_, name)| format!("`{name}`"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests;
