@@ -22,7 +22,8 @@ indexes before measuring navigation when they are large. Each invocation has a
 uses the supplied cache, or the normal workspace cache when omitted. It creates
 no temporary cache and never places artifacts in `/tmp`.
 
-Install the optional Python `tiktoken` package to count exact emitted UTF-8 with
+Use Python 3.11 or newer for the workspace runner. Install the optional
+[`tiktoken` dependency](../requirements.txt) to count emitted UTF-8 with
 `o200k_base`. Without it, output bytes and elapsed time remain measured while token
 counts remain unknown and costs censored. No billed or input-token estimates are
 invented. The CLI receives `--budget 600` on every call.

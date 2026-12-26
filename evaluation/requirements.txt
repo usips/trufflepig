@@ -1,0 +1,2 @@
+# Exact o200k_base counts for navigation replays and GPU trials.
+tiktoken==0.14.0

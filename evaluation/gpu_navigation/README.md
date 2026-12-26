@@ -1,5 +1,8 @@
 # GPU navigation development benchmark
 
+The retrieval runner requires Python 3.11 or newer and the
+[evaluation dependencies](../requirements.txt).
+
 `manifest.json` freezes twelve natural-language navigation tasks: four Rust
 tasks in Lunatic, four Luau tasks in Tales from Space, and four Dream Maker
 tasks in tgstation. It is a development split. The manifest makes no held-out
@@ -26,8 +29,8 @@ agent adapter observed it. Missing tokenizer support leaves emitted-token
 costs unknown; bytes are not converted to token estimates.
 
 For an adapter that invokes one tool subprocess per call, use the persistent
-budget wrapper. It requires `tiktoken` and records raw stdout/stderr in the
-JSONL log while delivering at most 900 `o200k_base` tokens per call:
+budget wrapper. It requires `tiktoken` and records raw
+stdout/stderr in the JSONL log while delivering at most 900 `o200k_base` tokens per call.
 
 ```sh
 PYTHONPATH=evaluation python3 -m gpu_navigation.trial_tool \

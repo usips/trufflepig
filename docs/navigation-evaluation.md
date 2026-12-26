@@ -116,9 +116,11 @@ wall time, and tool calls. Pipe capture is delivery to this local runner; it
 does not assert delivery to another agent. A timeout preserves partial bytes
 and marks delivery incomplete. Setup indexing is outside task usage.
 
-When Python `tiktoken` is available, output tokens count the exact emitted UTF-8
-with `o200k_base`, including framing. Without it, token counts are null and token
-costs are censored; byte counts are never converted into estimated tokens.
+For exact output counts, install the [evaluation dependencies](../evaluation/requirements.txt)
+in a virtual environment with `python3 -m pip install -r evaluation/requirements.txt`.
+Python `tiktoken` counts the emitted UTF-8 with `o200k_base`, including framing.
+Without it, token counts are null and costs are censored. Byte counts are never
+converted into estimated tokens.
 Tokens to first evidence and complete evidence are cumulative observed output
 costs. Misses retain spent cost and null completion cost. Incomplete delivery,
 unknown tokens, and incomplete navigation retain explicit censoring.
