@@ -53,6 +53,8 @@ class EventRecord:
     original_ranks: list[int] = field(default_factory=list)
     coverage: Optional[dict] = None
     truncated: bool = False
+    verified_path: Optional[str] = None
+    first_verified_line: Optional[dict] = None
     record_type: str = "event"
     schema_version: int = SCHEMA_VERSION
 

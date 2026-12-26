@@ -7,6 +7,7 @@ from unittest.mock import patch
 import tempfile
 import unittest
 
+import lookup_trials
 from navigation_replay import CommandRunner, navigate, verified_lines
 from replay import verify_snapshot
 from records import UsageRecord
@@ -14,7 +15,9 @@ from records import UsageRecord
 
 class NavigationReplayTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir="/home/josh/.cache/codex-tmp")
+        scratch = Path(__file__).resolve().parents[1] / "target"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "a.rs").write_bytes(b"first\nsecond\nthird\n")
@@ -32,15 +35,87 @@ class NavigationReplayTests(unittest.TestCase):
                     lines=[dict(start=start, end=end, encoding="utf8",
                                 text=(self.root / "a.rs").read_bytes()[start:end].decode())], **kwargs)
 
-    def run_responses(self, responses):
+    def run_responses(self, responses, *, ranked=False):
         def run(operation, argument):
             self.calls.append((operation, argument))
             response = responses.pop(0)
             status = response.pop("_status", "ok")
             complete = response.pop("_complete", True)
-            return response, status, complete, UsageRecord(
-                1, 20, 0, 0.01, 10, "o200k_base", not complete)
-        return navigate(self.task, self.root, run)
+            usage = response.pop("_usage", UsageRecord(1, 20, 0, 0.01, 10, "o200k_base", not complete))
+            return response, status, complete, usage
+        return navigate(self.task, self.root, run, ranked=ranked)
+
+    def test_ranked_opens_count_wrong_handle_once_through_continuation(self):
+        wrong = self.root / "wrong.rs"
+        wrong.write_bytes((self.root / "a.rs").read_bytes())
+        hit = dict(self.hit(), file=wrong.as_uri())
+        result = self.run_responses([
+            {"hits": [hit, self.hit(handle="set:2")]},
+            dict(self.source(next="tail"), path=wrong.name),
+            dict(self.source(6, 12), path=wrong.name),
+            self.source(_usage=UsageRecord(1, 20, 0, 0.03)),
+        ], ranked=True)
+        self.assertEqual(self.calls[1:], [("show", "set:1"), ("show", "tail"), ("show", "set:2")])
+        metrics = lookup_trials.score(result)
+        self.assertFalse(metrics["first_file_correct"])
+        self.assertFalse(metrics["first_open_correct"])
+        self.assertEqual(metrics["wrong_file_opens"], 1)
+        self.assertEqual(metrics["extra_calls_spent"], 2)
+        self.assertEqual(metrics["calls_to_first_verified_line"], 4)
+        self.assertAlmostEqual(metrics["seconds_to_first_verified_line"], 0.06)
+        self.assertTrue(result["outcome"]["usage"]["token_cost_censored"])
+        self.assertFalse(metrics["first_line_censored"])
+
+    def test_first_line_requires_labeled_bytes_but_not_subsequent_lines(self):
+        self.task["relevant"] = [dict(path="a.rs", start=0, end=12)]
+        result = self.run_responses([{"hits": [self.hit()]},
+                                     self.source(0, 1, next="rest"), self.source(1, 6)], ranked=True)
+        self.assertIsNone(result["events"][1]["first_verified_line"])
+        self.assertEqual(result["events"][2]["first_verified_line"],
+                         dict(path="a.rs", line=1, start=0, end=6))
+        self.assertEqual(lookup_trials.score(result)["calls_to_first_verified_line"], 3)
+        self.assertEqual(result["outcome"]["status"], "incomplete")
+
+    def test_unverified_source_censors_line_even_in_correct_file(self):
+        for source in [self.source(_complete=False), dict(self.source(), revision=None),
+                       dict(self.source(), verified=False), self.source(_status="error")]:
+            result = self.run_responses([{"hits": [self.hit()]}, source], ranked=True)
+            metrics = lookup_trials.score(result)
+            self.assertTrue(metrics["first_file_correct"])
+            self.assertIsNone(metrics["first_open_correct"])
+            self.assertTrue(metrics["first_line_censored"])
+            self.assertIsNone(metrics["seconds_to_first_verified_line"])
+            self.assertEqual(result["outcome"]["usage"]["tool_calls"], 2)
+
+    def test_paired_trials_include_all_tasks_and_keep_asymmetric_misses(self):
+        tasks = [dict(self.task, id=str(i), query="sym:first") for i in range(4)]
+        trials, excluded = lookup_trials.schedule(tasks + [self.task])
+        self.assertEqual([t["query"] for t in trials[::3]],
+                         ["sym:first", "re:first", "first", "sym:first"])
+        self.assertEqual([e["task_id"] for e in excluded], ["navigation"])
+        records = []
+        for task in trials:
+            self.task = task
+            arm = task["query_type"]
+            hit = task["id"] in {"symbol": "01", "regex": "02", "plain": ""}[arm]
+            responses = [{"hits": [self.hit()]}, self.source()] if hit else [{"hits": []}]
+            if arm == "plain":
+                responses = [{"_status": "timeout", "_complete": False}]
+            record = self.run_responses(responses, ranked=True)
+            records.append(dict(record, query_type=arm, metrics=lookup_trials.score(record)))
+        report = lookup_trials.summarize("project", records)
+        groups = report["by_project_query"]["project"]
+        self.assertEqual(groups["symbol"]["first_file_accuracy"], 0.5)
+        self.assertEqual(groups["plain"]["search_censored"], 4)
+        self.assertEqual(groups["plain"]["first_line_censored"], 4)
+        self.assertIsNone(groups["plain"]["search"]["p95_seconds"])
+        self.assertEqual(report["comparisons"]["regex"], dict(
+            symbol_only=1, baseline_only=1, both=1, neither=1,
+            median_symbol_minus_baseline_seconds=0.0))
+        self.assertIsNone(report["comparisons"]["plain"]["median_symbol_minus_baseline_seconds"])
+        with self.assertRaisesRegex(ValueError, "missing lookup trial"):
+            lookup_trials.summarize("project", records[:-1])
+        self.assertEqual(lookup_trials.latency(range(1, 21))["p95_seconds"], 19)
 
     def test_metadata_discovery_is_not_source_evidence(self):
         result = self.run_responses([{"hits": [self.hit()]}, {"_status": "stale_source"}])

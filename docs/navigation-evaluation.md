@@ -23,6 +23,58 @@ context. Regression tests inject revision changes, changed emitted bytes,
 incomplete delivery, gaps in source coverage, and exhausted page/call limits.
 These synthetic cases are authored labels, not independently graded evidence.
 
+## Matched first lookups
+
+Run the same frozen tasks with three first-query choices and ranked opens.
+
+```sh
+python3 evaluation/navigation_replay.py --trufflepig target/debug/trufflepig \
+  --paired-lookups > target/lookup-trials.json
+jq '{by_project_query, comparisons, excluded}' target/lookup-trials.json
+```
+
+The [ranked-lookups-v1 workflow](../evaluation/lookup_trials.py) admits every
+bare `sym:NAME` query with an ASCII identifier and no required context.
+It lists exclusions before measuring results. The default corpus contains
+ten such tasks across Rust, TypeScript, JavaScript, Luau and DreamMaker,
+including ambiguous names. Each task runs `sym:NAME`, `re:NAME` and `NAME`
+on the same indexed snapshot. First position rotates in manifest order.
+An optional `--manifest` uses the same frozen-file and label contract.
+The project key defaults to the corpus root basename unless the manifest
+supplies `project`. Each invocation measures one project.
+
+Each arm opens handles in rank order and follows source continuations before
+the next handle. It uses the same page, call and response limits as the
+oracle workflow. Labels determine scoring and when to stop. They never
+select a handle. A missing or duplicate arm invalidates the comparison.
+
+- **First-file accuracy** is the fraction of all tasks whose first search hit
+  has a labeled path. Empty and failed lookups stay in the denominator.
+  `first_open_correct` counts tasks whose first verified open has that path.
+  Either path can be correct while the returned lines miss the label.
+- **First verified line** requires all labeled bytes on one source line,
+  with the verification rules below. Its time sums CLI wall durations through
+  that response, including process startup and earlier failures. The timer
+  excludes indexing, scoring, JSON decoding and optional token counting.
+  `wrong_file_opens` counts verified handles outside labeled paths through
+  that line or exhaustion, counting a continuation only once per handle.
+  `extra_calls_spent` counts calls beyond one search and one open in that
+  same interval. A miss retains spent usage and null time and calls to line.
+- **Latency** reports sample sizes, medians and nearest-rank p95 by project
+  and query type. Search latency includes fully delivered errors. Incomplete
+  searches retain their spent time separately in events. First-line latency
+  uses observed lines only. Missing lines, incomplete evidence, incomplete
+  delivery and unavailable token costs have separate counts.
+- **Paired timing** uses the median of per-task symbol minus baseline seconds
+  for tasks with a verified line in both arms. Negative favors symbol lookup.
+  Read it alongside the counts for both, either arm alone and neither,
+  wrong opens, first-file accuracy and the coverage records on each event.
+
+This small fixture replay measures query choice under a fixed reading policy.
+It cannot establish whether workers follow a handoff or supply evidence of
+answer correctness, warning delivery or Board notice loss and duplication.
+Those checks remain necessary before adopting a faster workflow.
+
 ## Versioned records and workflow
 
 [records.py](../evaluation/records.py) defines runner-neutral, JSON-serializable

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Oracle-assisted navigation replay over frozen source, with bounded followups."""
+"""Replay bounded navigation over frozen source with oracle or ranked selection."""
 
 import argparse
 import json
@@ -10,7 +10,8 @@ import tempfile
 import time
 from urllib.parse import unquote_to_bytes, urlsplit
 
-from records import EventRecord, OutcomeRecord, TaskRecord, UsageRecord, record_dict
+import lookup_trials
+from records import WORKFLOW_VERSION, EventRecord, OutcomeRecord, TaskRecord, UsageRecord, record_dict
 from replay import source_path, verify_snapshot
 
 BUDGET = 600
@@ -73,6 +74,7 @@ class CommandRunner:
             stdout, stderr, code, complete = result.stdout, result.stderr, result.returncode, True
         except subprocess.TimeoutExpired as error:
             stdout, stderr, code, complete = error.stdout or b"", error.stderr or b"", None, False
+        elapsed = time.perf_counter() - started
         try:
             text = stdout.decode("utf-8")
         except UnicodeDecodeError:
@@ -85,11 +87,13 @@ class CommandRunner:
             response = {"status": "invalid_response"}
         tokens = self.counter(text) if self.counter and text is not None else None
         status = response.get("status", "ok" if code == 0 else "error")
+        if code and status == "ok":
+            status = "error"
         if not complete:
             status = "timeout"
         if tokens is not None and tokens > BUDGET:
             status = "budget_exceeded"
-        usage = UsageRecord(1, len(stdout), len(stderr), time.perf_counter() - started,
+        usage = UsageRecord(1, len(stdout), len(stderr), elapsed,
                             tokens, "o200k_base" if tokens is not None else None,
                             not complete or tokens is None)
         return response, status, complete, usage
@@ -107,7 +111,8 @@ def combined_usage(events):
 
 def verified_lines(root, response, expected):
     """Credit only emitted original bytes at the selected immutable revision."""
-    if (not response.get("verified") or response.get("revision") != expected.get("revision")
+    if (response.get("verified") is not True or not response.get("revision")
+            or response.get("revision") != expected.get("revision")
             or response.get("path") != expected.get("path")):
         return []
     path = decoded_hit(response)["path"]
@@ -142,8 +147,21 @@ def fully_covered(label, spans):
     return end >= label["end"]
 
 
-def navigate(task, root, runner):
+def read_selected(root, selected, response):
+    # Compact discovery omits revisions. Pin the first verified read, then
+    # require continuations to match both that revision and the selected path.
+    expected = selected
+    if "revision" not in selected:
+        if not response.get("path") or decoded_hit(response)["path"] != located_hit(root, selected)["path"]:
+            return selected, []
+        expected = {**selected, "path": response["path"], "revision": response.get("revision")}
+    lines = verified_lines(root, response, expected)
+    return (expected if lines else selected), lines
+
+
+def navigate(task, root, runner, *, ranked=False):
     relevant = task["relevant"]
+    targets = list(lookup_trials.labeled_lines(root, relevant))
     events, discovered, evidence, pending, attempted = [], set(), [], [], set()
     pages, rank, context_ok = 0, 0, not task.get("requires_ctx", False)
     next_page, source_next, selected = None, None, None
@@ -159,28 +177,30 @@ def navigate(task, root, runner):
         if operation in ("search", "more"):
             pages += 1
             next_page = response.get("next") if accepted else None
-            for hit in hits:
-                matching = {i for i, span in enumerate(relevant) if overlap(located_hit(root, hit), span)}
+            for hit, emitted in zip(hits, identities):
+                location = located_hit(root, hit)
+                emitted["path"] = location["path"]
+                matching = {i for i, span in enumerate(relevant) if overlap(location, span)}
                 discovered.update(matching)
-                if matching and hit.get("handle"):
+                if (ranked or matching) and hit.get("handle"):
                     pending.append(hit)
         if selected and operation in ("show", "ctx"):
             identities.append(identity(selected))
-        events.append(EventRecord(task["id"], len(events) + 1, operation, status,
-                                  delivered, usage, identities, ranks,
-                                  response.get("coverage"), response.get("truncated", False)))
+        lines = []
         if operation == "ctx":
             context_ok = accepted and bool(response.get("relationships")) and not response.get("truncated")
         if operation == "show":
-            if accepted and "revision" not in selected:
-                # Compact discovery has no revision. First verified show pins it;
-                # all source bytes must still match the frozen corpus.
-                if decoded_hit(response)["path"] == located_hit(root, selected)["path"]:
-                    selected = {**selected, "path": response.get("path"),
-                                "revision": response.get("revision")}
-            lines = verified_lines(root, response, selected) if accepted else []
+            if accepted:
+                selected, lines = read_selected(root, selected, response)
             evidence.extend(lines)
             source_next = response.get("next") if lines else None
+        first = next((target for line in lines for target in targets
+                      if overlap(line, target) and fully_covered(target, evidence)), None)
+        events.append(EventRecord(task["id"], len(events) + 1, operation, status,
+                                  delivered, usage, identities, ranks,
+                                  response.get("coverage"), response.get("truncated", False),
+                                  verified_path=lines[0]["path"] if lines else None,
+                                  first_verified_line=first))
         count = sum(fully_covered(span, evidence) for span in relevant)
         cost = combined_usage(events)
         if count and first_cost is None and not cost.token_cost_censored:
@@ -196,8 +216,8 @@ def navigate(task, root, runner):
         else:
             source_next = None
             pending = [hit for hit in pending if ("show", hit["handle"]) not in attempted
-                       and any(overlap(located_hit(root, hit), span) and not fully_covered(span, evidence)
-                               for span in relevant)]
+                       and (ranked or any(overlap(located_hit(root, hit), span)
+                                          and not fully_covered(span, evidence) for span in relevant))]
             if pending:
                 selected = pending.pop(0)
                 operation, argument = "show", selected["handle"]
@@ -215,33 +235,44 @@ def navigate(task, root, runner):
                             "complete" if reason == "complete_evidence" else "incomplete", reason,
                             usage, first_cost, complete_cost,
                             reason != "complete_evidence" or usage.token_cost_censored)
+    workflow = lookup_trials.WORKFLOW if ranked else WORKFLOW_VERSION
     return dict(task=record_dict(TaskRecord(task["id"], task["query"], relevant,
-                                          task.get("snapshot", {}), task.get("requires_ctx", False))),
+                                          task.get("snapshot", {}), task.get("requires_ctx", False),
+                                          workflow_version=workflow)),
                 events=[record_dict(event) for event in events], outcome=record_dict(outcome))
 
 
-def replay_navigation(manifest_path, binary):
+def replay_navigation(manifest_path, binary, *, paired_lookups=False):
     manifest = json.loads(manifest_path.read_text())
     root = (manifest_path.parent / manifest["root"]).resolve()
     verify_snapshot(root, manifest)
-    scratch = Path(os.environ.get("TMPDIR", "/home/josh/.cache/codex-tmp"))
-    if scratch.resolve() == Path("/tmp") or Path("/tmp") in scratch.resolve().parents:
-        scratch = Path("/home/josh/.cache/codex-tmp")
+    scratch = Path(__file__).resolve().parents[1] / "target"
     scratch.mkdir(parents=True, exist_ok=True)
-    records = []
+    records, excluded = [], []
+    tasks = manifest["tasks"]
+    if paired_lookups:
+        tasks, excluded = lookup_trials.schedule(tasks)
     with tempfile.TemporaryDirectory(prefix="navigation-eval-", dir=scratch) as cache:
         indexed = subprocess.run([str(binary), "--root", str(root), "--cache", cache,
                                   "--no-workspace", "--no-daemon", "index"], capture_output=True, timeout=120)
         if indexed.returncode:
             raise RuntimeError("Trufflepig index failed")
         runner = CommandRunner(binary, root, cache, exact_counter())
-        for task in manifest["tasks"]:
+        for task in tasks:
             verify_snapshot(root, manifest)
-            records.append(navigate({**task, "snapshot": manifest["snapshot"]}, root, runner))
+            record = navigate({**task, "snapshot": manifest["snapshot"]}, root, runner,
+                              ranked=paired_lookups)
+            if paired_lookups:
+                record.update(query_type=task["query_type"], metrics=lookup_trials.score(record))
+            records.append(record)
     verify_snapshot(root, manifest)
-    return dict(schema_version=1, workflow_version="navigation-v1", label=LABEL,
-                budget_tokens=BUDGET, maximum_pages=MAX_PAGES, maximum_calls=MAX_CALLS,
-                label_scope="authored fixtures; no agent effectiveness claims", records=records)
+    report = dict(schema_version=1, workflow_version=WORKFLOW_VERSION, label=LABEL,
+                  budget_tokens=BUDGET, maximum_pages=MAX_PAGES, maximum_calls=MAX_CALLS,
+                  label_scope="authored fixtures; no agent effectiveness claims", records=records)
+    if paired_lookups:
+        report.update(lookup_trials.summarize(manifest.get("project", root.name), records),
+                      excluded=excluded)
+    return report
 
 
 def main():
@@ -249,9 +280,12 @@ def main():
     parser.add_argument("--manifest", type=Path,
                         default=Path(__file__).parent / "manifests/fixtures.json")
     parser.add_argument("--trufflepig", type=Path, required=True)
+    parser.add_argument("--paired-lookups", action="store_true",
+                        help="compare symbol, regex and plain searches with ranked opens")
     args = parser.parse_args()
     try:
-        report = replay_navigation(args.manifest.resolve(), args.trufflepig.resolve())
+        report = replay_navigation(args.manifest.resolve(), args.trufflepig.resolve(),
+                                   paired_lookups=args.paired_lookups)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"navigation evaluation failed: {error}\n")
     print(json.dumps(report, indent=2))
