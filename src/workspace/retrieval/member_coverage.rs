@@ -1,4 +1,6 @@
 //! One member's coverage row: what was searched, what could not be, and why.
+use crate::cli::search_recovery::UNSEARCHED;
+pub(super) use crate::cli::search_recovery::partial_coverage;
 use crate::workspace::member_root::MemberRoot;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -8,27 +10,11 @@ use tp_kernel::{
     short_text::{REASON_CHARS, ellipsize},
 };
 
-/// Counters of files a search could not examine, with the kind each reports.
-/// Excluded (binary, oversized) files, parse failures (still lexically
-/// searchable), and semantic lane status do not make lexical coverage partial;
-/// they stay in `issues`.
-const UNSEARCHED: [(&str, &str); 6] = [
-    ("walk_failures", "walk_error"),
-    ("truncated_files", "fact_limit"),
-    ("live_read_failures", "read_error"),
-    ("live_walk_failures", "walk_error"),
-    ("live_unscanned_files", "deadline"),
-    ("current_source_unsearched", "current_source_recheck"),
-];
 /// Paths listed for unsearched files with a recorded index status.
 const UNSEARCHED_PATH_LIMIT: i64 = 5;
 
 fn count(coverage: &Value, key: &str) -> u64 {
     coverage[key].as_u64().unwrap_or(0)
-}
-
-pub(super) fn partial_coverage(coverage: &Value) -> bool {
-    UNSEARCHED.iter().any(|(key, _)| count(coverage, key) > 0)
 }
 
 /// Files a search could not examine, for the `partial (N unsearched)` summary.
@@ -69,6 +55,7 @@ pub(super) fn coverage_issues(coverage: &Value) -> Value {
         "live_walk_failures",
         "live_excluded_files",
         "live_unscanned_files",
+        "damaged_files",
         "semantic_failures",
         "semantic_pending",
     ] {

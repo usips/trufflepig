@@ -1,5 +1,5 @@
 //! Cache-free coverage: what the bounded walk and reads searched, why they
-//! stopped early, and the scoped follow-up command an incomplete page suggests.
+//! stopped early, and a narrower subject for the CLI to scope and quote.
 use crate::{
     results::{MAX_HITS, ResultSet},
     search::{Query, QueryMode, RetrievalLanes},
@@ -243,7 +243,11 @@ pub(super) fn apply(
         .limit
         .or_else(|| (structural && current.parse_failures > 0).then_some(LIMIT_PARSE_FAILURE))
         .or_else(|| (current.oversized_unsearched > 0).then_some(LIMIT_OVERSIZED));
-    let complete = current.complete && unsearched == 0 && !current.unsearched_unknown();
+    let complete = current.complete
+        && unsearched == 0
+        && !current.unsearched_unknown()
+        && !current.path_catalog_truncated
+        && !(set.truncated && set.hits.is_empty());
     set.generation = 0;
     set.coverage["endpoint"] = "stateless_current_source".into();
     set.coverage["complete"] = complete.into();
@@ -261,13 +265,16 @@ pub(super) fn apply(
         set.coverage["unsearched_paths"] = unsearched_paths.into();
     }
     if set.hits.is_empty() {
+        if !complete && let Some(coverage) = set.coverage.as_object_mut() {
+            coverage.remove("filter_diagnosis");
+        }
         set.coverage["absence"] = if complete { "exhaustive" } else { "not_proven" }.into();
     }
     set.truncated |= !complete || current.path_catalog_truncated;
     if let Some((hint, next)) = follow_up_hint(current, effective_limit, follow_up) {
         set.coverage["hint"] = hint.into();
         if let Some(next) = next {
-            set.coverage["next_step"] = next.into();
+            set.coverage["follow_up_subject"] = next.into();
         }
     }
     let query = match follow_up {
@@ -276,7 +283,7 @@ pub(super) fn apply(
     };
     let eligible = query.is_some_and(Query::semantic_eligible);
     let status = if eligible { "unavailable" } else { "skipped" };
-    if eligible || lanes.semantic() {
+    if lanes.semantic() {
         set.coverage["semantic_status"] = status.into();
         set.coverage["semantic_reason"] = "stateless current-source mode".into();
     }
@@ -286,7 +293,7 @@ pub(super) fn apply(
     }
 }
 
-/// A one-line explanation of a scan limit, plus a narrower command when the
+/// A one-line explanation of a scan limit, plus a narrower subject when the
 /// first unsearched path names a directory.
 fn follow_up_hint(
     current: &CurrentCoverage,
@@ -340,18 +347,39 @@ fn follow_up_hint(
         .and_then(|path| path.rsplit_once('/'))
         .map(|(directory, _)| directory);
     let next = parent.and_then(|parent| match follow_up {
-        FollowUp::Map => Some(format!("map {parent}")),
+        FollowUp::Map => Some(parent.to_owned()),
         _ if current.path_catalog_truncated => None,
-        FollowUp::Search(query) => {
+        FollowUp::Search(query) | FollowUp::Refs(query) => {
             let scope = narrower_scope(parent, query);
-            Some(format!("search '{}'", scoped_query(query, scope)))
-        }
-        FollowUp::Refs(query) => {
-            let scope = narrower_scope(parent, query);
-            Some(format!("refs {}", scoped_query(query, scope)))
+            // A literal wildcard in a directory would turn the filter into a glob.
+            // Only replace an include filter with a more specific directory.
+            let includes = query.path.includes();
+            let narrower = includes.is_empty()
+                || includes.iter().any(|path| {
+                    scope
+                        .strip_prefix(path.trim_end_matches('/'))
+                        .is_some_and(|tail| tail.starts_with('/'))
+                });
+            (narrower && !scope.contains(['*', '?'])).then(|| scoped_query(query, scope))
         }
     });
     Some((hint, next))
+}
+
+/// A complete miss still owns its matching paths even when the literal
+/// prefilter ruled all of them out before extraction.
+pub(super) fn mark_matched_paths(
+    set: &mut ResultSet,
+    query: &Query,
+    store: &crate::store::Store,
+) -> crate::index_error::Result<()> {
+    if set.hits.is_empty()
+        && set.coverage["complete"] == true
+        && query.path.includes_indexed_path(&store.conn)?
+    {
+        set.coverage["matched_file_filter"] = true.into();
+    }
+    Ok(())
 }
 
 /// `parent` cut one component below the query's deepest `file:` value (two

@@ -25,10 +25,6 @@ pub(crate) struct PreparationHandle;
 
 #[cfg(not(feature = "semantic"))]
 impl PreparationHandle {
-    pub(crate) fn schedule(&self, _root: &Path, _cache: &Path) -> Result<()> {
-        Ok(())
-    }
-
     pub(crate) fn is_busy(&self) -> bool {
         false
     }

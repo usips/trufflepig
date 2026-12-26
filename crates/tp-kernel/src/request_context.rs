@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 #[serde(from = "RequestContextRecord")]
 pub struct RequestContext {
     pub request_id: String,
+    /// A navigation transport attempt, absent on the final delivery receipt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<uuid::Uuid>,
     pub created_unix_micros: u64,
     pub session: Option<String>,
     pub client: Option<String>,
@@ -24,6 +27,7 @@ pub struct RequestContext {
 #[derive(Deserialize)]
 struct RequestContextRecord {
     request_id: String,
+    attempt_id: Option<uuid::Uuid>,
     created_unix_micros: u64,
     session: Option<String>,
     client: Option<String>,
@@ -50,6 +54,7 @@ impl From<RequestContextRecord> for RequestContext {
         };
         Self {
             request_id: record.request_id,
+            attempt_id: record.attempt_id,
             created_unix_micros: record.created_unix_micros,
             session: record.session,
             client: record.client,
@@ -63,6 +68,7 @@ impl RequestContext {
     pub fn new(session: Option<String>, client: Option<String>) -> Self {
         Self {
             request_id: uuid::Uuid::new_v4().to_string(),
+            attempt_id: None,
             created_unix_micros: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -97,15 +103,21 @@ impl RequestContext {
         context
     }
 
-    /// Starts a retry attempt while preserving the client-observed identity.
-    pub fn next_attempt(&self) -> Self {
-        let mut context = self.clone();
-        context.request_id = uuid::Uuid::new_v4().to_string();
-        context.created_unix_micros = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_micros()
-            .min(i64::MAX as u128) as u64;
-        context
+    /// The spool needs a fresh key even when a late reply outlives an attempt.
+    pub fn navigation_attempt(&self) -> Self {
+        Self {
+            attempt_id: Some(uuid::Uuid::new_v4()),
+            ..self.clone()
+        }
+    }
+
+    /// Board and feedback retries use independent request IDs.
+    pub fn next_board_attempt(&self) -> Self {
+        Self::with_diagnostic_session(
+            self.session.clone(),
+            self.client.clone(),
+            self.origin.clone(),
+            self.diagnostic_session.clone(),
+        )
     }
 }

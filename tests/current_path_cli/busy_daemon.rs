@@ -20,6 +20,7 @@ const THREAD_DEADLINE: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug)]
 pub struct WireRequest {
     pub request_id: String,
+    pub attempt_id: String,
     pub args: Vec<String>,
 }
 
@@ -118,11 +119,11 @@ impl BusyDaemon {
         self.requests.lock().unwrap().clone()
     }
 
-    pub fn all_request_ids_are_fresh(&self) -> bool {
+    pub fn all_attempt_ids_are_fresh(&self) -> bool {
         let requests = self.requests();
         let unique = requests
             .iter()
-            .map(|request| request.request_id.as_str())
+            .map(|request| request.attempt_id.as_str())
             .collect::<std::collections::HashSet<_>>();
         unique.len() == requests.len()
     }
@@ -301,6 +302,9 @@ fn handle(
     let Some(request_id) = value["arguments"]["context"]["request_id"].as_str() else {
         return;
     };
+    let Some(attempt_id) = value["arguments"]["context"]["attempt_id"].as_str() else {
+        return;
+    };
     let Some(args) = value["arguments"]["args"].as_array() else {
         return;
     };
@@ -313,6 +317,7 @@ fn handle(
         let mut requests = requests.lock().unwrap();
         requests.push(WireRequest {
             request_id: request_id.to_owned(),
+            attempt_id: attempt_id.to_owned(),
             args,
         });
         requests.len()

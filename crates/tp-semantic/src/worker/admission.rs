@@ -71,21 +71,18 @@ impl AdmissionController {
         }
         let mut state = lock_state(&self.state);
         if state.queued.saturating_add(state.inflight) >= self.limits.max_admitted {
-            return Err(coded!(SemanticAdmission, "64 batches already queued or in flight").into());
-        }
-        let Some(total) = state.raw_input_bytes.checked_add(raw_input_bytes) else {
-            return Err(coded!(SemanticAdmission, "raw input byte counter overflow").into());
-        };
-        if total > self.limits.max_raw_input_bytes {
             return Err(coded!(
-                SemanticAdmission,
-                "raw inputs exceed {} bytes including in-flight batches",
-                self.limits.max_raw_input_bytes
+                SemanticBusy,
+                "{} batches already queued or in flight",
+                self.limits.max_admitted
             )
             .into());
         }
+        if raw_input_bytes > self.limits.max_raw_input_bytes - state.raw_input_bytes {
+            return Err(coded!(SemanticBusy, "worker input byte budget exhausted").into());
+        }
         state.queued += 1;
-        state.raw_input_bytes = total;
+        state.raw_input_bytes += raw_input_bytes;
         Ok(AdmissionTicket {
             state: Arc::clone(&self.state),
             raw_input_bytes,
@@ -146,6 +143,27 @@ impl Drop for InflightTicket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tp_kernel::coded_error::ErrorCode;
+
+    #[test]
+    fn shared_byte_pressure_is_retryable_but_an_oversized_batch_is_invalid() -> Result<()> {
+        let admission = AdmissionController::new(AdmissionLimits {
+            max_raw_input_bytes: 8,
+            ..AdmissionLimits::default()
+        });
+        let active = admission.try_admit(1, 5)?.begin();
+        let queued = admission.try_admit(1, 3)?;
+        let busy = admission.try_admit(1, 1).err().unwrap();
+        assert!(ErrorCode::SemanticBusy.matches(&busy));
+        let oversized = admission.try_admit(1, 9).err().unwrap();
+        assert!(ErrorCode::SemanticAdmission.matches(&oversized));
+        assert_eq!(admission.counts(), (1, 1, 8));
+        drop(queued);
+        let _retry = admission.try_admit(1, 1)?;
+        drop(active);
+        assert_eq!(admission.counts(), (1, 0, 1));
+        Ok(())
+    }
 
     #[test]
     fn admission_counts_queued_and_inflight_and_releases_on_drop() -> Result<()> {
@@ -160,13 +178,16 @@ mod tests {
     }
 
     #[test]
-    fn admission_rejects_more_than_sixty_four_batches() -> Result<()> {
+    fn full_queue_is_busy_but_invalid_batch_sizes_still_fail_admission() -> Result<()> {
         let admission = AdmissionController::default();
         let mut tickets = Vec::with_capacity(MAX_ADMITTED);
         for _ in 0..MAX_ADMITTED {
             tickets.push(admission.try_admit(1, 1)?);
         }
-        assert!(admission.try_admit(1, 1).is_err());
+        let full = admission.try_admit(1, 1).err().unwrap();
+        assert!(ErrorCode::SemanticBusy.matches(&full));
+        let invalid = admission.try_admit(MAX_INPUTS + 1, 1).err().unwrap();
+        assert!(ErrorCode::SemanticAdmission.matches(&invalid));
         drop(tickets);
         assert_eq!(admission.counts(), (0, 0, 0));
         Ok(())

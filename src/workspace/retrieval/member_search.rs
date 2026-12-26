@@ -36,7 +36,7 @@ use tp_kernel::{
     coded_error::{CodedError, ErrorCode},
     short_text::lane_reason,
 };
-use tp_runtime::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::{QueryDeadline, WorkerWait};
 
 /// The parsed command every member runs, with its query vector prepared once.
 pub(super) struct MemberCommand<'w> {
@@ -53,6 +53,7 @@ pub(super) struct MemberCommand<'w> {
     prepared: Option<Embedding>,
     semantic_error: Option<String>,
     preparation_us: u64,
+    embedding_wait: Option<WorkerWait>,
     invocation_root: PathBuf,
 }
 
@@ -79,8 +80,15 @@ impl<'w> MemberCommand<'w> {
         let semantic = options.sem && semantic_eligible_shape;
         let started = Instant::now();
         session.set_no_daemon(options.no_daemon);
-        let (prepared, semantic_error) = match session.prepare(semantic, request.cache, &query.text)
-        {
+        let mut embedding_wait = None;
+        let preparation = session.prepare(
+            semantic,
+            request.cache,
+            &query.text,
+            &request.deadline,
+            &mut embedding_wait,
+        );
+        let (prepared, semantic_error) = match preparation {
             Ok(prepared) => (prepared, None),
             // Keep the cause chain: the outer context alone hides why the worker failed.
             Err(error) => (None, Some(format!("{error:#}"))),
@@ -101,6 +109,7 @@ impl<'w> MemberCommand<'w> {
             log_cache,
             prepared,
             semantic_error,
+            embedding_wait,
             preparation_us: started.elapsed().as_micros().min(u64::MAX as u128) as u64,
             invocation_root,
         })
@@ -182,6 +191,7 @@ pub(super) fn search_member(
         .map_err(|error| classify_deadline(&request.deadline, error));
     if command.semantic && role == MemberRole::First {
         trace.query_preparation_us = Some(command.preparation_us);
+        trace.embedding_wait = command.embedding_wait;
     }
     let outcome = if matches!(answer, Ok(MemberAnswer::Found(_))) {
         Outcome::Success
@@ -262,7 +272,7 @@ impl MemberSearch<'_> {
         };
         #[cfg(feature = "semantic")]
         let preparation_error = if command.semantic && !options.no_daemon && !published_only {
-            tp_index::semantic_preparation::schedule(&member.root, &member_cache).err()
+            tp_index::semantic_preparation::request_from_search(&member.root, &member_cache).err()
         } else {
             None
         };
@@ -351,6 +361,9 @@ impl MemberSearch<'_> {
     }
 
     fn without_index(&self) -> String {
+        if self.command.verb == "search" {
+            return "no published index".to_owned();
+        }
         let selector = format!("in:{}", self.member.name());
         let command = selected_command(&self.request.options.words, &selector);
         format!("no published index; `{command}` starts one")

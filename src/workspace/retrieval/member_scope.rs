@@ -83,12 +83,11 @@ pub(super) enum HomeOutcome<'a> {
 }
 
 /// Scope of an unselected query after the home member ran; `None` widens it.
-/// Every text for a page that may be empty ends in `command`, which runs the
-/// same query in all members.
+/// A complete miss can offer expansion. Incomplete answers recheck home first.
 pub(super) fn implicit_home_scope(
     others: usize,
     outcome: HomeOutcome<'_>,
-    command: &str,
+    options: &Arguments,
 ) -> Option<String> {
     let plural = if others == 1 { "" } else { "s" };
     if others == 0 {
@@ -99,25 +98,47 @@ pub(super) fn implicit_home_scope(
         HomeOutcome::AnsweredWithHits => {
             return Some(format!("home (ws:all adds {others} member{plural})"));
         }
-        HomeOutcome::Unanswered { state } => state.replace('_', " "),
+        HomeOutcome::Unanswered { state } => {
+            return Some(format!(
+                "home ({}; {others} other member{plural} outside scope)",
+                state.replace('_', " ")
+            ));
+        }
         HomeOutcome::EmptyLinkedWorktree => "linked worktree".to_owned(),
         HomeOutcome::EmptyOwnPaths => "file: names home paths".to_owned(),
     };
-    Some(format!(
-        "home ({state}; ws:all searches {others} member{plural}): `{command}`"
-    ))
+    let mut label = format!("home ({state}; ws:all searches {others} member{plural})");
+    let command = if options.words.first().is_some_and(|verb| verb == "search") {
+        let text = format!("ws:all {}", options.words[1..].join(" "));
+        crate::cli::usage_hints::scoped_command(options, "search", &text)
+    } else {
+        Some(selected_command(&options.words, "ws:all"))
+    };
+    if let Some(command) = command {
+        label.push_str(&format!(": `{command}`"));
+    }
+    Some(label)
 }
 
 /// Scope of a widened query: every member, or which ones it left out.
-pub(super) fn widened_scope(others: usize, unsearched: &[&str], command: &str) -> String {
-    if unsearched.is_empty() {
-        return "all (no home hits)".to_owned();
+pub(in crate::workspace) fn widened_scope(
+    others: usize,
+    unsearched: &[&str],
+    verb: &str,
+) -> String {
+    let mut scope = if unsearched.is_empty() {
+        "all (no home hits)".to_owned()
+    } else {
+        format!(
+            "home and {} of {others} other members (no home hits; not searched: {})",
+            others - unsearched.len(),
+            unsearched.join(", ")
+        )
+    };
+    if verb == "search" {
+        scope.push_str("; use ws:home for local questions");
     }
-    format!(
-        "home and {} of {others} other members (no home hits; not searched: {}): `{command}`",
-        others - unsearched.len(),
-        unsearched.join(", ")
-    )
+    scope
 }
 
 /// The query as typed, run with another `selector`: `search 'ws:all re:x file:y'`.

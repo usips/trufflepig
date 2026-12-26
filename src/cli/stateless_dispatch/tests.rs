@@ -152,3 +152,70 @@ fn cache_free_refs_and_directory_map_answer_from_current_bytes() {
     );
     assert!(!cache.exists());
 }
+
+#[test]
+fn partial_map_keeps_the_checkout_and_quotes_the_unsearched_directory() {
+    let scratch = tp_test_support::scratch_dir();
+    let root = scratch.path().join("repo");
+    let cache = scratch.path().join("unused");
+    let directory = "src/z'a;$(printf)";
+    fs::create_dir_all(root.join(directory)).unwrap();
+    // The directory cap leaves the final subdirectory unsearched.
+    for index in 0..256 {
+        fs::write(root.join(format!("src/a{index}.rs")), "pub struct A;\n").unwrap();
+    }
+    fs::write(root.join(directory).join("last.rs"), "pub struct Last;\n").unwrap();
+    let json = cli::run(&args(
+        &root,
+        &cache,
+        &["--no-cache", "-n", "1", "map", "src"],
+    ))
+    .unwrap();
+    let page: Value = serde_json::from_str(&json).unwrap();
+    assert!(!page["hits"].as_array().unwrap().is_empty(), "{page}");
+    assert_eq!(page["coverage"]["complete"], false);
+    let next = page["coverage"]["next_step"].as_str().unwrap();
+    assert!(next.contains(root.to_str().unwrap()), "{next}");
+    assert!(next.contains(cache.to_str().unwrap()), "{next}");
+    assert!(next.contains("--no-workspace --no-cache"), "{next}");
+    assert!(
+        next.ends_with(&format!(
+            "map {}",
+            tp_index::search::shell_quoted(directory)
+        )),
+        "{next}"
+    );
+}
+
+#[test]
+fn current_source_miss_rechecks_the_selected_root_and_reports_unknown_coverage() {
+    let scratch = tp_test_support::scratch_dir();
+    let root = scratch.path().join("repo with spaces");
+    let cache = scratch.path().join("unused");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("lib.rs"), "pub fn a_function() {}\n").unwrap();
+    let query = "re:missing kind:function file:lib.rs";
+    let json = cli::run(&args(&root, &cache, &["--no-cache", "search", query])).unwrap();
+    let page: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(page["coverage"]["absence"], "not_proven");
+    assert!(page["coverage"].get("filter_diagnosis").is_none());
+    let retry = page["retry"].as_str().unwrap();
+    assert!(retry.contains(root.to_str().unwrap()), "{retry}");
+    assert!(retry.contains("--no-workspace"), "{retry}");
+    assert!(retry.ends_with(&format!("search '{query}'")), "{retry}");
+    let lines = cli::run(&args(
+        &root,
+        &cache,
+        &["--format", "lines", "--no-cache", "search", query],
+    ))
+    .unwrap();
+    for part in [
+        "current source",
+        "unsearched unknown",
+        "absence=not_proven",
+        retry,
+    ] {
+        assert!(lines.contains(part), "{lines}");
+    }
+    assert!(!cache.exists());
+}

@@ -87,10 +87,10 @@ worktree results and divergence remain separate. Standalone worktree parent read
 the main checkout's default cache, even when `--cache` selects worktree results and divergence. Root mismatches fail
 closed; without a parent, daemon reads wait up to 8 s. Only complete empty configured-root home results widen, and
 only when no `file:` value names a path home has; warming, unavailable, incomplete, or linked-worktree homes do not. A
-page that stayed home without hits ends its scope with the same query as a `ws:all` command. Widened members share
-three seconds and answer from their published indexes, rechecked against current bytes; widening never starts a
-daemon. A member without a published index, or left when the time ends, is `not_searched` with its reason, and the
-page is truncated. Pages record scope; lines append it to coverage. Outside members, queries search all members.
+complete miss that stayed home can offer `ws:all`. Widened members share three seconds and answer from published
+indexes rechecked against current bytes. Widening never starts a daemon. Missing publications and the time limit
+leave members `not_searched` with a reason and truncate the page. Coverage names scope and suggests `ws:home`
+for local questions after automatic expansion. Outside members, queries search all members.
 `in:NAME` and `--member NAME` select a member; `ws:home` selects home and `ws:all` selects the workspace. Explicit
 selectors never widen or establish dependency, import, or compiler-resolution relationships.
 
@@ -115,7 +115,7 @@ contract](semantic-contract.md#optional-reranking)).
 Every emitted hit includes its member name. The page's `members` mapping resolves represented names to percent-encoded
 canonical roots. Coverage distinguishes unavailable members and retained candidate counts from exhaustive match
 counts. A member is `partial` only when files could not be examined, counted as `unsearched` by kind (`walk_error`,
-`read_error`, `fact_limit`, `worktree_reextraction`, `current_source_recheck`, `deadline`); up to five unsearched
+`read_error`, `damaged_contents`, `fact_limit`, `worktree_reextraction`, `current_source_recheck`, `deadline`). Up to five unsearched
 paths appear in JSON `issues.unsearched_paths`. Exclusions, parse failures, and semantic/rerank status remain in
 `issues`. Lines read `MEMBER complete` or `MEMBER partial (N unsearched: KIND)` and omit lanes never configured. Each
 member receives an equal share of the retained candidate ceiling; its row counts the rest in `omitted_hits`, while
@@ -126,7 +126,7 @@ each reason, or `timed_out`; its details name the member, phase, optional worktr
 The normal 600-token `o200k_base` budget applies once to the complete response, including provenance and coverage. Compact entries carry a percent-encoded `file` URI, line span, and owner-qualified handle; lines prefix paths with the member and name every member's `partial` and `truncated` state (`src/workspace/result_cache/coverage_lines.rs`). Labels cannot be removed to fit more hits; tiny budgets retain explicit insufficient-budget behavior. Pages freeze each member's publication generation for follow-up reads, not one atomic cross-repository snapshot.
 
 `--no-cache search`, `refs NAME`, `map PATH`, and `show sym:NAME` inspect current bytes without cache access; symbol reads keep their selected owner (`--member`, else home) and fall back automatically on cache refusal. Normal root-relative path selection applies.
-The renderer round-robins member ranks under one budget and preserves every result or failure; `lines` pages summarize each member's complete/partial/unavailable state and scope. Partial scans or unavailable members cannot prove absence.
+The renderer interleaves members under one budget. Empty searches with incomplete source or candidate coverage report `absence=not_proven` (`absence` in JSON). When it fits, `hint` (`retry` in JSON) rechecks the query with `--no-cache` in the same checkout. Automatic scope is pinned to home or all members. Explicit selectors survive unchanged.
 Indexed requests [replace stale owners](router-lifecycle.md#index-owners-after-replacement) at the same installation path.
 A remaining `router_binary_replaced` refusal retries the same selection against current source for
 up to four seconds within the original deadline. Complete coverage returns current-source handles.

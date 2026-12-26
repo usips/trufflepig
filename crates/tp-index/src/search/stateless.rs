@@ -44,8 +44,7 @@ pub struct CurrentSearchOptions {
 
 /// Searches one already-selected repository using only its current source bytes.
 ///
-/// Semantic and rerank lanes stay disabled; the coverage object names those
-/// omissions when requested or when the query is otherwise eligible.
+/// Semantic and rerank lanes stay disabled. Coverage names requested omissions.
 pub fn search(
     root: &Path,
     cache_exclusion: &Path,

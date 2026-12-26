@@ -165,6 +165,7 @@ mod escaped_frame_tests {
         let request = DaemonRequest::Arguments {
             context: Box::new(tp_kernel::request_context::RequestContext {
                 request_id: "00000000-0000-4000-8000-000000000000".to_owned(),
+                attempt_id: None,
                 created_unix_micros: 1,
                 session: None,
                 client: None,

@@ -2,9 +2,14 @@
 //! The digest is computed on first use by hashing the running image, so most
 //! commands never read their executable, and workspace edits never require a
 //! root `build.rs` or invalidate cross-worktree sccache.
+use crate::query_deadline::QueryDeadline;
+use crossbeam_utils::CachePadded;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 /// Large enough for BLAKE3 to hash many chunks at once.
 const HASH_BUFFER_BYTES: usize = 128 * 1024;
@@ -14,8 +19,14 @@ const HASH_BUFFER_BYTES: usize = 128 * 1024;
 #[derive(Clone, Debug)]
 pub struct BuildIdentity {
     version: &'static str,
-    /// Empty until first read; see [`runtime_build_id`].
-    build_id: OnceLock<Box<str>>,
+    digest: Arc<ExecutableDigest>,
+}
+
+#[derive(Debug, Default)]
+struct ExecutableDigest {
+    value: OnceLock<Box<str>>,
+    /// Claim only the launch here. Readers never wait on a lock held across hashing.
+    started: CachePadded<AtomicBool>,
 }
 
 /// Set once per process by the binary entry point. Holds the static package
@@ -26,7 +37,10 @@ impl BuildIdentity {
     pub fn new(version: &'static str, build_id: impl Into<Box<str>>) -> Self {
         Self {
             version,
-            build_id: OnceLock::from(build_id.into()),
+            digest: Arc::new(ExecutableDigest {
+                value: OnceLock::from(build_id.into()),
+                started: CachePadded::new(AtomicBool::new(true)),
+            }),
         }
     }
 
@@ -40,7 +54,7 @@ impl BuildIdentity {
     pub fn install_current_exe(version: &'static str) {
         let _ = INSTALLED.get_or_init(|| Self {
             version,
-            build_id: OnceLock::new(),
+            digest: Arc::default(),
         });
     }
 
@@ -62,7 +76,54 @@ impl BuildIdentity {
     }
 
     pub fn build_id(&self) -> &str {
-        self.build_id.get_or_init(runtime_build_id)
+        self.digest.value.get_or_init(|| {
+            self.digest.started.store(true, Ordering::Relaxed);
+            runtime_build_id()
+        })
+    }
+
+    /// Shares the process digest with blocking callers. A cold query can start
+    /// one background hash, but never runs it or joins its initializer.
+    pub fn build_id_until(&self, deadline: &QueryDeadline) -> std::io::Result<Option<&str>> {
+        self.digest_until(deadline, runtime_build_id)
+    }
+
+    fn digest_until(
+        &self,
+        deadline: &QueryDeadline,
+        compute: impl FnOnce() -> Box<str> + Send + 'static,
+    ) -> std::io::Result<Option<&str>> {
+        if deadline.expired() {
+            return Ok(None);
+        }
+        if let Some(value) = self.digest.value.get() {
+            return Ok(Some(value));
+        }
+        if !self.digest.started.swap(true, Ordering::Relaxed) {
+            let digest = Arc::clone(&self.digest);
+            if let Err(error) =
+                thread::Builder::new()
+                    .name("build-digest".into())
+                    .spawn(move || {
+                        digest.value.get_or_init(compute);
+                    })
+            {
+                self.digest.started.store(false, Ordering::Relaxed);
+                return Err(error);
+            }
+        }
+        // OnceLock::wait and get_or_init can both block for the entire hash.
+        // Poll only during first use, preserving peer cancellation and expiry.
+        loop {
+            let remaining = deadline.cap(Duration::from_millis(2));
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            if let Some(value) = self.digest.value.get() {
+                return Ok(Some(value));
+            }
+            thread::sleep(remaining);
+        }
     }
 }
 

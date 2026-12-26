@@ -1,7 +1,8 @@
 //! Current-source workspace lookup with configured ownership and no persisted results.
 
+use super::retrieval::member_scope::widened_scope;
 use super::{WorkspaceConfig, hashed_member_cache, member_root::MemberRoot};
-use crate::cli::Arguments;
+use crate::cli::{Arguments, search_recovery::RetryScope};
 use crate::cli_errors::{
     CodedContext, ErrorCodeExt, classify_deadline, is_index_cache_unavailable,
 };
@@ -161,9 +162,20 @@ fn run_query(
         Query::parse(&text)?
     };
     let mut queue = scope.members;
+    let selector = options
+        .words
+        .iter()
+        .skip(1)
+        .flat_map(|word| word.split_whitespace())
+        .find(|word| matches!(*word, "ws:all" | "ws:home") || word.starts_with("in:"));
     let mut answers: Vec<(usize, ResultSet)> = Vec::with_capacity(roots.len());
     let mut coverage = Vec::with_capacity(roots.len());
     let mut position = 0;
+    let mut retry_scope = if scope.implicit_home {
+        RetryScope::ImplicitHome
+    } else {
+        RetryScope::Original
+    };
     let mut scope_label = if scope.implicit_home {
         "home".to_owned()
     } else {
@@ -214,19 +226,23 @@ fn run_query(
             }
         })();
         match found {
-            Ok(set) => {
+            Ok(mut set) => {
+                retry_scope.prepare_stateless(options, &mut set.coverage, selector);
                 source_coverage_complete &= !set.truncated
                     && set.coverage["current_source"]["complete"] == true
                     && set.coverage["absence"] != "not_proven"
                     && set.coverage["partial"] != true;
-                let complete =
-                    !set.truncated && set.coverage.get("partial") != Some(&Value::Bool(true));
+                let complete = !set.truncated
+                    && set.coverage["complete"] == true
+                    && set.coverage["partial"] != true;
                 let empty_home = scope.implicit_home
                     && position == 1
                     && verb != "map"
                     && set.hits.is_empty()
                     && complete;
-                let widen = empty_home && member.worktree.is_none() && roots.len() > 1;
+                let own_paths = set.coverage["matched_file_filter"] == true;
+                let widen =
+                    empty_home && !own_paths && member.worktree.is_none() && roots.len() > 1;
                 let mut row = json!({"member":member.name(),"root":encode_path(&member.root),
                     "state":"searched","source":"current_source","coverage":set.coverage,
                     "truncated":set.truncated,"hits":set.hits.len()});
@@ -237,12 +253,16 @@ fn run_query(
                 answers.push((index, set));
                 if widen {
                     queue.extend((0..roots.len()).filter(|other| *other != index));
-                    scope_label = "all (no home hits)".to_owned();
-                } else if empty_home && member.worktree.is_some() && roots.len() > 1 {
+                    retry_scope = RetryScope::Widened;
+                } else if empty_home && roots.len() > 1 {
                     let others = roots.len() - 1;
                     let plural = if others == 1 { "" } else { "s" };
-                    scope_label =
-                        format!("home (linked worktree; ws:all searches {others} member{plural})");
+                    let why = if member.worktree.is_some() {
+                        "linked worktree"
+                    } else {
+                        "file: names home paths"
+                    };
+                    scope_label = format!("home ({why}; ws:all searches {others} member{plural})");
                 }
             }
             Err(error) => {
@@ -274,6 +294,14 @@ fn run_query(
             Value::Array(coverage.clone())
         )
     );
+    if matches!(retry_scope, RetryScope::Widened) {
+        let skipped: Vec<_> = coverage
+            .iter()
+            .filter(|row| row["state"] != "searched")
+            .filter_map(|row| row["member"].as_str())
+            .collect();
+        scope_label = widened_scope(roots.len() - 1, &skipped, verb);
+    }
     let complete = source_coverage_complete && !incomplete;
     let truncated = incomplete || answers.iter().any(|(_, set)| set.truncated);
     let incomplete_reason = (!complete).then(|| current_source_incomplete_reason(&coverage));
@@ -302,7 +330,10 @@ fn run_query(
         })
         .collect();
     let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
-    let output = stateless::render_members(&parts, &metadata, options.limit, &budget)?;
+    let mut output = stateless::render_members(&parts, &metadata, options.limit, &budget)?;
+    if !complete && answers.iter().all(|(_, set)| set.hits.is_empty()) {
+        output = retry_scope.suggest(options, &budget, output)?;
+    }
     Ok(RouterReplacementAnswer {
         output,
         complete,

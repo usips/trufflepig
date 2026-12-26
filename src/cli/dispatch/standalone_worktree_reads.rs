@@ -67,12 +67,21 @@ pub(super) fn retrieve_read(
             let Some(query) = query.as_ref() else {
                 bail!(coded!(Usage, "search requires a query"));
             };
-            let preparation_error =
-                if options.sem && !options.no_daemon && query.semantic_eligible() {
-                    preparation_manager.and_then(|manager| manager.schedule(root, cache).err())
-                } else {
-                    None
-                };
+            #[cfg(feature = "semantic")]
+            let preparation_error = if preparation_manager.is_some()
+                && options.sem
+                && !options.no_daemon
+                && query.semantic_eligible()
+            {
+                tp_index::semantic_preparation::request_from_search(root, cache).err()
+            } else {
+                None
+            };
+            #[cfg(not(feature = "semantic"))]
+            let preparation_error: Option<anyhow::Error> = {
+                let _ = preparation_manager;
+                None
+            };
             let mut result = search::search_with_session(
                 store,
                 query,
@@ -155,9 +164,23 @@ pub(super) fn retrieve_read(
     {
         bail!(map_miss.unwrap_or(miss));
     }
+    let incomplete_miss = verb == "search"
+        && set.hits.is_empty()
+        && (set.truncated || crate::cli::search_recovery::partial_coverage(&set.coverage));
+    if incomplete_miss {
+        set.coverage["absence"] = "not_proven".into();
+        if let Some(coverage) = set.coverage.as_object_mut() {
+            coverage.remove("filter_diagnosis");
+        }
+    }
     let id = results::save(store, set)
         .map_err(|error| tp_index::store::index_cache_unavailable(store.results_cache(), error))?;
-    Ok(results::page(store, &id, 0, options.limit, budget)?)
+    let page = results::page(store, &id, 0, options.limit, budget)?;
+    if incomplete_miss {
+        crate::cli::search_recovery::RetryScope::Original.suggest(options, budget, page)
+    } else {
+        Ok(page)
+    }
 }
 
 /// Records a search's server diagnostics event with its retrieval trace.

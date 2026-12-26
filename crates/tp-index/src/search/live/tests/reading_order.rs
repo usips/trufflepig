@@ -113,6 +113,25 @@ fn prefixes_prune_the_walk_without_changing_the_answer() {
 }
 
 #[test]
+fn a_cache_inside_the_checkout_is_excluded_without_hiding_its_siblings() {
+    let (root, _cache, store) = fixture(&[("output-source/app.rs", b"needle\n")]);
+    let cache = root.path().join("output");
+    std::fs::create_dir(&cache).unwrap();
+    std::fs::write(cache.join("artifact.rs"), b"needle\n").unwrap();
+    let query = Query::parse("re:needle").unwrap();
+    let files = CandidateFiles::list(
+        &store,
+        &query,
+        &query.path.bind(&store.conn).unwrap(),
+        &cache,
+        &PathPrior::for_query(&query),
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(files.paths, ["output-source/app.rs"]);
+}
+
+#[test]
 fn first_matching_files_come_in_reading_order() {
     let mut files = numbered(300, "needle\nneedle\n");
     files.push(SourceFile::new("a.md", "needle\n"));

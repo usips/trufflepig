@@ -11,7 +11,7 @@ use tp_kernel::coded_error::CodedContext;
 use tp_kernel::identity::{ByteSpan, ContentRevision, ResultHandle, ResultSetId};
 
 mod path_read;
-pub use path_read::{cursor_matches_root, stateless_hit_handle};
+pub use path_read::{CurrentPathReader, cursor_matches_root, stateless_hit_handle};
 mod symbol;
 #[cfg(test)]
 mod tests;
@@ -64,23 +64,13 @@ pub fn acquire(
     side: Option<SourceSide>,
     origin: &InvocationDirectory,
 ) -> Result<AcquiredSource> {
+    if target.starts_with("read:path:") {
+        return CurrentPathReader::open(&store.root, None)?.acquire(target, side, origin);
+    }
     if let Some(cursor) = target.strip_prefix("read:") {
         let (identity, offset) = cursor
             .rsplit_once('@')
             .with_coded_context(|| coded!(InvalidCursor, "expected read:HANDLE@BYTE_OFFSET"))?;
-        if identity.starts_with("path:") {
-            if side.is_some() {
-                return Err(coded!(
-                    InvalidSide,
-                    "current path continuations have no historical side"
-                )
-                .into());
-            }
-            let offset = offset
-                .parse::<usize>()
-                .with_coded_context(|| coded!(InvalidCursor, "invalid byte offset"))?;
-            return path_read::acquire_path_continuation(store, identity, offset);
-        }
         let (handle, recorded_side) = match identity.rsplit_once(':') {
             Some((handle, value @ ("before" | "after"))) => {
                 (handle, Some(SourceSide::parse(value)?))
@@ -121,29 +111,6 @@ pub fn is_current_path_target(target: &str) -> bool {
         return target.starts_with("read:path:");
     }
     !is_result_handle_target(target)
-}
-
-/// Acquires current path bytes without using the optional result-set cache.
-pub fn acquire_current_path_without_cache(
-    store: &Store,
-    target: &str,
-    side: Option<SourceSide>,
-    origin: &InvocationDirectory,
-) -> Result<AcquiredSource> {
-    if !is_current_path_target(target) {
-        return Err(coded!(
-            InvalidTarget,
-            "cache-independent reads require a current path target"
-        )
-        .into());
-    }
-    if side.is_some() {
-        return Err(coded!(InvalidSide, "current path reads have no historical side").into());
-    }
-    if target.starts_with("read:path:") {
-        return acquire(store, target, side, origin);
-    }
-    path_read::acquire_path_without_result_storage(store, target, origin)
 }
 
 fn is_result_handle_target(target: &str) -> bool {

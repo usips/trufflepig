@@ -257,7 +257,13 @@ mod tests {
         assert!(!options.rerank);
         assert!(
             tp_index::semantic_runtime::SemanticSession::new()
-                .prepare(options.sem, root.path(), "authentication")
+                .prepare(
+                    options.sem,
+                    root.path(),
+                    "authentication",
+                    &tp_runtime::query_deadline::QueryDeadline::start(),
+                    &mut None,
+                )
                 .unwrap()
                 .is_none()
         );

@@ -1,8 +1,8 @@
 //! File-spool transport for clients whose sandbox denies unix-socket connects.
 //!
-//! A client drops `<request_id>.request` into the spool directory and polls for
-//! `<request_id>.reply`; the serving daemon claims each request by renaming it to
-//! `<request_id>.claimed`, answers it on a worker, and publishes the reply by
+//! A client uses the attempt UUID (or request UUID for a single transmission)
+//! for `<id>.request` and `<id>.reply`. The daemon claims each request by renaming
+//! it to `<id>.claimed`, answers it on a worker, and publishes the reply by
 //! atomic rename. Files carry the socket protocol's JSON bodies. A `heartbeat`
 //! file, refreshed while the daemon serves, tells clients whether anyone is
 //! draining the spool before they wait.

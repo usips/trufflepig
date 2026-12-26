@@ -15,6 +15,12 @@ use tp_runtime::output::OutputBudget;
 pub const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<u8>> {
+    let directory = File::open(root)
+        .with_coded_context(|| coded!(SourceUnavailable, "cannot open repository root"))?;
+    read_contained_at(&directory, relative, limit)
+}
+
+fn read_contained_at(directory: &File, relative: &Path, limit: usize) -> Result<Vec<u8>> {
     if relative.is_absolute() {
         return Err(coded!(
             InvalidPath,
@@ -30,8 +36,7 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
         )
         .into());
     }
-    let mut file = File::open(root)
-        .with_coded_context(|| coded!(SourceUnavailable, "cannot open repository root"))?;
+    let mut opened = None;
     for (i, part) in parts.iter().enumerate() {
         let name = CString::new(part.as_os_str().as_bytes())
             .with_coded_context(|| coded!(InvalidPath, "NUL byte"))?;
@@ -44,13 +49,14 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
             } else {
                 0
             };
+        let parent = opened.as_ref().unwrap_or(directory);
         #[expect(
             unsafe_code,
             reason = "openat confines relative path traversal to the held root fd"
         )]
-        // SAFETY: `file` holds a live directory descriptor, `name` is a single NUL-terminated
+        // SAFETY: `parent` holds a live directory descriptor, `name` is a single NUL-terminated
         // normal path component, and `O_NOFOLLOW` prevents escaping via symlinks.
-        let fd = unsafe { libc::openat(file.as_raw_fd(), name.as_ptr(), flags) };
+        let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
             return Err(coded!(SourceUnavailable, "path missing or unsafe")
                 .with_detail(CodeDetail::PathMissingOrUnsafe)
@@ -62,9 +68,10 @@ pub fn read_contained(root: &Path, relative: &Path, limit: usize) -> Result<Vec<
             reason = "take ownership of the file descriptor returned by openat"
         )]
         // SAFETY: `openat` succeeded (`fd >= 0`) and transferred ownership of a fresh descriptor.
-        let opened = unsafe { File::from_raw_fd(fd) };
-        file = opened;
+        let child = unsafe { File::from_raw_fd(fd) };
+        opened = Some(child);
     }
+    let file = opened.with_coded_context(|| coded!(InvalidPath, "empty path"))?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(coded!(SourceUnavailable, "source is not a regular file")

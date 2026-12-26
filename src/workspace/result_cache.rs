@@ -228,6 +228,20 @@ pub struct WorkspaceSet {
     /// `all (no home hits)`. Absent when the query named its scope.
     pub scope: Option<String>,
 }
+
+impl WorkspaceSet {
+    /// File and member coverage refer to the whole set, even on a short page.
+    pub(super) fn incomplete_miss(&self, total: usize) -> bool {
+        total == 0
+            && (self.truncated
+                || self.coverage.iter().any(|row| {
+                    row["partial"] == true
+                        || row["truncated"] == true
+                        || !matches!(row["state"].as_str(), Some("searched" | "parent_fallback"))
+                }))
+    }
+}
+
 pub struct WorkspaceResults {
     pub(super) conn: Connection,
     cache: PathBuf,
@@ -475,7 +489,9 @@ impl WorkspaceResults {
             Some(scope) => format!("{}; scope {scope}", member_coverage_summary(&set.coverage)),
             None => member_coverage_summary(&set.coverage),
         };
-        if total == 0 {
+        if set.incomplete_miss(total) {
+            coverage_line.push_str("; absence=not_proven");
+        } else if total == 0 {
             coverage_line.push_str(&filter_diagnoses(&set.owners));
         }
         let render_detail = |count: usize, detail: HitDetail| -> Result<String> {
@@ -692,7 +708,7 @@ fn page_value(
         hits.push(entry);
     }
     let next = results::result_lines::next_cursor(cursor.id, cursor.offset, count, cursor.total);
-    Ok(json!({
+    let mut page = json!({
         "workspace": set.workspace,
         "home": set.home,
         "scope": set.scope,
@@ -701,7 +717,11 @@ fn page_value(
         "next": next,
         "truncated": set.truncated,
         "tokenizer": "o200k_base"
-    }))
+    });
+    if set.incomplete_miss(cursor.total) {
+        page["absence"] = "not_proven".into();
+    }
+    Ok(page)
 }
 
 /// `; MEMBER[, MEMBER]: DIAGNOSIS` for each distinct zero-hit filter explanation.

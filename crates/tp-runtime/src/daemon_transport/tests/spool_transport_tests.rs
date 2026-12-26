@@ -6,7 +6,8 @@ fn spool_round_trip_answers_request_and_cleans_up() {
     let dir = scratch.path().join("spool");
     let mut server = spool::SpoolServer::open(&dir).unwrap();
     assert!(server.claim().is_empty());
-    let context = tp_kernel::request_context::RequestContext::new(None, None);
+    let context = tp_kernel::request_context::RequestContext::new(None, None).navigation_attempt();
+    let attempt = context.attempt_id.unwrap();
     let args = vec!["status".to_owned()];
     let client = {
         let (dir, context) = (dir.clone(), context.clone());
@@ -19,12 +20,17 @@ fn spool_round_trip_answers_request_and_cleans_up() {
             )
         })
     };
-    let request = dir.join(format!("{}.request", context.request_id));
+    let request = dir.join(format!("{attempt}.request"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !request.exists() {
+        assert!(std::time::Instant::now() < deadline, "missing attempt file");
         std::thread::sleep(Duration::from_millis(5));
     }
     for claimed in server.claim() {
-        claimed.answer(|context, args| Ok(format!("{}:{}", context.request_id, args.join(" "))));
+        claimed.answer(|context, args| {
+            assert_eq!(context.attempt_id, Some(attempt));
+            Ok(format!("{}:{}", context.request_id, args.join(" ")))
+        });
     }
     let reply = client.join().unwrap().unwrap();
     assert_eq!(reply, Some(format!("{}:status", context.request_id)));

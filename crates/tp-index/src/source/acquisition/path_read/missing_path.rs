@@ -1,8 +1,9 @@
-//! Turns a path read that found nothing into the command that would.
+//! Candidate source locators for failed path reads. The CLI owns command scope.
+use super::CurrentPathReader;
 use crate::{
     index_error::{IndexError, Result},
     search::InvocationDirectory,
-    source::{MAX_READ_BYTES, line_at, normalize_relative, read_contained},
+    source::{MAX_READ_BYTES, line_at, normalize_relative},
     store::Store,
 };
 use std::{
@@ -13,7 +14,6 @@ use tp_kernel::{
     coded_error::{CodeDetail, CodedFailure, ErrorCode},
     identity::ResultSetId,
 };
-use tp_runtime::query_deadline::QueryDeadline;
 
 /// One-based, inclusive lines of an explicit read.
 #[derive(Clone, Copy)]
@@ -54,7 +54,7 @@ pub(super) fn past_end_advice(
     let from = total.saturating_sub(last.saturating_sub(first)).max(1);
     range
         .appended(&format!(
-            "; `{path}` has {total} lines; use `show path:{path}:{from}-{total}`"
+            "; `{path}` has {total} lines; last range `path:{path}:{from}-{total}`"
         ))
         .into()
 }
@@ -62,26 +62,28 @@ pub(super) fn past_end_advice(
 /// Longest a missing path waits for index suggestions.
 const SUGGESTION_WAIT: Duration = Duration::from_millis(500);
 
-/// Follow-up commands for a path no file has: a symbol read, a directory outline, or
+/// Possible targets for a path no file has: a symbol, a directory, or
 /// reads of similar indexed paths. A missing or busy index only drops the last kind.
 fn missing_path_advice(
-    store: &Store,
+    reader: &CurrentPathReader<'_>,
     path: &str,
     relative: &Path,
     range: Option<&str>,
     error: &IndexError,
 ) -> Option<String> {
     if path.contains("::") {
-        return Some(format!(
-            "; `{path}` looks like a symbol; use `show 'sym:{path}'`"
-        ));
+        return Some(format!("; `{path}` looks like a symbol (`sym:{path}`)"));
     }
     if error.error_detail() == Some(CodeDetail::NotRegularFile) {
         let directory = tp_kernel::path_codec::encode_path(relative);
-        return Some(format!("; outline a directory with `map {directory}`"));
+        return Some(format!("; `{directory}` may be a directory"));
     }
-    let deadline = QueryDeadline::after(SUGGESTION_WAIT);
-    let index = Store::open_read(&store.root, store.index_cache(), deadline).ok()?;
+    let hints = reader.hints.as_ref()?;
+    let deadline = hints.deadline.capped(SUGGESTION_WAIT);
+    if deadline.expired() {
+        return None;
+    }
+    let index = Store::open_read(reader.root, hints.cache, deadline).ok()?;
     let name = relative.file_name()?.to_str()?;
     let nearest = crate::search::nearest_paths(&index, relative.to_str()?).ok()?;
     let range = range.map_or_else(String::new, |range| format!(":{range}"));
@@ -89,23 +91,23 @@ fn missing_path_advice(
     let mut reads: Vec<String> = nearest
         .iter()
         .filter(same_name)
-        .map(|candidate| format!("`show path:{candidate}{range}`"))
+        .map(|candidate| format!("`path:{candidate}{range}`"))
         .collect();
     if reads.is_empty() {
         reads.extend(nearest.iter().map(|candidate| {
-            let verb = if candidate.ends_with('/') {
-                "map "
+            let prefix = if candidate.ends_with('/') {
+                ""
             } else {
-                "show path:"
+                "path:"
             };
-            format!("`{verb}{candidate}`")
+            format!("`{prefix}{candidate}`")
         }));
     }
     (!reads.is_empty()).then(|| format!("; nearest indexed: {}", reads.join(", ")))
 }
 
 pub(super) fn diagnose_missing_path(
-    store: &Store,
+    reader: &CurrentPathReader<'_>,
     origin: &InvocationDirectory,
     has_path_prefix: bool,
     path: &str,
@@ -128,7 +130,7 @@ pub(super) fn diagnose_missing_path(
     }
     let invocation_relative = origin.member_relative_path()?.join(relative);
     if invocation_relative != relative
-        && read_contained(&store.root, &invocation_relative, MAX_READ_BYTES).is_ok()
+        && reader.read(&invocation_relative, MAX_READ_BYTES).is_ok()
         && let Some(unavailable) = error.coded_error()
     {
         let suggested = tp_kernel::path_codec::encode_path(&invocation_relative);
@@ -139,7 +141,7 @@ pub(super) fn diagnose_missing_path(
             ))
             .into());
     }
-    if let Some(advice) = missing_path_advice(store, path, relative, range, &error)
+    if let Some(advice) = missing_path_advice(reader, path, relative, range, &error)
         && let Some(unavailable) = error.coded_error()
     {
         return Ok(unavailable.appended(&advice).into());

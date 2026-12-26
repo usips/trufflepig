@@ -160,7 +160,7 @@ uses the spool even when no socket runtime directory resolves. It starts no
 probe or process after expiry and reports
 `system_unavailable: router still starting after 120 s`. Clients allow at most
 30 s for the read/retry operation, including startup, transport, backoff, and
-fallback, and at most five read attempts with fresh request IDs
+fallback, and up to five reads with distinct [attempt IDs](diagnostics-contract.md#request-and-delivery-identity)
 (`crates/tp-runtime/src/daemon_transport.rs:CLIENT_REPLY_WAIT`, `src/cli/retry.rs`). A spooled
 request whose claiming router stops beating fails at once with
 `daemon_unavailable`. Lane queue refusals include pool, queue depth/capacity,

@@ -104,7 +104,8 @@ pub(crate) fn read_symbol_without_cache(
         "path:{}:{}-{}",
         first.path, first.start_line, first.end_line
     );
-    let mut source = super::acquire_current_path_without_cache(store, &target, None, origin)?;
+    let mut source =
+        super::CurrentPathReader::open(&store.root, None)?.acquire(&target, None, origin)?;
     if let Some(expected) = first.revision()
         && expected != source.revision.to_string()
     {
@@ -228,11 +229,8 @@ fn no_definition(store: &Store, query: &Query, origin: &InvocationDirectory) -> 
             ));
         }
     }
-    match name.rsplit_once("::") {
-        Some((owner, member)) => {
-            message.push_str(&qualified_miss_advice(store, owner, member, origin)?);
-        }
-        None => message.push_str(&format!("; try `refs {name}` or `search '{name}'`")),
+    if let Some((owner, member)) = name.rsplit_once("::") {
+        message.push_str(&qualified_miss_advice(store, owner, member, origin)?);
     }
     Ok(message)
 }
@@ -259,11 +257,8 @@ fn qualified_miss_advice(
             continue;
         }
         let target = match crate::search::owner_name(hit.container()) {
-            Some(owner) => format!("`show 'sym:{owner}::{member}'`"),
-            None => format!(
-                "`show path:{}:{}-{}`",
-                hit.path, hit.start_line, hit.end_line
-            ),
+            Some(owner) => format!("`sym:{owner}::{member}`"),
+            None => format!("`path:{}:{}-{}`", hit.path, hit.start_line, hit.end_line),
         };
         if !elsewhere.contains(&target) {
             elsewhere.push(target);
@@ -283,9 +278,6 @@ fn qualified_miss_advice(
     }
     if !similar.is_empty() {
         advice.push_str(&format!("; `{owner}` has {}", similar.join(", ")));
-    }
-    if advice.is_empty() {
-        advice = format!("; try `search '{member}'`");
     }
     Ok(advice)
 }

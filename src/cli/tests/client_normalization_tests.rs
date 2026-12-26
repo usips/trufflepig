@@ -31,6 +31,59 @@ fn negative_path_filter_is_quoted_inside_the_query_argument() {
 }
 
 #[test]
+fn forwarding_keeps_flag_like_positionals_after_the_terminator() {
+    for request in [
+        &["search", "--", "-file:tests/ kind:file"][..],
+        &[
+            "search",
+            "needle",
+            "--",
+            "--board-api-version",
+            "--root",
+            "other",
+        ],
+        &["refs", "--", "--no-sem"],
+        &["map", "--", "--wait"],
+        &["show", "--", "--"],
+    ] {
+        let args: Vec<_> = request.iter().map(|word| (*word).to_owned()).collect();
+        let options = parse(&args).unwrap();
+        let forwarded = parse(&normalized_args(&options, Path::new("/example"))).unwrap();
+        assert_eq!(forwarded.words, options.words);
+        assert!(!forwarded.wait);
+        assert!(!forwarded.no_sem);
+        assert!(!forwarded.explicit_root);
+    }
+}
+
+#[test]
+fn workspace_wait_and_flag_like_values_survive_positional_forwarding() {
+    let args = [
+        "--workspace=-routes.toml",
+        "--cache=-cache",
+        "--member=-member",
+        "--wait",
+        "search",
+        "--",
+        "--no-cache",
+    ]
+    .map(str::to_owned);
+    let options = parse(&args).unwrap();
+    let forwarded = parse(&normalized_args(&options, Path::new("/example"))).unwrap();
+    assert_eq!(forwarded.words, options.words);
+    assert_eq!(forwarded.workspace, options.workspace);
+    assert_eq!(forwarded.cache, options.cache);
+    assert_eq!(forwarded.member, options.member);
+    assert!(forwarded.wait);
+    assert!(!forwarded.no_cache);
+
+    let args = ["--workspace=routes.toml", "--wait", "semantic", "prepare"];
+    let prepare = parse(&args.map(str::to_owned)).unwrap();
+    let forwarded = parse(&normalized_args(&prepare, Path::new("/example"))).unwrap();
+    assert!(!forwarded.wait);
+}
+
+#[test]
 fn client_normalization_preserves_regex_spaces() {
     let options = parse(&[
         "search".into(),

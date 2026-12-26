@@ -230,6 +230,12 @@ fn workspace_caches_keep_their_queries() {
     assert_eq!(legacy_rows(&workspace), 0);
     let mut session = tp_semantic::SemanticSession::new();
     session.set_no_daemon(true);
-    let known = session.prepare(true, &workspace, "how is it stored");
+    let known = session.prepare(
+        true,
+        &workspace,
+        "how is it stored",
+        &tp_runtime::query_deadline::QueryDeadline::start(),
+        &mut None,
+    );
     assert!(known.unwrap().is_some());
 }

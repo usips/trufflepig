@@ -207,7 +207,7 @@ fn emission_unknown_command_is_usage_failure() {
     for (verb, hint) in [
         ("next", "page with `more CURSOR`"),
         ("page", "page with `more CURSOR`"),
-        ("000000000000@20", "use `more 000000000000@20`"),
+        ("000000000000@20", "--no-daemon more 000000000000@20`"),
     ] {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         execute(
@@ -277,7 +277,7 @@ fn lines_format_failures_print_once_on_stderr() {
         (&["--format", "lines", "show"][..], "usage"),
         (
             &["--format", "lines", "search", "door", "--path", "ui"],
-            "`search 'door file:ui'`",
+            "--no-daemon search 'door file:ui'`",
         ),
     ] {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -286,6 +286,12 @@ fn lines_format_failures_print_once_on_stderr() {
         assert!(stdout.is_empty(), "{}", String::from_utf8_lossy(&stdout));
         let message = String::from_utf8(stderr).unwrap();
         assert!(message.contains(expected), "{message}");
+        if extra.contains(&"--path") {
+            assert!(
+                message.contains("`--root ") && message.contains(" --cache "),
+                "{message}"
+            );
+        }
         assert!(
             !message.contains("to pass '--path' as a value"),
             "{message}"

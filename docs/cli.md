@@ -41,8 +41,8 @@ indented `LINE: TEXT` snippet. The `coverage:` line follows the hits. Continuing
 `LINE<TAB>text` rows, `next: show CURSOR` when the budget cut the read (explicit path reads print the
 remaining range, `next: show [--member M] path:FILE:N-M`), and a `verified:` footer (`verified: current file` for explicit path reads, which JSON
 marks `"source": "current_file"`) that flags `encoding: byte-escaped` once.
-Other source verbs stay JSON. A failure is a JSON `error` object on stdout and plain text on stderr; with `--format lines` it prints
-once, on stderr. A refused option or command names the working command. Source `show` defaults to a 2500-token budget,
+Other source verbs stay JSON. Single errors use stderr and JSON `error`. [Path batches](navigation-contract.md)
+retain each page on stdout. Refused commands can include scoped retries. Source `show` defaults to 2500 tokens,
 never below a workspace's `[output].budget`; `-b/--budget` otherwise defaults to
 600 `o200k_base` tokens of rendered stdout, or to the workspace's `[output].budget` when one is set. Search ranks files first and emits one compact representative
 per file before the `-n/--limit` page cap (20 files by default); the budget may
@@ -101,7 +101,7 @@ trufflepig more SET@OFFSET
 trufflepig ctx SET:ORDINAL
 trufflepig refs refill_tokens
 trufflepig map src/
-trufflepig show path:src/main.rs:1-20
+trufflepig show path:src/main.rs:1-20 path:src/cli.rs:3-12
 trufflepig show 'sym:refill_tokens file:src/'
 ```
 
@@ -123,9 +123,9 @@ the definition from the current bytes, marked `verified: false` and
 `stale_result` means the graph generation changed and `ctx` needs a fresh handle.
 
 Paths are percent-encoded; paste them unchanged into `show` (`%20`, `%25`, `%3A`). `file:` and `path:` accept root-relative paths; absolute paths report `invalid_path`.
-`show path:FILE[:START-END]` (`:N` is one line) reads contained current bytes, including unindexed Markdown, without an index, writable cache, or saved result set; `--no-daemon` bypasses the daemon.
-JSON marks `source:"current_file"` and `verified:false`. The token budget alone bounds a read's rows, at most 16 source bytes per token; a longer single line is `budget_too_small`, naming the line and the `show` command that continues after it. Opaque stateless `read:path:` cursors bind the selected root/member, range, and revision across processes; revision changes return `stale_source`.
-`.` and `..` resolve by text inside the root; paths that leave it, absolute paths, and symlinks are rejected. A missing path names the closest reads: an indexed file of that name, a member, a symbol, or `map DIR`. Persistent `daemon_busy` retries and current-path fallback are bounded; see the [runtime contract](runtime-contract.md#cache-and-daemon). Use the harness file reader for external inputs.
+`show path:FILE[:START-END]` (`:N` is one line) reads contained current bytes, including unindexed Markdown, without an index or saved results. Two to eight paths use one local checkout and a separate budget per file.
+JSON marks `source:"current_file"` and `verified:false`. Rows fit 16 source bytes per token at most. A longer single line returns `budget_too_small` and a continuation past that line. Opaque `read:path:` cursors bind the selected root/member, range and revision. Changes return `stale_source`.
+`.` and `..` resolve inside the root. Escapes, absolute paths and symlinks are rejected. Missing paths can suggest a current path, member, symbol or scoped lookup. See [daemon retry bounds](runtime-contract.md#cache-and-daemon). Use a native reader for external inputs.
 
 ## Historical navigation
 

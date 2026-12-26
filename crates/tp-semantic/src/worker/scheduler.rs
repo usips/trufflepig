@@ -94,6 +94,15 @@ impl<T> FairScheduler<T> {
         Some(item)
     }
 
+    /// Removing abandoned work advances neither the root cursor nor query turns.
+    pub(super) fn retain_mut(&mut self, mut keep: impl FnMut(&mut T) -> bool) {
+        for queue in self.roots.values_mut() {
+            queue.query.retain_mut(&mut keep);
+            queue.background.retain_mut(&mut keep);
+        }
+        self.remove_empty_roots();
+    }
+
     pub fn pending(&self) -> usize {
         self.roots
             .values()
@@ -141,6 +150,32 @@ mod tests {
     impl RootIdent for Item {
         fn root_id(&self) -> &str {
             &self.root
+        }
+    }
+
+    #[test]
+    fn pruning_keeps_root_rotation_and_the_background_turn() {
+        let mut scheduler = FairScheduler::default();
+        for (root, class, id) in [
+            ("a", RequestClass::Query, 1),
+            ("a", RequestClass::Query, 3),
+            ("a", RequestClass::Query, 5),
+            ("b", RequestClass::Query, 2),
+            ("c", RequestClass::Query, 4),
+            ("a", RequestClass::Background, 6),
+        ] {
+            scheduler.push(
+                class,
+                Item {
+                    root: root.into(),
+                    id,
+                },
+            );
+        }
+        assert_eq!(scheduler.pop().unwrap().id, 1);
+        scheduler.retain_mut(|item| item.id != 2);
+        for id in [4, 3, 6, 5] {
+            assert_eq!(scheduler.pop().unwrap().id, id);
         }
     }
 

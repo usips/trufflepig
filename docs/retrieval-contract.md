@@ -43,11 +43,11 @@ A query with only path, language, or kind filters has no semantic input and skip
 embedding preparation and reranking. Adding free text makes semantic retrieval
 eligible, including `kind:file` queries that rank whole-file regions.
 
-Coverage describes indexed files, parser failures, semantic coverage, and result truncation separately. An
-interrupted or incomplete search cannot claim an exhaustive absence of hits. An empty complete search is
-successful; unavailable lanes and stale source are explicit responses. A live `re:` scan stopped by its
-deadline returns the hits it found as a partial page; see [live regex
-search](ranking-contract.md#live-regex-search). An empty filtered search adds `filter_diagnosis` to coverage:
+Coverage separates indexed files, parser failures, semantic coverage and truncation.
+An incomplete miss marks `absence=not_proven` (`absence: "not_proven"` in JSON).
+When space permits, a scoped `retry` rechecks the same search on current source. A complete
+empty search succeeds. A [live regex](ranking-contract.md#live-regex-search) deadline keeps
+partial hits. Empty filtered searches add `filter_diagnosis` to coverage, including
 how many indexed paths each `file:` value matched, with up to three nearest paths by name when it matched
 none, `lang:X matched 0 files`, and whether the filters only fail together or `-file:` excluded every match. A
 complete search without hits also [names what would find something](ranking-contract.md#empty-answers).
@@ -182,8 +182,8 @@ limits. Extraction stops at three quarters of the remaining deadline; a walk,
 read, or extraction limit returns hits found so far with `complete: false`,
 `current_source.limit`, and up to five `PATH (REASON)` entries in
 `unsearched_paths` (JSON only; `lines` summaries give counts and kinds). Live regex deadlines keep their
-hits as a partial page. Partial pages carry a `hint` and, when a
-narrower scope exists, a `next_step` command. Read/walk failures, hit caps, and
+hits as a partial page. Partial pages can include a `hint` and a scoped `next_step`.
+Read/walk failures, hit caps and
 oversized text files (>2 MiB passing prefilter or >16 MiB unread) stay incomplete
 and name their reason (`source_failures`, `hit_cap`, `oversized`); binary files
 are policy-excluded (`excluded_files`) without breaking `complete`. Parse

@@ -10,6 +10,7 @@ use tp_board_domain::BOARD_API;
 use tp_test_support::scratch;
 
 const CHILD_MODE: &str = "TRUFFLEPIG_BOARD_RETRY_PROBE_CHILD";
+const WRAPPER_REQUEST_ID: &str = "2dbcc264-3d55-4511-882f-fe504cd7560e";
 
 /// Runs the CLI in a child whose router, spool, and config paths are isolated.
 #[test]
@@ -26,6 +27,7 @@ fn cli_board_retry_probes_router_once_with_fresh_request_ids() {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &test, "--nocapture"])
         .env(CHILD_MODE, "1")
+        .env("TRUFFLEPIG_REQUEST_ID", WRAPPER_REQUEST_ID)
         .env("TRUFFLEPIG_SYSTEM_DIR", directory.path().join("runtime"))
         .env("TRUFFLEPIG_SPOOL_DIR", directory.path().join("spool"))
         .env(
@@ -103,6 +105,10 @@ fn check_real_retry() {
     let first = &attempts[0]["arguments"]["context"];
     let second = &attempts[1]["arguments"]["context"];
     assert_ne!(first["request_id"], second["request_id"]);
+    for attempt in [first, second] {
+        assert_ne!(attempt["request_id"], WRAPPER_REQUEST_ID);
+        assert!(attempt.get("attempt_id").is_none());
+    }
     assert_eq!(first["session"], second["session"]);
     assert_eq!(first["client"], second["client"]);
     assert!(!database.exists());

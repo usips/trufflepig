@@ -12,7 +12,7 @@ workspace = true
 blake3.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 serde_json.workspace = true

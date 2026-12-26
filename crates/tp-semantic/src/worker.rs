@@ -6,6 +6,8 @@ mod engine;
 mod lease;
 mod load_retry;
 mod protocol;
+#[cfg(feature = "semantic")]
+pub(crate) mod query_exchange;
 mod request_clock;
 mod rerank_executor;
 mod scheduler;
@@ -24,9 +26,6 @@ use crate::{
     runtime_config::InferenceConfig,
     semantic_error::{Result, SemanticError},
 };
-pub use client::RERANK_DEADLINE;
-#[cfg(feature = "semantic")]
-pub use client::rerank_query;
 use client::{configure_io, connect};
 use engine::{Engine, open_engine};
 use lease::{WorkerLease, WorkerSocket, worker_cache_dir};
@@ -37,7 +36,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use tp_runtime::background_process::{
@@ -45,18 +44,13 @@ use tp_runtime::background_process::{
 };
 use worker_runtime::WorkerRuntime;
 
-#[cfg(any(test, feature = "semantic"))]
-const QUERY_DEADLINE: Duration = Duration::from_millis(500);
+pub const QUERY_DEADLINE: Duration = Duration::from_millis(500);
+pub const RERANK_DEADLINE: Duration = Duration::from_millis(1500);
+/// Four socket polling intervals bound the wait for interactive dispatch.
+const QUEUE_LIMIT: Duration = Duration::from_millis(100);
 const BACKGROUND_DEADLINE: Duration = Duration::from_secs(60);
 const CONTROL_DEADLINE: Duration = Duration::from_millis(500);
 const WORKER_COMMAND: &str = "semantic-worker-serve";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EmbedKind {
-    #[cfg(feature = "semantic")]
-    Query,
-    Background,
-}
 
 /// Owns one foreground model and the same device/model lease as the worker.
 /// Keep this value alive while a no-daemon indexing sweep submits batches.
@@ -86,16 +80,6 @@ impl ForegroundSession {
     pub fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Embedding>> {
         protocol::validate_inputs(texts)?;
         self.engine.embed_batch(texts)
-    }
-}
-
-impl EmbedKind {
-    fn class(self) -> RequestClass {
-        match self {
-            #[cfg(feature = "semantic")]
-            Self::Query => RequestClass::Query,
-            Self::Background => RequestClass::Background,
-        }
     }
 }
 
@@ -145,10 +129,30 @@ fn start_worker(cache_identity: &Path, config: &InferenceConfig, cache: &Path) -
 /// worker that cannot stay up must not be started again on every call.
 const WARM_START_INTERVAL: Duration = Duration::from_secs(600);
 
+/// A missing socket can mean a worker has just started. Never wait behind or
+/// duplicate a concurrent launch from another query or warmup in this process.
+fn request_start(
+    root: &Path,
+    config: &InferenceConfig,
+    cache: &Path,
+    interval: Duration,
+) -> Result<()> {
+    static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last_start = match LAST_START.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+    };
+    if last_start.is_none_or(|started| started.elapsed() >= interval) {
+        *last_start = Some(Instant::now());
+        start_worker(root, config, cache)?;
+    }
+    Ok(())
+}
+
 /// Tells the shared worker that an agent is at work, starting one if none runs.
 /// It does not wait for the models or for a reply.
 pub fn warm(cache_identity: &Path) -> Result<()> {
-    static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
     if !cfg!(feature = "semantic") {
         let _ = cache_identity;
         return Err(crate::unavailable());
@@ -166,12 +170,7 @@ pub fn warm(cache_identity: &Path) -> Result<()> {
             if error.kind() == ErrorKind::NotFound
                 || error.kind() == ErrorKind::ConnectionRefused =>
         {
-            let mut last_start = LAST_START.lock().unwrap_or_else(PoisonError::into_inner);
-            if last_start.is_none_or(|started| started.elapsed() >= WARM_START_INTERVAL) {
-                *last_start = Some(Instant::now());
-                start_worker(cache_identity, &config, &cache)?;
-            }
-            return Ok(());
+            return request_start(cache_identity, &config, &cache, WARM_START_INTERVAL);
         }
         Err(error) => return Err(error.into()),
     };
@@ -218,40 +217,24 @@ pub fn stop(_: &Path) -> Result<WorkerStatus> {
     match protocol::read_reply_with_deadline(&mut stream, deadline)? {
         WorkerReply::Status(status) => Ok(*status),
         WorkerReply::Error { message } => Err(coded!(SemanticWorker, "{message}").into()),
-        WorkerReply::Embeddings { .. } | WorkerReply::Scores { .. } => {
+        WorkerReply::Executing | WorkerReply::Embeddings { .. } | WorkerReply::Scores { .. } => {
             Err(coded!(SemanticWorker, "invalid stop response").into())
         }
     }
 }
 
-/// Embed one query through the shared worker, whose exchange may take 500 ms.
-#[cfg(feature = "semantic")]
-pub fn embed_query(cache_identity: &Path, text: &str) -> Result<Embedding> {
-    let results = embed(EmbedKind::Query, cache_identity, &[text.to_owned()])?;
-    Ok(results
-        .into_iter()
-        .next()
-        .with_coded_context(|| coded!(SemanticWorker, "missing query embedding"))?)
-}
-
-/// Submit a bounded batch to the shared worker.
-pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Embedding>> {
+/// Submit a bounded background batch to the shared worker.
+pub fn embed_background(root_id: &Path, texts: &[String]) -> Result<Vec<Embedding>> {
     if !cfg!(feature = "semantic") {
-        let _ = (kind, root_id, texts);
         return Err(crate::unavailable());
     }
-    let budget = match kind {
-        #[cfg(feature = "semantic")]
-        EmbedKind::Query => QUERY_DEADLINE,
-        EmbedKind::Background => BACKGROUND_DEADLINE,
-    };
     protocol::validate_inputs(texts)?;
     let config = InferenceConfig::load()?;
     let cache = worker_cache_dir()?;
-    let clock = RequestClock::start(&config, budget);
+    let clock = RequestClock::start(&config, BACKGROUND_DEADLINE);
     let deadline_instant = clock.deadline;
     let request = clock.request(WorkerCommand::Embed {
-        class: kind.class(),
+        class: RequestClass::Background,
         root_id: root_id.to_string_lossy().into_owned(),
         texts: texts.to_vec(),
         deadline_ms: clock.unix_deadline_ms()?,
@@ -274,10 +257,22 @@ pub fn embed(kind: EmbedKind, root_id: &Path, texts: &[String]) -> Result<Vec<Em
             .into_iter()
             .map(|values| Embedding::from_values(&values))
             .collect(),
-        WorkerReply::Error { message } => Err(coded!(SemanticWorker, "{message}").into()),
-        WorkerReply::Status(_) | WorkerReply::Scores { .. } => {
+        WorkerReply::Error { message } => Err(background_failure(message)),
+        WorkerReply::Executing | WorkerReply::Status(_) | WorkerReply::Scores { .. } => {
             Err(coded!(SemanticWorker, "invalid embedding response").into())
         }
+    }
+}
+
+/// Keep admission failures typed so preparation can distinguish overload from
+/// an invalid batch. Other engine failures keep their worker classification.
+fn background_failure(message: String) -> SemanticError {
+    use tp_kernel::coded_error::{CodedFailure, ErrorCode, relayed_error};
+
+    let failure = relayed_error(message);
+    match failure.error_code() {
+        Some(ErrorCode::SemanticBusy | ErrorCode::SemanticAdmission) => failure.into(),
+        _ => coded!(SemanticWorker, "{failure}").into(),
     }
 }
 
@@ -377,6 +372,24 @@ fn is_not_running(error: &SemanticError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_admission_codes_survive_relay_and_engine_failures_keep_worker_context() {
+        use tp_kernel::coded_error::ErrorCode;
+
+        for (message, code) in [
+            ("semantic_busy: queue full", ErrorCode::SemanticBusy),
+            (
+                "semantic_admission: too large",
+                ErrorCode::SemanticAdmission,
+            ),
+            ("provider failed", ErrorCode::SemanticWorker),
+        ] {
+            let failure = background_failure(message.into());
+            assert!(code.matches(&failure), "{failure}");
+            assert!(failure.to_string().contains(message));
+        }
+    }
 
     #[test]
     fn worker_constants_preserve_query_budget() {

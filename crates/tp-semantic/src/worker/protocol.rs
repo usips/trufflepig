@@ -9,7 +9,7 @@ use std::{
 };
 use tp_runtime::build_identity::BuildIdentity;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const FRAME_LIMIT: usize = 1024 * 1024;
 pub const MAX_INPUTS: usize = 8;
 pub const MAX_RAW_INPUT_BYTES: usize = 8 * 1024 * 1024;
@@ -25,6 +25,10 @@ pub struct Handshake {
 
 impl Handshake {
     pub fn for_config(config: &InferenceConfig) -> Self {
+        Self::with_build(config, BuildIdentity::current().build_id())
+    }
+
+    pub(super) fn with_build(config: &InferenceConfig, build: &str) -> Self {
         let model_path = config
             .model_dir
             .as_ref()
@@ -40,7 +44,7 @@ impl Handshake {
         );
         Self {
             protocol: PROTOCOL_VERSION,
-            build: BuildIdentity::current().build_id().into(),
+            build: build.into(),
             config: config.fingerprint(),
             model: blake3::hash(model.as_bytes()).to_hex().to_string(),
         }
@@ -79,10 +83,18 @@ pub enum WorkerCommand {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum WorkerReply {
+    /// One frame before query inference. Background and control calls never send it.
+    Executing,
     Status(Box<super::WorkerStatus>),
-    Embeddings { values: Vec<Vec<f32>> },
-    Scores { values: Vec<f32> },
-    Error { message: String },
+    Embeddings {
+        values: Vec<Vec<f32>>,
+    },
+    Scores {
+        values: Vec<f32>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[cfg(test)]

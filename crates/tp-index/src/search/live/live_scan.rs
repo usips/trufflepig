@@ -14,7 +14,6 @@ use crate::{
         bounded_reads::{FileQueue, SharedReader, on_workers},
         snippets,
     },
-    source,
 };
 use std::{
     path::Path,
@@ -94,6 +93,9 @@ fn run(
     limits: ScanLimits,
     poll: &ScanPoll<'_>,
 ) -> ScannedFiles {
+    if paths.is_empty() {
+        return ScannedFiles::default();
+    }
     let scan = Scan {
         root,
         paths,
@@ -148,7 +150,7 @@ impl Scan<'_> {
     /// Oversized and binary files are excluded by contract, not unsearched.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.reader.read(self.root, path) {
-            Ok(bytes) => Ok((!bytes.contains(&0)).then_some(bytes)),
+            Ok(bytes) => Ok(memchr::memchr(0, &bytes).is_none().then_some(bytes)),
             Err(error) if ErrorCode::SourceExcluded.matches(&error) => Ok(None),
             Err(error) => Err(error),
         }
@@ -164,6 +166,15 @@ impl Scan<'_> {
         }
         let revision = blake3::hash(&bytes).to_hex().to_string();
         let extraction = (!self.kind.is_empty()).then(|| tp_extract::extract(path, &bytes));
+        // find_iter yields disjoint matches in byte order. Count each intervening
+        // newline once, even when a line has many matches or the match is empty.
+        let mut offset = 0;
+        let mut line = 1;
+        let mut line_at = |next: usize| {
+            line += memchr::memchr_iter(b'\n', &bytes[offset..next]).count();
+            offset = next;
+            line
+        };
         // One hit per matching line: later matches on the same line add nothing.
         let mut previous_line = None;
         for (index, matched) in matches.enumerate() {
@@ -172,7 +183,7 @@ impl Scan<'_> {
             {
                 return Ok(FileOutcome::Stopped(stop));
             }
-            let (start_line, end_line) = source::line_span(&bytes, matched.start(), matched.end());
+            let start_line = line_at(matched.start());
             if previous_line == Some(start_line) {
                 continue;
             }
@@ -191,6 +202,8 @@ impl Scan<'_> {
                 continue;
             }
             previous_line = Some(start_line);
+            // Line spans are inclusive. A trailing newline belongs to the old line.
+            let end_line = line_at(matched.range().next_back().unwrap_or(matched.start()));
             let name: String = String::from_utf8_lossy(matched.as_bytes())
                 .chars()
                 .take(96)

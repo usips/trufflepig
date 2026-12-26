@@ -250,6 +250,8 @@ pub(super) fn in_isolated_child(case: &str) -> Result<bool> {
             "--test-threads=1",
         ])
         .env(CHILD_CASE, case)
+        .env_remove("TRUFFLEPIG_SESSION")
+        .env_remove("TRUFFLEPIG_REQUEST_ID")
         .env("HOME", &paths[0])
         .env("XDG_CACHE_HOME", &paths[1])
         .env("XDG_CONFIG_HOME", &paths[2])

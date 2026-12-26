@@ -2,6 +2,8 @@
 //! zero semantic inference, embedding cache, or reranker runtime code.
 
 use std::time::Duration;
+#[cfg(not(feature = "semantic"))]
+use tp_runtime::query_deadline::{QueryDeadline, WorkerWait};
 
 #[cfg(feature = "semantic")]
 pub use tp_semantic::{
@@ -79,6 +81,8 @@ impl SemanticSession {
         enabled: bool,
         _cache: &std::path::Path,
         _text: &str,
+        _deadline: &QueryDeadline,
+        _wait: &mut Option<WorkerWait>,
     ) -> crate::index_error::Result<Option<Embedding>> {
         if !enabled {
             return Ok(None);
@@ -91,7 +95,8 @@ impl SemanticSession {
         _cache_identity: &std::path::Path,
         _query: &str,
         _documents: &[String],
-        _budget: Duration,
+        _deadline: &QueryDeadline,
+        _wait: &mut Option<WorkerWait>,
     ) -> crate::index_error::Result<Vec<f32>> {
         if self.no_daemon {
             return Err(coded!(

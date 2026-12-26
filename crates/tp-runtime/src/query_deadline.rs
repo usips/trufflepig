@@ -11,6 +11,17 @@ use tp_kernel::coded_error::{CodedError, CodedFailure};
 /// Local execution budget for a bounded query.
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(20);
 
+/// Time observed by a client before and after a worker signals dispatch.
+/// A refused or still queued request has no execution interval.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub struct WorkerWait {
+    pub queue_us: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_us: Option<u64>,
+}
+
+const _: () = assert!(size_of::<WorkerWait>() <= 24);
+
 /// Absolute expiry and optional peer or spool-claim cancellation signals.
 #[derive(Clone, Debug)]
 pub struct QueryDeadline {
@@ -86,6 +97,16 @@ impl QueryDeadline {
         }
     }
 
+    /// Reserves at least half of the remaining time for the rest of the query.
+    pub fn optional_stage(&self, maximum: Duration) -> Self {
+        self.capped(maximum.min(self.remaining() / 2))
+    }
+
+    /// Absolute wall-clock bound for transports that require an instant.
+    pub fn expires_at(&self) -> Instant {
+        self.expires
+    }
+
     /// Whether any layer of `error`'s chain is a SQLite interrupt raised by a
     /// progress handler.
     pub fn is_sqlite_interrupted(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -130,7 +151,7 @@ impl QueryDeadline {
     unsafe_code,
     reason = "nonblocking libc::poll to detect peer disconnect without reading"
 )]
-fn peer_closed(peer: &UnixStream) -> bool {
+pub fn peer_closed(peer: &UnixStream) -> bool {
     let mut descriptor = libc::pollfd {
         fd: peer.as_raw_fd(),
         events: 0,

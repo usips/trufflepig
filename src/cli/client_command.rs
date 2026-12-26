@@ -112,7 +112,9 @@ impl ClientCommand {
                 &deadline,
             )?);
         }
-        if options.no_cache {
+        // A path batch needs no owner. Keep all reads and partial-failure
+        // evidence in this process, under the original request deadline.
+        if options.no_cache || options.is_path_batch() {
             return super::direct_with_deadline(&options, context, &deadline);
         }
         if system_routes(&options, verb)
@@ -127,13 +129,7 @@ impl ClientCommand {
                     (applied, root)
                 }
             };
-            let mut forwarded = normalized_args(&applied, &root);
-            if config.is_some()
-                && options.wait
-                && !(verb == "semantic" && options.words.get(1).is_some_and(|c| c == "prepare"))
-            {
-                forwarded.push("--wait".into());
-            }
+            let forwarded = normalized_args(&applied, &root);
             let routed = tp_runtime::daemon_transport::router_request_by(
                 &forwarded,
                 context,

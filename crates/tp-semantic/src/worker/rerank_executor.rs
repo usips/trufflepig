@@ -4,7 +4,7 @@
 use super::engine::{RerankEngine, open_rerank_engine};
 use super::load_retry::LoadRetry;
 use super::protocol::{self, WorkerCommand, WorkerReply, write_reply};
-use super::worker_runtime::{QueuedConnection, RunningConnection, now_ms};
+use super::worker_runtime::{QueuedConnection, RunningConnection, refuse_expired};
 use crate::{VerifiedAssetDigests, runtime_config::InferenceConfig};
 use std::{
     collections::VecDeque,
@@ -34,6 +34,7 @@ struct CompletedRerank {
 
 enum RerankExecutorEvent {
     Loaded(Result<(), String>),
+    QueryCancelled,
     Completed(Box<CompletedRerank>),
     Unloaded,
 }
@@ -135,10 +136,7 @@ impl RerankLane {
             );
             return;
         }
-        if now_ms() >= deadline_ms {
-            // The deadline already elapsed before admission; drop silently so
-            // the peer's read hits EOF instead of waiting on a reply that
-            // would arrive too late to matter.
+        if refuse_expired(&mut stream, deadline_ms) {
             return;
         }
         let bytes = query.len() + protocol::raw_input_bytes(&documents);
@@ -160,18 +158,18 @@ impl RerankLane {
             if !self.loading && !cooldown_blocks {
                 self.start_loader();
             }
-            let message = if cooldown_blocks {
-                self.load_error
-                    .clone()
-                    .unwrap_or_else(|| "rerank_loading: reranker is loading".into())
-            } else {
-                "rerank_loading: reranker is loading".into()
-            };
+            let message = self.load_error.clone().unwrap_or_else(|| {
+                if self.loading {
+                    coded!(RerankLoading, "reranker is loading").to_string()
+                } else {
+                    coded!(SemanticBusy, "reranker loader queue full").to_string()
+                }
+            });
             let _ = write_reply(&mut stream, &WorkerReply::Error { message });
             return;
         }
-        self.enqueue(QueuedConnection {
-            request: protocol::WorkerRequest {
+        self.enqueue(QueuedConnection::new(
+            protocol::WorkerRequest {
                 handshake: handshake.clone(),
                 command: WorkerCommand::Rerank {
                     root_id,
@@ -182,7 +180,11 @@ impl RerankLane {
             },
             stream,
             ticket,
-        });
+        ));
+    }
+
+    pub(super) fn prune_queued(&mut self, now_ms: u64) {
+        self.queue.retain_mut(|item| item.still_waiting(now_ms));
     }
 
     fn pending(&self) -> usize {
@@ -208,7 +210,7 @@ impl RerankLane {
             WorkerCommand::Rerank { deadline_ms, .. } => *deadline_ms,
             _ => return,
         };
-        if now_ms() >= deadline_ms {
+        if refuse_expired(&mut item.stream, deadline_ms) {
             return;
         }
         if let Some(error) = &self.load_error
@@ -229,12 +231,7 @@ impl RerankLane {
             self.queue.push_front(item);
             return;
         }
-        let inflight = item.ticket.begin();
-        let connection = RunningConnection {
-            request: item.request,
-            stream: item.stream,
-            inflight,
-        };
+        let connection = item.dispatch();
         self.active = true;
         match self
             .executor_send
@@ -317,6 +314,10 @@ impl RerankLane {
                     self.record_load_failure(error, now);
                     self.drain_queue_with_error();
                 }
+                Ok(RerankExecutorEvent::QueryCancelled) => {
+                    did_work = true;
+                    self.active = false;
+                }
                 Ok(RerankExecutorEvent::Completed(completed)) => {
                     let CompletedRerank {
                         request,
@@ -331,7 +332,7 @@ impl RerankLane {
                         WorkerCommand::Rerank { deadline_ms, .. } => deadline_ms,
                         _ => 0,
                     };
-                    if now_ms() < deadline_ms {
+                    if !refuse_expired(&mut stream, deadline_ms) {
                         match result {
                             Ok(values) => {
                                 let _ = write_reply(&mut stream, &WorkerReply::Scores { values });
@@ -478,11 +479,16 @@ fn rerank_inference_loop(
                     }
                 }
             }
-            RerankExecutorCommand::Execute(connection) => {
+            RerankExecutorCommand::Execute(mut connection) => {
+                if !connection.begin_execution() {
+                    let _ = events.send(RerankExecutorEvent::QueryCancelled);
+                    continue;
+                }
                 let RunningConnection {
                     request,
                     stream,
                     inflight,
+                    ..
                 } = connection;
                 let result = match (&mut engine, &request.command) {
                     (
@@ -535,7 +541,7 @@ mod tests {
     use crate::worker::AdmissionController;
     use crate::worker::admission::AdmissionLimits;
     use crate::worker::protocol::WorkerRequest;
-    use std::io::Read;
+    use crate::worker::worker_runtime::now_ms;
 
     fn queued_rerank(config: &InferenceConfig, deadline_ms: u64) -> (QueuedConnection, UnixStream) {
         let (stream, peer) = UnixStream::pair().unwrap();
@@ -549,15 +555,10 @@ mod tests {
             },
         );
         let ticket = AdmissionController::default().try_admit(1, 8).unwrap();
-        (
-            QueuedConnection {
-                request,
-                stream,
-                ticket,
-            },
-            peer,
-        )
+        (QueuedConnection::new(request, stream, ticket), peer)
     }
+
+    mod queue_pressure;
 
     #[test]
     fn warming_loads_an_idle_reranker_but_not_a_failed_one() {
@@ -629,6 +630,34 @@ mod tests {
             status.error.as_deref(),
             Some("rerank_unavailable: no reranker")
         );
+    }
+
+    #[test]
+    fn rerank_executor_marks_dispatch_before_its_terminal_reply() {
+        let config = InferenceConfig::default();
+        let mut lane = RerankLane::new(config.clone()).unwrap();
+        let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        lane.executor_receive = receive;
+        lane.executor_send = send;
+        lane.loaded = true;
+        let (item, mut peer) = queued_rerank(&config, u64::MAX);
+        lane.enqueue(item);
+        assert!(lane.poll());
+        lane.shutdown();
+        // The executor has no model, so it finishes with a terminal error.
+        rerank_inference_loop(commands, &events);
+        assert!(lane.pump(Instant::now()));
+        assert!(!lane.active);
+        let deadline = Instant::now() + std::time::Duration::from_millis(500);
+        assert!(matches!(
+            protocol::read_reply_with_deadline(&mut peer, deadline).unwrap(),
+            WorkerReply::Executing
+        ));
+        assert!(matches!(
+            protocol::read_reply_with_deadline(&mut peer, deadline).unwrap(),
+            WorkerReply::Error { message } if message.contains("engine unavailable")
+        ));
     }
 
     #[test]
@@ -756,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn admit_with_expired_deadline_sends_no_reply_and_closes_the_stream() {
+    fn expired_rerank_gets_a_timeout_without_starting_a_loader() {
         let config = InferenceConfig::default();
         let mut lane = RerankLane::new(config.clone()).unwrap();
         let handshake = protocol::Handshake::for_config(&config);
@@ -765,10 +794,13 @@ mod tests {
 
         lane.admit(&handshake, &admission, true, rerank_command(1), stream);
 
-        peer.set_read_timeout(Some(std::time::Duration::from_millis(200)))
-            .unwrap();
-        let mut buffer = [0_u8; 1];
-        assert_eq!(peer.read(&mut buffer).unwrap(), 0);
+        let deadline = Instant::now() + std::time::Duration::from_millis(500);
+        assert!(matches!(
+            protocol::read_reply_with_deadline(&mut peer, deadline).unwrap(),
+            WorkerReply::Error { message } if message.starts_with("semantic_timeout:")
+        ));
+        assert!(lane.is_idle_unloaded());
+        assert_eq!(admission.counts(), (0, 0, 0));
     }
 
     #[test]

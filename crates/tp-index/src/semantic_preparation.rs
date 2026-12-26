@@ -10,6 +10,7 @@ mod preparation_worker;
 
 #[cfg(feature = "semantic")]
 pub(crate) use preparation_cache::LEASE_FILE;
+pub use preparation_cache::request_from_search;
 #[doc(hidden)]
 pub use preparation_worker::ClosureWorker;
 pub use preparation_worker::{EmbeddingWorker, ForegroundWorker, SharedWorker};
@@ -166,7 +167,7 @@ pub fn retry(root: &Path, cache: &Path) -> Result<ScheduleReceipt> {
 /// generation; a root that never requested it stays without preparation state.
 pub fn has_pending_request(root: &Path, cache: &Path) -> Result<bool> {
     if !preparation_cache::PreparationCache::exists(cache) {
-        return Ok(false);
+        return preparation_cache::search_requested(root, cache);
     }
     let store = crate::store::Store::open(root, cache)?;
     preparation_cache::has_pending_sweep(root, cache, &read_published_generation(&store.conn)?)

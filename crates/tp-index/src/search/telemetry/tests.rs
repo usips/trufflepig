@@ -188,6 +188,8 @@ fn retrieval_observations_identify_semantic_preparation_failure() {
         .find(|lane| lane.lane == Lane::Semantic)
         .unwrap();
     assert_eq!(semantic.outcome, LaneOutcome::Failed);
+    assert_eq!(semantic.elapsed_us, 0, "no vector scan ran");
+    assert!(trace.embedding_wait.is_none());
     assert!(trace.generation.is_some());
     assert!(trace.query_preparation_us.is_some());
     assert!(

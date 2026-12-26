@@ -245,8 +245,11 @@ fn example_paths(hits: &[Hit]) -> Vec<String> {
 }
 
 /// `query` as `search` parses it, after an optional workspace selector.
-fn command_text(query: &Query, selector: Option<&str>) -> String {
-    let mut words: Vec<String> = selector.map(str::to_owned).into_iter().collect();
+pub fn command_text(query: &Query, selector: Option<&str>) -> String {
+    let includes = query.path.includes();
+    let excludes = query.path.excludes();
+    let mut words = Vec::with_capacity(4 + includes.len() + excludes.len());
+    words.extend(selector.map(str::to_owned));
     let prefix = match query.mode {
         QueryMode::ExactSymbol => "sym:",
         QueryMode::Regex => "re:",
@@ -259,21 +262,26 @@ fn command_text(query: &Query, selector: Option<&str>) -> String {
     if !query.kind.is_empty() {
         words.push(format!("kind:{}", query.kind));
     }
-    words.extend(
-        query
-            .path
-            .includes()
-            .iter()
-            .map(|path| format!("file:{path}")),
-    );
-    words.extend(
-        query
-            .path
-            .excludes()
-            .iter()
-            .map(|path| format!("-file:{path}")),
-    );
+    words.extend(includes.iter().map(|path| format!("file:{path}")));
+    words.extend(excludes.iter().map(|path| format!("-file:{path}")));
     words.join(" ")
+}
+
+/// One regex token matching literal text, including spaces that would introduce filters.
+pub fn literal_pattern(text: &str) -> String {
+    let escaped = regex::escape(text);
+    if !text.contains(char::is_whitespace) {
+        return escaped;
+    }
+    let mut token = String::with_capacity(escaped.len());
+    for ch in escaped.chars() {
+        if ch.is_whitespace() {
+            token.push_str(&format!(r"\x{{{:x}}}", u32::from(ch)));
+        } else {
+            token.push(ch);
+        }
+    }
+    token
 }
 
 /// `text` as one single-quoted shell word.

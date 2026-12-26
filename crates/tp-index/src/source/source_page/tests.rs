@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 
 fn lines_page(body: &str, target: &str, limit: usize) -> Result<String> {
     let root = tp_test_support::scratch_dir();
-    let cache = tp_test_support::scratch_dir();
     std::fs::write(root.path().join("big.rs"), body).unwrap();
-    let store = Store::unpublished(root.path(), cache.path())?;
+    let root_path = root.path().canonicalize()?;
     let origin = InvocationDirectory::root();
-    let source = acquisition::acquire_current_path_without_cache(&store, target, None, &origin)?;
+    let source =
+        acquisition::CurrentPathReader::open(&root_path, None)?.acquire(target, None, &origin)?;
     let budget = OutputBudget::new(limit)?.with_format(OutputFormat::Lines);
     let text = render_owned(source, &budget, &json!({}))?;
     assert!(budget.fits(&text));

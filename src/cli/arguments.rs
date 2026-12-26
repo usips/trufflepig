@@ -22,6 +22,7 @@ Queries (search TEXT):
 
 Navigation:
   show HANDLE | show path:FILE:START-END   numbered source; path:FILE:N is one line
+  show path:A path:B ...   up to 8 paths in order, -b per file
   show 'sym:NAME'  a definition's full body in one call
   ctx HANDLE       relationships around a hit
   refs NAME        occurrences and resolved targets
@@ -267,11 +268,7 @@ pub fn parse(args: &[String]) -> Result<Arguments> {
         std::iter::once("trufflepig".to_owned()).chain(args.iter().cloned()),
     )?;
     BoardArguments::expand_reference(&mut options.words);
-    options.explicit_root = !options.implicit_root
-        && args
-            .iter()
-            .take_while(|arg| arg.as_str() != "--")
-            .any(|arg| arg == "--root" || arg.starts_with("--root="));
+    options.resolve_root_selection(args);
     options.explicit_budget = args
         .iter()
         .take_while(|arg| arg.as_str() != "--")
@@ -313,6 +310,15 @@ pub fn parse(args: &[String]) -> Result<Arguments> {
 pub const SHOW_BUDGET: usize = 2_500;
 
 impl Arguments {
+    /// Forwarded implicit roots and literal query words after `--` do not pin a subtree.
+    pub(super) fn resolve_root_selection(&mut self, args: &[String]) {
+        self.explicit_root = !self.implicit_root
+            && args
+                .iter()
+                .take_while(|arg| arg.as_str() != "--")
+                .any(|arg| arg == "--root" || arg.starts_with("--root="));
+    }
+
     /// Whether the command reads source, which defaults to `SHOW_BUDGET`.
     pub fn is_show(&self) -> bool {
         self.words.first().map(String::as_str) == Some("show")
@@ -325,6 +331,10 @@ impl Arguments {
                 .words
                 .get(1)
                 .is_some_and(|target| target.starts_with("sym:"))
+    }
+
+    pub(crate) fn is_path_batch(&self) -> bool {
+        self.is_show() && !self.is_symbol_show() && self.words.len() > 2
     }
 
     /// Foreground board HTTP binding; unsupported addresses are rejected before serving.
@@ -352,7 +362,7 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
         bail!(coded!(
             UnknownCommand,
             "{command}; {}",
-            super::usage_hints::unknown_command_hint(command, &options.words[1..])
+            super::usage_hints::unknown_command_hint(options)
         ));
     }
     let verb = options
@@ -360,6 +370,7 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
         .first()
         .map(String::as_str)
         .unwrap_or("status");
+    super::current_paths::validate(options)?;
     if options.no_cache
         && !matches!(verb, "search" | "map" | "refs")
         && !options.is_symbol_show()
@@ -407,15 +418,24 @@ pub(super) fn validate(options: &Arguments) -> Result<()> {
     Ok(())
 }
 
+/// Preserve option values originally supplied as `--flag=-value` across reparsing.
+fn forward_value(args: &mut Vec<String>, flag: &str, value: String) {
+    if value.starts_with('-') {
+        args.push(format!("{flag}={value}"));
+    } else {
+        args.extend([flag.into(), value]);
+    }
+}
+
 pub(crate) fn normalized_args(options: &Arguments, root: &Path) -> Vec<String> {
-    let mut args = vec![
-        "--root".into(),
-        root.to_string_lossy().into_owned(),
+    let mut args = Vec::with_capacity(10 + options.words.len());
+    forward_value(&mut args, "--root", root.to_string_lossy().into_owned());
+    args.extend([
         "--budget".into(),
         options.budget.to_string(),
         "--limit".into(),
         options.limit.to_string(),
-    ];
+    ]);
     if !options.explicit_root {
         args.push("--implicit-root".into());
     }
@@ -466,11 +486,17 @@ pub(crate) fn normalized_args(options: &Arguments, root: &Path) -> Vec<String> {
         ("--format", Some(options.format.clone())),
     ] {
         if let Some(value) = value {
-            args.extend([flag.into(), value]);
+            forward_value(&mut args, flag, value);
         }
     }
+    // The caller waits for standalone requests and semantic preparation.
+    let workspace_wait = options.workspace.is_some()
+        && !matches!(options.words.as_slice(), [verb, command, ..] if verb == "semantic" && command == "prepare");
     for (flag, enabled) in [
-        ("--wait", options.is_board() && options.wait),
+        (
+            "--wait",
+            options.wait && (options.is_board() || workspace_wait),
+        ),
         ("--uncommitted", options.uncommitted),
         ("--raw", options.raw),
         ("--no-daemon", options.no_daemon),
@@ -481,13 +507,21 @@ pub(crate) fn normalized_args(options: &Arguments, root: &Path) -> Vec<String> {
         }
     }
     if let Some(path) = &options.workspace {
-        args.extend(["--workspace".into(), path.to_string_lossy().into_owned()]);
+        forward_value(
+            &mut args,
+            "--workspace",
+            path.to_string_lossy().into_owned(),
+        );
     }
     if options.no_workspace {
         args.push("--no-workspace".into());
     }
     if let Some(member) = &options.member {
-        args.extend(["--member".into(), member.clone()]);
+        forward_value(&mut args, "--member", member.clone());
+    }
+    // A query or path following `--` must stay positional on every hop.
+    if !options.is_board() && options.words.iter().any(|word| word.starts_with('-')) {
+        args.push("--".into());
     }
     // Positional words precede board options: `--resume` takes an optional
     // `=` value and must not swallow the leading `board`/`feedback` word.

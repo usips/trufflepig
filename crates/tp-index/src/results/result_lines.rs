@@ -119,11 +119,23 @@ pub fn lane_summary(lane: &str, status: &str, reason: Option<&str>) -> String {
 /// counters, and any retrieval lane that is not `ready`.
 pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
     let count = |key: &str| coverage[key].as_u64().unwrap_or(0);
-    let mut parts = vec![format!(
-        "indexed {}/{}",
-        count("indexed_files"),
-        count("total_files")
-    )];
+    let summary = if coverage["current_source"].is_object() {
+        let prefiltered = coverage["current_source"]["prefiltered_files"]
+            .as_u64()
+            .unwrap_or(0);
+        format!(
+            "current source ({} read, {prefiltered} prefiltered, {} walked)",
+            count("indexed_files"),
+            count("total_files")
+        )
+    } else {
+        format!(
+            "indexed {}/{}",
+            count("indexed_files"),
+            count("total_files")
+        )
+    };
+    let mut parts = vec![summary];
     for key in [
         "excluded_files",
         "parse_failures",
@@ -171,7 +183,9 @@ pub(crate) fn single_repo_coverage(coverage: &Value) -> String {
             parts.push(format!("{differing_hits} differing hits"));
         }
     }
-    if let Some(diagnosis) = coverage["filter_diagnosis"].as_str() {
+    if coverage["absence"] == "not_proven" {
+        parts.push("absence=not_proven".to_owned());
+    } else if let Some(diagnosis) = coverage["filter_diagnosis"].as_str() {
         parts.push(diagnosis.to_owned());
     }
     parts.extend(crate::search::reference_summary(coverage));
@@ -194,7 +208,12 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
                 .unwrap_or("unread"),
             _ => "current_source_recheck",
         };
-        partial.push(format!("{unsearched} unsearched: {reason}"));
+        let lower_bound = if coverage["current_source"]["unsearched_lower_bound"] == true {
+            "+"
+        } else {
+            ""
+        };
+        partial.push(format!("{unsearched}{lower_bound} unsearched: {reason}"));
         if unsearched_unknown {
             partial.push("count unknown".to_owned());
         }
@@ -204,12 +223,21 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
             None => "unsearched unknown".to_owned(),
         };
         partial.push(detail);
+    } else if coverage["complete"] == false {
+        partial.push(
+            coverage["current_source"]["limit"]
+                .as_str()
+                .unwrap_or("incomplete scan")
+                .to_owned(),
+        );
     }
     if coverage["worktree_reextraction"]["status"] == "incomplete" {
         let count = coverage["worktree_reextraction"]["unsearched_paths"]
             .as_u64()
             .unwrap_or(0);
-        if count > 0 {
+        if coverage["worktree_reextraction"]["unsearched_paths_exact"] == false {
+            partial.push("worktree_reextraction count unknown".to_owned());
+        } else if count > 0 {
             partial.push(format!("{count} unsearched: worktree_reextraction"));
         } else {
             partial.push("worktree_reextraction incomplete".to_owned());
@@ -221,9 +249,17 @@ fn partial_coverage_summary(coverage: &Value) -> Option<String> {
         ("live_walk_failures", "walk_error"),
         ("live_unscanned_files", "unread_at_deadline"),
     ] {
+        // Cache-free coverage already counts these files in its deadline total.
+        if key == "live_unscanned_files" && unsearched > 0 && coverage["current_source"].is_object()
+        {
+            continue;
+        }
         let value = count(key);
         if value > 0 {
-            partial.push(format!("{label} {value}"));
+            let lower_bound = key == "live_unscanned_files"
+                && coverage["live_scan"]["listed_every_file"] == false;
+            let suffix = if lower_bound { "+" } else { "" };
+            partial.push(format!("{label} {value}{suffix}"));
         }
     }
     if partial.is_empty() {
@@ -531,6 +567,22 @@ mod tests {
         assert_eq!(
             single_repo_coverage(&coverage),
             "indexed 12/12; partial (read_error 2; walk_error 3)"
+        );
+    }
+
+    #[test]
+    fn incomplete_file_lists_do_not_report_exact_totals() {
+        let coverage = json!({
+            "live_unscanned_files": 2,
+            "live_scan": {"listed_every_file": false},
+            "worktree_reextraction": {"status":"incomplete", "unsearched_paths": 3,
+                "unsearched_paths_exact": false}
+        });
+        let summary = single_repo_coverage(&coverage);
+        assert!(summary.contains("unread_at_deadline 2+"), "{summary}");
+        assert!(
+            summary.contains("worktree_reextraction count unknown"),
+            "{summary}"
         );
     }
 

@@ -1,4 +1,4 @@
-//! Requests that arrive before the first index is published.
+//! Preparation requests before publication or while another writer holds the cache.
 use super::*;
 use rusqlite::Connection;
 use std::cell::Cell;
@@ -8,6 +8,47 @@ fn unindexed() -> Result<(TempDir, TempDir)> {
     let root = tp_test_support::try_scratch_dir()?;
     fs::write(root.path().join("source.rs"), "fn one() {}\n")?;
     Ok((root, tp_test_support::try_scratch_dir()?))
+}
+
+#[test]
+fn search_opt_in_creates_no_sqlite_state_and_belongs_to_one_root() -> Result<()> {
+    let (root, cache) = fixture("fn one() {}\n")?;
+    let (other, _) = unindexed()?;
+    request_from_search(root.path(), cache.path())?;
+    assert!(!preparation_cache::PreparationCache::exists(cache.path()));
+    assert!(!has_pending_request(other.path(), cache.path())?);
+    assert!(has_pending_request(root.path(), cache.path())?);
+    Ok(())
+}
+
+#[test]
+fn search_opt_in_survives_a_held_writer_and_coalesces_after_completion() -> Result<()> {
+    let (root, cache) = fixture("fn one() {}\n")?;
+    let preparation = preparation_cache::PreparationCache::open(root.path(), cache.path())?;
+    assert!(!has_pending_request(root.path(), cache.path())?);
+    preparation.db.execute_batch("BEGIN IMMEDIATE")?;
+    request_from_search(root.path(), cache.path())?;
+    assert_eq!(preparation.requested_generation()?, 0);
+    preparation.db.execute_batch("ROLLBACK")?;
+    drop(preparation);
+
+    // The daemon discovers the request after the caller has gone.
+    assert!(has_pending_request(root.path(), cache.path())?);
+    let mut manager = PreparationManager::new(successful_worker());
+    let receipt = manager.schedule(root.path(), cache.path())?;
+    manager.stop_and_join();
+    assert_eq!(receipt.captured_generation, Some(1));
+    assert_eq!(
+        status(root.path(), cache.path())?.state,
+        PreparationState::Completed
+    );
+    request_from_search(root.path(), cache.path())?;
+    assert!(!has_pending_request(root.path(), cache.path())?);
+
+    fs::write(root.path().join("source.rs"), "fn two() {}\n")?;
+    Store::open(root.path(), cache.path())?.index()?;
+    assert!(has_pending_request(root.path(), cache.path())?);
+    Ok(())
 }
 
 #[test]

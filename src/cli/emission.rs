@@ -1,6 +1,8 @@
 //! One client emission boundary for execution, parsing, and delivery failures.
 mod outcome_classes;
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 pub(crate) use outcome_classes::error_outcome;
 
 use super::emitted_evidence::{SavedEntries, capture_emitted};
@@ -41,14 +43,17 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
     let mut parsed =
         Arguments::try_parse_from(std::iter::once("trufflepig".into()).chain(args.iter().cloned()));
     if let Ok(options) = &mut parsed {
-        options.explicit_root = !options.implicit_root
-            && args
-                .iter()
-                .any(|arg| arg == "--root" || arg.starts_with("--root="));
+        options.resolve_root_selection(args);
     }
-    let fallback = fallback_options(args);
-    let options = parsed.as_ref().unwrap_or(&fallback);
-    let (context, context_error) = match request_context(options) {
+    let fallback;
+    let options = match &parsed {
+        Ok(options) => options,
+        Err(_) => {
+            fallback = fallback_options(args);
+            &fallback
+        }
+    };
+    let (mut context, context_error) = match request_context(options) {
         Ok(context) => (context, None),
         Err(error) => (
             tp_kernel::request_context::RequestContext::new(
@@ -58,14 +63,18 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
             Some(format!("{error:#}")),
         ),
     };
+    let mut operation = operation(options);
+    let mut failed_reads = false;
+    if let Some(value) = wrapper_request_id(operation) {
+        context.request_id = value;
+    }
     let skip_recording = options.no_cache
         || matches!(
-            operation(options),
+            operation,
             Operation::ForgetLogs | Operation::Board | Operation::Feedback
         );
     let diagnostic_location = (context_error.is_none() && !skip_recording)
         .then(|| crate::workspace::diagnostic_location(options));
-    let mut operation = operation(options);
     let (response, outcome, mut exit_code) = match &parsed {
         Ok(options) if options.words.len() == 1 && options.words[0] == "help" => {
             operation = Operation::Help;
@@ -83,28 +92,37 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
         }
         Ok(_) => match super::retry::run_with_retry(args, options, &context) {
             Ok(text) => (text, Outcome::Success, 0),
-            Err(error) => {
-                let message = match warming_read_hint(options, &error) {
-                    Some(hint) => format!("{error:#}; {hint}"),
-                    None => format!("{error:#}"),
-                };
-                let outcome = outcome_classes::error_outcome(&error);
-                let stderr_message = message.replace(['\n', '\r'], " ");
-                let stderr_message = if outcome == Outcome::BudgetTooSmall {
-                    format!(
-                        "{stderr_message}; {}",
-                        retry_hint_for_args(args, options.budget)
+            Err(error) => match error.downcast::<super::current_paths::FailedReads>() {
+                Ok(reads) => {
+                    failed_reads = true;
+                    let _ = writeln!(stderr, "{reads}");
+                    (reads.response.into_string(), Outcome::Failure, 2)
+                }
+                Err(error) => {
+                    let hint = super::usage_hints::read_error_hint(options, &error)
+                        .or_else(|| warming_read_hint(options, &error).map(str::to_owned));
+                    let message = match hint {
+                        Some(hint) => format!("{error:#}; {hint}"),
+                        None => format!("{error:#}"),
+                    };
+                    let outcome = outcome_classes::error_outcome(&error);
+                    let stderr_message = message.replace(['\n', '\r'], " ");
+                    let stderr_message = if outcome == Outcome::BudgetTooSmall {
+                        format!(
+                            "{stderr_message}; {}",
+                            retry_hint_for_args(args, options.budget)
+                        )
+                    } else {
+                        stderr_message
+                    };
+                    let _ = writeln!(stderr, "{stderr_message}");
+                    (
+                        render(options.budget, &json!({"error":message})),
+                        outcome,
+                        crate::system::router_lifecycle::exit_status(&error).unwrap_or(2),
                     )
-                } else {
-                    stderr_message
-                };
-                let _ = writeln!(stderr, "{stderr_message}");
-                (
-                    render(options.budget, &json!({"error":message})),
-                    outcome,
-                    crate::system::router_lifecycle::exit_status(&error).unwrap_or(2),
-                )
-            }
+                }
+            },
         },
         Err(error) => {
             let code = match error.kind() {
@@ -149,8 +167,8 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
             )
         }
     };
-    // Lines readers see both streams, so a failure prints once, on stderr.
-    let failed_lines = exit_code != 0 && options.format == "lines";
+    // A batch carries successes and per-file errors together on stdout.
+    let failed_lines = exit_code != 0 && options.format == "lines" && !failed_reads;
     let response = if options.budget == 0 || failed_lines {
         String::new()
     } else {
@@ -206,6 +224,24 @@ pub fn execute(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write
         }
     }
     exit_code
+}
+
+/// Only the emitting client consumes a wrapper ID. Daemons use the wire context.
+fn wrapper_request_id(operation: Operation) -> Option<String> {
+    if matches!(
+        operation,
+        Operation::Board | Operation::Feedback | Operation::Other
+    ) {
+        return None;
+    }
+    let value = std::env::var("TRUFFLEPIG_REQUEST_ID").ok()?;
+    let id = uuid::Uuid::try_parse(&value).ok()?;
+    let mut buffer = uuid::Uuid::encode_buffer();
+    let canonical: &str = id.hyphenated().encode_lower(&mut buffer);
+    (id.get_variant() == uuid::Variant::RFC4122
+        && id.get_version() == Some(uuid::Version::Random)
+        && value == canonical)
+        .then_some(value)
 }
 
 pub(super) fn diagnostics_mode(options: &Arguments) -> DiagnosticsMode {
@@ -310,17 +346,37 @@ fn render(limit: usize, value: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// Preserve delivery and diagnostic scope even when clap rejects another option.
 fn fallback_options(args: &[String]) -> Arguments {
     let mut options = Arguments::default();
     for (index, arg) in args.iter().enumerate() {
+        match arg.as_str() {
+            "--" => break,
+            "--implicit-root" => options.implicit_root = true,
+            "--no-cache" => options.no_cache = true,
+            "--no-workspace" => options.no_workspace = true,
+            _ => {}
+        }
         let (flag, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
-        let value = inline.or_else(|| args.get(index + 1).map(String::as_str));
+        let value = inline.or_else(|| {
+            args.get(index + 1)
+                .map(String::as_str)
+                .filter(|value| !value.starts_with('-'))
+        });
+        if matches!(flag, "--root" | "--cache" | "--workspace" | "--member")
+            && value.is_none_or(str::is_empty)
+        {
+            // An incomplete selector cannot establish a safe journal location.
+            options.no_cache = true;
+        }
         if let Some(value) = value {
             match flag {
                 "--root" => options.root = value.into(),
                 "--cache" => options.cache = Some(value.into()),
+                "--workspace" => options.workspace = Some(value.into()),
+                "--member" => options.member = Some(value.into()),
                 "--diagnostics" => options.diagnostics = value.into(),
                 "--session" => options.session = Some(value.into()),
                 "--client" => options.client = Some(value.into()),
@@ -334,6 +390,7 @@ fn fallback_options(args: &[String]) -> Arguments {
             }
         }
     }
+    options.resolve_root_selection(args);
     options
 }
 

@@ -559,6 +559,35 @@ impl PreparationCache {
     }
 }
 
+/// A search opts this root in once, across index epochs, just as a nonzero
+/// requested generation does. A different checkout cannot inherit its marker.
+fn search_marker(root: &Path, cache: &Path) -> PathBuf {
+    let identity = blake3::hash(root.as_os_str().as_encoded_bytes());
+    cache.join(format!("prepare-requested-{identity}"))
+}
+
+/// Opts a canonical root into background preparation without taking SQLite
+/// locks. Its daemon picks this up on a maintenance tick or after publication.
+pub fn request_from_search(root: &Path, cache: &Path) -> Result<()> {
+    let marker = search_marker(root, cache);
+    if marker.is_file() {
+        return Ok(());
+    }
+    match File::create_new(&marker) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && marker.is_file() => Ok(()),
+        Err(error) => Err(error).context("request background preparation"),
+    }
+}
+
+pub(super) fn search_requested(root: &Path, cache: &Path) -> Result<bool> {
+    match fs::metadata(search_marker(root, cache)) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("check background preparation request"),
+    }
+}
+
 /// Whether a persisted request still needs a sweep of `published`. Reads without
 /// creating state; a run bound to another epoch is stale and the sweep rebinds it.
 pub(super) fn has_pending_sweep(
@@ -579,7 +608,7 @@ pub(super) fn has_pending_sweep(
         |row| row.get(0),
     )?;
     if !created {
-        return Ok(false);
+        return search_requested(root, directory);
     }
     let requested: Option<i64> = db
         .query_row(
@@ -589,7 +618,7 @@ pub(super) fn has_pending_sweep(
         )
         .optional()?;
     if requested.is_none_or(|requested| requested <= 0) {
-        return Ok(false);
+        return search_requested(root, directory);
     }
     #[cfg(feature = "semantic")]
     let epoch = run_epoch(&StoreLocation::resolve(root, directory)?, published)?;

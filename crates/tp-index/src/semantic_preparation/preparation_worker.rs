@@ -1,7 +1,7 @@
 use super::{EmbeddingInput, MAX_BATCH, MAX_MODEL_TOKENS, MAX_PADDED_TOKENS};
 use crate::index_error::{IndexError, Result};
 use std::path::{Path, PathBuf};
-use tp_kernel::coded_error::format_chain;
+use tp_kernel::coded_error::{CodedFailure, ErrorCode, format_chain};
 use tp_semantic::Embedding;
 
 /// A caller-owned inference worker. Calls are serialized by the preparation thread.
@@ -96,11 +96,7 @@ impl EmbeddingWorker for SharedWorker {
             .iter()
             .map(|input| input.text.clone())
             .collect::<Vec<_>>();
-        match tp_semantic::worker::embed(
-            tp_semantic::worker::EmbedKind::Background,
-            &self.root_id,
-            &texts,
-        ) {
+        match tp_semantic::worker::embed_background(&self.root_id, &texts) {
             Ok(vectors) if vectors.len() == inputs.len() => {
                 Ok(vectors.into_iter().map(Ok).collect())
             }
@@ -202,6 +198,11 @@ fn handle_batch_error<W: EmbeddingWorker + ?Sized>(
 }
 
 fn is_runtime_batch_error(error: &IndexError) -> bool {
+    match error.error_code() {
+        Some(ErrorCode::SemanticBusy | ErrorCode::SemanticLoading) => return true,
+        Some(ErrorCode::SemanticAdmission) => return false,
+        _ => {}
+    }
     if error.has_io_error_kind(|_| true) {
         return true;
     }
@@ -214,7 +215,6 @@ fn is_runtime_batch_error(error: &IndexError) -> bool {
         "inference failed for batch inputs",
         "model returned",
         "invalid model output",
-        "raw inputs exceed",
     ]
     .iter()
     .any(|marker| message.contains(marker));
@@ -222,16 +222,12 @@ fn is_runtime_batch_error(error: &IndexError) -> bool {
         return false;
     }
     [
-        "semantic_loading",
-        "semantic_busy",
         "semantic_root_busy",
         "semantic_worker_busy",
         "semantic_worker_unavailable",
         "semantic_worker:",
-        "semantic_admission",
         "handshake_mismatch",
         "protocol:",
-        "busy",
         "disconnected",
         "unexpected end of worker frame",
         "connection reset",
@@ -277,6 +273,43 @@ pub(super) fn next_batch_end(inputs: &[EmbeddingInput], start: usize) -> usize {
 mod tests {
     use super::*;
     use crate::index_error::Result;
+
+    #[test]
+    fn shared_pressure_retries_but_invalid_batches_are_permanent() -> Result<()> {
+        use tp_semantic::worker::AdmissionController;
+
+        let admission = AdmissionController::default();
+        let limit = 8 * 1024 * 1024;
+        let _active = admission.try_admit(1, limit)?.begin();
+        let refusal = |bytes| IndexError::from(admission.try_admit(1, bytes).err().unwrap());
+        let pressure = refusal(1);
+        assert!(ErrorCode::SemanticBusy.matches(&pressure));
+        assert!(is_runtime_batch_error(&pressure));
+        let oversized = refusal(limit + 1);
+        assert!(ErrorCode::SemanticAdmission.matches(&oversized));
+        assert!(!is_runtime_batch_error(&oversized));
+        let too_many = IndexError::from(admission.try_admit(9, 0).err().unwrap());
+        assert!(!is_runtime_batch_error(&too_many));
+        let queued = (0..63)
+            .map(|_| admission.try_admit(1, 0))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let full = refusal(0);
+        assert!(ErrorCode::SemanticBusy.matches(&full));
+        assert!(is_runtime_batch_error(&full));
+        drop(queued);
+        assert!(admission.try_admit(1, 0).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn admission_retry_decisions_ignore_misleading_context() {
+        let busy =
+            IndexError::from(coded!(SemanticBusy, "no capacity")).context("invalid model output");
+        let invalid = IndexError::from(coded!(SemanticAdmission, "invalid batch"))
+            .context("deadline while worker busy");
+        assert!(is_runtime_batch_error(&busy));
+        assert!(!is_runtime_batch_error(&invalid));
+    }
 
     #[test]
     fn transport_causes_remain_retryable_through_context() {

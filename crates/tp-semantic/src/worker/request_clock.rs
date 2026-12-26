@@ -1,12 +1,12 @@
-//! Starts a worker request's deadline once the process knows its own identity.
+//! Query requests inherit an absolute deadline. Control and background clocks start after hashing.
 use super::protocol::{Handshake, WorkerCommand, WorkerRequest};
 use crate::{runtime_config::InferenceConfig, semantic_error::Result};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tp_kernel::coded_error::CodedContext;
+#[cfg(feature = "semantic")]
+use tp_runtime::{build_identity::BuildIdentity, query_deadline::QueryDeadline};
 
-/// One request's handshake and the deadline of its exchange. The first handshake
-/// of a process hashes its own binary, which on a busy machine takes longer than
-/// a short exchange may, so the clock starts after it.
+/// One request's handshake and the deadline of its exchange.
 pub(super) struct RequestClock {
     handshake: Handshake,
     pub(super) deadline: Instant,
@@ -28,9 +28,24 @@ impl RequestClock {
 
     /// Ends the exchange no later than `caller`, whose clock also covers the handshake.
     #[cfg(feature = "semantic")]
-    pub(super) fn within(mut self, caller: Instant) -> Self {
-        self.deadline = self.deadline.min(caller);
-        self
+    pub(super) fn until(config: &InferenceConfig, caller: &QueryDeadline) -> Result<Self> {
+        let wait = caller.capped(super::QUEUE_LIMIT);
+        let build = BuildIdentity::current()
+            .build_id_until(&wait)
+            .with_coded_context(|| coded!(SemanticWorker, "start executable digest"))?;
+        if caller.expired() {
+            return Err(coded!(SemanticTimeout, "query expired before worker handshake").into());
+        }
+        let build = build.with_coded_context(|| {
+            coded!(
+                SemanticLoading,
+                "worker handshake is computing executable identity"
+            )
+        })?;
+        Ok(Self {
+            handshake: Handshake::with_build(config, build),
+            deadline: caller.expires_at(),
+        })
     }
 
     pub(super) fn request(&self, command: WorkerCommand) -> WorkerRequest {
@@ -78,11 +93,16 @@ mod tests {
 
     #[cfg(feature = "semantic")]
     #[test]
-    fn the_callers_deadline_covers_a_slow_handshake() {
-        let caller = Instant::now() + LIMIT;
-        let clock = RequestClock::after(slow_handshake, LIMIT).within(caller);
-        assert_eq!(clock.deadline, caller);
-        let error = clock.unix_deadline_ms().unwrap_err();
+    fn a_query_handshake_cannot_extend_the_callers_deadline() {
+        let config = InferenceConfig::default();
+        let caller = QueryDeadline::after(LIMIT);
+        let clock = RequestClock::until(&config, &caller).unwrap();
+        assert_eq!(clock.deadline, caller.expires_at());
+        assert_eq!(clock.handshake, Handshake::for_config(&config));
+        let expired = QueryDeadline::after(Duration::ZERO);
+        let Err(error) = RequestClock::until(&config, &expired) else {
+            panic!("an expired caller must not reach the worker")
+        };
         assert!(
             error.to_string().starts_with("semantic_timeout:"),
             "{error}"

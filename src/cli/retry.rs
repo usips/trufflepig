@@ -292,10 +292,12 @@ fn run_with_retry_deadline(
         std::thread::sleep,
         |invocation| match invocation {
             RetryInvocation::Attempt { index, held_back } => {
-                let attempt_context = if index == 0 {
+                let attempt_context = if !options.is_board() {
+                    context.navigation_attempt()
+                } else if index == 0 {
                     context.clone()
                 } else {
-                    context.next_attempt()
+                    context.next_board_attempt()
                 };
                 let deadline = read_deadline.as_ref().map_or_else(
                     || QueryDeadline::after(super::CLIENT_REPLY_WAIT),
@@ -311,7 +313,7 @@ fn run_with_retry_deadline(
                 let Some(deadline) = read_deadline else {
                     unreachable!("write scopes never use read fallback");
                 };
-                let fallback_context = context.next_attempt();
+                let fallback_context = context.navigation_attempt();
                 RetryOutput::BusyFallback(command.run_after_busy_exhaustion(
                     args,
                     &fallback_context,

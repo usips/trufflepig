@@ -28,9 +28,12 @@ impl RerankScorer for RecordingScorer {
         _cache_identity: &Path,
         _query: &str,
         documents: &[String],
-        budget: Duration,
+        deadline: &QueryDeadline,
+        _: &mut Option<tp_runtime::query_deadline::WorkerWait>,
     ) -> tp_index::index_error::Result<Vec<f32>> {
-        self.requests.borrow_mut().push((documents.len(), budget));
+        self.requests
+            .borrow_mut()
+            .push((documents.len(), deadline.remaining()));
         if let Some(failure) = self.failure {
             // The worker client raises its relayed failures as coded errors.
             let coded = tp_kernel::coded_error::CodedError::from_relayed(failure.to_owned());
@@ -234,20 +237,19 @@ fn equal_scores_keep_the_fused_order() {
 }
 
 #[test]
-fn the_request_budget_is_the_query_deadline_remainder() {
+fn the_shared_rerank_reserves_half_the_query_and_caps_the_entire_stage() {
     let mut workspace = workspace();
     let scorer = RecordingScorer::default();
     let remaining = Duration::from_millis(400);
     rerank(&mut workspace, &scorer, &QueryDeadline::after(remaining));
     let budget = scorer.requests.borrow()[0].1;
-    assert!(budget <= remaining, "{budget:?}");
+    assert!(budget <= remaining / 2, "{budget:?}");
     assert!(budget > Duration::ZERO);
 
     let mut workspace = self::workspace();
     let scorer = RecordingScorer::default();
     rerank(&mut workspace, &scorer, &QueryDeadline::start());
-    // The client caps the exchange, so work before it must not use that cap up.
-    assert!(scorer.requests.borrow()[0].1 > tp_index::semantic_runtime::RERANK_DEADLINE);
+    assert!(scorer.requests.borrow()[0].1 <= tp_index::semantic_runtime::RERANK_DEADLINE);
 }
 
 #[test]

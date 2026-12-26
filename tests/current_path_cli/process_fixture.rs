@@ -224,7 +224,7 @@ impl Fixture {
         output.combined_text()
     }
 
-    fn show_command(&self, target: &str, cache: &Path, no_daemon: bool) -> Command {
+    pub fn show_command(&self, target: &str, cache: &Path, no_daemon: bool) -> Command {
         let mut command = self.isolated_command(cache, None, None);
         if no_daemon {
             command.arg("--no-daemon");

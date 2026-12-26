@@ -6,20 +6,25 @@ use crate::cli_errors::{CodedContext, classify_deadline, is_index_cache_unavaila
 use client_command::ClientCommand;
 mod client_identity;
 pub use client_identity::request_context;
+pub(crate) mod current_paths;
 mod dispatch;
 pub mod emission;
 mod emitted_evidence;
 mod implicit_root;
+pub(crate) use implicit_root::implicit_repository;
 mod retry;
 mod root_daemon;
+pub(crate) mod search_recovery;
 mod stateless_dispatch;
 pub(crate) use root_daemon::{ClassifiedDaemonRequest, classify_daemon_request};
 mod system_client_routing;
-mod usage_hints;
+pub(crate) mod usage_hints;
 use system_client_routing::{system_command, system_reply, system_routes};
 pub(crate) mod semantic_commands;
 use anyhow::{Context, Result};
+#[cfg(test)]
 pub use dispatch::local;
+pub(crate) use dispatch::local_with_context;
 use dispatch::local_with_session;
 use tp_index::store::Store;
 use tp_runtime::{
@@ -179,6 +184,7 @@ fn direct_with_deadline(
             .is_some_and(|command| command == "status");
     if !options.no_daemon
         && !options.no_cache
+        && !options.is_path_batch()
         && !metadata_only
         && !matches!(verb, "index" | "init" | "semantic-check")
     {

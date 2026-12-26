@@ -10,6 +10,37 @@ word after the verb belongs to the query, so `show sym:X file:src/` and
 indexed file. Qualification and import limits are in the
 [language contract](language-contract.md).
 
+## `show path:FILE[:START-END] ...`
+
+Two to eight explicit `path:` targets share a checkout, workspace member and
+request deadline. The client holds the selected directory open for the whole
+request and reads targets locally in order, including duplicates,
+with the [single-path rules](cli.md) for containment and current-file identity.
+Read symbols, handles and continuations separately. Historical sides do not
+apply. The token budget applies to each target. The complete response, including
+JSON framing, fits the budget times the number of targets. That product may
+not exceed 1,000,000 tokens.
+
+JSON returns a `reads` array of ordinary source pages, each with its own revision,
+verification fields and continuation. Lines output places complete pages one
+after another, each with its own verification footer. A failed read occupies
+its original position with `target`, `error` and `verified: false` in JSON, or
+a target line, an `error:` line and `verified: false` in lines output. If space
+is tight, the error shortens to its code, then the target to its one-based
+position (`#2` for the second target).
+
+Any failed read yields exit status 2 and a count on stderr while stdout retains
+the ordered pages. Invalid requests, deadline expiry and budgets too small
+for even a compact error fail the whole command.
+
+Missing paths can offer a filename search in the same checkout. Indexed
+candidate locators are disabled under `--no-cache` and otherwise use at most
+500 ms of the remaining request deadline per miss.
+For missing symbols the CLI suggests a shell-quoted literal regex
+search with the original filters. The suggested commands preserve explicit
+root, cache, workspace and member selection and cache-free mode. Searches
+suggested for implicit workspace home reads include `ws:home`.
+
 ## `show 'sym:NAME [file:P] [lang:L] [kind:K]'`
 
 Candidates are definitions named `NAME`; `sym:A::b` keeps `b` owned by type or

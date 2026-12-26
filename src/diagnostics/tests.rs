@@ -431,10 +431,23 @@ fn only_detailed_events_keep_the_whole_lane_error() {
             tp_index::search::telemetry::Lane::Rerank,
             &"e".repeat(5_000),
         );
+        trace.embedding_wait = Some(tp_runtime::query_deadline::WorkerWait {
+            queue_us: 17,
+            worker_us: Some(145),
+        });
+        trace.rerank_wait = Some(tp_runtime::query_deadline::WorkerWait {
+            queue_us: 30,
+            worker_us: None,
+        });
         let context = RequestContext::new(None, None);
         let mut event = RequestEvent::new(context, Operation::Search, Outcome::Success);
         event.retrieval = Some(trace);
         records::sanitize(&mut event, mode);
+        let saved = serde_json::to_value(&event).unwrap();
+        let retrieval = &saved["retrieval"];
+        assert_eq!(retrieval["embedding_wait"]["worker_us"], 145);
+        assert_eq!(retrieval["rerank_wait"]["queue_us"], 30);
+        assert!(retrieval["rerank_wait"].get("worker_us").is_none());
         let lane = &event.retrieval.unwrap().lanes[0];
         assert_eq!(lane.failure.as_deref().map(str::len), kept);
     }

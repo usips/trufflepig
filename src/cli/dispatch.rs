@@ -1,5 +1,5 @@
 //! Local dispatch against published live and captured historical identities.
-use super::{Arguments, emission, request_context, validate};
+use super::{Arguments, emission, validate};
 #[cfg(test)]
 use crate::cli_errors::is_index_warming;
 use crate::cli_errors::{
@@ -18,20 +18,31 @@ mod standalone_worktree_reads;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub fn local(
     root: &Path,
     cache: &Path,
     options: &Arguments,
     daemon_running: bool,
 ) -> Result<String> {
-    let context = request_context(options)?;
+    let context = super::request_context(options)?;
+    local_with_context(root, cache, options, daemon_running, &context)
+}
+
+pub(crate) fn local_with_context(
+    root: &Path,
+    cache: &Path,
+    options: &Arguments,
+    daemon_running: bool,
+    context: &tp_kernel::request_context::RequestContext,
+) -> Result<String> {
     local_with_session(
         root,
         cache,
         options,
         daemon_running,
         &mut tp_index::semantic_runtime::SemanticSession::default(),
-        &context,
+        context,
         None,
         None,
         &QueryDeadline::start(),
@@ -175,26 +186,22 @@ fn local_dispatch(
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
-        let store =
-            Store::unpublished(root, cache).map_err(|error| error.classify_deadline(deadline))?;
+        let mut reader = tp_index::source::acquisition::CurrentPathReader::open(root, None)?;
+        if !options.no_cache {
+            reader = reader.with_index_hints(cache, deadline);
+        }
         if deadline.expired() {
             bail!(coded!(TimedOut, "query deadline expired"));
         }
-        let origin = tp_index::search::InvocationDirectory::within(store.root.as_path(), root);
-        let acquired = tp_index::source::acquisition::acquire_current_path_without_cache(
-            &store, &target, side, &origin,
-        )
-        .map_err(|error| error.classify_deadline(deadline))?;
-        if deadline.expired() {
-            bail!(coded!(TimedOut, "query deadline expired"));
-        }
-        let rendered =
-            tp_index::source::render_owned(acquired, &page_budget, &serde_json::json!({}))
-                .map_err(|error| error.classify_deadline(deadline))?;
-        if deadline.expired() {
-            bail!(coded!(TimedOut, "query deadline expired"));
-        }
-        return Ok(rendered);
+        let origin = tp_index::search::InvocationDirectory::root();
+        return super::current_paths::render(options, deadline, &serde_json::json!({}), |target| {
+            if options.is_path_batch() && options.root.canonicalize()? != root {
+                bail!(coded!(InvalidRoot, "selected repository root changed"));
+            }
+            reader
+                .acquire(target, side, &origin)
+                .map_err(|error| error.classify_deadline(deadline).into())
+        });
     }
     if verb == "semantic" {
         return super::semantic_commands::local(root, cache, options, preparation_manager);

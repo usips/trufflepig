@@ -1,6 +1,7 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+mod query_dispatch;
 mod warming;
 
 fn queued_query(config: &InferenceConfig) -> (QueuedConnection, UnixStream) {
@@ -15,14 +16,7 @@ fn queued_query(config: &InferenceConfig) -> (QueuedConnection, UnixStream) {
         },
     );
     let ticket = AdmissionController::default().try_admit(1, 5).unwrap();
-    (
-        QueuedConnection {
-            request,
-            stream,
-            ticket,
-        },
-        peer,
-    )
+    (QueuedConnection::new(request, stream, ticket), peer)
 }
 
 fn loaded_runtime(config: InferenceConfig) -> (WorkerRuntime, Receiver<ExecutorCommand>) {
@@ -271,7 +265,10 @@ fn full_executor_channel_sheds_embed_and_counts_drop() {
     assert_eq!(runtime.dropped_commands, 1);
     let deadline = Instant::now() + Duration::from_millis(500);
     match protocol::read_reply_with_deadline(&mut peer, deadline).unwrap() {
-        WorkerReply::Error { message } => assert!(message.contains("queue full")),
+        WorkerReply::Error { message } => {
+            use tp_kernel::coded_error::{ErrorCode, relayed_error};
+            assert!(ErrorCode::SemanticBusy.matches(&relayed_error(message)));
+        }
         other => panic!("expected Error reply, got {other:?}"),
     }
 }

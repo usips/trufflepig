@@ -295,7 +295,14 @@ fn capture_emitted_with_resolver(
         event.truncated = true;
         event.emitted.truncate(128);
     }
-    if value.get("lines").is_some() {
+    let reads = value["reads"]
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(&value), Vec::as_slice);
+    for read in reads.iter().take(super::current_paths::MAX_PATHS) {
+        let Some(lines) = read["lines"].as_array() else {
+            continue;
+        };
+        let repository = read["repository"].as_str().unwrap_or(repository);
         let requested = requested_target.and_then(base_handle);
         if let Some(mut identity) = requested
             .as_deref()
@@ -305,22 +312,18 @@ fn capture_emitted_with_resolver(
                 // source body is still the final response's own identity.
                 requested_target
                     .is_some_and(|target| base_handle(target).is_none())
-                    .then(|| direct_identity(repository, &value))
+                    .then(|| direct_identity(repository, read))
                     .flatten()
             })
         {
-            if let Some(lines) = value["lines"].as_array() {
-                identity.start_byte = lines
-                    .first()
-                    .and_then(|v| v["start"].as_u64())
-                    .unwrap_or(identity.start_byte as u64)
-                    as usize;
-                identity.end_byte = lines
-                    .last()
-                    .and_then(|v| v["end"].as_u64())
-                    .unwrap_or(identity.start_byte as u64)
-                    as usize;
-            }
+            identity.start_byte = lines
+                .first()
+                .and_then(|v| v["start"].as_u64())
+                .unwrap_or(identity.start_byte as u64) as usize;
+            identity.end_byte = lines
+                .last()
+                .and_then(|v| v["end"].as_u64())
+                .unwrap_or(identity.start_byte as u64) as usize;
             event.emitted.push(identity);
         }
     }

@@ -146,16 +146,7 @@ pub(crate) fn run_with_deadline(
             deadline,
         );
     }
-    let mut args = normalized_args(&options, &options.root);
-    if options.wait
-        && !(verb == "semantic"
-            && options
-                .words
-                .get(1)
-                .is_some_and(|command| command == "prepare"))
-    {
-        args.push("--wait".into());
-    }
+    let args = normalized_args(&options, &options.root);
     ensure!(
         !deadline.expired(),
         coded!(TimedOut, "query deadline expired")

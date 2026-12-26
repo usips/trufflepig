@@ -528,6 +528,71 @@ fn no_daemon_read_serves_parent_hit_promptly_while_child_writer_is_held() -> Res
 }
 
 #[test]
+fn subdirectory_search_and_path_batch_share_the_repository_journal() -> Result<()> {
+    use super::workspace_emission::wait_for_stage;
+    use crate::cli::{cache_path, emission::execute};
+    use crate::diagnostics::{DiagnosticStore, DiagnosticsMode, EventStage};
+    use tp_kernel::path_codec::encode_path;
+
+    if !in_isolated_child("subdirectory_search_and_path_batch_share_the_repository_journal")? {
+        return Ok(());
+    }
+    let fixture = WorktreeFixture::new()?;
+    let root = fixture.main.canonicalize()?;
+    let nested = root.join("src");
+    let cache = cache_path(&root, None)?;
+    DiagnosticStore::open(&cache, DiagnosticsMode::Metadata)?;
+    let invoke = |words: &[&str]| {
+        let mut args = vec![
+            "--no-workspace".into(),
+            "--no-daemon".into(),
+            "--implicit-root".into(),
+            "--root".into(),
+            nested.display().to_string(),
+        ];
+        args.extend(words.iter().map(|word| (*word).to_owned()));
+        let mut stderr = Vec::new();
+        let exit = execute(&args, &mut Vec::new(), &mut stderr);
+        assert_eq!(exit, 0, "{}", String::from_utf8_lossy(&stderr));
+    };
+    invoke(&["search", "sym:SharedThing"]);
+    let server = wait_for_stage(&cache, EventStage::Server, 1);
+    let search = wait_for_stage(&cache, EventStage::Delivery, 1);
+    assert_eq!(server[0].context.request_id, search[0].context.request_id);
+    assert_eq!(search[0].emitted.len(), 1);
+    let repository = encode_path(&root);
+    assert_eq!(search[0].emitted[0].repository, repository);
+    assert_eq!(search[0].emitted[0].path, "src/lib.rs");
+
+    fs::write(root.join("README.md"), "repository file\n")?;
+    invoke(&["show", "path:lib.rs:1-1", "path:README.md"]);
+    let receipts = wait_for_stage(&cache, EventStage::Delivery, 2);
+    let batch = receipts
+        .iter()
+        .find(|event| event.context.request_id != search[0].context.request_id)
+        .context("expected a separate receipt for the batch")?;
+    assert_eq!(batch.emitted.len(), 2);
+    for (identity, path) in batch.emitted.iter().zip(["src/lib.rs", "README.md"]) {
+        assert_eq!(identity.repository, repository);
+        assert_eq!(identity.owner_root.as_deref(), Some(repository.as_str()));
+        assert_eq!(identity.path, path);
+        assert!(identity.source_body);
+    }
+    assert!(!cache_path(&nested, None)?.join("diagnostics").exists());
+    let pinned = crate::cli::parse(&[
+        "--no-workspace".into(),
+        "--root".into(),
+        nested.display().to_string(),
+        "show".into(),
+        "path:lib.rs".into(),
+    ])?;
+    let (selected, selected_cache, _, _) = crate::workspace::diagnostic_location(&pinned)?;
+    assert_eq!(selected, nested);
+    assert_eq!(selected_cache, cache_path(&nested, None)?);
+    Ok(())
+}
+
+#[test]
 fn parent_file_hit_handle_shows_changed_worktree_file() -> Result<()> {
     if !in_isolated_child("parent_file_hit_handle_shows_changed_worktree_file")? {
         return Ok(());

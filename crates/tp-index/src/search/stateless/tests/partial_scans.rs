@@ -77,8 +77,8 @@ fn deadline_after_some_reads_returns_hits_found_so_far_with_a_follow_up() -> Res
         "{hint}"
     );
     assert_eq!(
-        result.coverage["next_step"],
-        "search 'sym:shared_needle file:src/deep/'"
+        result.coverage["follow_up_subject"],
+        "sym:shared_needle file:src/deep/"
     );
 
     let none = stateless_scan::search_root(
@@ -120,8 +120,8 @@ fn invocation_directory_files_are_read_before_the_rest() -> Result<()> {
             .all(|hit| hit.path.starts_with("z/here/"))
     );
     assert_eq!(
-        result.coverage["next_step"],
-        "search 'sym:shared_needle file:z/here/'"
+        result.coverage["follow_up_subject"],
+        "sym:shared_needle file:z/here/"
     );
     Ok(())
 }
@@ -265,8 +265,8 @@ fn stateless_refs_report_sites_and_partial_coverage() -> Result<()> {
     assert_eq!(partial.coverage["complete"], false);
     assert_eq!(partial.coverage["current_source"]["unsearched_files"], 3);
     assert_eq!(
-        partial.coverage["next_step"],
-        "refs ref_target file:src/use/"
+        partial.coverage["follow_up_subject"],
+        "ref_target file:src/use/"
     );
     assert!(!cache.exists());
     Ok(())
@@ -316,7 +316,7 @@ fn directory_map_outlines_files_and_reports_a_partial_remainder() -> Result<()> 
     )?;
     assert_eq!(partial.hits.len(), 2);
     assert_eq!(partial.coverage["complete"], false);
-    assert_eq!(partial.coverage["next_step"], "map src/stream/inner");
+    assert_eq!(partial.coverage["follow_up_subject"], "src/stream/inner");
     assert!(
         partial.coverage["hint"]
             .as_str()

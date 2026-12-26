@@ -126,6 +126,18 @@ pub(super) fn search_root(
             current.walked_files = paths.len();
         }
     }
+    verify_current_page(&store, query, options, deadline, &mut current, &mut set)?;
+    Ok(set)
+}
+
+fn verify_current_page(
+    store: &Store,
+    query: &Query,
+    options: CurrentSearchOptions,
+    deadline: &QueryDeadline,
+    current: &mut CurrentCoverage,
+    set: &mut ResultSet,
+) -> Result<()> {
     // A cache-free page has no continuation, so hits past a page (with headroom
     // for dropped ones) never need verified handles.
     let verified_hits = options.page_limit.saturating_mul(2).max(16);
@@ -133,18 +145,18 @@ pub(super) fn search_root(
         set.hits.truncate(verified_hits);
         set.truncated = true;
     }
-    if file_query {
-        attach_filename_handles(&store.root, &mut set, deadline, &mut current)?;
+    if query.kind == "file" {
+        attach_filename_handles(&store.root, set, deadline, current)?;
     } else {
-        handles::attach_current_handles(&store.root, &mut set, deadline, &mut current)?;
+        handles::attach_current_handles(&store.root, set, deadline, current)?;
     }
     coverage::apply(
-        &mut set,
-        &current,
+        set,
+        current,
         FollowUp::Search(query),
         search::RetrievalLanes::from_flags(options.semantic_requested, options.rerank_requested),
     );
-    Ok(set)
+    coverage::mark_matched_paths(set, query, store)
 }
 
 #[expect(

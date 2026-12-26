@@ -2,10 +2,26 @@
 
 ## Request and delivery identity
 
-Each client request receives a UUID and creation timestamp before execution.
-`--session ID` takes precedence over `TRUFFLEPIG_SESSION`; without either, the
-request is unassigned. `--client NAME` supplies an optional client label. These
-values travel in the daemon request, independently of process identity.
+The agent wrapper generates a fresh UUIDv4 for each navigation command and passes
+it to that CLI process as `TRUFFLEPIG_REQUEST_ID`. The CLI accepts only canonical
+lowercase hyphenated UUIDv4 values and generates its own UUID when missing or
+invalid. Reserve this variable for a single invocation. Board and feedback
+requests ignore it. It has no role in actor identity or authorization.
+
+Daemon and delivery records store the wrapper's `request_id` in `context.request_id`.
+Navigation retries and workspace members retain that ID and the CLI creation
+timestamp. Each navigation attempt carries a fresh `context.attempt_id` on the
+wire and in server records. Spool filenames use this UUID so a late reply cannot
+answer a later attempt. Delivery records cover the whole command and omit it.
+
+Outside a workspace, diagnostics use the same [root selection](cli.md) as
+dispatch. An implicit subdirectory invocation keeps repository-relative paths
+and records delivery alongside server events in the repository's cache.
+
+`--session ID` takes precedence over `TRUFFLEPIG_SESSION` for selecting a
+diagnostic baseline. An unknown explicit baseline invalidates the record.
+Without either, a native actor session can still identify the caller while
+the diagnostic session stays unset. `--client NAME` supplies a client label.
 
 One client emission boundary covers ordinary results, help, version, usage and
 execution errors, zero-budget silence, and broken pipes. Receipts count the exact

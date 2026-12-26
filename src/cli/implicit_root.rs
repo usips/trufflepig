@@ -15,21 +15,20 @@ const NESTED_DIRECTORIES: usize = 512;
 /// `options` then names that root, and a `show` path that exists only below
 /// `start` is rebased onto it.
 pub(super) fn select(options: &mut Arguments, start: PathBuf) -> Result<PathBuf> {
-    if options.explicit_root || options.words.first().is_some_and(|verb| verb == "stop") {
-        return Ok(start);
-    }
-    let home = std::env::var_os("HOME").and_then(|home| Path::new(&home).canonicalize().ok());
-    if let Some(root) = enclosing_repository(&start, home.as_deref()) {
+    if let Some(root) = implicit_repository(options, &start) {
         rebase_shown_path(options, &start, &root);
         options.root.clone_from(&root);
         return Ok(root);
     }
-    let reads_one_path = options.words.first().is_some_and(|verb| verb == "show")
+    if keeps_start(options) {
+        return Ok(start);
+    }
+    let reads_paths = options.words.first().is_some_and(|verb| verb == "show")
         && options
             .words
             .get(1)
             .is_some_and(|target| tp_index::source::acquisition::is_current_path_target(target));
-    if !reads_one_path && let [first, second, ..] = nested_repositories(&start).as_slice() {
+    if !reads_paths && let [first, second, ..] = nested_repositories(&start).as_slice() {
         anyhow::bail!(coded!(
             InvalidRoot,
             "{} is not a repository but holds several ({}, {}, ...); run inside one, or pass --root to index them all",
@@ -39,6 +38,20 @@ pub(super) fn select(options: &mut Arguments, start: PathBuf) -> Result<PathBuf>
         ));
     }
     Ok(start)
+}
+
+fn keeps_start(options: &Arguments) -> bool {
+    options.explicit_root || options.words.first().is_some_and(|verb| verb == "stop")
+}
+
+/// Shared by dispatch and diagnostics. Only dispatch rebases paths or checks
+/// whether a directory outside a repository holds multiple repositories.
+pub(crate) fn implicit_repository(options: &Arguments, start: &Path) -> Option<PathBuf> {
+    if keeps_start(options) {
+        return None;
+    }
+    let home = std::env::var_os("HOME").and_then(|home| Path::new(&home).canonicalize().ok());
+    enclosing_repository(start, home.as_deref())
 }
 
 /// The nearest ancestor of `start`, itself included, that is a repository. The
@@ -105,15 +118,22 @@ fn rebase_shown_path(options: &mut Arguments, start: &Path, root: &Path) {
     let Ok(prefix) = start.strip_prefix(root) else {
         return;
     };
-    let [verb, target, ..] = options.words.as_mut_slice() else {
+    let [verb, targets @ ..] = options.words.as_mut_slice() else {
         return;
     };
-    let Some(prefix) = prefix.to_str().filter(|prefix| !prefix.is_empty()) else {
-        return;
-    };
-    if verb != "show" {
+    if prefix.as_os_str().is_empty() {
         return;
     }
+    if verb != "show" || targets.first().is_some_and(|word| word.starts_with("sym:")) {
+        return;
+    }
+    for target in targets {
+        rebase_target(target, start, root, prefix);
+    }
+}
+
+fn rebase_target(target: &mut String, start: &Path, root: &Path, prefix: &Path) {
+    use tp_kernel::path_codec::{decode_path, encode_path};
     let Some(shown) = target.strip_prefix("path:") else {
         return;
     };
@@ -121,8 +141,13 @@ fn rebase_shown_path(options: &mut Arguments, start: &Path, root: &Path) {
         .rsplit_once(':')
         .filter(|(_, lines)| lines.starts_with(|first: char| first.is_ascii_digit()))
         .map_or(shown, |(file, _)| file);
-    if Path::new(file).is_relative() && !root.join(file).exists() && start.join(file).is_file() {
-        *target = format!("path:{prefix}/{shown}");
+    let range = &shown[file.len()..];
+    let Ok(decoded) = decode_path(file) else {
+        return;
+    };
+    if decoded.is_relative() && !root.join(&decoded).exists() && start.join(&decoded).is_file() {
+        let rebased = encode_path(&prefix.join(decoded));
+        *target = format!("path:{rebased}{range}");
     }
 }
 

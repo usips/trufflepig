@@ -25,7 +25,9 @@ pub fn request(
     check_deadline(&deadline)?;
     let bytes = serialized?;
 
-    let parsed_id = uuid::Uuid::parse_str(&context.request_id);
+    let parsed_id = context
+        .attempt_id
+        .map_or_else(|| uuid::Uuid::parse_str(&context.request_id), Ok);
     check_deadline(&deadline)?;
     let id = parsed_id?.to_string();
     let request_path = spool.join(format!("{id}.request"));

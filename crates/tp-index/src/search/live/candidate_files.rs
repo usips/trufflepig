@@ -11,7 +11,7 @@ use tp_kernel::path_codec::encode_path;
 
 pub(super) const FAILED_PATH_SAMPLE: usize = 5;
 /// Walked entries between polls.
-const WALK_POLL_ENTRIES: usize = 256;
+pub(super) const WALK_POLL_ENTRIES: usize = 256;
 
 #[derive(Debug, Default)]
 pub(super) struct CandidateFiles {
@@ -20,6 +20,8 @@ pub(super) struct CandidateFiles {
     pub walk_failures: usize,
     pub failed_paths: Vec<String>,
     pub stop: Option<ScanStop>,
+    /// Eligible files already listed when the walk stopped before scanning.
+    pub listed_before_stop: usize,
 }
 
 impl CandidateFiles {
@@ -32,12 +34,15 @@ impl CandidateFiles {
         poll: &ScanPoll<'_>,
     ) -> Result<Self> {
         let mut files = Self::default();
+        // Keep each sort key with its path so sorting never clones the path.
+        let mut candidates = Vec::new();
         for (index, entry) in walker(store, paths, cache).build().enumerate() {
             if index % WALK_POLL_ENTRIES == 0
                 && let Some(stop) = poll(None)
             {
                 files.stop = Some(stop);
-                break;
+                files.listed_before_stop = candidates.len();
+                return Ok(files);
             }
             let entry = match entry {
                 Ok(entry) => entry,
@@ -53,12 +58,11 @@ impl CandidateFiles {
             if paths.matches(&path)
                 && (query.language.is_empty() || query.language == tp_extract::language(&path))
             {
-                files.paths.push(path);
+                candidates.push((prior.reading_class(&path), path));
             }
         }
-        files
-            .paths
-            .sort_by_cached_key(|path| (prior.reading_class(path), path.clone()));
+        candidates.sort_unstable();
+        files.paths = candidates.into_iter().map(|(_, path)| path).collect();
         Ok(files)
     }
 
@@ -74,9 +78,14 @@ impl CandidateFiles {
 
 fn walker(store: &Store, paths: &BoundPathFilter, cache: &Path) -> ignore::WalkBuilder {
     // Neither the index cache nor a worktree view's own cache is source.
-    let caches = [cache, store.results_cache()]
-        .map(|cache| cache.canonicalize().unwrap_or_else(|_| cache.to_owned()));
     let root = store.root.clone();
+    let mut caches = Vec::with_capacity(2);
+    for path in [cache, store.results_cache()] {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        if (path.starts_with(&root) || root.starts_with(&path)) && !caches.contains(&path) {
+            caches.push(path);
+        }
+    }
     let paths = paths.clone();
     let mut walker = ignore::WalkBuilder::new(&store.root);
     walker.hidden(false).require_git(false).follow_links(false);
@@ -94,7 +103,9 @@ fn walker(store: &Store, paths: &BoundPathFilter, cache: &Path) -> ignore::WalkB
             return false;
         }
         entry.path().strip_prefix(&root).is_ok_and(|relative| {
-            relative.as_os_str().is_empty() || paths.may_hold(&encode_path(relative))
+            paths.is_empty()
+                || relative.as_os_str().is_empty()
+                || paths.may_hold(&encode_path(relative))
         })
     });
     walker

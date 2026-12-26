@@ -29,7 +29,7 @@ use result_cache::WorkspaceResults;
 pub(crate) use result_cache::keep_wal_on_close;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tp_index::{search::InvocationDirectory, store::Store};
+use tp_index::{search::InvocationDirectory, source::acquisition::CurrentPathReader};
 use tp_kernel::{path_codec::encode_path, request_context::RequestContext};
 use tp_runtime::workspace_config::{self, WorkspaceConfig};
 use tp_runtime::{output::OutputBudget, query_deadline::QueryDeadline};
@@ -154,7 +154,8 @@ pub(crate) fn diagnostic_location(
             None,
         ));
     }
-    let root = options.root.canonicalize()?;
+    let start = options.root.canonicalize()?;
+    let root = crate::cli::implicit_repository(options, &start).unwrap_or(start);
     let cache = crate::cli::cache_path(&root, options.cache.as_deref())?;
     Ok((root, cache, None, None))
 }
@@ -277,9 +278,16 @@ pub(super) fn current_path_show(
         coded!(TimedOut, "query deadline expired")
     );
 
-    // This calculates the final cache path without the worktree helper's mkdir/seed side effects.
-    let cache = hashed_member_cache(&member.root, options.cache.as_deref())?;
-    let store = Store::unpublished(&member.root, &cache)?;
+    let identity = member
+        .identity
+        .as_ref()
+        .with_coded_context(|| coded!(InvalidRoot, "workspace member has no captured identity"))?;
+    let mut reader = CurrentPathReader::open(&member.root, Some(identity))?;
+    let cache;
+    if !options.no_cache {
+        cache = hashed_member_cache(&member.root, options.cache.as_deref())?;
+        reader = reader.with_index_hints(&cache, deadline);
+    }
     let invocation = options.root.canonicalize()?;
     let origin = InvocationDirectory::within(&member.root, &invocation);
     let side = options
@@ -291,24 +299,6 @@ pub(super) fn current_path_show(
         !deadline.expired(),
         coded!(TimedOut, "query deadline expired")
     );
-    let acquired = tp_index::source::acquisition::acquire_current_path_without_cache(
-        &store, &target, side, &origin,
-    )
-    .map_err(|error| {
-        current_path_hints::decorate_source_unavailable(
-            config,
-            &member,
-            &target,
-            error.into(),
-            deadline,
-        )
-    })
-    .map_err(|error| classify_deadline(deadline, error))?;
-    ensure!(
-        !deadline.expired(),
-        coded!(TimedOut, "query deadline expired")
-    );
-
     let mut metadata = json!({
         "workspace": config.name,
         "member": member.name(),
@@ -317,17 +307,24 @@ pub(super) fn current_path_show(
     if let Some(label) = &member.worktree {
         metadata["worktree"] = label.clone().into();
     }
-    let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
-    ensure!(
-        !deadline.expired(),
-        coded!(TimedOut, "query deadline expired")
-    );
-    let rendered = tp_index::source::render_owned(acquired, &budget, &metadata)
-        .map_err(|error| deadline.classify(error))?;
-    ensure!(
-        !deadline.expired(),
-        coded!(TimedOut, "query deadline expired")
-    );
+    let rendered = crate::cli::current_paths::render(options, deadline, &metadata, |target| {
+        if options.is_path_batch() {
+            member.verify_identity()?;
+        }
+        reader
+            .acquire(target, side, &origin)
+            .map_err(|error| {
+                current_path_hints::decorate_source_unavailable(
+                    config,
+                    &member,
+                    target,
+                    error.into(),
+                    options,
+                    deadline,
+                )
+            })
+            .map_err(|error| classify_deadline(deadline, error))
+    })?;
     Ok(Some(rendered))
 }
 
@@ -382,7 +379,7 @@ pub(crate) fn local(
         "show" => owner_navigation::read(config, &results, options, &page_budget),
         "ctx" => owner_navigation::read(config, &results, options, &budget),
         "hist" | "since" | "diff" | "blame" => {
-            owner_navigation::history(config, &results, options, &budget)
+            owner_navigation::history(config, &results, options, context, &budget)
         }
         "index" | "init" | "status" | "doctor" | "hist-index" | "hist-status" | "session"
         | "audit" | "forget-logs" | "semantic-check" => {
@@ -392,7 +389,7 @@ pub(crate) fn local(
             local.budget = 1_000_000;
             let mut args = crate::cli::normalized_args(&local, &local.root);
             if options.wait {
-                args.push("--wait".into());
+                args.insert(0, "--wait".into());
             }
             // Direct: the router may be the caller still proxying this request.
             let mut value: Value =

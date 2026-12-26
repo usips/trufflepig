@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::RefCell, collections::BTreeSet, path::Path, time::Duration};
+use std::{cell::RefCell, collections::BTreeSet, path::Path};
 use tempfile::TempDir;
 use tp_index::search::search_prepared;
 
@@ -16,7 +16,8 @@ impl RerankScorer for RecordingScorer {
         _: &Path,
         _: &str,
         documents: &[String],
-        _: Duration,
+        _: &tp_runtime::query_deadline::QueryDeadline,
+        _: &mut Option<tp_runtime::query_deadline::WorkerWait>,
     ) -> tp_index::index_error::Result<Vec<f32>> {
         self.documents.borrow_mut().extend_from_slice(documents);
         if let Some(failure) = self.failure {

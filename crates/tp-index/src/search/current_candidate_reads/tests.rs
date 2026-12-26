@@ -120,7 +120,8 @@ impl search::RerankScorer for RecordingScorer {
         _: &std::path::Path,
         _: &str,
         documents: &[String],
-        _: std::time::Duration,
+        _: &tp_runtime::query_deadline::QueryDeadline,
+        _: &mut Option<tp_runtime::query_deadline::WorkerWait>,
     ) -> crate::index_error::Result<Vec<f32>> {
         self.documents.borrow_mut().extend_from_slice(documents);
         if let Some(failure) = self.failure {

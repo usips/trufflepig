@@ -227,6 +227,7 @@ pub(super) fn history(
     config: &WorkspaceConfig,
     workspace_results: &WorkspaceResults,
     options: &Arguments,
+    context: &tp_kernel::request_context::RequestContext,
     budget: &OutputBudget,
 ) -> Result<String> {
     let deadline = workspace_results.deadline();
@@ -262,7 +263,7 @@ pub(super) fn history(
     };
     let mut local = member_options(options, &member, deadline)?;
     local.budget = 1_000_000;
-    if let Some((set, index)) = &retained {
+    if let (Some((set, index)), Some(selector)) = (&retained, selector) {
         let owned = &set.hits[*index];
         let owner = &set.owners[owned.owner];
         let id = results::save_entries(
@@ -272,18 +273,11 @@ pub(super) fn history(
             vec![owned.entry.clone()],
             false,
         )?;
-        let replacement = format!("{id}:1");
-        for word in &mut local.words {
-            if Some(&*word) == selector {
-                *word = replacement.clone();
-            }
-        }
-        if local.target.as_ref() == selector {
-            local.target = Some(replacement);
-        }
+        replace_history_selector(&mut local, selector, format!("{id}:1"));
     }
     // Execute against this owner's store; result sets are imported before final rendering.
-    let output = crate::cli::local(&member.root, &cache, &local, !options.no_daemon)?;
+    let output =
+        crate::cli::local_with_context(&member.root, &cache, &local, !options.no_daemon, context)?;
     let mut value: Value = serde_json::from_str(&output)?;
     let handle = value["hits"]
         .as_array()
@@ -322,6 +316,18 @@ pub(super) fn history(
     value["repository"] = tp_kernel::path_codec::encode_path(&member.root).into();
     render_owned_value(value, budget)
 }
+
+fn replace_history_selector(local: &mut Arguments, selector: &str, replacement: String) {
+    for word in &mut local.words {
+        if word.as_str() == selector {
+            word.clone_from(&replacement);
+        }
+    }
+    if local.target.as_deref() == Some(selector) {
+        local.target = Some(replacement);
+    }
+}
+
 fn rewrite_handles(value: &mut Value, old: &str, new: &str) {
     match value {
         Value::Object(object) => {

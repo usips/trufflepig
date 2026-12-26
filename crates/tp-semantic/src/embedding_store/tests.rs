@@ -91,9 +91,7 @@ fn checkouts_of_one_repository_share_a_store_and_others_keep_their_own() {
     let scratch = tp_test_support::scratch_dir();
     let base = scratch.path().join("base");
     let main = scratch.path().join("main");
-    let plain = scratch.path().join("plain");
     fs::create_dir_all(main.join(".git/worktrees/lane")).unwrap();
-    fs::create_dir_all(&plain).unwrap();
     let lane = scratch.path().join("lane");
     fs::create_dir(&lane).unwrap();
     let git_dir = main.join(".git/worktrees/lane");
@@ -120,8 +118,11 @@ fn checkouts_of_one_repository_share_a_store_and_others_keep_their_own() {
     assert_eq!(StoreLocation::shared_in(&base), []);
     drop(EmbeddingStore::open(&shared).unwrap());
     assert_eq!(StoreLocation::shared_in(&base), [shared]);
-    let own = StoreLocation::resolve(&plain, &cache_of(&plain)).unwrap();
-    assert_eq!(own.directory(), cache_of(&plain));
+    // Scratch can itself be inside a checkout. Only inspect the filesystem
+    // root for Git membership, keeping every cache under the test directory.
+    let plain = Path::new("/");
+    let own = StoreLocation::resolve(plain, &cache_of(plain)).unwrap();
+    assert_eq!(own.directory(), cache_of(plain));
     let explicit = scratch.path().join("chosen");
     let chosen = StoreLocation::resolve(&main, &explicit).unwrap();
     assert_eq!(chosen.directory(), explicit);

@@ -178,7 +178,9 @@ fn cold_process_held_busy_fallback_returns_current_path_within_shared_deadline()
         "# COLD_BUSY_FALLBACK_ACCEPTED row-001\n"
     );
     assert_request_attempts(&busy, "path:docs/guide.md", 2);
-    assert!(busy.all_request_ids_are_fresh());
+    assert!(busy.all_attempt_ids_are_fresh());
+    let attempts = busy.requests();
+    assert_eq!(attempts[0].request_id, attempts[1].request_id);
     assert!(busy.requests_preserve_root_and_cache(&fixture.root, &fixture.cache));
     assert_eq!(fixture.cache_snapshot(&fixture.cache), cache_before);
     assert_eq!(fixture.default_cache_snapshot(), default_cache_before);
@@ -389,9 +391,53 @@ fn persistent_busy_falls_back_for_whole_ranged_and_continued_current_paths() {
     assert_eq!(fixture.cache_snapshot(&fixture.cache), cache_before);
     assert_eq!(fixture.default_cache_snapshot(), default_cache_before);
     assert!(_readonly.mode_is_read_only());
-    assert!(busy.all_request_ids_are_fresh());
+    assert!(busy.all_attempt_ids_are_fresh());
+    let attempts = busy.requests();
+    let commands = attempts
+        .iter()
+        .map(|attempt| &attempt.request_id)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(commands.len(), 4, "one request ID per CLI invocation");
     assert!(busy.requests_preserve_root_and_cache(&fixture.root, &fixture.cache));
     busy.stop();
+}
+
+#[test]
+fn navigation_wire_accepts_only_canonical_wrapper_request_ids() {
+    let fixture = Fixture::new();
+    fixture.write_markdown(12);
+    let mut daemon = BusyDaemon::start(
+        &fixture.system_dir,
+        r#"{"status":"failure","message":"timed_out: request deadline elapsed"}"#,
+    );
+    let wrapper = "2dbcc264-3d55-4511-882f-fe504cd7560e";
+    let mut seen = std::collections::HashSet::with_capacity(6);
+    for supplied in [
+        Some(wrapper),
+        Some("2DBCC264-3D55-4511-882F-FE504CD7560E"),
+        Some("00000000-0000-0000-0000-000000000000"),
+        Some("../../untrusted"),
+        None,
+        None,
+    ] {
+        let mut command = fixture.show_command("path:docs/guide.md", &fixture.cache, false);
+        if let Some(id) = supplied {
+            command.env("TRUFFLEPIG_REQUEST_ID", id);
+        }
+        let output =
+            current_path_cli::process_fixture::run_bounded(&mut command, Duration::from_secs(10));
+        assert!(output.combined_text().contains("timed_out"));
+        let requests = daemon.requests();
+        assert_eq!(requests.len(), seen.len() + 1);
+        let request = requests.last().unwrap();
+        assert_eq!(request.request_id == wrapper, supplied == Some(wrapper));
+        assert_ne!(request.request_id, request.attempt_id);
+        let id = uuid::Uuid::try_parse(&request.request_id).unwrap();
+        assert_eq!(id.get_version(), Some(uuid::Version::Random));
+        assert!(seen.insert(id));
+    }
+    assert!(daemon.all_attempt_ids_are_fresh());
+    daemon.stop();
 }
 
 #[test]
@@ -416,7 +462,7 @@ fn query_deadline_answer_does_not_trigger_current_path_fallback() {
         "{failure}"
     );
     assert_eq!(busy.requests().len(), 1, "timeouts are not replayed");
-    assert!(busy.all_request_ids_are_fresh());
+    assert!(busy.all_attempt_ids_are_fresh());
     busy.stop();
 }
 
@@ -445,7 +491,7 @@ fn typed_reply_timeout_does_not_return_current_file_bytes() {
     );
     let attempts = busy.requests().len();
     assert!(attempts > 0 && attempts <= BUSY_READ_ATTEMPTS, "{attempts}");
-    assert!(busy.all_request_ids_are_fresh());
+    assert!(busy.all_attempt_ids_are_fresh());
     busy.stop();
 }
 

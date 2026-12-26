@@ -1,213 +1,169 @@
-//! Turns guessed commands and options into the exact command that does the job.
+//! Recovery commands for rejected CLI input and unsuccessful source reads.
+mod read_recovery;
+mod rejected_options;
+#[cfg(test)]
+mod tests;
 
-/// What an unknown first word most likely meant, given the words after it.
-pub(super) fn unknown_command_hint(command: &str, rest: &[String]) -> String {
-    let argument = rest.first().map(|word| word.trim_matches('*'));
-    match command {
-        "next" | "page" | "cursor" | "continue" => {
-            return "page with `more CURSOR`, the footer's `next: more CURSOR` line".to_owned();
+use super::Arguments;
+pub(super) use read_recovery::read_error_hint;
+pub(super) use rejected_options::refused_option_hint;
+use tp_index::search::{PathFilter, shell_quoted};
+
+const PAGE_HINT: &str = "page with `more CURSOR`, the footer's `next: more CURSOR` line";
+
+/// A copyable read in the caller's checkout. Selectors in query text belong to
+/// `subject`. Avoid echoing identity, Board options, or internal forwarding flags.
+pub(crate) fn scoped_command(options: &Arguments, verb: &str, subject: &str) -> Option<String> {
+    let mut command = String::with_capacity(subject.len() + 64);
+    for (flag, path) in [
+        ("--root", options.explicit_root.then_some(&options.root)),
+        ("--workspace", options.workspace.as_ref()),
+        ("--cache", options.cache.as_ref()),
+    ] {
+        if let Some(path) = path {
+            append_option(&mut command, flag, path.to_str()?);
         }
+    }
+    if let Some(member) = &options.member {
+        append_option(&mut command, "--member", member);
+    }
+    for (enabled, flag) in [
+        (options.no_workspace, "--no-workspace "),
+        (options.no_cache, "--no-cache "),
+        (options.no_daemon, "--no-daemon "),
+        (options.sem, "--sem "),
+        (options.no_sem, "--no-sem "),
+        (options.rerank, "--rerank "),
+        (options.no_rerank, "--no-rerank "),
+    ] {
+        if enabled {
+            command.push_str(flag);
+        }
+    }
+    command.push_str(verb);
+    if subject.starts_with('-') {
+        command.push_str(" --");
+    }
+    command.push(' ');
+    if matches!(verb, "search" | "refs") || subject.starts_with("sym:") {
+        command.push_str(&shell_quoted(subject));
+    } else {
+        append_word(&mut command, subject);
+    }
+    // Diagnostics are single lines delimited with backticks. Never print a
+    // command whose command boundaries would change when rendered.
+    (!subject.is_empty() && !command.contains('`') && !command.contains(char::is_control))
+        .then_some(command)
+}
+
+fn append_option(command: &mut String, flag: &str, value: &str) {
+    command.push_str(flag);
+    command.push(if value.starts_with('-') { '=' } else { ' ' });
+    append_word(command, value);
+    command.push(' ');
+}
+
+fn append_word(command: &mut String, value: &str) {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-:@%".contains(&b))
+    {
+        command.push_str(value);
+    } else {
+        command.push_str(&shell_quoted(value));
+    }
+}
+
+/// Normalize an option's raw path into one query token, keeping glob operators
+/// and already encoded paths intact.
+fn file_filter(path: &str) -> Option<String> {
+    let filter = PathFilter::prefix(path);
+    let value = filter.includes().first()?;
+    (!value.starts_with('/')).then(|| format!("file:{value}"))
+}
+
+fn files_query(rest: &[String]) -> Option<String> {
+    let is_filter = |word: &str| {
+        [
+            "file:", "-file:", "in:", "ws:", "lang:", "kind:", "re:", "sym:",
+        ]
+        .iter()
+        .any(|prefix| word.starts_with(prefix))
+    };
+    let mut filters = Vec::with_capacity(rest.len());
+    let mut regex = false;
+    for argument in rest {
+        // A quoted query may contain multiple filters. A lone raw path can
+        // contain spaces, so only split an argument with query syntax.
+        let query = argument.split_whitespace().any(is_filter);
+        if !query && !regex && argument.contains(['/', '*', '?']) {
+            filters.push(file_filter(argument)?);
+            continue;
+        }
+        let mut text = String::with_capacity(argument.len());
+        for chunk in argument.split_inclusive(char::is_whitespace) {
+            let word = chunk.trim_end();
+            regex |= word.starts_with("re:");
+            if !regex && !is_filter(word) && word.contains(['/', '*', '?']) {
+                text.push_str(&file_filter(word)?);
+                text.push_str(&chunk[word.len()..]);
+            } else {
+                text.push_str(chunk);
+            }
+        }
+        filters.push(text);
+    }
+    Some(filters.join(" "))
+}
+
+pub(super) fn unknown_command_hint(options: &Arguments) -> String {
+    let command = &options.words[0];
+    let rest = &options.words[1..];
+    if matches!(command.as_str(), "next" | "page" | "cursor" | "continue") {
+        return PAGE_HINT.to_owned();
+    }
+    guessed_read(options, command, rest)
+        .unwrap_or_else(|| "see the query and navigation examples in `--help`".to_owned())
+}
+
+fn guessed_read(options: &Arguments, command: &str, rest: &[String]) -> Option<String> {
+    let (description, verb, subject) = match command {
         "files" | "file" | "find" | "ls" | "glob" => {
-            return match argument {
-                Some(path) if path.contains('/') => {
-                    format!("list files with `search 'file:{path} kind:file'`")
-                }
-                name => format!(
-                    "find files with `search '{} kind:file'`",
-                    name.unwrap_or("NAME")
-                ),
-            };
+            let mut query = files_query(rest)?;
+            if !query.is_empty() {
+                query.push(' ');
+            }
+            query.push_str("kind:file");
+            ("find files", "search", query)
         }
         "read" | "cat" | "open" | "view" => {
-            return format!(
-                "read a file with `show path:{}`",
-                argument.unwrap_or("FILE")
-            );
+            ("read a file", "show", format!("path:{}", rest.first()?))
         }
-        "outline" | "symbols" => {
-            return format!("outline a file with `map {}`", argument.unwrap_or("FILE"));
+        "outline" | "symbols" => ("outline a file", "map", rest.first()?.clone()),
+        "grep" | "rg" if !rest.is_empty() => {
+            ("match text", "search", format!("re:{}", rest.join(" ")))
         }
-        "grep" | "rg" => {
-            return format!(
-                "match text with `search 're:{}'`",
-                argument.unwrap_or("REGEX")
-            );
+        "lookup" | "def" | "definition" if !rest.is_empty() => (
+            "read a definition",
+            "show",
+            format!("sym:{}", rest.join(" ")),
+        ),
+        _ if command.parse::<tp_kernel::identity::ResultCursor>().is_ok() => {
+            ("page", "more", command.to_owned())
         }
-        "lookup" | "def" | "definition" => {
-            return format!(
-                "read a definition with `show 'sym:{}'`",
-                argument.unwrap_or("NAME")
-            );
+        _ if command.parse::<tp_kernel::identity::ResultHandle>().is_ok() => {
+            ("read a hit", "show", command.to_owned())
         }
-        _ => {}
-    }
-    if command.parse::<tp_kernel::identity::ResultCursor>().is_ok() {
-        format!("use `more {command}` to page")
-    } else if command.parse::<tp_kernel::identity::ResultHandle>().is_ok() {
-        format!("use `show {command}` to read a hit")
-    } else if let Some(words) = command.strip_prefix("search ") {
-        format!("pass the command and its query as separate words: `search '{words}'`")
-    } else if command.contains(char::is_whitespace) {
-        format!("use `search '{command}'` for a free-form query")
-    } else {
-        format!("use `search {command}` for a free-form query")
-    }
-}
-
-/// The working command for an option the parser refused, or `None` for options that
-/// have no known meaning here.
-pub(super) fn refused_option_hint(args: &[String]) -> Option<String> {
-    let verb = args
-        .iter()
-        .position(|arg| matches!(arg.as_str(), "search" | "refs" | "map" | "show"));
-    let subject = verb.map_or(&[][..], |index| &args[index + 1..]);
-    let subject: Vec<&str> = subject
-        .iter()
-        .map(String::as_str)
-        .take_while(|arg| !arg.starts_with('-'))
-        .collect();
-    let query = if subject.is_empty() {
-        "QUERY".to_owned()
-    } else {
-        subject.join(" ")
+        _ => (
+            "search",
+            "search",
+            command
+                .strip_prefix("search ")
+                .unwrap_or(command)
+                .to_owned(),
+        ),
     };
-    args.iter().enumerate().find_map(|(index, arg)| {
-        let (flag, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
-        let value = inline.or_else(|| args.get(index + 1).map(String::as_str));
-        let search =
-            |filter: String| format!("put filters in the query: `search '{query} {filter}'`");
-        Some(match flag {
-            "--page" | "--next" | "--cursor" | "--offset" => {
-                "page with `more CURSOR`, the footer's `next: more CURSOR` line".to_owned()
-            }
-            "--path" | "--file" | "--dir" | "--directory" | "--include" | "--in" | "-p" | "-f" => {
-                let path = value.unwrap_or("PATH");
-                if verb.is_some_and(|index| args[index] == "show") {
-                    format!("read a file with `show path:{path}`")
-                } else {
-                    search(format!("file:{path}"))
-                }
-            }
-            "--exclude" => search(format!("-file:{}", value.unwrap_or("PATH"))),
-            "--glob" | "-g" | "--type" | "-t" | "--ext" => {
-                format!(
-                    "{}; `file:` takes a path or directory, never a glob",
-                    search(glob_filter(value.unwrap_or("PATH")))
-                )
-            }
-            "--repo" | "--project-dir" => search(format!("in:{}", value.unwrap_or("MEMBER"))),
-            "--range" | "--lines" => format!(
-                "read lines with `show path:FILE:{}`",
-                value.unwrap_or("START-END")
-            ),
-            "--files" if verb.is_some_and(|index| args[index] == "search") => {
-                search("kind:file".to_owned())
-            }
-            _ => return None,
-        })
-    })
-}
-
-/// The query filter nearest to a glob: `lang:` for a known extension, else `file:`
-/// with the longest literal piece; `!` excludes.
-fn glob_filter(glob: &str) -> String {
-    let (sign, glob) = match glob.strip_prefix('!') {
-        Some(rest) => ("-", rest),
-        None => ("", glob),
-    };
-    let extension = glob.rsplit(['*', '/']).next().unwrap_or(glob);
-    let language = match extension.trim_start_matches('.') {
-        "rs" | "rust" => "rust",
-        "ts" | "tsx" => "ts",
-        "js" | "jsx" | "mjs" => "js",
-        "cs" => "csharp",
-        "php" => "php",
-        "luau" | "lua" => "luau",
-        "dm" => "dm",
-        _ => "",
-    };
-    if sign.is_empty() && !language.is_empty() {
-        return format!("lang:{language}");
-    }
-    let literal = glob
-        .split('*')
-        .map(|piece| piece.trim_matches('/'))
-        .max_by_key(|piece| piece.len())
-        .filter(|piece| !piece.is_empty())
-        .unwrap_or("PATH");
-    format!("{sign}file:{literal}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(text: &[&str]) -> Vec<String> {
-        text.iter().map(|word| (*word).to_owned()).collect()
-    }
-
-    #[test]
-    fn guessed_verbs_name_the_command_that_does_the_job() {
-        for (command, rest, expected) in [
-            (
-                "files",
-                &["domain_mail"][..],
-                "`search 'domain_mail kind:file'`",
-            ),
-            (
-                "files",
-                &["crates/a/migrations"],
-                "`search 'file:crates/a/migrations kind:file'`",
-            ),
-            (
-                "files",
-                &["*identity_mail*"],
-                "`search 'identity_mail kind:file'`",
-            ),
-            ("read", &["src/a.rs"], "`show path:src/a.rs`"),
-            ("outline", &["src/a.rs"], "`map src/a.rs`"),
-            ("grep", &["fn main"], "`search 're:fn main'`"),
-            ("lookup", &["Sim"], "`show 'sym:Sim'`"),
-            ("search context_at", &[], "`search 'context_at'`"),
-            ("in:lunatic mount", &[], "`search 'in:lunatic mount'`"),
-            ("bogus", &[], "`search bogus`"),
-        ] {
-            let hint = unknown_command_hint(command, &words(rest));
-            assert!(hint.contains(expected), "{command}: {hint}");
-        }
-    }
-
-    #[test]
-    fn guessed_options_become_query_filters_around_the_same_query() {
-        for (args, expected) in [
-            (
-                &["search", "re:Chat|chat", "--path", "docs/plans"][..],
-                "`search 're:Chat|chat file:docs/plans'`",
-            ),
-            (
-                &["search", "re:hidden", "--glob", "!*.sqlx*"],
-                "`search 're:hidden -file:.sqlx'`",
-            ),
-            (
-                &["search", "door", "--glob=**/*.rs"],
-                "`search 'door lang:rust'`",
-            ),
-            (
-                &["search", "context_at", "--in", "crates/app"],
-                "`search 'context_at file:crates/app'`",
-            ),
-            (
-                &["search", "staff_letter", "--files"],
-                "`search 'staff_letter kind:file'`",
-            ),
-            (&["show", "a.rs", "--range", "1-9"], "`show path:FILE:1-9`"),
-            (&["search", "x", "--page", "2"], "`more CURSOR`"),
-        ] {
-            let hint = refused_option_hint(&words(args)).unwrap();
-            assert!(hint.contains(expected), "{args:?}: {hint}");
-        }
-        assert!(refused_option_hint(&words(&["search", "x", "--frobnicate"])).is_none());
-    }
+    let suggested = scoped_command(options, verb, &subject)?;
+    Some(format!("{description} with `{suggested}`"))
 }

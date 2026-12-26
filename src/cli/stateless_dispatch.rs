@@ -76,7 +76,7 @@ fn run_with_metadata(
     let text = options.words.get(1..).unwrap_or_default().join(" ");
     let invocation = options.root.canonicalize()?;
     let origin = InvocationDirectory::within(root, &invocation);
-    let set = match options.words.first().map(String::as_str) {
+    let mut set = match options.words.first().map(String::as_str) {
         Some("search") if text.starts_with("refs:") => {
             stateless::refs(root, cache, &text, &origin, deadline)?
         }
@@ -123,14 +123,14 @@ fn run_with_metadata(
         coded!(TimedOut, "query was cancelled")
     );
     let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
-    Ok(stateless::render_with_metadata(
-        root,
-        None,
-        &set,
-        metadata,
-        options.limit,
-        &budget,
-    )?)
+    let retry_scope = super::search_recovery::RetryScope::Original;
+    let incomplete_miss = retry_scope.prepare_stateless(options, &mut set.coverage, None);
+    let page = stateless::render_with_metadata(root, None, &set, metadata, options.limit, &budget)?;
+    if incomplete_miss {
+        retry_scope.suggest(options, &budget, page)
+    } else {
+        Ok(page)
+    }
 }
 
 #[cfg(test)]

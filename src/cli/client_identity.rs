@@ -23,25 +23,30 @@ fn resolved_request_context(
     use tp_kernel::request_context::{HarnessLabel, validate_actor_component};
 
     let detected = native_harness(environment, ancestors).or_else(|| process_harness(ancestors));
-    let fallback = nonempty(environment.get("TRUFFLEPIG_AGENT_HARNESS"));
+    let harness = detected.as_deref().or_else(|| {
+        environment
+            .get("TRUFFLEPIG_AGENT_HARNESS")
+            .map(String::as_str)
+            .filter(|hint| !hint.is_empty())
+    });
     if detected.is_none()
-        && fallback
-            .as_deref()
-            .is_some_and(|harness| matches!(harness, "human" | "cli" | "system"))
+        && let Some(hint) = harness
     {
-        anyhow::bail!(coded!(
-            InvalidClient,
-            "TRUFFLEPIG_AGENT_HARNESS cannot name reserved client identities"
-        ));
+        if matches!(hint, "human" | "cli" | "system") {
+            anyhow::bail!(coded!(
+                InvalidClient,
+                "TRUFFLEPIG_AGENT_HARNESS cannot name reserved client identities"
+            ));
+        }
+        HarnessLabel::parse(hint)?;
     }
-    let observed = detected.or(fallback);
-    if observed.as_deref() == Some("system") || options.client.as_deref() == Some("system") {
+    if harness == Some("system") || options.client.as_deref() == Some("system") {
         anyhow::bail!(coded!(
             InvalidClient,
             "system is reserved for trusted internal board requests"
         ));
     }
-    if observed.is_some()
+    if harness.is_some()
         && options
             .client
             .as_deref()
@@ -53,14 +58,15 @@ fn resolved_request_context(
         ));
     }
 
-    let client = options.client.clone().or_else(|| observed.clone());
+    let client = options
+        .client
+        .clone()
+        .or_else(|| harness.map(str::to_owned));
     if let Some(client) = client.as_deref() {
         HarnessLabel::parse(client)?;
     }
     let wrapper_session = nonempty(environment.get("TRUFFLEPIG_SESSION"));
-    let provider_session = observed
-        .as_deref()
-        .and_then(|harness| native_session(environment, harness));
+    let provider_session = harness.and_then(|harness| native_session(environment, harness));
     let agent_session = nonempty(environment.get("AGENT_SESSION_ID"));
     let session = options
         .session
@@ -71,7 +77,8 @@ fn resolved_request_context(
     if let Some(session) = session.as_deref() {
         validate_actor_component(session, "session")?;
     }
-    let origin = observed
+    // A wrapper hint can select a client and session but cannot establish provenance.
+    let origin = detected
         .as_deref()
         .map(
             |harness| -> Result<tp_kernel::request_context::ActorOrigin> {
@@ -107,12 +114,15 @@ fn nonempty(value: Option<&String>) -> Option<String> {
     value.filter(|value| !value.is_empty()).cloned()
 }
 
-/// Resolves inherited native markers by ancestor proximity. The `minimax-code`
-/// process also identifies its harness. Shells without markers use the process fallback.
+/// Resolves inherited native markers by ancestor proximity. Exact `minimax-code`
+/// and `agy` process names also identify their harnesses without markers.
 fn native_harness(environment: &HashMap<String, String>, ancestors: &[String]) -> Option<String> {
     let has = |key: &str, value: &str| environment.get(key).is_some_and(|found| found == value);
     let present = |key: &str| nonempty(environment.get(key)).is_some();
-    let mut marked: Vec<&'static str> = Vec::with_capacity(8);
+    let mut marked: Vec<&'static str> = Vec::with_capacity(9);
+    if has("ANTIGRAVITY_AGENT", "1") || antigravity_session(environment).is_some() {
+        marked.push("antigravity");
+    }
     if has("GEMINI_CLI", "1") {
         marked.push("gemini");
     }
@@ -146,7 +156,7 @@ fn native_harness(environment: &HashMap<String, String>, ancestors: &[String]) -
     let nearest = ancestors
         .iter()
         .filter_map(|comm| harness_for_process(comm))
-        .find(|harness| *harness == "minimax" || marked.contains(harness));
+        .find(|harness| matches!(*harness, "minimax" | "antigravity") || marked.contains(harness));
     Some(nearest.unwrap_or(preferred).to_owned())
 }
 
@@ -158,6 +168,9 @@ fn process_harness(ancestors: &[String]) -> Option<String> {
 }
 
 fn harness_for_process(comm: &str) -> Option<&'static str> {
+    if comm == "agy" {
+        return Some("antigravity");
+    }
     if comm == "minimax-code" {
         return Some("minimax");
     }
@@ -181,8 +194,15 @@ fn harness_for_process(comm: &str) -> Option<&'static str> {
     }
 }
 
+fn antigravity_session(environment: &HashMap<String, String>) -> Option<uuid::Uuid> {
+    let value = environment.get("ANTIGRAVITY_CONVERSATION_ID")?;
+    let session = uuid::Uuid::try_parse(value).ok()?;
+    (value.len() == 36 && !session.is_nil()).then_some(session)
+}
+
 fn native_session(environment: &HashMap<String, String>, harness: &str) -> Option<String> {
     let keys: &[&str] = match harness {
+        "antigravity" => return antigravity_session(environment).map(|id| id.to_string()),
         "gemini" => &["GEMINI_SESSION_ID"],
         "grok" => &["GROK_SESSION_ID"],
         "omp" => &["TRUFFLEPIG_OMP_SESSION"],
@@ -260,6 +280,77 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn native_conversation_identifies_antigravity_without_visible_processes() {
+        let conversation = "906011e1-71dc-41fe-a8aa-d339e7dd202f";
+        let marked = environment(&[
+            ("ANTIGRAVITY_CONVERSATION_ID", conversation),
+            ("GEMINI_CLI", "1"),
+            ("GEMINI_SESSION_ID", "other-session"),
+            ("TRUFFLEPIG_AGENT_HARNESS", "gemini"),
+            ("AGENT_SESSION_ID", "fallback"),
+        ]);
+        let context = resolved_request_context(&arguments(&[]), &marked, &[]).unwrap();
+        assert_eq!(context.client.as_deref(), Some("antigravity"));
+        assert_eq!(context.session.as_deref(), Some(conversation));
+        assert_eq!(context.diagnostic_session, None);
+        let origin = context.origin.unwrap();
+        assert_eq!(origin.harness.as_str(), "antigravity");
+        assert_eq!(origin.session, conversation);
+
+        let context = resolved_request_context(
+            &arguments(&["--client", "gemini", "--session", "claimed"]),
+            &marked,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(context.client.as_deref(), Some("gemini"));
+        assert_eq!(context.session.as_deref(), Some("claimed"));
+        let origin = context.origin.unwrap();
+        assert_eq!(origin.harness.as_str(), "antigravity");
+        assert_eq!(origin.session, conversation);
+    }
+
+    #[test]
+    fn agy_and_nested_harnesses_preserve_nearest_identity() {
+        let marked = environment(&[
+            ("ANTIGRAVITY_AGENT", "1"),
+            ("CODEX_THREAD_ID", "thread"),
+            ("GEMINI_SESSION_ID", "other-session"),
+        ]);
+        let context = resolved_request_context(
+            &arguments(&[]),
+            &marked,
+            &["bash".to_owned(), "codex".to_owned(), "agy".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(context.session.as_deref(), Some("thread"));
+        assert_eq!(context.origin.unwrap().harness.as_str(), "codex");
+        let ancestors = ["bash".to_owned(), "agy".to_owned(), "codex".to_owned()];
+        for env in [&marked, &environment(&[("GEMINI_CLI", "1")])] {
+            let context = resolved_request_context(&arguments(&[]), env, &ancestors).unwrap();
+            assert_eq!(context.client.as_deref(), Some("antigravity"));
+            assert_eq!(context.session, None);
+            assert_eq!(context.origin.unwrap().session, "unattributed");
+        }
+    }
+
+    #[test]
+    fn invalid_conversation_and_client_hints_do_not_create_an_origin() {
+        for invalid in ["", "not-a-uuid", "00000000-0000-0000-0000-000000000000"] {
+            let env = environment(&[
+                ("ANTIGRAVITY_CONVERSATION_ID", invalid),
+                ("ANTIGRAVITY_CSRF_TOKEN", "secret"),
+                ("TRUFFLEPIG_AGENT_HARNESS", "antigravity"),
+                ("AGENT_SESSION_ID", "fallback"),
+            ]);
+            let context = resolved_request_context(&arguments(&[]), &env, &[]).unwrap();
+            assert_eq!(context.client.as_deref(), Some("antigravity"));
+            assert_eq!(context.session.as_deref(), Some("fallback"));
+            assert!(context.origin.is_none());
+        }
     }
 
     #[test]

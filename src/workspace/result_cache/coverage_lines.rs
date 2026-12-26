@@ -15,20 +15,20 @@ use tp_kernel::short_text::lane_reason;
 fn status_rank(status: &str) -> u8 {
     match status {
         "ready" => 0,
-        "pending" => 1,
+        "pending" | "skipped" => 1,
         "partial" => 2,
         _ => 3,
     }
 }
 
 /// `MEMBER complete|partial (N unsearched: KIND)[ truncated]; ...; semantic
-/// STATUS (REASON); rerank unavailable (REASON)`. A worktree answered by its parent reads
+/// STATUS (REASON); rerank STATUS (REASON)`. A worktree answered by its parent reads
 /// `MEMBER@WT warming → served from MEMBER index (N files differ)`; warming and
 /// unavailable members add their reason. Never-configured lanes are omitted.
 pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
     let mut parts = Vec::with_capacity(values.len() + 2);
     let mut semantic: Option<(&str, Option<&str>)> = None;
-    let mut rerank: Option<Option<&str>> = None;
+    let mut rerank: Option<(&str, Option<&str>)> = None;
     for value in values {
         let member = value["member"].as_str().unwrap_or("?");
         let name = match value["worktree"].as_str() {
@@ -85,11 +85,12 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
             semantic = Some((status, issues["semantic_reason"].as_str()));
         }
         let rerank_reason = issues["rerank_reason"].as_str();
-        if rerank.is_none()
-            && issues["rerank_status"].as_str() == Some("unavailable")
+        if let Some(status) = issues["rerank_status"].as_str()
+            && status != "ready"
+            && rerank.is_none_or(|(current, _)| status_rank(status) > status_rank(current))
             && !unconfigured(rerank_reason)
         {
-            rerank = Some(rerank_reason);
+            rerank = Some((status, rerank_reason));
         }
     }
     if let Some((status, reason)) = semantic
@@ -97,8 +98,8 @@ pub(crate) fn member_coverage_summary(values: &[Value]) -> String {
     {
         parts.push(lane_summary("semantic", status, reason));
     }
-    if let Some(reason) = rerank {
-        parts.push(lane_summary("rerank", "unavailable", reason));
+    if let Some((status, reason)) = rerank {
+        parts.push(lane_summary("rerank", status, reason));
     }
     parts.join("; ")
 }
@@ -117,6 +118,12 @@ fn partial_text(value: &Value) -> String {
         }
         Some(count) if count > 0 => detail.push(format!("{count} unsearched")),
         _ => {}
+    }
+    if value["issues"]["live_scan"]["listed_every_file"] == false {
+        detail.push("count is a lower bound".to_owned());
+    }
+    if value["issues"]["worktree_reextraction"]["unsearched_paths_exact"] == false {
+        detail.push("worktree_reextraction count unknown".to_owned());
     }
     if detail.is_empty() {
         "partial".to_owned()

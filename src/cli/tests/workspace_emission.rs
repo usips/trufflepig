@@ -102,18 +102,26 @@ fn records(cache: &Path) -> Vec<RequestEvent> {
 }
 
 fn deliveries(cache: &Path, expected: usize) -> Vec<RequestEvent> {
+    wait_for_stage(cache, EventStage::Delivery, expected)
+}
+
+pub(super) fn wait_for_stage(
+    cache: &Path,
+    stage: EventStage,
+    expected: usize,
+) -> Vec<RequestEvent> {
     let started = Instant::now();
     loop {
         let events = records(cache)
             .into_iter()
-            .filter(|event| event.stage == EventStage::Delivery)
+            .filter(|event| event.stage == stage)
             .collect::<Vec<_>>();
         if events.len() == expected {
             return events;
         }
         assert!(
             started.elapsed() < Duration::from_secs(2),
-            "expected {expected} deliveries, found {}",
+            "expected {expected} {stage:?} records, found {}",
             events.len()
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -166,6 +174,22 @@ fn workspace_page_emission_records_foreign_identity_and_one_final_receipt() {
     let events = deliveries(&cache, 1);
     let event = &events[0];
     assert_eq!(event.member.as_deref(), Some("engine"));
+    assert_eq!(event.context.attempt_id, None);
+    let servers = wait_for_stage(&cache, EventStage::Server, 2);
+    let mut members = std::collections::BTreeSet::new();
+    for server in &servers {
+        assert_eq!(server.context.request_id, event.context.request_id);
+        assert_eq!(
+            server.context.created_unix_micros,
+            event.context.created_unix_micros
+        );
+        assert!(server.context.attempt_id.is_some());
+        members.insert(server.member.as_deref().unwrap());
+    }
+    assert_eq!(
+        members,
+        std::collections::BTreeSet::from(["engine", "pack"])
+    );
     assert_eq!(
         event.workspace.as_deref(),
         Some(WorkspaceConfig::load(&fixture.config).unwrap().id.as_str())

@@ -90,5 +90,6 @@ pub(super) fn refs_root(
         FollowUp::Refs(&query),
         search::RetrievalLanes::LexicalOnly,
     );
+    coverage::mark_matched_paths(&mut set, &query, &store)?;
     Ok(set)
 }

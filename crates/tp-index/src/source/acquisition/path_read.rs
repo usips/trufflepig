@@ -1,7 +1,7 @@
 //! Current-file reads use result handles when available and stateless cursors otherwise.
 
 use super::super::{current_span, normalize_relative};
-use super::{AcquiredSource, MAX_READ_BYTES, read_contained};
+use super::{AcquiredSource, MAX_READ_BYTES};
 use crate::{
     index_error::Result,
     results::{self, Hit, ResultEntry},
@@ -17,16 +17,18 @@ use tp_kernel::{
     identity::{ByteSpan, ContentRevision},
 };
 
+mod current_path_reader;
 mod missing_path;
 mod stateless_path_read;
 #[cfg(test)]
 mod tests;
+pub use current_path_reader::CurrentPathReader;
 use missing_path::{LineRange, diagnose_missing_path, past_end_advice, single_line_target};
 pub use stateless_path_read::{cursor_matches_root, stateless_hit_handle};
 
 #[derive(Clone, Copy)]
-pub(super) enum PathResultStorage {
-    BestEffort,
+enum PathResultStorage<'a> {
+    BestEffort(&'a Store),
     Disabled,
 }
 
@@ -35,15 +37,18 @@ pub(super) fn acquire_path(
     target: &str,
     origin: &InvocationDirectory,
 ) -> Result<AcquiredSource> {
-    acquire_path_with_storage(store, target, origin, PathResultStorage::BestEffort)
-}
-
-pub(super) fn acquire_path_without_result_storage(
-    store: &Store,
-    target: &str,
-    origin: &InvocationDirectory,
-) -> Result<AcquiredSource> {
-    acquire_path_with_storage(store, target, origin, PathResultStorage::Disabled)
+    let deadline = store
+        .query_deadline()
+        .cloned()
+        .unwrap_or_else(tp_runtime::query_deadline::QueryDeadline::start);
+    let reader = CurrentPathReader::open(&store.root, None)?
+        .with_index_hints(store.index_cache(), &deadline);
+    acquire_path_with_storage(
+        &reader,
+        target,
+        origin,
+        PathResultStorage::BestEffort(store),
+    )
 }
 
 /// An explicit path read's file and the whole lines it asked for.
@@ -56,7 +61,7 @@ struct RequestedLines {
 }
 
 fn read_requested(
-    store: &Store,
+    reader: &CurrentPathReader<'_>,
     target: &str,
     origin: &InvocationDirectory,
 ) -> Result<RequestedLines> {
@@ -97,7 +102,7 @@ fn read_requested(
         }
     };
     let mut lines = lines;
-    let read = |relative: &Path| read_contained(&store.root, relative, MAX_READ_BYTES);
+    let read = |relative: &Path| reader.read(relative, MAX_READ_BYTES);
     let bytes = match read(&relative) {
         Ok(bytes) => bytes,
         // `PATH:N` names one line unless a file really has that name.
@@ -116,7 +121,7 @@ fn read_requested(
         }
         Err(error) if ErrorCode::SourceUnavailable.matches(&error) => {
             return Err(diagnose_missing_path(
-                store,
+                reader,
                 origin,
                 has_path_prefix,
                 path,
@@ -140,10 +145,10 @@ fn read_requested(
 }
 
 fn acquire_path_with_storage(
-    store: &Store,
+    reader: &CurrentPathReader<'_>,
     target: &str,
     origin: &InvocationDirectory,
-    result_storage: PathResultStorage,
+    result_storage: PathResultStorage<'_>,
 ) -> Result<AcquiredSource> {
     let RequestedLines {
         relative,
@@ -151,14 +156,14 @@ fn acquire_path_with_storage(
         bytes,
         start,
         end,
-    } = read_requested(store, target, origin)?;
+    } = read_requested(reader, target, origin)?;
     let revision = ContentRevision::of(&bytes);
     let revision_text = revision.to_string();
     let handle = match result_storage {
         PathResultStorage::Disabled => {
-            stateless_handle(&store.root, &relative, start, end, &revision_text)
+            stateless_handle(reader.root, &relative, start, end, &revision_text)
         }
-        PathResultStorage::BestEffort => {
+        PathResultStorage::BestEffort(store) => {
             let (start_line, end_line) = super::super::line_span(&bytes, start, end);
             let hit = Hit::new(
                 encoded_path.as_str(),
@@ -204,8 +209,8 @@ fn acquire_path_with_storage(
     })
 }
 
-pub(super) fn acquire_path_continuation(
-    store: &Store,
+fn acquire_path_continuation(
+    reader: &CurrentPathReader<'_>,
     identity: &str,
     offset: usize,
 ) -> Result<AcquiredSource> {
@@ -222,7 +227,7 @@ pub(super) fn acquire_path_continuation(
         .split_once(':')
         .with_coded_context(cursor_err)?;
     let expected_root = PathCursorRootIdentity::parse(expected_root)?;
-    if expected_root != PathCursorRootIdentity::for_root(&store.root) {
+    if expected_root != PathCursorRootIdentity::for_root(reader.root) {
         return Err(coded!(
             InvalidCursor,
             "cursor belongs to a different repository root"
@@ -258,7 +263,7 @@ pub(super) fn acquire_path_continuation(
     {
         return Err(coded!(InvalidCursor, "path is outside the configured root").into());
     }
-    let bytes = read_contained(&store.root, &relative, MAX_READ_BYTES)?;
+    let bytes = reader.read(&relative, MAX_READ_BYTES)?;
     if ContentRevision::of(&bytes) != revision {
         return Err(coded!(
             StaleSource,

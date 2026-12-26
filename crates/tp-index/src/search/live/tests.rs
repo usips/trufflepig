@@ -16,6 +16,7 @@ use std::{
 };
 use tp_runtime::query_deadline::QueryDeadline;
 
+mod match_lines;
 mod reading_order;
 
 struct Scanned {
@@ -121,6 +122,23 @@ fn a_deadline_while_listing_reports_unknown_files_as_unread() {
     assert!(found.hits.is_empty() && found.truncated);
     assert_eq!(found.coverage["live_unscanned_files"], 1);
     assert_eq!(found.coverage["live_scan"]["listed_every_file"], false);
+}
+
+#[test]
+fn an_interrupted_listing_counts_candidates_without_starting_reads() {
+    let batch = super::candidate_files::WALK_POLL_ENTRIES;
+    let project = indexed(&numbered(batch, "needle\n"));
+    let polls = AtomicUsize::new(0);
+    let found = scan(&project.store, "re:needle", &|file| {
+        assert!(file.is_none(), "reading started after listing stopped");
+        (polls.fetch_add(1, Ordering::Relaxed) == 1).then_some(ScanStop::Deadline)
+    })
+    .unwrap();
+    assert!(found.hits.is_empty() && found.truncated);
+    assert_eq!(found.coverage["live_checked_files"], 0);
+    assert_eq!(found.coverage["live_scan"]["listed_every_file"], false);
+    // The first batch includes the root directory, src/ and the rest are files.
+    assert_eq!(found.coverage["live_unscanned_files"], batch - 2);
 }
 
 #[test]

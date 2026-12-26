@@ -168,7 +168,8 @@ fn write_coverage(
     coverage["live_walk_failures"] = files.walk_failures.into();
     if files.stop.or(scanned.stop).is_some() {
         // An interrupted listing leaves an unknown number of files unlisted.
-        coverage["live_unscanned_files"] = scanned.unscanned.max(1).into();
+        let unread = files.listed_before_stop + scanned.unscanned;
+        coverage["live_unscanned_files"] = unread.max(1).into();
         coverage["live_scan"] = serde_json::json!({
             "status": "incomplete",
             "reason": "deadline",

@@ -17,12 +17,9 @@ use crate::{
     store::{Store, read_content, undamaged},
 };
 use rusqlite::OptionalExtension;
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Instant};
 use tp_kernel::{coded_error::format_chain, short_text::lane_reason};
-use tp_runtime::query_deadline::QueryDeadline;
+use tp_runtime::query_deadline::{QueryDeadline, WorkerWait};
 
 #[cfg(test)]
 mod tests;
@@ -30,16 +27,15 @@ mod tests;
 /// Fused hits eligible for cross-encoder scoring, from the top of the fused order.
 pub const RERANK_WINDOW: usize = crate::semantic_runtime::RERANK_WINDOW;
 
-/// Scores (query, document) pairs within `budget`, of which the worker exchange
-/// takes at most its own deadline; implemented by `SemanticSession` over the shared worker and by
-/// tests with fakes that never contact inference.
+/// Scores documents within the stage deadline, recording waits even on failure.
 pub trait RerankScorer {
     fn score(
         &self,
         cache_identity: &Path,
         query: &str,
         documents: &[String],
-        budget: Duration,
+        deadline: &QueryDeadline,
+        wait: &mut Option<WorkerWait>,
     ) -> Result<Vec<f32>>;
 }
 
@@ -49,15 +45,16 @@ impl RerankScorer for crate::semantic_runtime::SemanticSession {
         cache_identity: &Path,
         query: &str,
         documents: &[String],
-        budget: Duration,
+        deadline: &QueryDeadline,
+        wait: &mut Option<WorkerWait>,
     ) -> Result<Vec<f32>> {
         #[cfg(feature = "semantic")]
         {
-            Ok(self.rerank(cache_identity, query, documents, budget)?)
+            Ok(self.rerank(cache_identity, query, documents, deadline, wait)?)
         }
         #[cfg(not(feature = "semantic"))]
         {
-            self.rerank(cache_identity, query, documents, budget)
+            self.rerank(cache_identity, query, documents, deadline, wait)
         }
     }
 }
@@ -114,7 +111,7 @@ pub(super) fn apply(
         policy,
         cache,
         scorer,
-        budget: deadline.remaining(),
+        deadline,
     };
     let window = &mut hits[..window];
     let (outcome, _) = stage.run(
@@ -128,8 +125,7 @@ pub(super) fn apply(
 
 /// One rerank of the top of a ranking assembled outside one root's search (a
 /// merged multi-root ranking, or a parent-index answer after its worktree
-/// recheck), as a single scorer request whose budget is the query deadline's
-/// remainder; the worker's client caps the exchange itself.
+/// recheck). Reading bodies and scoring share one stage deadline.
 pub struct FinalRerank<'a> {
     pub query: &'a Query,
     /// Worker scheduling identity for the request.
@@ -150,14 +146,7 @@ impl FinalRerank<'_> {
         store_of: impl Fn(&T) -> Option<&'s Store>,
         trace: &mut RetrievalTrace,
     ) -> (RerankOutcome, Vec<bool>) {
-        let started = Instant::now();
         let text = &self.query.text;
-        let budget = self.deadline.remaining();
-        if budget.is_zero() && !text.is_empty() && !items.is_empty() {
-            trace.record(Lane::Rerank, started, &[], LaneOutcome::Failed, false);
-            let reason = coded!(SemanticTimeout, "query deadline expired before rerank");
-            return (RerankOutcome::Unavailable(reason.to_string()), Vec::new());
-        }
         let prior = PathPrior::for_query(self.query);
         let policy = FusionPolicy {
             lane_weights: true,
@@ -171,7 +160,7 @@ impl FinalRerank<'_> {
             policy: &policy,
             cache: self.cache,
             scorer: self.scorer,
-            budget,
+            deadline: self.deadline,
         };
         let window = items.len().min(RERANK_WINDOW);
         let body_of = |item: &T| match (hit_of(item), store_of(item)) {
@@ -188,7 +177,7 @@ struct RerankStage<'a> {
     policy: &'a FusionPolicy<'a>,
     cache: &'a Path,
     scorer: &'a dyn RerankScorer,
-    budget: Duration,
+    deadline: &'a QueryDeadline,
 }
 
 impl RerankStage<'_> {
@@ -214,9 +203,16 @@ impl RerankStage<'_> {
         if self.query_text.is_empty() || window.is_empty() {
             return skipped(trace);
         }
+        let stage = self
+            .deadline
+            .optional_stage(crate::semantic_runtime::RERANK_DEADLINE);
+        let timeout = || coded!(SemanticTimeout, "rerank deadline expired").to_string();
         let mut documents = Vec::with_capacity(window.len());
         let mut scored_positions = Vec::with_capacity(window.len());
         for (position, item) in window.iter().enumerate() {
+            if stage.expired() {
+                return failed(trace, timeout());
+            }
             match body_of(item) {
                 Ok(Some(body)) => {
                     documents.push(body);
@@ -226,13 +222,20 @@ impl RerankStage<'_> {
                 Err(error) => return failed(trace, format_chain(&error)),
             }
         }
+        if stage.expired() {
+            return failed(trace, timeout());
+        }
         if documents.is_empty() {
             return skipped(trace);
         }
-        let scores = match self
-            .scorer
-            .score(self.cache, self.query_text, &documents, self.budget)
-        {
+        let scores = match self.scorer.score(
+            self.cache,
+            self.query_text,
+            &documents,
+            &stage,
+            &mut trace.rerank_wait,
+        ) {
+            Ok(_) if stage.expired() => return failed(trace, timeout()),
             Ok(scores) if scores.len() != documents.len() => {
                 let reason = coded!(
                     RerankWorker,
@@ -245,6 +248,26 @@ impl RerankStage<'_> {
             Ok(scores) => scores,
             Err(error) => return failed(trace, format_chain(&error)),
         };
+        let scored = self.reorder(window, &hit_of, &scored_positions, &scores);
+        trace.record_ranked(
+            Lane::Rerank,
+            started,
+            window.iter().filter_map(&hit_of),
+            window.len(),
+            LaneOutcome::Complete,
+            false,
+        );
+        let count = scored.iter().filter(|&&scored| scored).count();
+        (RerankOutcome::Ready { scored: count }, scored)
+    }
+
+    fn reorder<T>(
+        &self,
+        window: &mut [T],
+        hit_of: impl Fn(&T) -> Option<&Hit>,
+        scored_positions: &[usize],
+        scores: &[f32],
+    ) -> Vec<bool> {
         let mut window_scores: Vec<Option<f32>> = vec![None; window.len()];
         for (&position, &score) in scored_positions.iter().zip(scores.iter()) {
             window_scores[position] = score.is_finite().then_some(score);
@@ -273,16 +296,7 @@ impl RerankStage<'_> {
             destinations[source] = target;
         }
         permute_in_place(window, &mut destinations);
-        trace.record_ranked(
-            Lane::Rerank,
-            started,
-            window.iter().filter_map(&hit_of),
-            window.len(),
-            LaneOutcome::Complete,
-            false,
-        );
-        let count = scored.iter().filter(|&&scored| scored).count();
-        (RerankOutcome::Ready { scored: count }, scored)
+        scored
     }
 }
 

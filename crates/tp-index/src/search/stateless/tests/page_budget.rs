@@ -20,7 +20,10 @@ fn one_file_regex_fits_the_default_budget_alone_and_across_six_members() -> Resu
     let directory = tp_test_support::try_scratch_dir()?;
     let mut members = Vec::with_capacity(6);
     for index in 0..6 {
-        let root = directory.path().join(format!("member{index}"));
+        let root = directory
+            .path()
+            .join("projects/.worktrees/long-checkout-path-for-coverage")
+            .join(format!("member{index}"));
         fs::create_dir_all(root.join("src"))?;
         fs::write(
             root.join("src/keys.rs"),
@@ -66,6 +69,21 @@ fn one_file_regex_fits_the_default_budget_alone_and_across_six_members() -> Resu
             .collect();
         let page = render_members(&parts, &metadata, 10, &budget)?;
         assert!(page.contains("src/keys.rs"), "{format:?}: {page}");
+        if format == OutputFormat::Json {
+            let value: serde_json::Value = serde_json::from_str(&page)?;
+            let visible = value["hits"].as_array().unwrap();
+            assert!(!visible.is_empty());
+            assert_eq!(value["coverage"].as_array().unwrap().len(), members.len());
+            let roots = value["members"].as_object().unwrap();
+            assert_eq!(roots.len(), visible.len());
+            for (index, hit) in visible.iter().enumerate() {
+                assert_eq!(hit["member"], names[index]);
+                assert_eq!(
+                    roots[&names[index]],
+                    tp_kernel::path_codec::encode_path(&members[index])
+                );
+            }
+        }
         assert!(budget.fits(tp_kernel::output_format::lines_format::without_lanes(&page)));
     }
     assert!(!cache.exists());

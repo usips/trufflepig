@@ -2,6 +2,7 @@
 use crate::{results::Hit, store::Coverage};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Instant};
+use tp_runtime::query_deadline::WorkerWait;
 
 const MAX_LANE_IDENTITIES: usize = 128;
 const MAX_IDENTITY_BYTES: usize = 24 * 1024;
@@ -85,6 +86,10 @@ pub struct RetrievalTrace {
     pub root_identity: String,
     pub generation: Option<i64>,
     pub query_preparation_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_wait: Option<WorkerWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerank_wait: Option<WorkerWait>,
     pub coverage: Option<RetrievalCoverage>,
     pub lanes: Vec<LaneEvent>,
 }
@@ -97,6 +102,8 @@ impl Default for RetrievalTrace {
             retained_identity_bytes: 0,
             generation: None,
             query_preparation_us: None,
+            embedding_wait: None,
+            rerank_wait: None,
             coverage: None,
             lanes: Vec::with_capacity(6),
         }
@@ -112,6 +119,8 @@ impl RetrievalTrace {
             retained_identity_bytes: 0,
             generation: None,
             query_preparation_us: None,
+            embedding_wait: None,
+            rerank_wait: None,
             coverage: None,
         }
     }
@@ -121,6 +130,8 @@ impl RetrievalTrace {
         self.retained_identity_bytes = 0;
         self.generation = None;
         self.query_preparation_us = None;
+        self.embedding_wait = None;
+        self.rerank_wait = None;
         self.coverage = None;
         if self.enabled {
             self.root_identity = blake3::hash(tp_kernel::path_codec::encode_path(root).as_bytes())
@@ -219,6 +230,10 @@ impl RetrievalTrace {
         }
         if !self.lanes.iter().any(|event| event.lane == lane) {
             self.record(lane, Instant::now(), &[], LaneOutcome::Failed, false);
+            if let Some(event) = self.lanes.last_mut() {
+                // A preparation failure spent no time executing the lane.
+                event.elapsed_us = 0;
+            }
         }
         if let Some(event) = self.lanes.iter_mut().rfind(|event| event.lane == lane) {
             event.failure = Some(reason.into());

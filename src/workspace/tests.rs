@@ -69,7 +69,10 @@ fn unselected_queries_search_home_and_widen_without_home_hits() {
     assert_eq!(home["scope"], "home (ws:all adds 2 members)");
     let widened = fixture.json("engine", &["search", "re:pack_marker"]);
     assert_eq!(widened["hits"][0]["member"], "pack");
-    assert_eq!(widened["scope"], "all (no home hits)");
+    assert_eq!(
+        widened["scope"],
+        "all (no home hits); use ws:home for local questions"
+    );
     let lines = fixture
         .run(
             "engine",

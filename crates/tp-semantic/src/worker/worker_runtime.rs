@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tp_kernel::coded_error::{CodedContext, format_chain};
+use tp_runtime::query_deadline::peer_closed;
 
 const ACCEPT_SLEEP: Duration = Duration::from_millis(5);
 const FRAME_READ_TIMEOUT: Duration = Duration::from_millis(25);
@@ -39,7 +40,47 @@ const EXECUTOR_CHANNEL_CAPACITY: usize = 8;
 pub(super) struct QueuedConnection {
     pub(super) request: protocol::WorkerRequest,
     pub(super) stream: UnixStream,
-    pub(super) ticket: AdmissionTicket,
+    ticket: AdmissionTicket,
+    dispatch_deadline_ms: u64,
+}
+
+impl QueuedConnection {
+    pub(super) fn new(request: WorkerRequest, stream: UnixStream, ticket: AdmissionTicket) -> Self {
+        let dispatch_deadline_ms = match request.command {
+            WorkerCommand::Embed {
+                class: RequestClass::Background,
+                deadline_ms,
+                ..
+            } => deadline_ms,
+            WorkerCommand::Embed { deadline_ms, .. }
+            | WorkerCommand::Rerank { deadline_ms, .. } => {
+                let limit = u64::try_from(super::QUEUE_LIMIT.as_millis()).unwrap_or(u64::MAX);
+                deadline_ms.min(now_ms().saturating_add(limit))
+            }
+            // Control messages have no queue budget.
+            WorkerCommand::Status | WorkerCommand::Stop | WorkerCommand::Warm => now_ms(),
+        };
+        Self {
+            request,
+            stream,
+            ticket,
+            dispatch_deadline_ms,
+        }
+    }
+
+    pub(super) fn still_waiting(&mut self, now: u64) -> bool {
+        !peer_closed(&self.stream)
+            && !refuse_expired_at(&mut self.stream, self.dispatch_deadline_ms, now)
+    }
+
+    pub(super) fn dispatch(self) -> RunningConnection {
+        RunningConnection {
+            request: self.request,
+            stream: self.stream,
+            inflight: self.ticket.begin(),
+            dispatch_deadline_ms: self.dispatch_deadline_ms,
+        }
+    }
 }
 
 /// How long a worker that lost an executor thread keeps reporting why.
@@ -111,6 +152,25 @@ pub(super) struct RunningConnection {
     pub(super) request: protocol::WorkerRequest,
     pub(super) stream: UnixStream,
     pub(super) inflight: admission::InflightTicket,
+    dispatch_deadline_ms: u64,
+}
+
+impl RunningConnection {
+    /// The executor owns the query now. A caller that left the queue no longer
+    /// needs inference. Background batches use a single terminal reply.
+    pub(super) fn begin_execution(&mut self) -> bool {
+        if matches!(
+            self.request.command,
+            WorkerCommand::Embed {
+                class: RequestClass::Background,
+                ..
+            }
+        ) {
+            return true;
+        }
+        !refuse_expired(&mut self.stream, self.dispatch_deadline_ms)
+            && write_reply(&mut self.stream, &WorkerReply::Executing).is_ok()
+    }
 }
 
 enum ExecutorCommand {
@@ -132,6 +192,7 @@ struct CompletedEmbed {
 
 enum ExecutorEvent {
     Loaded(Result<(), String>),
+    QueryCancelled,
     Completed(Box<CompletedEmbed>),
     Unloaded,
 }
@@ -180,6 +241,7 @@ impl WorkerRuntime {
         let dropped_frames = Arc::new(CachePadded::new(AtomicU64::new(0)));
         while self.is_running() {
             let mut did_work = false;
+            self.prune_queued(now_ms());
             while let Ok((stream, request)) = parsed_receive.try_recv() {
                 did_work = true;
                 self.handle_request(stream, request);
@@ -195,13 +257,7 @@ impl WorkerRuntime {
                         })
                         .is_err()
                     {
-                        let mut stream = stream;
-                        let _ = write_reply(
-                            &mut stream,
-                            &WorkerReply::Error {
-                                message: "semantic_admission: too many frame readers".into(),
-                            },
-                        );
+                        refuse_busy(stream, "too many frame readers");
                     } else {
                         let parsed_send = parsed_send.clone();
                         let frame_readers = Arc::clone(&frame_readers);
@@ -213,16 +269,11 @@ impl WorkerRuntime {
                                 Instant::now() + FRAME_READ_DEADLINE,
                             )
                             .map_err(|error| format!("protocol: {}", format_chain(&error)));
-                            if let Err(TrySendError::Full((mut stream, _))) =
+                            if let Err(TrySendError::Full((stream, _))) =
                                 parsed_send.try_send((stream, request))
                             {
                                 dropped_frames.fetch_add(1, Ordering::Relaxed);
-                                let _ = write_reply(
-                                    &mut stream,
-                                    &WorkerReply::Error {
-                                        message: "semantic_admission: frame queue full".into(),
-                                    },
-                                );
+                                refuse_busy(stream, "frame queue full");
                             }
                             frame_readers.fetch_sub(1, Ordering::AcqRel);
                         });
@@ -236,6 +287,10 @@ impl WorkerRuntime {
             if self.rerank_lane.pump(Instant::now()) {
                 self.last_activity = Instant::now();
                 did_work = true;
+            }
+            if did_work {
+                // A caller can disappear while its frame is being admitted.
+                self.prune_queued(now_ms());
             }
             if self.is_running()
                 && self.embed_state.can_dispatch()
@@ -260,6 +315,25 @@ impl WorkerRuntime {
         let _ = self.executor_send.try_send(ExecutorCommand::Shutdown);
         self.rerank_lane.shutdown();
         Ok(())
+    }
+
+    /// Both lanes share admission capacity, even while an executor is blocked.
+    fn prune_queued(&mut self, now: u64) {
+        self.scheduler.retain_mut(|item| {
+            if item.still_waiting(now) {
+                return true;
+            }
+            if let WorkerCommand::Embed {
+                class: RequestClass::Background,
+                root_id,
+                ..
+            } = &item.request.command
+            {
+                self.background_roots.remove(root_id);
+            }
+            false
+        });
+        self.rerank_lane.prune_queued(now);
     }
 
     fn handle_request(&mut self, mut stream: UnixStream, request: Result<WorkerRequest, String>) {
@@ -295,12 +369,7 @@ impl WorkerRuntime {
                 );
                 self.lifecycle = WorkerLifecycle::Stopping;
             }
-            WorkerCommand::Embed {
-                class,
-                root_id,
-                texts,
-                deadline_ms,
-            } => {
+            WorkerCommand::Embed { .. } => {
                 if !handshake_match {
                     refuse(
                         &mut stream,
@@ -308,46 +377,7 @@ impl WorkerRuntime {
                     );
                     return;
                 }
-                if class == RequestClass::Background && self.background_roots.contains(&root_id) {
-                    refuse(
-                        &mut stream,
-                        "semantic_root_busy: one outstanding batch per root".into(),
-                    );
-                    return;
-                }
-                // A batch that cannot run must not fill the queue and hide the cause.
-                if !self.embed_state.is_loaded()
-                    && !self.load_retry.is_ready(Instant::now())
-                    && let Some(error) = &self.load_error
-                {
-                    refuse(&mut stream, error.clone());
-                    return;
-                }
-                let bytes = protocol::raw_input_bytes(&texts);
-                let ticket = match self.admission.try_admit(texts.len(), bytes) {
-                    Ok(ticket) => ticket,
-                    Err(error) => {
-                        refuse(&mut stream, error.to_string());
-                        return;
-                    }
-                };
-                if class == RequestClass::Background {
-                    self.background_roots.insert(root_id.clone());
-                }
-                let queued = QueuedConnection {
-                    request: WorkerRequest {
-                        handshake: self.handshake.clone(),
-                        command: WorkerCommand::Embed {
-                            class,
-                            root_id,
-                            texts,
-                            deadline_ms,
-                        },
-                    },
-                    stream,
-                    ticket,
-                };
-                self.scheduler.push(class, queued);
+                self.admit_embed(stream, request);
             }
             command @ WorkerCommand::Rerank { .. } => {
                 self.rerank_lane.admit(
@@ -359,6 +389,64 @@ impl WorkerRuntime {
                 );
             }
         }
+    }
+
+    fn admit_embed(&mut self, mut stream: UnixStream, request: WorkerRequest) {
+        let WorkerCommand::Embed {
+            class,
+            root_id,
+            texts,
+            deadline_ms,
+        } = &request.command
+        else {
+            return;
+        };
+        if refuse_expired(&mut stream, *deadline_ms) {
+            return;
+        }
+        if *class == RequestClass::Background && self.background_roots.contains(root_id) {
+            refuse(
+                &mut stream,
+                "semantic_root_busy: one outstanding batch per root".into(),
+            );
+            return;
+        }
+        // A batch that cannot run must not fill the queue and hide the cause.
+        let now = Instant::now();
+        if !self.embed_state.is_loaded()
+            && !self.load_retry.is_ready(now)
+            && let Some(error) = &self.load_error
+        {
+            refuse(&mut stream, error.clone());
+            return;
+        }
+        let bytes = protocol::raw_input_bytes(texts);
+        let ticket = match self.admission.try_admit(texts.len(), bytes) {
+            Ok(ticket) => ticket,
+            Err(error) => {
+                refuse(&mut stream, error.to_string());
+                return;
+            }
+        };
+        if *class == RequestClass::Query && !self.embed_state.is_loaded() {
+            if self.embed_state == EmbedLaneState::Unloaded {
+                self.start_loader(now);
+            }
+            let message = self.load_error.clone().unwrap_or_else(|| {
+                if self.embed_state == EmbedLaneState::Loading {
+                    coded!(SemanticLoading, "embedder is loading").to_string()
+                } else {
+                    coded!(SemanticBusy, "model loader queue full").to_string()
+                }
+            });
+            refuse(&mut stream, message);
+            return;
+        }
+        if *class == RequestClass::Background {
+            self.background_roots.insert(root_id.clone());
+        }
+        self.scheduler
+            .push(*class, QueuedConnection::new(request, stream, ticket));
     }
 
     fn process(&mut self, item: QueuedConnection) {
@@ -376,12 +464,8 @@ impl WorkerRuntime {
             _ => return,
         };
         let (root_id, deadline_ms, class) = command;
-        if now_ms() >= deadline_ms {
-            if let WorkerCommand::Embed {
-                class: RequestClass::Background,
-                ..
-            } = item.request.command
-            {
+        if refuse_expired(&mut item.stream, deadline_ms) {
+            if class == RequestClass::Background {
                 self.background_roots.remove(&root_id);
             }
             return;
@@ -416,30 +500,20 @@ impl WorkerRuntime {
             }
             EmbedLaneState::Idle | EmbedLaneState::Executing => {}
         }
-        let inflight = item.ticket.begin();
-        let connection = RunningConnection {
-            request: item.request,
-            stream: item.stream,
-            inflight,
-        };
+        let connection = item.dispatch();
         self.embed_state = EmbedLaneState::Executing;
         match self
             .executor_send
             .try_send(ExecutorCommand::Execute(connection))
         {
             Ok(()) => {}
-            Err(TrySendError::Full(ExecutorCommand::Execute(mut connection))) => {
+            Err(TrySendError::Full(ExecutorCommand::Execute(connection))) => {
                 self.embed_state = EmbedLaneState::Idle;
                 self.dropped_commands += 1;
                 if class == RequestClass::Background {
                     self.background_roots.remove(&root_id);
                 }
-                let _ = write_reply(
-                    &mut connection.stream,
-                    &WorkerReply::Error {
-                        message: "semantic_worker: inference executor queue full".into(),
-                    },
-                );
+                refuse_busy(connection.stream, "inference executor queue full");
             }
             Err(TrySendError::Disconnected(ExecutorCommand::Execute(mut connection))) => {
                 self.embed_state = EmbedLaneState::Idle;
@@ -571,6 +645,7 @@ impl WorkerRuntime {
                 Ok(ExecutorEvent::Loaded(Err(error))) => {
                     self.record_load_failure(error, Instant::now());
                 }
+                Ok(ExecutorEvent::QueryCancelled) => self.embed_state = EmbedLaneState::Idle,
                 Ok(ExecutorEvent::Completed(completed)) => {
                     let CompletedEmbed {
                         request,
@@ -599,7 +674,7 @@ impl WorkerRuntime {
                     if class == RequestClass::Background {
                         self.background_roots.remove(&root_id);
                     }
-                    if now_ms() < deadline_ms {
+                    if !refuse_expired(&mut stream, deadline_ms) {
                         match result {
                             Ok(values) => {
                                 let values = values
@@ -647,7 +722,9 @@ impl WorkerRuntime {
 
     fn status(&self, handshake_match: bool) -> WorkerStatus {
         let state = match self.embed_state {
-            EmbedLaneState::Unloaded if self.load_error.is_some() => WorkerState::Failed,
+            EmbedLaneState::Unloaded | EmbedLaneState::Loading if self.load_error.is_some() => {
+                WorkerState::Failed
+            }
             EmbedLaneState::Unloaded | EmbedLaneState::Loading => WorkerState::Loading,
             EmbedLaneState::Idle | EmbedLaneState::Executing => WorkerState::Ready,
         };
@@ -687,11 +764,16 @@ fn inference_loop(commands: Receiver<ExecutorCommand>, events: &SyncSender<Execu
                     }
                 }
             }
-            ExecutorCommand::Execute(connection) => {
+            ExecutorCommand::Execute(mut connection) => {
+                if !connection.begin_execution() {
+                    let _ = events.send(ExecutorEvent::QueryCancelled);
+                    continue;
+                }
                 let RunningConnection {
                     request,
                     stream,
                     inflight,
+                    ..
                 } = connection;
                 let result = match (&mut engine, &request.command) {
                     (Some(engine), WorkerCommand::Embed { texts, .. }) => engine
@@ -732,9 +814,28 @@ fn trim_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn trim_allocator() {}
 
+fn refuse_busy(mut stream: UnixStream, reason: &str) {
+    refuse(&mut stream, coded!(SemanticBusy, "{reason}").to_string());
+}
+
 /// Answers one request with an error, best effort: the peer may have left.
 fn refuse(stream: &mut UnixStream, message: String) {
     let _ = write_reply(stream, &WorkerReply::Error { message });
+}
+
+pub(super) fn refuse_expired(stream: &mut UnixStream, deadline_ms: u64) -> bool {
+    refuse_expired_at(stream, deadline_ms, now_ms())
+}
+
+fn refuse_expired_at(stream: &mut UnixStream, deadline_ms: u64, now: u64) -> bool {
+    if now < deadline_ms {
+        return false;
+    }
+    refuse(
+        stream,
+        coded!(SemanticTimeout, "worker request deadline elapsed").to_string(),
+    );
+    true
 }
 
 pub(super) fn now_ms() -> u64 {

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use tp_kernel::output_format::{
     OutputFormat,
-    lines_format::{HINT_KEY, NextCommand},
+    lines_format::{HINT_KEY, NEXT_KEY, TRUNCATED_LINE},
 };
 use tp_kernel::short_text::{REASON_CHARS, ellipsize};
 use tp_runtime::output::OutputBudget;
@@ -91,25 +91,16 @@ pub(crate) fn stateless_page_members(
         envelope = json!({"metadata": envelope});
     }
     if let Some(object) = envelope.as_object_mut() {
-        let members = object.entry("members").or_insert_with(|| json!({}));
-        if let Some(members) = members.as_object_mut() {
-            for (root, member, _) in &ranked {
-                if let Some(member) = member {
-                    members.insert(
-                        (*member).to_owned(),
-                        tp_kernel::path_codec::encode_path(root).into(),
-                    );
-                }
-            }
-        }
         object.insert("coverage".into(), coverage);
         object.insert("truncated".into(), truncated.into());
+        if total_hits == 0 && truncated {
+            object.insert("absence".into(), "not_proven".into());
+        }
     }
     render_ephemeral(&hits, Value::Null, &envelope, truncated, hits.len(), budget)
 }
 
-/// Renders the page with the most hits that fits, trying full coverage first,
-/// then shorter digests; a digest keeps the hint and follow-up command.
+/// Fit the hits and coverage first. Optional advice uses the remaining space.
 fn render_ephemeral(
     hits: &[(&Hit, &Path, Option<&str>)],
     coverage: Value,
@@ -128,7 +119,6 @@ fn render_ephemeral(
     } else {
         coverage
     };
-    let follow_up = coverage_digest::follow_up(&coverage);
     let mut best: Option<(usize, String)> = None;
     // A lines page already summarizes coverage in one line, so it starts compact.
     let details: &[CoverageDetail] = match budget.format {
@@ -149,30 +139,50 @@ fn render_ephemeral(
             hits,
             coverage: digest,
             metadata: &digest_metadata,
-            follow_up: &follow_up,
             source_truncated,
             max_count,
             budget,
         };
-        if let Some((count, mut rendered)) = page.largest_fitting()? {
-            if budget.format == OutputFormat::Lines {
-                crate::results::result_lines::append_lanes(&mut rendered, &coverage);
-            }
+        if let Some((count, rendered)) = page.largest_fitting()?
+            && best.as_ref().is_none_or(|(shown, _)| count > *shown)
+        {
+            best = Some((count, rendered));
             if count == max_count {
-                return Ok(rendered);
-            }
-            if best.as_ref().is_none_or(|(shown, _)| count > *shown) {
-                best = Some((count, rendered));
+                break;
             }
         }
     }
-    best.map(|(_, rendered)| rendered).ok_or_else(|| {
+    let (_, mut rendered) = best.ok_or_else(|| {
         coded!(
             BudgetTooSmall,
             "no stateless result page envelope fits; increase --budget"
         )
-        .into()
-    })
+    })?;
+    if budget.format == OutputFormat::Lines {
+        add_follow_up(&mut rendered, &coverage, budget);
+        crate::results::result_lines::append_lanes(&mut rendered, &coverage);
+    }
+    Ok(rendered)
+}
+
+/// Prefer the short explanation. Insert a complete command before it only if
+/// both fit, keeping the truncation marker last.
+fn add_follow_up(page: &mut String, coverage: &Value, budget: &OutputBudget) {
+    let source = coverage_digest::follow_up(coverage);
+    let offset = page
+        .strip_suffix('\n')
+        .and_then(|text| text.strip_suffix(TRUNCATED_LINE))
+        .map_or(page.len(), str::len);
+    for (key, prefix) in [("hint", HINT_KEY), ("next_step", NEXT_KEY)] {
+        if let Some(text) = source[key].as_str() {
+            let line = format!("{prefix}{text}\n");
+            page.insert_str(offset, &line);
+            if !budget.fits(page) {
+                page.replace_range(offset..offset + line.len(), "");
+                break;
+            }
+        }
+    }
 }
 
 /// One rendering attempt at a fixed coverage detail.
@@ -180,7 +190,6 @@ struct PageParts<'a> {
     hits: &'a [(&'a Hit, &'a Path, Option<&'a str>)],
     coverage: Value,
     metadata: &'a Value,
-    follow_up: &'a (Option<String>, Option<String>),
     source_truncated: bool,
     max_count: usize,
     budget: &'a OutputBudget,
@@ -193,7 +202,6 @@ impl PageParts<'_> {
             hits,
             coverage,
             metadata,
-            follow_up,
             source_truncated,
             max_count,
             budget,
@@ -203,19 +211,26 @@ impl PageParts<'_> {
         let metadata_truncated = metadata["truncated"].as_bool().unwrap_or(false);
         let any_omitted =
             |count: usize| source_truncated || metadata_truncated || count < hits.len();
-        let (hint, next_step) = follow_up;
-        let next = next_step.as_deref().and_then(|step| {
-            let (verb, rest) = step.split_once(' ')?;
-            Some(NextCommand {
-                verb,
-                cursor: rest,
-                hint: hint.as_deref(),
-            })
-        });
         let render = |count: usize, detail: HitDetail| -> Result<String> {
             match budget.format {
                 OutputFormat::Json => {
                     let mut value = metadata.as_object().cloned().unwrap_or_default();
+                    // Coverage names every member. Only visible hits need a root
+                    // mapping, or long checkout paths can crowd out all hits.
+                    if coverage.is_array() {
+                        let mut members = serde_json::Map::new();
+                        for (_, root, member) in &hits[..count] {
+                            if let Some(name) = member
+                                && !members.contains_key(*name)
+                            {
+                                members.insert(
+                                    (*name).to_owned(),
+                                    tp_kernel::path_codec::encode_path(root).into(),
+                                );
+                            }
+                        }
+                        value.insert("members".into(), Value::Object(members));
+                    }
                     let rendered_hits = hits[..count]
                         .iter()
                         .map(|(hit, root, member)| compact_hit(hit, root, *member, detail))
@@ -243,19 +258,11 @@ impl PageParts<'_> {
                         crate::results::result_lines::single_repo_coverage(coverage)
                     };
                     append_stateless_metadata(&mut coverage_line, metadata);
-                    if next.is_none()
-                        && let Some(hint) = hint
-                    {
-                        // A hint without a follow-up command still ends the coverage line.
-                        coverage_line.push('\n');
-                        coverage_line.push_str(HINT_KEY);
-                        coverage_line.push_str(hint);
-                    }
                     Ok(crate::results::result_lines::page_text(
                         rendered_entries,
                         detail,
                         &coverage_line,
-                        next.as_ref(),
+                        None,
                         any_omitted(count),
                     ))
                 }
@@ -315,7 +322,12 @@ fn workspace_stateless_coverage(rows: &[Value]) -> String {
                     let limit = row["limit"].as_str();
                     if unsearched > 0 {
                         let reason = limit.unwrap_or("unread");
-                        detail.push(format!("{unsearched} unsearched: {reason}"));
+                        let lower_bound = if row["unsearched_lower_bound"] == true {
+                            "+"
+                        } else {
+                            ""
+                        };
+                        detail.push(format!("{unsearched}{lower_bound} unsearched: {reason}"));
                         if unknown {
                             detail.push("count unknown".to_owned());
                         }
@@ -342,6 +354,13 @@ fn workspace_stateless_coverage(rows: &[Value]) -> String {
         if row["truncated"].as_bool().unwrap_or(false) {
             part.push_str(" truncated");
         }
+        for (label, key) in [("semantic", "semantic_status"), ("rerank", "rerank_status")] {
+            if let Some(status) = row[key].as_str() {
+                part.push_str(&format!(
+                    "; {label} {status} (stateless current-source mode)"
+                ));
+            }
+        }
         parts.push(part);
     }
     parts.join("; ")
@@ -355,6 +374,9 @@ fn append_stateless_metadata(summary: &mut String, metadata: &Value) {
         }
         summary.push_str(&text);
     };
+    if metadata["absence"] == "not_proven" {
+        push("absence=not_proven".to_owned());
+    }
     if let Some(scope) = metadata["scope"].as_str() {
         push(format!("scope {scope}"));
     }

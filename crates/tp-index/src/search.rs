@@ -28,7 +28,7 @@ pub mod telemetry;
 mod tests;
 pub use declarations::InvocationDirectory;
 pub(crate) use declarations::similar_members;
-pub use empty_answer::{explain_empty, shell_quoted};
+pub use empty_answer::{command_text, explain_empty, literal_pattern, shell_quoted};
 pub(crate) use file_ranking::fuse_search_file_lanes as fuse_file_lanes;
 use hit_row_reader::{HitColumns, HitRowReader, leave_out_unreadable, unless_unreadable};
 pub(crate) use import_trail::{IMPORT_HOPS, trace_import_with_target};
@@ -211,7 +211,7 @@ pub fn search_with_session(
     options: SearchSession<'_>,
 ) -> Result<ResultSet> {
     use std::time::Instant;
-    use telemetry::{Lane, LaneOutcome};
+    use telemetry::Lane;
     let SearchSession {
         lanes,
         cache,
@@ -222,17 +222,22 @@ pub fn search_with_session(
     trace.begin(&store.root);
     let preparation_started = Instant::now();
     let semantic_enabled = lanes.semantic() && query.semantic_eligible();
-    let (prepared, semantic_status) = match session.prepare(semantic_enabled, cache, &query.text) {
+    let mut embedding_wait = None;
+    let preparation = session.prepare(
+        semantic_enabled,
+        cache,
+        &query.text,
+        deadline,
+        &mut embedding_wait,
+    );
+    let (prepared, semantic_status) = match preparation {
         Ok(prepared) => (prepared, None),
         Err(error) => {
             let locked = ErrorCode::SemanticCacheLocked.matches(&error);
             (None, Some((format_chain(&error), locked)))
         }
     };
-    if semantic_enabled {
-        trace.query_preparation_us = Some(telemetry::elapsed_us(preparation_started));
-    }
-    let preparation_us = trace.query_preparation_us;
+    let preparation_us = semantic_enabled.then(|| telemetry::elapsed_us(preparation_started));
     let reranker =
         (lanes.rerank() && query.semantic_eligible()).then_some(&*session as &dyn RerankScorer);
     let mut output = search_prepared(
@@ -247,19 +252,13 @@ pub fn search_with_session(
     if let (Some((status, locked)), Ok(result)) = (&semantic_status, &mut output) {
         result.coverage["semantic_status"] = if *locked { "partial" } else { "unavailable" }.into();
         result.coverage["semantic_reason"] = lane_reason(status).into();
-        trace.record(
-            Lane::Semantic,
-            preparation_started,
-            &[],
-            LaneOutcome::Failed,
-            false,
-        );
         trace.explain_failure(Lane::Semantic, status);
         if let Some(generation) = trace.generation {
             trace.snapshot(generation, &result.coverage);
         }
     }
     trace.query_preparation_us = preparation_us;
+    trace.embedding_wait = embedding_wait;
     if let Ok(result) = &mut output {
         explain_if_empty(store, query, None, cache, deadline, result)?;
     }
@@ -534,52 +533,35 @@ fn exact_hits(store: &Store, query: &Query, paths: &BoundPathFilter) -> Result<L
         return declarations::declaration_hits(store, query, paths);
     }
     let mut statement = store.conn.prepare(&exact_hits_sql(query, paths))?;
-    let mut reader = HitRowReader::new(store)?;
-    let hits = statement
-        .query_map(
-            params![
-                query.text,
-                query.language,
-                query.kind,
-                (file_ranking::FILE_CANDIDATE_LIMIT + 1) as i64
-            ],
-            |row| reader.read(row),
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(cap_lane(hits))
+    let mut rows = statement.query(params![query.text, query.language, query.kind])?;
+    ranked_file_hits(store, &mut rows)
 }
 
 fn exact_hits_sql(query: &Query, paths: &BoundPathFilter) -> String {
-    // A `?1='' OR` test would keep SQLite off the name and kind indexes.
-    let named = if query.text.is_empty() {
-        "?1=''"
+    // A named query starts at the name index. Without a name, walk files in
+    // path order and seek into each file's definition range, stopping at the cap.
+    // An absent kind (e.g. kind:file) can rule out every range up front.
+    let selection = if query.text.is_empty() {
+        "FROM files f
+         JOIN definitions d ON d.id=(
+             SELECT candidate.id FROM definition_rows candidate
+             WHERE candidate.id BETWEEN f.first_definition AND f.last_definition
+               AND (?3='' OR candidate.kind_id=(SELECT id FROM definition_kinds WHERE kind=?3))
+             ORDER BY candidate.start,candidate.length,candidate.id LIMIT 1
+         )
+         JOIN contents c ON c.revision=f.revision
+         WHERE ?1='' AND (?3='' OR EXISTS(SELECT 1 FROM definition_kinds WHERE kind=?3))"
     } else {
-        "d.name=?1"
-    };
-    let of_kind = if query.kind.is_empty() {
-        "?3=''"
-    } else {
-        "d.kind=?3"
+        "FROM definitions d
+         JOIN files f ON f.id=d.file_id
+         JOIN contents c ON c.revision=f.revision
+         WHERE d.name=?1 AND (?3='' OR d.kind=?3)"
     };
     format!(
-        "WITH ranked AS (
-             SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container,
-                    'exact_identifier' AS provenance,d.id,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY f.path ORDER BY d.start,d.end,d.id
-                    ) AS file_rank
-             FROM definitions d
-             JOIN files f ON f.id=d.file_id
-             JOIN contents c ON c.revision=f.revision
-             WHERE {named}{}
-               AND (?2='' OR f.language=?2)
-               AND {of_kind}
-         )
-         SELECT path,revision,start,end,name,kind,container,provenance
-         FROM ranked
-         WHERE file_rank=1
-         ORDER BY path,start,end,id
-         LIMIT ?4",
+        "SELECT f.path,f.revision,d.start,d.end,d.name,d.kind,d.container,'exact_identifier',f.id
+         {selection}{}
+           AND (?2='' OR f.language=?2)
+         ORDER BY f.path,d.start,d.end,d.id",
         paths.sql_clause("f.path")
     )
 }
@@ -591,45 +573,43 @@ fn lexical_hits(
     terms: &str,
 ) -> Result<LaneHits> {
     let mut statement = store.conn.prepare(&format!(
-        "WITH ranked AS MATERIALIZED (
-             SELECT f.path,f.revision,r.start,r.end,r.name,r.kind,NULL AS container,
-                    'lexical' AS provenance,
-                    bm25(documents,8.0,2.0,1.0,0.5) AS relevance,r.id
-             FROM documents
-             JOIN regions r ON r.id=documents.rowid
-             JOIN files f ON f.id=r.file_id
-             JOIN contents c ON c.revision=f.revision
-             WHERE documents MATCH ?1{}
-               AND (?2='' OR f.language=?2)
-               AND (?3='' OR r.kind=?3)
-         )
-         ,numbered AS (
-             SELECT ranked.*,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY path ORDER BY relevance,start,end,id
-                    ) AS file_rank
-             FROM ranked
-         )
-         SELECT path,revision,start,end,name,kind,container,provenance
-         FROM numbered
-         WHERE file_rank=1
-         ORDER BY relevance,path,start,end,id
-         LIMIT ?4",
+        "SELECT f.path,f.revision,r.start,r.end,r.name,r.kind,NULL,'lexical',f.id
+         FROM documents
+         JOIN regions r ON r.id=documents.rowid
+         JOIN files f ON f.id=r.file_id
+         JOIN contents c ON c.revision=f.revision
+         WHERE documents MATCH ?1{}
+           AND (?2='' OR f.language=?2)
+           AND (?3='' OR r.kind=?3)
+         ORDER BY bm25(documents,8.0,2.0,1.0,0.5),f.path,r.start,r.end,r.id",
         paths.sql_clause("f.path")
     ))?;
+    let mut rows = statement.query(params![terms, query.language, query.kind])?;
+    ranked_file_hits(store, &mut rows)
+}
+
+/// The first row for each file in global rank order wins. Past the cap only
+/// file IDs matter, so duplicate regions cannot trigger false truncation.
+fn ranked_file_hits(store: &Store, rows: &mut rusqlite::Rows<'_>) -> Result<LaneHits> {
     let mut reader = HitRowReader::new(store)?;
-    let hits = statement
-        .query_map(
-            params![
-                terms,
-                query.language,
-                query.kind,
-                (file_ranking::FILE_CANDIDATE_LIMIT + 1) as i64
-            ],
-            |row| reader.read(row),
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(cap_lane(hits))
+    let mut seen = HashSet::with_capacity(32);
+    let mut hits = Vec::with_capacity(32);
+    while let Some(row) = rows.next()? {
+        if !seen.insert(row.get::<_, i64>(8)?) {
+            continue;
+        }
+        if hits.len() == file_ranking::FILE_CANDIDATE_LIMIT {
+            return Ok(LaneHits {
+                hits,
+                truncated: true,
+            });
+        }
+        hits.push(reader.read(row)?);
+    }
+    Ok(LaneHits {
+        hits,
+        truncated: false,
+    })
 }
 
 fn fts_terms(text: &str) -> String {

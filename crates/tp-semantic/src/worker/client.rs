@@ -1,6 +1,4 @@
 use super::{WorkerStatus, lease, protocol, request_clock::RequestClock};
-#[cfg(feature = "semantic")]
-use crate::runtime_config::InferenceConfig;
 use crate::semantic_error::Result;
 use std::{
     io::{self, ErrorKind},
@@ -12,53 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const IO_SLICE: Duration = Duration::from_millis(25);
-
-/// Longest exchange of one rerank request with the shared worker.
-pub const RERANK_DEADLINE: Duration = Duration::from_millis(1500);
-
-/// Score (query, document) pairs through the shared worker. `budget` covers the
-/// whole call and [`RERANK_DEADLINE`] the exchange. Never loads a model in this process.
-#[cfg(feature = "semantic")]
-pub fn rerank_query(
-    cache_identity: &Path,
-    query: &str,
-    documents: &[String],
-    budget: Duration,
-) -> Result<Vec<f32>> {
-    let caller_deadline = Instant::now() + budget;
-    protocol::validate_rerank_inputs(query, documents)?;
-    let config = InferenceConfig::load()?;
-    let cache = super::lease::worker_cache_dir()?;
-    let clock = RequestClock::start(&config, RERANK_DEADLINE).within(caller_deadline);
-    let deadline_instant = clock.deadline;
-    let request = clock.request(protocol::WorkerCommand::Rerank {
-        root_id: cache_identity.to_string_lossy().into_owned(),
-        query: query.to_owned(),
-        documents: documents.to_vec(),
-        deadline_ms: clock.unix_deadline_ms()?,
-    });
-    let mut stream = match connect(&cache, deadline_instant) {
-        Ok(stream) => stream,
-        Err(error)
-            if error.kind() == ErrorKind::NotFound
-                || error.kind() == ErrorKind::ConnectionRefused =>
-        {
-            let _ = super::ensure_started_until(cache_identity, deadline_instant)?;
-            return Err(coded!(SemanticLoading, "inference worker is starting").into());
-        }
-        Err(error) => return Err(error.into()),
-    };
-    configure_io(&stream, deadline_instant)?;
-    protocol::write_request_with_deadline(&mut stream, &request, deadline_instant)?;
-    match protocol::read_reply_with_deadline(&mut stream, deadline_instant)? {
-        protocol::WorkerReply::Scores { values } => Ok(values),
-        protocol::WorkerReply::Error { message } => Err(coded!(RerankWorker, "{message}").into()),
-        protocol::WorkerReply::Status(_) | protocol::WorkerReply::Embeddings { .. } => {
-            Err(coded!(RerankWorker, "invalid rerank response").into())
-        }
-    }
-}
+pub(super) const IO_SLICE: Duration = Duration::from_millis(25);
 
 #[expect(
     unsafe_code,
@@ -125,7 +77,9 @@ pub(super) fn request_status(cache: &Path, clock: &RequestClock) -> Result<Worke
         protocol::WorkerReply::Error { message } => {
             Err(tp_kernel::coded_error::relayed_error(message).into())
         }
-        protocol::WorkerReply::Embeddings { .. } | protocol::WorkerReply::Scores { .. } => {
+        protocol::WorkerReply::Executing
+        | protocol::WorkerReply::Embeddings { .. }
+        | protocol::WorkerReply::Scores { .. } => {
             Err(coded!(SemanticWorker, "invalid status response").into())
         }
     }

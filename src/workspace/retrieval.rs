@@ -13,12 +13,12 @@ mod tests;
 mod unanswered;
 
 use super::{WorkspaceConfig, home_index::HomeIndexPolicy, result_cache::WorkspaceResults};
-use crate::cli::Arguments;
+use crate::cli::{Arguments, search_recovery::RetryScope};
 use crate::workspace::MemberRoot;
 use crate::workspace::workspace_discovery::WorkspaceMembers;
 use anyhow::Result;
 use member_fusion::MemberFusion;
-use member_scope::{Scope, scope, selected_command};
+use member_scope::{Scope, scope};
 use member_search::{MemberAnswer, MemberCommand, MemberRole, SearchedMember, search_member};
 use router_recovery::RouterRecovery;
 use std::{path::Path, time::Duration};
@@ -117,7 +117,6 @@ where
     let mut position = 0;
     let mut recovery = RouterRecovery::default();
     let mut answered_members = 0;
-    let everywhere = selected_command(&request.options.words, "ws:all");
     let mut widened: Option<WorkspaceQuery<'_>> = None;
     while position < queue.len() {
         let index = queue[position];
@@ -158,7 +157,7 @@ where
                     worktree: member.worktree.is_some(),
                     own_paths,
                 },
-                &everywhere,
+                request.options,
             )
         {
             widened = Some(request.with_deadline(request.deadline.capped(WIDENING_LIMIT)));
@@ -166,7 +165,7 @@ where
         }
     }
     if widened.is_some() {
-        fusion.settle_widened_scope(roots.len() - 1, &everywhere);
+        fusion.settle_widened_scope(roots.len() - 1, command.verb);
     }
     if answered_members == 0
         && let Some(error) = recovery.unanswered(request, command.verb)
@@ -177,10 +176,30 @@ where
     if command.rerank {
         fused_rerank::rerank_once(&mut fused, request, &command, &*session);
     }
-    let id = request.results.save(fused.set)?;
+    let retry_scope = if widened.is_some() {
+        RetryScope::Widened
+    } else if implicit_home {
+        RetryScope::ImplicitHome
+    } else {
+        RetryScope::Original
+    };
+    first_page(request, fused.set, retry_scope)
+}
+
+fn first_page(
+    request: &WorkspaceQuery,
+    set: super::result_cache::WorkspaceSet,
+    retry_scope: RetryScope,
+) -> Result<String> {
+    let incomplete_miss = set.incomplete_miss(set.hits.len());
+    let id = request.results.save(set)?;
     let options = request.options;
     let budget = OutputBudget::new(options.budget)?.with_format(options.output_format());
-    request.results.page(&id, 0, options.limit, &budget)
+    let page = request.results.page(&id, 0, options.limit, &budget)?;
+    if incomplete_miss {
+        return retry_scope.suggest(options, &budget, page);
+    }
+    Ok(page)
 }
 
 fn timeout_without_member_answer(

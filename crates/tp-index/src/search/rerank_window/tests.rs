@@ -25,7 +25,8 @@ impl RerankScorer for FakeScorer {
         _cache_identity: &std::path::Path,
         _query: &str,
         _documents: &[String],
-        _budget: std::time::Duration,
+        _deadline: &QueryDeadline,
+        _wait: &mut Option<WorkerWait>,
     ) -> Result<Vec<f32>> {
         match self {
             FakeScorer::Scores(scores) => Ok(scores.clone()),
@@ -411,4 +412,35 @@ fn a_long_failure_leaves_room_for_every_hit_at_the_default_budget() {
         assert!(page.contains("a.md") && page.contains("b.md"), "{page}");
         assert!(page.contains("gpu gpu") && page.contains('…'), "{page}");
     }
+}
+
+#[test]
+fn an_expired_root_rerank_keeps_the_window_and_skips_document_reads() {
+    let policy = UNTIERED;
+    let deadline = QueryDeadline::after(std::time::Duration::ZERO);
+    let scorer = FakeScorer::Scores(vec![0.0, 1.0]);
+    let stage = RerankStage {
+        query_text: "marker",
+        policy: &policy,
+        cache: Path::new("."),
+        scorer: &scorer,
+        deadline: &deadline,
+    };
+    let mut window = [
+        bare_hit("a.rs", "file", 0, 0),
+        bare_hit("b.rs", "file", 0, 0),
+    ];
+    let mut trace = RetrievalTrace::default();
+    let (outcome, _) = stage.run(
+        &mut window,
+        |hit| Some(hit),
+        |_| panic!("an expired stage may not open a document"),
+        &mut trace,
+    );
+    assert!(
+        matches!(outcome, RerankOutcome::Unavailable(reason) if reason.starts_with("semantic_timeout:"))
+    );
+    assert_eq!(window[0].path.as_ref(), "a.rs");
+    assert!(trace.rerank_wait.is_none());
+    assert_eq!(trace.lanes[0].outcome, LaneOutcome::Failed);
 }

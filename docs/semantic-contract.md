@@ -101,31 +101,23 @@ stale indexed text. A linked worktree answered from its parent's index
 after swapping in its changed files' current candidates, under the
 workspace deadline rule below; the replacements stay unscored.
 
-A workspace query reranks once: members search without reranking, their
-ranks interleave as the [workspace contract](workspace-contract.md) describes,
-and one request scores the top 32 merged hits, whose scores compare across
-members because one model produced them. Entries keep their member and member
-rank. That request's deadline is the smaller of 1,500 ms and the query
-deadline's remainder; an expired query deadline skips the request and reports
-`semantic_timeout`. Every member that answered reports the shared status, the first also the
-reason (lane reasons end after 200 characters); its `rerank_window` counts its own scored hits.
-The request follows every member's current-source check.
+A workspace query reranks once. Member ranks [interleave](workspace-contract.md) after current-source checks,
+then one model scores the top 32 merged hits. Entries keep their member and member rank. Each answering member
+reports the shared status and its own scored count. The first also reports the shared reason, up to 200
+characters. Reading documents and scoring share the [rerank deadline](#query-deadlines).
 
-A timeout, missing model, or provider failure keeps the fused order
-unchanged and reports `rerank_status` (`ready`, `unavailable`, or `skipped`)
-and, when unavailable, `rerank_reason` in coverage, along with
-`rerank_window` counting scored hits. `--no-daemon` never reranks, since it
-never contacts the inference worker. Diagnostics record the stage as a
-`rerank` lane with its `elapsed_us`: in the root's event, or in a workspace
-event that names no member.
+A timeout, missing model or provider failure keeps fused order. Coverage includes `rerank_status` (`ready`,
+`unavailable` or `skipped`), `rerank_reason` when unavailable and `rerank_window` counting scored hits on success.
+`--no-daemon` never reranks. Diagnostics record the `rerank` lane and `elapsed_us` in the root's event or in
+a workspace event naming no member.
 
 ## Preparation and cache
 
-Each canonical root owns preparation state; its vectors live in a [store](vector-stores.md). Background
-preparation captures one published index generation and its source regions, computes content keys, and submits
-only missing keys to the shared worker. A content key includes model and tokenizer revisions, pooling,
-normalization, dimensions, input version, and source bytes. A rename can reuse a content vector while source
-occurrences are updated separately.
+Interactive semantic searches opt in through a per-root cache marker. Daemon maintenance
+or publication schedules preparation outside the query path. Each sweep submits missing
+content keys for one published generation to the worker. Keys cover model and tokenizer
+revisions, pooling, normalization, dimensions, input version and source bytes. Renames can
+reuse vectors in the [store](vector-stores.md) while source occurrences change.
 
 Preparation resumes after root-daemon restarts and retries transient worker failures. A request made before the
 first publication is stored and answers `waiting_for_index`; the first published generation starts it, and `--wait`
@@ -143,24 +135,32 @@ attach to a replacement occurrence.
 
 Every actual inference call accepts at most 8 inputs and 8,192 padded tokens;
 each input is bounded at 4,096 model tokens. Excessive inputs fail explicitly.
-Worker admission also bounds queued input bytes and serialized requests.
-Semantic retrieval has a 500 ms query deadline. Reading stored vectors may take 2 s and at most half of what is
-left of the query; a scan that runs out answers lexically with `semantic_timeout`. A request's own deadline starts once the process has hashed its
-binary for the handshake; the overall query deadline covers that too. A timeout, pending vector, missing asset,
-provider failure, or unavailable worker returns lexical and structural results with an explicit semantic status
-and coverage issue.
+Worker admission limits queued bytes and request size. Shared pressure is retryable (`semantic_busy`).
 
-No dimension truncation, quantization, ANN, or machine-wide hard memory cap is part
-of this contract; the [rerank stage](#optional-reranking) is opt-in and separate from
-embedding preparation.
+## Query deadlines
 
-`--no-daemon` never starts or contacts the inference worker. An explicit
-foreground preparation command acquires the same root preparation lease and
-performs the work locally. Foreground CUDA requires `CUDA_VISIBLE_DEVICES` to
-equal the comma-joined `gpu_uuid` and `rerank_gpu_uuid` list; the shared worker
-sets this mask itself.
-See [CLI usage](cli.md) for preparation and worker
-status commands.
+Each optional stage takes at most half the remaining query time. Embedding is capped at 500 ms, the vector
+scan at 2 s and reranking at 1,500 ms including document reads. Preparation and the worker handshake count.
+The first query can start one background executable hash and waits up to 100 ms of its stage for the digest.
+Later queries reuse that hash. A pending digest reports `semantic_loading`. File reads may outlast a deadline.
+
+Connection, submission and dispatch take at most 100 ms of the stage budget. Cold models start loading and
+reply immediately. Full queues reject requests. A stalled queue or late worker reports `semantic_timeout`.
+Search does not retry. Missing contributions leave lexical and structural hits with explicit coverage.
+A late scan contributes no prefix of hits. A late rerank keeps the fused order. Background indexing can wait
+for a load.
+
+[Diagnostics](diagnostics-contract.md) record `embedding_wait` and `rerank_wait` on the retrieval trace,
+including failures. `queue_us` measures from connection attempt to rejection, timeout or dispatch marker.
+Only dispatched requests have `worker_us`, from that marker to reply or failure. Both include IPC.
+`query_preparation_us` includes embedding waits. The semantic lane measures the vector scan alone.
+A workspace records preparation on the first member and reranking once on the workspace.
+
+No dimension truncation, quantization, ANN or machine-wide hard memory cap is part of this contract.
+
+`--no-daemon` never contacts or starts the worker. [Foreground preparation](cli.md) acquires the same root
+preparation lease and runs locally. Foreground CUDA requires `CUDA_VISIBLE_DEVICES` to equal the comma-joined
+`gpu_uuid` and `rerank_gpu_uuid` list. The shared worker sets this mask itself.
 
 ## Worker lifecycle and diagnostics
 
@@ -174,7 +174,7 @@ answers any other handshake with `handshake_mismatch`.
 identity, whether the model is loaded, and pending work. `semantic worker stop` asks it to release its model
 and exit. Models stay resident for the worker's lifetime unless `inference.toml` sets a positive
 `idle_unload_seconds`; each model then unloads after that idle period and reloads on its next request (during
-which reranking reports `rerank_loading` and keeps the fused order). Once both lanes are unloaded and idle for
+which queries report `semantic_loading` or `rerank_loading`). Once both lanes are unloaded and idle for
 twice `idle_unload_seconds` with zero pending work, the worker exits to release host allocator and CUDA
 memory; the next request restarts it. Each model's executor hashes its pinned assets once per worker process;
 a reload hashes a file again only when its device, inode, size, or modification time changed. Status and
@@ -189,8 +189,8 @@ request that needs the model does. Preparation, Board calls, and notice polls do
 unloads (`src/workspace/model_warmup.rs`).
 
 After a model-load failure, the worker retries lazily after 500 ms, doubles the cooldown after each failure,
-and caps it at 30 seconds. The latest load error remains visible while the cooldown is active; a successful
-load clears it. Until then the worker reports `Failed` and answers waiting and new requests with that error
+and caps it at 30 seconds. The latest load error remains visible through the cooldown and retry.
+A successful load clears it. Until then, the worker answers waiting and new requests with that error
 instead of queuing them. A worker that loses an executor thread exits after 30 seconds, and the next request
 starts another. An ONNX Runtime library that cannot be loaded is refused with the dynamic loader's message before `ort`
 opens it. `semantic status` includes the worker's state and errors, and coverage lines print each unavailable

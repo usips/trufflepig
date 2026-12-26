@@ -129,6 +129,57 @@ fn missing_cache_is_not_created_until_saved_path_read_and_saved_cursor_still_wor
 }
 
 #[test]
+fn path_reader_pins_the_original_checkout_when_its_name_is_reused() {
+    use std::os::unix::fs::MetadataExt;
+    use tp_runtime::workspace_config::MemberIdentity;
+
+    let scratch = tp_test_support::scratch_dir();
+    let base = scratch.path().canonicalize().unwrap();
+    let root = base.join("checkout");
+    fs::create_dir(&root).unwrap();
+    let metadata = root.metadata().unwrap();
+    let owner = MemberIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    };
+    fs::write(root.join("first"), "first").unwrap();
+    fs::write(root.join("second"), "original").unwrap();
+    let origin = InvocationDirectory::root();
+    let local = CurrentPathReader::open(&root, None).unwrap();
+    let member = CurrentPathReader::open(&root, Some(&owner)).unwrap();
+    for reader in [&local, &member] {
+        assert_eq!(
+            reader.acquire("path:first", None, &origin).unwrap().bytes,
+            b"first"
+        );
+    }
+    fs::rename(&root, base.join("original")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("second"), "replacement").unwrap();
+    for reader in [&local, &member] {
+        let second = reader.acquire("path:second:1-1", None, &origin).unwrap();
+        assert_eq!(second.bytes, b"original");
+    }
+    assert!(CurrentPathReader::open(&root, Some(&owner)).is_err());
+}
+
+#[test]
+fn missing_path_hints_never_open_the_index_after_the_inherited_deadline() {
+    use tp_runtime::query_deadline::QueryDeadline;
+    let scratch = tp_test_support::scratch_dir();
+    let root = scratch.path().canonicalize().unwrap();
+    let cache = root.join("cache");
+    fs::create_dir(&cache).unwrap();
+    let expired = QueryDeadline::after(std::time::Duration::ZERO);
+    let reader = CurrentPathReader::open(&root, None)
+        .unwrap()
+        .with_index_hints(&cache, &expired);
+    let result = reader.acquire("path:missing", None, &InvocationDirectory::root());
+    assert!(result.is_err());
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+}
+
+#[test]
 fn cache_independent_acquisition_skips_optional_result_storage() {
     let directory = test_directory();
     let root = directory.path().join("repo");
@@ -138,13 +189,10 @@ fn cache_independent_acquisition_skips_optional_result_storage() {
     let store = Store::unpublished(&root, &cache).unwrap();
     assert!(!cache.exists());
 
-    let acquired = super::super::acquire_current_path_without_cache(
-        &store,
-        "path:src.rs",
-        None,
-        &InvocationDirectory::root(),
-    )
-    .unwrap();
+    let acquired = CurrentPathReader::open(&store.root, None)
+        .unwrap()
+        .acquire("path:src.rs", None, &InvocationDirectory::root())
+        .unwrap();
     assert!(
         acquired
             .handle
@@ -444,7 +492,7 @@ fn parent_components_resolve_inside_the_root_and_never_escape_it() {
 }
 
 #[test]
-fn missing_paths_name_the_command_that_works() {
+fn missing_paths_name_candidate_targets() {
     let directory = test_directory();
     let root = directory.path().join("repo");
     let cache = directory.path().join("cache");
@@ -461,23 +509,23 @@ fn missing_paths_name_the_command_that_works() {
 
     let moved = failure("path:src/maps/resolve.rs:1-2");
     assert!(
-        moved.contains("nearest indexed: `show path:src/regions/resolve.rs:1-2`"),
+        moved.contains("nearest indexed: `path:src/regions/resolve.rs:1-2`"),
         "{moved}"
     );
     let symbol = failure("kernel::Username::from_stored");
     assert!(
-        symbol.contains("use `show 'sym:kernel::Username::from_stored'`"),
+        symbol.contains("`sym:kernel::Username::from_stored`"),
         "{symbol}"
     );
     let directory_read = failure("path:src/regions");
     assert!(
-        directory_read.contains("`map src/regions`"),
+        directory_read.contains("`src/regions` may be a directory"),
         "{directory_read}"
     );
     let past = failure("path:src/regions/resolve.rs:40-41");
     assert!(
         past.starts_with("invalid_range:")
-            && past.contains("has 2 lines; use `show path:src/regions/resolve.rs:1-2`"),
+            && past.contains("has 2 lines; last range `path:src/regions/resolve.rs:1-2`"),
         "{past}"
     );
     let one = page(&store, "path:src/regions/resolve.rs:2");

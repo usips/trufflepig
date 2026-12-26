@@ -89,34 +89,21 @@ fn manager_coalesces_repeated_schedules_and_waits_for_generation() -> Result<()>
     Ok(())
 }
 
-struct ColdWorker {
-    failures_left: usize,
-}
-
-impl EmbeddingWorker for ColdWorker {
-    fn embed_batch(&mut self, batch: &[EmbeddingInput]) -> Result<Vec<Result<Embedding>>> {
-        if self.failures_left != 0 {
-            let error = if self.failures_left == 2 {
-                "semantic_loading: fake cold worker"
-            } else {
-                "semantic_busy: fake cold worker"
-            };
-            self.failures_left -= 1;
-            return Err(IndexError::msg(error));
-        }
-        Ok(batch.iter().map(|_| Ok(fake_embedding())).collect())
-    }
-
-    fn is_retryable_batch_error(&self, error: &IndexError) -> bool {
-        let message = error.to_string();
-        message.contains("semantic_loading") || message.contains("semantic_busy")
-    }
-}
-
 #[test]
 fn retryable_cold_worker_errors_do_not_poison_content() -> Result<()> {
     let (_root, _cache) = fixture("fn one() {}\n")?;
-    let status = run_foreground(_root.path(), _cache.path(), ColdWorker { failures_left: 2 })?;
+    let mut failures = [
+        coded!(SemanticLoading, "cold worker"),
+        coded!(SemanticBusy, "queue full"),
+    ]
+    .into_iter();
+    let worker = ClosureWorker(move |batch: &[EmbeddingInput]| {
+        if let Some(error) = failures.next() {
+            return Err(IndexError::from(error));
+        }
+        Ok(batch.iter().map(|_| Ok(fake_embedding())).collect())
+    });
+    let status = run_foreground(_root.path(), _cache.path(), worker)?;
     assert_eq!(status.state, PreparationState::Completed);
     assert_eq!(status.failures, 0);
     assert_eq!(status.missing, 0);

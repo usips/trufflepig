@@ -174,6 +174,49 @@ fn stateless_member_pages_round_robin_and_preserve_coverage_and_fallback_metadat
 }
 
 #[test]
+fn stateless_advice_keeps_partial_hits_and_the_warning_within_budget() -> Result<()> {
+    use tp_kernel::output_format::lines_format::without_lanes;
+
+    let root = Path::new("/checkout");
+    let mut set = current_set(
+        vec![current_hit("alpha", "a.rs"), current_hit("beta", "b.rs")],
+        true,
+    );
+    set.coverage = json!({
+        "complete":false, "current_source":{"limit":"deadline"},
+        "current_source_unsearched":5, "hint":"narrow with file:PREFIX"
+    });
+    let lines = OutputBudget::new(512)?.with_format(OutputFormat::Lines);
+    let baseline = stateless_page(root, None, &set, &Value::Null, 2, &lines)?;
+    assert!(baseline.contains("a.rs:1-1") && baseline.contains("b.rs:1-1"));
+    assert!(baseline.contains("partial (5 unsearched: deadline)"));
+    let visible = without_lanes(&baseline);
+    assert!(visible.ends_with("hint: narrow with file:PREFIX\ntruncated: true\n"));
+
+    let command = format!(
+        "--root '/{}' --no-cache search 'term file:src/'",
+        "long path/".repeat(250)
+    );
+    set.coverage["next_step"] = command.clone().into();
+    let tight = OutputBudget::new(tp_runtime::output::count_tokens(visible))?
+        .with_format(OutputFormat::Lines);
+    let page = stateless_page(root, None, &set, &Value::Null, 2, &tight)?;
+    assert_eq!(page, baseline);
+    let roomy = OutputBudget::new(4096)?.with_format(OutputFormat::Lines);
+    let page = stateless_page(root, None, &set, &Value::Null, 2, &roomy)?;
+    assert!(page.contains(&format!("next: {command}\nhint: narrow with file:PREFIX\n")));
+
+    let metadata =
+        json!({"coverage":[{"member":"home", "state":"searched", "coverage":set.coverage}]});
+    let parts = [(root, Some("home"), &set)];
+    let page = stateless_page_members(&parts, &metadata, 2, &lines)?;
+    assert!(page.contains("home/a.rs:1-1") && page.contains("home/b.rs:1-1"));
+    assert!(page.contains("home partial (5 unsearched: deadline)"));
+    assert!(!page.contains("next:"));
+    Ok(())
+}
+
+#[test]
 fn stateless_single_page_keeps_auto_fallback_metadata() -> Result<()> {
     let directory = tp_test_support::try_scratch_dir()?;
     let root = directory.path().join("root");

@@ -206,3 +206,19 @@ fn member_summary_names_timed_out_members() {
         "a complete; b timed out"
     );
 }
+
+#[test]
+fn skipped_reranking_does_not_hide_unavailability_or_change_source_coverage() {
+    let skipped = json!({"member":"a","state":"searched","issues":{"rerank_status":"skipped"}});
+    let unavailable = json!({"member":"b","state":"searched","issues":{
+        "rerank_status":"unavailable", "rerank_reason":"model loading"
+    }});
+    assert_eq!(
+        member_coverage_summary(std::slice::from_ref(&skipped)),
+        "a complete; rerank skipped"
+    );
+    assert_eq!(
+        member_coverage_summary(&[skipped, unavailable]),
+        "a complete; b complete; rerank unavailable (model loading)"
+    );
+}

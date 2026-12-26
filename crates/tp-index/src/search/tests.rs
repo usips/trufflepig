@@ -66,6 +66,22 @@ fn lexical_ranking_keeps_source_bodies_out_of_sort_records() {
 }
 
 #[test]
+fn lexical_ties_order_files_by_path_and_keep_the_strongest_region() {
+    let text = format!("needle\n{}needle needle needle\n", "padding\n".repeat(600));
+    let (_root, _cache, store) = fixture(&[("b.txt", text.as_bytes()), ("a.txt", text.as_bytes())]);
+    let query = Query::parse("needle").unwrap();
+    let paths = query.path.bind(&store.conn).unwrap();
+    let lane = lexical_hits(&store, &query, &paths, &fts_terms(&query.text)).unwrap();
+
+    assert!(!lane.truncated);
+    let hits = &lane.hits;
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].path.as_ref(), "a.txt");
+    assert_eq!(hits[1].path.as_ref(), "b.txt");
+    assert!(hits.iter().all(|hit| hit.start_line_usize() > 1));
+}
+
+#[test]
 fn lexical_search_covers_symbol_middles_gaps_docs_and_config() {
     let body = format!(
         "fn long_function() {{\n{}\nlet middle_needle=1;\n{}\n}}\n// gap_needle\n",
@@ -594,7 +610,7 @@ fn free_text_definitions_use_the_name_index() {
             .conn
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap()
-            .query_map(params![query.text, "", "", 1], |row| {
+            .query_map(params![query.text, query.language, query.kind], |row| {
                 row.get::<_, String>(3)
             })
             .unwrap()
@@ -612,4 +628,67 @@ fn free_text_definitions_use_the_name_index() {
     assert_eq!(exact_hits(&store, &query, &paths).unwrap().hits.len(), 1);
     let filters = Query::parse("kind:function").unwrap();
     assert_eq!(exact_hits(&store, &filters, &paths).unwrap().hits.len(), 1);
+}
+
+#[test]
+fn filter_only_definitions_choose_the_first_eligible_span_per_file() {
+    let (_root, _cache, store) = fixture(&[
+        ("a.rs", b"fn ignored() {}"),
+        ("src/a.rs", b"struct S;\nfn z() {}\nfn a() {}"),
+        ("src/b.rs", b"fn second() {}"),
+        ("src/c.rs", b"struct T;"),
+        ("src/d.js", b"function ignored() {}"),
+    ]);
+    let query = Query::parse("file:src/ kind:function lang:rust").unwrap();
+    let paths = query.path.bind(&store.conn).unwrap();
+    let lane = exact_hits(&store, &query, &paths).unwrap();
+
+    assert!(!lane.truncated);
+    let names: Vec<_> = lane.hits.iter().map(|hit| hit.name.as_ref()).collect();
+    assert_eq!(names, ["z", "second"]);
+    assert_eq!(lane.hits[0].start_line_usize(), 2);
+}
+
+#[test]
+fn duplicate_definitions_do_not_spend_the_file_limit() {
+    let many = "fn shared() {}\n".repeat(file_ranking::FILE_CANDIDATE_LIMIT + 1);
+    let (_root, _cache, store) = fixture(&[("a.rs", many.as_bytes()), ("b.rs", b"fn shared() {}")]);
+    let query = Query::parse("shared").unwrap();
+    let paths = query.path.bind(&store.conn).unwrap();
+    let lane = exact_hits(&store, &query, &paths).unwrap();
+
+    assert!(!lane.truncated);
+    assert_eq!(lane.hits.len(), 2);
+    assert_eq!(lane.hits[0].start_line_usize(), 1);
+    assert_eq!(lane.hits[1].path.as_ref(), "b.rs");
+}
+
+#[test]
+fn ranked_files_detect_truncation_without_reading_the_extra_source() {
+    let (_root, _cache, store) = fixture(&[("seed.txt", b"needle\nneedle")]);
+    let limit = i64::try_from(file_ranking::FILE_CANDIDATE_LIMIT).unwrap();
+    // Two ranked regions per file, sharing the seed revision. A missing
+    // revision makes any attempt to read past the retained files fail.
+    let mut statement = store
+        .conn
+        .prepare(
+            "WITH RECURSIVE candidates(id) AS (
+                 VALUES(1) UNION ALL SELECT id+1 FROM candidates WHERE id<?1
+             ), spans(start) AS (VALUES(0),(7))
+             SELECT printf('%04d.txt',id),
+                    CASE WHEN id<=?2 THEN (SELECT revision FROM files WHERE path='seed.txt')
+                         ELSE 'missing' END,
+                    start,start+6,'needle','file',NULL,'lexical',id
+             FROM candidates CROSS JOIN spans ORDER BY id,start",
+        )
+        .unwrap();
+    for count in [limit, limit + 1] {
+        let mut rows = statement.query(params![count, limit]).unwrap();
+        let lane = ranked_file_hits(&store, &mut rows).unwrap();
+        assert_eq!(lane.hits.len(), file_ranking::FILE_CANDIDATE_LIMIT);
+        assert_eq!(lane.truncated, count > limit);
+        assert!(lane.hits.iter().all(|hit| hit.start_usize() == 0));
+    }
+    let mut rows = statement.query(params![limit, limit - 1]).unwrap();
+    assert!(ranked_file_hits(&store, &mut rows).is_err());
 }

@@ -24,7 +24,7 @@ const SCAN_BUDGET: Duration = Duration::from_secs(2);
 /// The scan's share of a query: at most half of what is left, so a slow disk or store
 /// never costs the lexical answer.
 pub(super) fn scan_deadline(query: &QueryDeadline) -> QueryDeadline {
-    query.capped(SCAN_BUDGET.min(query.remaining() / 2))
+    query.optional_stage(SCAN_BUDGET)
 }
 
 /// Fuses cached-vector hits after the lexical order under `policy`. When `deadline`
@@ -98,6 +98,17 @@ pub(super) fn append(
     }
 }
 
+fn check_scan_deadline(deadline: &QueryDeadline) -> Result<()> {
+    if deadline.time_expired() {
+        return Err(coded!(
+            SemanticTimeout,
+            "reading vectors took too long; lexical results only"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// The store behind `cache`, which belongs to the root read from or to the root whose
 /// index answers for it; both are checkouts of one repository.
 fn vector_store(store: &Store, cache: &Path) -> Result<StoreLocation> {
@@ -126,6 +137,7 @@ fn retrieve(
     use std::collections::BinaryHeap;
     use tp_semantic::{SemanticHit, embedding_store::EmbeddingSnapshot};
     const FILE_LIMIT: usize = 1000;
+    check_scan_deadline(deadline)?;
     let vectors = EmbeddingSnapshot::open(&vector_store(store, directory)?)?;
     let mut statement = store.conn.prepare(&format!(
         "SELECT r.id,r.file_id,f.revision,r.start,r.end,r.content_key FROM regions r JOIN files f ON f.id=r.file_id
@@ -150,13 +162,7 @@ fn retrieve(
         }
     };
     while let Some(row) = rows.next()? {
-        if deadline.time_expired() {
-            return Err(coded!(
-                SemanticTimeout,
-                "reading vectors took too long; lexical results only"
-            )
-            .into());
-        }
+        check_scan_deadline(deadline)?;
         let id = row.get::<_, i64>(0)? as u64;
         let file: i64 = row.get(1)?;
         let key = keys.key(
@@ -209,8 +215,10 @@ fn retrieve(
     let mut hit_rows = super::HitRowReader::new(store)?;
     hits.reserve(ranked.len());
     for hit in ranked {
+        check_scan_deadline(deadline)?;
         hits.push(statement.query_row([hit.id as i64], |row| hit_rows.read(row))?);
     }
+    check_scan_deadline(deadline)?;
     coverage["semantic_files"] = complete_files.into();
     coverage["semantic_total_regions"] = (embedded + pending).into();
     coverage["semantic_regions"] = embedded.into();

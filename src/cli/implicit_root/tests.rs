@@ -100,6 +100,22 @@ fn a_shown_path_below_the_invocation_directory_is_rebased() {
 }
 
 #[test]
+fn rebasing_probes_decoded_paths_and_encodes_the_joined_name_once() {
+    let scratch = scratch();
+    let root = repository(&scratch.path().join("repo"));
+    let nested = directory(&root.join("dir%20:one"));
+    fs::write(root.join("a b"), "root").unwrap();
+    fs::write(nested.join("a%20b"), "literal percent").unwrap();
+    fs::write(nested.join("a b"), "nested").unwrap();
+    fs::write(nested.join("b c"), "encoded space").unwrap();
+    let mut paths = options(&["show", "path:a%20b:1-2", "path:a%2520b:2", "path:b%20c:3-4"]);
+    assert_eq!(select(&mut paths, nested).unwrap(), root);
+    assert_eq!(paths.words[1], "path:a%20b:1-2");
+    assert_eq!(paths.words[2], "path:dir%2520%3Aone/a%2520b:2");
+    assert_eq!(paths.words[3], "path:dir%2520%3Aone/b%20c:3-4");
+}
+
+#[test]
 fn a_command_from_a_subdirectory_answers_from_the_repository_index() {
     let scratch = scratch();
     let root = repository(&scratch.path().join("repo"));
@@ -118,4 +134,7 @@ fn a_command_from_a_subdirectory_answers_from_the_repository_index() {
     };
     assert!(run(&["search", "sym:outside_the_subdirectory"]).contains("lib.rs"));
     assert!(run(&["show", "path:inner.rs"]).contains("fn inside"));
+    let shown = run(&["show", "path:lib.rs", "path:inner.rs:1-1"]);
+    assert!(shown.contains("fn outside_the_subdirectory"));
+    assert!(shown.contains("fn inside"));
 }

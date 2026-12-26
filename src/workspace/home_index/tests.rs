@@ -451,11 +451,19 @@ fn exact_symbol_reextraction_cap_reports_incomplete_coverage() {
         "{unselected}"
     );
     assert_eq!(
-        unselected["scope"],
-        "home (incomplete; ws:all searches 2 members): `search 'ws:all sym:OnlyAtEnd'`",
+        unselected["scope"], "home (incomplete; 2 other members outside scope)",
         "an incomplete home fallback must not widen into a sibling result: {unselected}"
     );
+    assert_eq!(unselected["absence"], "not_proven");
+    let retry = unselected["retry"].as_str().unwrap();
+    assert!(retry.contains(seeded.worktree.to_str().unwrap()), "{retry}");
+    assert!(retry.ends_with("search 'ws:home sym:OnlyAtEnd'"), "{retry}");
     let lines = seeded.search(&["--format", "lines", "search", "sym:OnlyAtEnd", "in:engine"]);
+    assert!(lines.contains("absence=not_proven"), "{lines}");
+    assert!(
+        lines.contains("search 'sym:OnlyAtEnd in:engine'"),
+        "{lines}"
+    );
     assert!(
         coverage_line(&lines).contains("partial (1 unsearched: worktree_reextraction) truncated"),
         "{lines}"
@@ -588,9 +596,11 @@ fn warming_or_unavailable_home_never_widens() {
         &["--format", "lines", "search", "sym:SharedThing"],
     );
     assert_eq!(
-        text,
-        "coverage: engine@wt-l2 warming (no parent index); scope home (warming; ws:all searches 2 members): `search 'ws:all sym:SharedThing'`\n"
+        coverage_line(&text),
+        "engine@wt-l2 warming (no parent index); scope home (warming; 2 other members outside scope); absence=not_proven"
     );
+    assert!(text.contains("search 'ws:home sym:SharedThing'"), "{text}");
+    assert!(text.contains("--no-cache"), "{text}");
     let seeded = SeededWorktree::new();
     fs::write(
         seeded.worktree_cache().join("index.sqlite3"),
@@ -601,7 +611,7 @@ fn warming_or_unavailable_home_never_widens() {
     assert!(page["hits"].as_array().unwrap().is_empty(), "{page}");
     assert_eq!(
         page["scope"],
-        "home (unavailable; ws:all searches 2 members): `search 'ws:all sym:SharedThing'`"
+        "home (unavailable; 2 other members outside scope)"
     );
     let reason = page["coverage"][0]["reason"].as_str().unwrap();
     assert!(
@@ -826,9 +836,11 @@ fn linked_worktree_empty_home_does_not_widen_to_sibling_main_checkouts() {
         "{regex_page}"
     );
     assert_eq!(regex_page["coverage"][0]["member"], "engine");
-    assert_eq!(
-        regex_page["scope"],
-        "home (linked worktree; ws:all searches 2 members): `search 'ws:all re:pack_marker'`"
+    let scope = regex_page["scope"].as_str().unwrap();
+    assert!(scope.contains(seeded.worktree.to_str().unwrap()), "{scope}");
+    assert!(
+        scope.ends_with("search 'ws:all re:pack_marker'`"),
+        "{scope}"
     );
     let lines = seeded.search(&["--format", "lines", "search", "re:pack_marker"]);
     assert!(
