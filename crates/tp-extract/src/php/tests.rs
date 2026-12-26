@@ -730,6 +730,38 @@ namespace Extension {
 }
 
 #[test]
+fn class_keyword_constants_keep_original_names_and_spans() {
+    let source = br#"<?php
+class Keys {
+    public const STATIC = 'static', VOID = 2;
+    public const string OTHER = 'other';
+}
+interface Contract { const StAtIc /* label */ = 3; }
+"#;
+    let extracted = extract(source);
+    assert_eq!(extracted.status, "complete");
+    let key = definition(&extracted, "STATIC", "constant");
+    assert_eq!(key.container.as_deref(), Some("Keys"));
+    assert_eq!(
+        source_span(source, key.start, key.end),
+        b"STATIC = 'static'"
+    );
+    for name in ["STATIC", "VOID", "OTHER", "StAtIc"] {
+        occurrence(&extracted, source, name.as_bytes(), "declaration", name);
+    }
+    definition_index(&extracted, "StAtIc", "constant", Some("Contract"));
+}
+
+#[test]
+fn class_keyword_constants_leave_other_syntax_errors_visible() {
+    let source = b"<?php class Keys { const STATIC = 1; const BROKEN = ; }";
+    let extracted = extract(source);
+    assert_eq!(extracted.status, "parse_error");
+    definition(&extracted, "STATIC", "constant");
+    assert_eq!(extract(b"<?php const STATIC = 1;").status, "parse_error");
+}
+
+#[test]
 fn final_promoted_properties_keep_the_class_parse_complete() {
     let source = br#"<?php
 class Invoice {

@@ -11,6 +11,10 @@ are `complete`, `parse_error`, `invalid_encoding`, `incompatible_grammar`,
 `cancelled`, and `depth_limit`; parse errors retain safe observations but do not
 establish confident links.
 
+Class constants keep keyword names such as `STATIC`. If a name is parsed as
+a type with an empty declarator, a second parse can disambiguate it within
+the original time and depth limits. Names and spans use the original bytes.
+
 Definition names stay short. Class-like declarations use their namespace as the
 container, functions use their namespace, and members use the containing class's
 fully qualified name. Namespace-relative and imported type/import path
