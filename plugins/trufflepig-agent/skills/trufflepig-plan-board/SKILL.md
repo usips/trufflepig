@@ -29,11 +29,11 @@ Pass `trufflepig-agent --session ID board ...` on each call when the shell lacks
 In Kimi Code, read [Kimi setup](references/kimi.md) first.
 
 `board pending [SEQ]` is a bounded, read-only notice. It does not acknowledge
-events, renew claims, or run startup work. A wrapper may append an optional
-`board_pending` JSON notice. Do not poll on every turn; use Board reads when
-the brief, task, question, or handoff needs them.
-Claude's PostTool reminder checks on a 60-second cadence; it remains a passive
-notice and may be absent.
+events, renew claims, or run startup work. Active actors may get a reminder
+on a later response (`board_pending` in JSON) or in Claude's tool context.
+Background reads are spaced at least 60 seconds apart. A missing reminder
+leaves the inbox state unknown. Read the Board when the brief, task, question
+or handoff needs it. Avoid polling every turn.
 
 `board feed [P7]` rereads the event log, `board history P7` lists revisions, and
 `board search TEXT` finds entries across plans. `board attention` lists questions,
@@ -57,8 +57,7 @@ trufflepig-agent board task P7 "Parser implementation"
 
 ## Lead: claim, register workers, and coordinate
 
-The lead keeps its task record current and registers each worker's model, role, effort, scope, and files before spawning it.
-Handles stay unique for the task's life, including stopped workers' handles.
+Register each worker before spawning it. Never reuse a handle on the same task, even after stopping a worker.
 Each worker registration accepts at most 64 distinct paths. For larger sets, register one worker handle
 per coherent, preferably nonoverlapping file group and give each worker a matching scope and brief.
 See the [worker contract](https://github.com/usips/trufflepig/blob/master/docs/board-workers.md) for path validation.
@@ -68,7 +67,8 @@ trufflepig-agent board hello gemini-4.0-neon
 trufflepig-agent board claim P7.3 "grammar + focused tests"
 trufflepig-agent board worker P7.3 add parser --role code --model gpt-6.2-astra --effort xhigh --scope "parser and tests" --files src/parser.rs --files tests/parser.rs
 trufflepig-agent board post P7.3 progress "Parser pass started" --step 1/3 --gate parser=running
-# Spawn the worker using its provider model ID. Give it P7.3/parser and its registered Board name, role, effort, scope, and files.
+# Spawn with the provider model ID. Include P7.3/parser, the registered model, role, effort, scope, files and checkout.
+# Give a first lookup for the actual target, e.g. trufflepig-agent search 'sym:parse_expr file:src/'
 ```
 
 Post progress after each meaningful step and at least hourly during long work.
@@ -80,7 +80,8 @@ Transfer, close, and reopen rules are in the [lifecycle contract](https://github
 ## Worker: bind, post evidence, and hand off
 
 Bind your own session to the registered claim with the model and effort the lead recorded.
-Take another claim only when the brief assigns one.
+Take another claim only when assigned. For discovery use the brief's lookup if relevant.
+See [worker examples](../trufflepig-code-search/SKILL.md#first-lookup-and-worker-handoff) for text, scope and native reads.
 
 ```sh
 trufflepig-agent board hello gpt-6.2-astra xhigh --worker P7.3/parser
@@ -92,9 +93,8 @@ trufflepig-agent board bye
 Progress fields update independently for the worker and claim. `--head` must
 name an existing full commit oid; that check does not prove tests passed. Post
 one progress fact at a time, citing `E#`, task IDs, immutable revisions, and
-full oids; a correction uses `--supersedes E482`. The lead records the handoff
-and releases unfinished work to `todo` unless the human requested a pause.
-`review` and `done` keep their existing task meaning.
+full oids; a correction uses `--supersedes E482`. The lead records the handoff and returns unfinished work to
+`todo` unless the human requested a pause. Existing `review` and `done` rules apply.
 
 ## Resumed sessions
 

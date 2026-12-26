@@ -16,7 +16,7 @@ class GeminiAttributionTests(unittest.TestCase):
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         harness_prefixes = ("TRUFFLEPIG", "CODEX", "CLAUDE", "GROK", "KIMI", "MUSE", "OPENCODE", "GEMINI",
-                            "AGENT_SESSION", "OMP", "PI_")
+                            "ANTIGRAVITY", "AGENT_SESSION", "OMP", "PI_")
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(harness_prefixes)}
         self.env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"),
@@ -29,6 +29,7 @@ argv = sys.argv[1:]
 pending = any(argv[index:index + 2] == ["board", "pending"] for index in range(len(argv) - 1))
 capture = os.environ["CAPTURE"] + ".pending" if pending else os.environ["CAPTURE"]
 Path(capture).write_text(json.dumps(argv))
+Path(capture + ".native").write_text(json.dumps(os.environ.get("ANTIGRAVITY_CONVERSATION_ID")))
 sys.stdout.write('{"hits":[],"truncated":false}\\n')
 ''')
         self.fake.chmod(0o755)
@@ -78,6 +79,52 @@ sys.stdout.write('{"hits":[],"truncated":false}\\n')
         argv = json.loads((self.root / "capture.json").read_text())
         self.assertIn("--client", argv)
         self.assertEqual(argv[argv.index("--client") + 1], "cli")
+
+    def test_antigravity_subprocesses_use_their_own_conversation(self):
+        first = "e8ab233d-c77b-4c8d-a9b3-12bfa44ebe02"
+        child = "380a851c-65f2-4631-816d-f2df8d68780d"
+        self.env.update(GEMINI_CLI="1", GEMINI_SESSION_ID="other-session",
+                        TRUFFLEPIG_AGENT_HARNESS="gemini", AGENT_SESSION_ID="fallback")
+        for conversation, repeats in ((first, 0), (child, 0), (first, 1)):
+            self.env["ANTIGRAVITY_CONVERSATION_ID"] = conversation
+            result = self.run_wrapper("search", "query")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = self.record("antigravity")
+            self.assertEqual(record["identity_source"], "observed")
+            self.assertEqual(record["session"], conversation)
+            self.assertEqual(record["repeat_count"], repeats)
+            argv = json.loads((self.root / "capture.json").read_text())
+            self.assertEqual(argv[argv.index("--client") + 1], "antigravity")
+            self.assertNotIn("--session", argv)
+            native = json.loads((self.root / "capture.json.native").read_text())
+            self.assertEqual(native, conversation)
+
+    def test_antigravity_explicit_session_and_claim_do_not_replace_native_marker(self):
+        conversation = "7de62275-345e-4547-baa7-6ad190ad16f6"
+        self.env.update(ANTIGRAVITY_AGENT="1", ANTIGRAVITY_CONVERSATION_ID=conversation,
+                        TRUFFLEPIG_SESSION="configured")
+        self.assertEqual(self.run_wrapper("search", "query").returncode, 0)
+        self.assertEqual(self.record("antigravity")["session"], "configured")
+        result = self.run_wrapper("--client", "gemini", "--session", "explicit", "search", "query")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.record("antigravity")
+        self.assertEqual(record["identity_source"], "observed")
+        self.assertEqual(record["claimed_client"], "gemini")
+        self.assertEqual(record["session"], "explicit")
+        self.assertEqual(json.loads((self.root / "capture.json.native").read_text()), conversation)
+
+    def test_antigravity_marker_alone_never_borrows_a_gemini_session_or_secret(self):
+        self.env.update(ANTIGRAVITY_AGENT="1", GEMINI_CLI="1", GEMINI_SESSION_ID="other-session",
+                        ANTIGRAVITY_CSRF_TOKEN="sensitive-value")
+        for invalid in ("", "sensitive-value", "00000000-0000-0000-0000-000000000000"):
+            self.env["ANTIGRAVITY_CONVERSATION_ID"] = invalid
+            self.assertEqual(self.run_wrapper("search", "query").returncode, 0)
+            record = self.record("antigravity")
+            self.assertIsNone(record["session"])
+            self.assertNotIn("sensitive-value", json.dumps(record))
+        self.env["AGENT_SESSION_ID"] = "fallback"
+        self.assertEqual(self.run_wrapper("search", "query").returncode, 0)
+        self.assertEqual(self.record("antigravity")["session"], "fallback")
 
 
 if __name__ == "__main__":

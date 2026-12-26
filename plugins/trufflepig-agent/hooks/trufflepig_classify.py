@@ -11,6 +11,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote_from_bytes
 
 from trufflepig_shell import GrepCall, cat_files, git_subcommand, parse_grep, sed_line_range, segments, \
     strip_prefix
@@ -54,6 +55,14 @@ MODIFIERS = {"pub", "crate", "super", "self", "async", "export", "local", "unsaf
              "partial", "readonly", "required", "sealed", "virtual", "override", "new", "ref", "out",
              "params", "volatile", "using", "file"}
 SHELL_VARIABLE = re.compile(r"\$[A-Za-z_{(]")
+IGNORE_CASE = {"i", "--ignore-case"}
+WORD_MATCH = {"w", "--word-regexp"}
+LINE_MATCH = {"x", "--line-regexp"}
+# These change which lines match or how the expression is interpreted.
+# A strict denial needs a replacement with the same semantics.
+UNSUPPORTED_MATCH = {"v", "--invert-match", "P", "--pcre2", "--perl-regexp", "--engine",
+                     "U", "--multiline", "--multiline-dotall", "S", "--smart-case",
+                     "--and", "--not", "--and-not", "--all-match", "f", "--file"}
 
 
 @dataclass
@@ -94,15 +103,27 @@ def relative_prefix(path: str, cwd: Path, checkout: Path) -> str | None:
     return relative + ("/" if directory else "")
 
 
-def bre_to_regex(pattern: str, call: GrepCall) -> str:
+def bre_to_regex(pattern: str, call: GrepCall) -> str | None:
     """Translate basic grep syntax to the Rust regex syntax `re:` accepts."""
-    extended = call.program in ("egrep", "rg", "ag", "ack") or {"E", "P"} & call.flags or \
-        "--extended-regexp" in call.flags or "--perl-regexp" in call.flags
-    if not extended and call.program != "fgrep" and "F" not in call.flags:
+    if call.flags & UNSUPPORTED_MATCH:
+        return None
+    if call.flags & IGNORE_CASE and call.flags & {"--case-sensitive", "--no-ignore-case", "s"}:
+        return None  # The parser does not retain which conflicting flag came last.
+    extended = call.program in ("egrep", "rg", "ag", "ack") or {"E", "--extended-regexp"} & call.flags
+    if not extended and call.program != "fgrep" and not call.flags & {"F", "--fixed-strings"}:
+        if re.search(r"(?<!\\)\|", pattern):
+            return None  # Bare | is literal in basic grep and alternation in Rust.
         pattern = pattern.replace(r"\|", "|").replace(r"\(", "(").replace(r"\)", ")") \
             .replace(r"\+", "+").replace(r"\?", "?").replace(r"\{", "{").replace(r"\}", "}")
     pattern = pattern.replace("[[:space:]]", r"\s").replace("[[:alnum:]_]", r"\w")
-    if "i" in call.flags or "--ignore-case" in call.flags:
+    if call.flags & LINE_MATCH:
+        pattern = f"^(?:{pattern})$"
+    elif call.flags & WORD_MATCH:
+        # A word boundary is equivalent only when both ends consume word characters.
+        if not all(IDENTIFIER.fullmatch(part) for part in pattern.split("|")):
+            return None
+        pattern = rf"\b(?:{pattern})\b"
+    if call.flags & IGNORE_CASE:
         pattern = "(?i)" + pattern
     return pattern
 
@@ -154,6 +175,40 @@ def extensions(paths: list[str], includes: list[str], types: list[str]) -> set[s
     return found
 
 
+def encode_path(path: str) -> str:
+    """Match tp_kernel::path_codec on raw Unix path bytes, including literal percent signs."""
+    return quote_from_bytes(os.fsencode(path), safe=PATH_SAFE)
+
+
+PATH_SAFE = "".join(chr(i) for i in range(0x21, 0x7F) if chr(i) not in "%:@")
+
+
+def grep_scope(prefixes: list[str], call: GrepCall) -> str | None:
+    """Preserve roots and glob exclusions. A later inclusion can override an exclusion
+    in ripgrep, whereas Trufflepig always applies every exclusion last."""
+    if {"--iglob", "--glob-case-insensitive", "--exclude", "--exclude-dir", "--type-not", "T"} & call.flags:
+        return None
+    roots = [""] if "" in prefixes else list(dict.fromkeys(prefixes))
+    includes, excludes = [], []
+    for glob in call.includes:
+        negative = call.program == "rg" and glob.startswith("!")
+        value = (glob[1:] if negative else glob).removeprefix("./")
+        if (not value or value == "**/" or value.startswith("/") or ".." in value.split("/") or SHELL_VARIABLE.search(value)
+                or any(ch in value for ch in "[]{}\\") or not negative and excludes):
+            return None
+        (excludes if negative else includes).append(value)
+    if includes:
+        if roots == [""]:
+            roots = [glob.replace("**/", "") for glob in includes]
+        elif all("/" not in glob for glob in includes) and all(p.endswith("/") for p in roots):
+            roots = [p + glob for p in roots for glob in includes]
+        else:
+            return None
+    filters = ["file:" + encode_path(root) for root in roots if root]
+    filters.extend("-file:" + encode_path(value.removeprefix("**/")) for value in excludes)
+    return " ".join(filters)
+
+
 def classify_grep(call: GrepCall, cwd: Path, checkout: Path, piped: bool) -> Search | None:
     if call.pattern is None or piped and not call.paths:
         return None
@@ -168,31 +223,36 @@ def classify_grep(call: GrepCall, cwd: Path, checkout: Path, piped: bool) -> Sea
     paths = call.paths or ["."]
     prefixes = []
     for path in paths:
-        if any(ch in path for ch in "*?[") and not (cwd / os.path.expanduser(path)).exists():
-            prefix = relative_prefix(path.split("*")[0].rsplit("/", 1)[0] or ".", cwd, checkout)
-        else:
-            prefix = relative_prefix(path, cwd, checkout)
+        prefix = relative_prefix(path, cwd, checkout)
+        if prefix and any(ch in path for ch in "*?"):
+            prefix = prefix.rstrip("/")
         if prefix is None or NON_CODE_PATH.search(path) or NON_CODE_PATH.search(prefix or ""):
             return None
         prefixes.append(prefix)
-    single_files = [p for p in prefixes if p and not p.endswith("/")]
-    scope = " ".join(f"file:{p}" for p in dict.fromkeys(prefixes) if p and len(prefixes) == 1)
-    language = language_filter(call.includes, call.types, paths)
+    single_files = [p for p in prefixes if p and not p.endswith("/") and not any(ch in p for ch in "*?[")]
+    scope = grep_scope(prefixes, call)
+    if scope is None or single_files and call.includes:
+        return None
+    includes = [glob for glob in call.includes if call.program != "rg" or not glob.startswith("!")]
+    known = extensions(paths, includes, call.types)
+    language = language_filter(includes, call.types, paths) if len(known) <= 1 else ""
     filters = " ".join(part for part in (scope, language) if part)
     pattern = call.pattern
     alternatives = split_alternatives(pattern)
-    known = extensions(single_files, call.includes, call.types)
     # Symbols, references, and outlines exist only for structurally parsed languages;
     # docs and files of other languages are lexical text, where `re:` still works.
     # A scope with no language evidence keeps the structural translation.
     text_scope = any(DOCS_PATH.search(text) for text in (*paths, *prefixes))
-    structured = not text_scope and (not known or bool(known & STRUCTURED))
-    regex_query = "re:" + bre_to_regex(re.escape(pattern) if literal else pattern, call) + \
-        (" " + filters if filters else "")
+    structured = not text_scope and known <= STRUCTURED
+    translated = bre_to_regex(re.escape(pattern) if literal else pattern, call)
+    if translated is None:
+        return None
+    regex_query = "re:" + translated + (" " + filters if filters else "")
+    match_flags = call.flags & (IGNORE_CASE | WORD_MATCH | LINE_MATCH)
     if alternatives and all(ALL_CAPS_WORD.match(a) for a in alternatives):
         return None
     names = [] if literal else definition_names(pattern)
-    if names and all(definition_names(a) for a in alternatives) and not structured:
+    if names and all(definition_names(a) for a in alternatives) and (not structured or match_flags):
         hint = f"trufflepig-agent search {quote(regex_query)}"
         if call.after >= 5:
             hint += ", then `trufflepig-agent show HANDLE` for the surrounding lines"
@@ -214,29 +274,26 @@ def classify_grep(call: GrepCall, cwd: Path, checkout: Path, piped: bool) -> Sea
             return Search("body", call.program, pattern, hint, paths)
         return Search("definition", call.program, pattern, hint, paths)
     only_files = bool(single_files) and len(single_files) == len(prefixes)
-    if not literal and only_files and structured and all(is_structural(a) for a in alternatives):
+    if not literal and not match_flags and only_files and structured and all(is_structural(a) for a in alternatives):
         return Search("outline", call.program, pattern,
                       " and ".join(f"trufflepig-agent map {quote(p)}" for p in single_files[:2]), paths)
     if only_files:
         return None  # a targeted read of known files gains little from an index
-    if structured and alternatives and all(IDENTIFIER.match(a) for a in alternatives) and \
+    if not literal and structured and alternatives and all(IDENTIFIER.match(a) for a in alternatives) and \
             all("_" in a or "::" in a or re.search(r"[a-z][A-Z]|^[A-Z][a-z]+[A-Z]", a) for a in alternatives):
-        if len(alternatives) == 1:
+        # Alternatives are normalized for classification only. Retain anchors,
+        # boundaries, escaping and matching flags in the executable suggestion.
+        if not filters and IDENTIFIER.fullmatch(pattern) and translated == pattern:
             hint = f"trufflepig-agent refs {quote(alternatives[0])}"
-            if filters:
-                hint += f"  (or search {quote('re:' + alternatives[0] + ' ' + filters)})"
         else:
-            hint = f"trufflepig-agent search {quote('re:' + '|'.join(alternatives) + (' ' + filters if filters else ''))}"
+            hint = f"trufflepig-agent search {quote(regex_query)}"
         return Search("references", call.program, pattern, hint, paths)
-    words = pattern.split()
-    if ("i" in call.flags or "--ignore-case" in call.flags) and len(words) <= 1 and \
+    if not literal and call.flags & IGNORE_CASE and not call.flags & (WORD_MATCH | LINE_MATCH) and \
             re.fullmatch(r"[a-z]+(\\\|[a-z]+)*", pattern):
         concept = " ".join(split_alternatives(pattern))
         return Search("concept", call.program, pattern,
                       f"trufflepig-agent search {quote(concept + (' ' + filters if filters else ''))}", paths)
-    regex = bre_to_regex(re.escape(pattern) if literal else pattern, call)
-    return Search("regex", call.program, pattern,
-                  f"trufflepig-agent search {quote('re:' + regex + (' ' + filters if filters else ''))}", paths)
+    return Search("regex", call.program, pattern, f"trufflepig-agent search {quote(regex_query)}", paths)
 
 
 FIND_FILESYSTEM_ACTIONS = {"-exec", "-execdir", "-delete", "-ok", "-okdir", "-mtime", "-mmin", "-newer",
@@ -286,7 +343,8 @@ def file_name_terms(name: str) -> str:
     return f"{stem} .{extension}".strip() if keep_extension else stem
 
 
-def files_search(program: str, names: list[str], roots: list[str], cwd: Path, checkout: Path) -> Search | None:
+def files_search(program: str, names: list[str], roots: list[str], cwd: Path, checkout: Path,
+                 call: GrepCall | None = None) -> Search | None:
     """Translate a file-name search. `file:` is a path prefix, so a base-name pattern
     becomes a filename-weighted plain search restricted to files."""
     prefixes = []
@@ -295,8 +353,15 @@ def files_search(program: str, names: list[str], roots: list[str], cwd: Path, ch
         if prefix is None or NON_CODE_PATH.search(root):
             return None
         prefixes.append(prefix)
+    if call:
+        scope = grep_scope(prefixes, call)
+        language = language_filter([], call.types, [])
+        if scope is None or len(call.types) > 1 or call.types and not language:
+            return None
+        query = " ".join(part for part in (scope, language, "kind:file") if part)
+        return Search("files", program, " ".join(names), f"trufflepig-agent search {quote(query)}", roots)
     language = language_filter([n for n in names if "*" in n], [], [])
-    base = f"file:{prefixes[0]}" if len(prefixes) == 1 and prefixes[0] else ""
+    base = f"file:{encode_path(prefixes[0])}" if len(prefixes) == 1 and prefixes[0] else ""
     name = names[0] if names else ""
     query = " ".join(part for part in (file_name_terms(name), base, language, "kind:file") if part)
     return Search("files", program, name, f"trufflepig-agent search {quote(query)}", roots)
@@ -383,7 +448,7 @@ def classify(command: str, cwd: Path, checkout: Path) -> list[Search]:
         elif program == "rg" and "--files" in words:
             call = parse_grep("rg", [w for w in words[1:] if w != "--files"], directory)
             roots = ([call.pattern] if call.pattern else []) + call.paths
-            search = None if piped else files_search("rg", call.includes, roots or ["."], directory, checkout)
+            search = None if piped else files_search("rg", call.includes, roots or ["."], directory, checkout, call)
         else:
             call = parse_grep(program, words[1:], directory)
             search = classify_grep(call, directory, checkout, piped)

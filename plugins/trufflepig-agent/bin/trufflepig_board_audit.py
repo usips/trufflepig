@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 import re
 
+from trufflepig_runtime import AuditActor, audit_stem
+
 BOARD_VERBS = {"board", "feedback"}
 BOARD_SUBVERBS = {"hello", "new", "show", "post", "claim", "task", "propose", "edit", "accept", "reject", "inbox", "review", "ingest", "projects", "done", "grant", "revoke", "bye", "pending", "worker",
                   "feed", "attention", "history", "search", "web", "link", "unlink"}
@@ -15,11 +17,37 @@ RECENT_CALL_LIMIT = 5
 RECENT_CALL_BYTES = 2048
 AUDIT_TAIL_BYTES = 64 * 1024
 BOARD_REFERENCE = re.compile(r"(?:P[1-9][0-9]*(?:\.[1-9][0-9]*|@[1-9][0-9]*(?:\.\.[1-9][0-9]*)?|@[1-9][0-9]*\.\.)?|E[1-9][0-9]*)\Z")
-AUDIT_OPTIONS = {"--format", "--diagnostics", "--budget", "-b", "--limit", "-n"}
-PRIVATE_OPTIONS = {"--body", "--scope", "--section", "--board-text", "--recent-calls", "--agent-model", "--agent-effort",
+BOARD_AUDIT_OPTIONS = {
+    "--format": re.compile("lines|json"),
+    "--diagnostics": re.compile("off|metadata|detailed"),
+    **dict.fromkeys(("--budget", "-b", "--limit", "-n"), re.compile("[0-9]{1,7}")),
+}
+PRIVATE_OPTIONS = {"--body", "--scope", "--section", "--board-text", "--board-payload", "--recent-calls",
+                  "--agent-model", "--agent-effort",
                   "--to", "--for", "--role", "--model", "--effort", "--files", "--head", "--step",
                   "--tests", "--gate", "--eta", "--verdict", "--worker", "--after", "--through"}
 COVERAGE_FIELDS = {"state", "partial", "truncated", "semantic_status", "rerank_status", "parse_failures"}
+# Earlier wrappers could record a flag value as the verb. Forward only
+# identifiable commands to feedback, even when replaying old audit files.
+PUBLIC_COMMANDS = {
+    "search", "show", "refs", "map", "more", "ctx", "hist", "since", "diff", "blame",
+    "index", "init", "status", "doctor", "hist-index", "hist-status", "session", "audit",
+    "forget-logs", "semantic-check", "semantic", "semantic-worker-serve", "ws", "system",
+    "serve", "history-serve", "workspace-serve", "system-serve", "stop", "help",
+}
+# BoardErrorCode and client-side validation/transport codes. Never promote a
+# prefix from arbitrary user text or a nested diagnostic to an audit reason.
+BOARD_ERROR_REASONS = frozenset({
+    "board_api_mismatch", "board_initialization_required", "board_remote_unsupported",
+    "board_unavailable", "budget_too_small", "claim_conflict", "daemon_busy",
+    "daemon_reply_timeout", "daemon_unavailable", "database_locked", "internal_error",
+    "invalid_actor", "invalid_authority", "invalid_body", "invalid_budget", "invalid_client",
+    "invalid_command", "invalid_cursor", "invalid_duration", "invalid_kind", "invalid_limit",
+    "invalid_metadata", "invalid_options", "invalid_origin", "invalid_path", "invalid_progress",
+    "invalid_reference", "invalid_revision", "invalid_role", "invalid_scope", "invalid_state",
+    "invalid_target", "invalid_verdict", "invalid_worker", "schema_newer", "stale_revision",
+    "timed_out", "unknown_command", "usage", "workspace_unavailable",
+})
 
 
 def abbreviated(value: object, cap: int = 128) -> str:
@@ -36,7 +64,34 @@ def error_prefix(value: object) -> str:
     return match.group(1) + ":" if match else ""
 
 
+def private_error_prefix(value: object) -> str:
+    prefix = error_prefix(value)
+    return prefix if prefix == "error:" or prefix[:-1] in BOARD_ERROR_REASONS else ""
+
+
+def board_error_reason(error: object, stderr: str) -> str | None:
+    """Accept typed codes or the leading CLI diagnostic, without parsing its payload."""
+    if isinstance(error, dict):
+        error = error.get("code")
+    for value in (error, stderr):
+        if not isinstance(value, str):
+            continue
+        message = value.strip().removeprefix("error: ").lstrip()
+        code = message.partition(":")[0]
+        if code == "database is locked":
+            return "database_locked"
+        if code in BOARD_ERROR_REASONS:
+            return code
+        if message.startswith(("unexpected argument ", "unrecognized subcommand ",
+                               "the following required arguments ", "a value is required for ",
+                               "invalid value ", "the argument ")):
+            return "usage"
+    return None
+
+
 def audit_arguments(verb: str, args: list[str]) -> list[str]:
+    if verb == "private":
+        return []
     if verb not in BOARD_VERBS:
         return args
     if not args:
@@ -52,8 +107,12 @@ def audit_arguments(verb: str, args: list[str]) -> list[str]:
 
 
 def audit_options(verb: str, values: dict[str, str]) -> dict[str, str]:
+    if verb == "private":
+        return {}
     if verb in BOARD_VERBS:
-        return {key: value for key, value in values.items() if key in AUDIT_OPTIONS}
+        # A failed parse can put private free text in an otherwise public option.
+        return {key: value for key, value in values.items()
+                if key in BOARD_AUDIT_OPTIONS and BOARD_AUDIT_OPTIONS[key].fullmatch(value)}
     return {key: value for key, value in values.items()
             if key not in PRIVATE_OPTIONS | {"--session", "--client"}}
 
@@ -81,12 +140,26 @@ def tail_records(path: Path) -> list[dict]:
     return records
 
 
+def _attachment_verb(record: dict, args: list[str]) -> str:
+    verb = record.get("verb")
+    if not isinstance(verb, str):
+        return "private"
+    if verb in BOARD_VERBS:
+        return verb
+    options = record.get("options", {})
+    if (verb not in PUBLIC_COMMANDS or not isinstance(options, dict)
+            or PRIVATE_OPTIONS.intersection(options)
+            or any(arg in BOARD_VERBS or arg.partition("=")[0] in PRIVATE_OPTIONS for arg in args)):
+        return "private"
+    return verb
+
+
 def recent_call(record: dict) -> dict:
-    verb = abbreviated(record.get("verb", ""), 32)
     args = record.get("args")
     args = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list) else []
+    verb = _attachment_verb(record, args)
     args = audit_arguments(verb, args)
-    coverage = record.get("coverage")
+    coverage = record.get("coverage") if verb in PUBLIC_COMMANDS else None
     summary = {}
     if isinstance(coverage, dict):
         for member, fields in list(coverage.items())[:3]:
@@ -97,24 +170,28 @@ def recent_call(record: dict) -> dict:
                     if key in COVERAGE_FIELDS and isinstance(value, (str, bool, int))
                 }
     code = record.get("exit_code")
+    prefix = error_prefix if verb in PUBLIC_COMMANDS else private_error_prefix
+    reason = record.get("error_reason")
+    recorded_prefix = (reason + ":" if isinstance(reason, str) and reason in BOARD_ERROR_REASONS
+                       else prefix(record.get("error")) or prefix(record.get("stderr")) or None)
     return {"verb": verb, "args": [abbreviated(arg) for arg in args[:3]],
             "exit_code": code if type(code) is int and -(2**31) <= code < 2**31 else None,
-            "error_prefix": error_prefix(record.get("error")) or error_prefix(record.get("stderr")) or None,
+            "error_prefix": recorded_prefix,
             "truncated": record.get("truncated") if isinstance(record.get("truncated"), bool) else None,
             "coverage": json.dumps(summary, separators=(",", ":"), ensure_ascii=False) if summary else None}
 
 
-def recent_calls(log_roots: list[Path], harness: str, session: str) -> str:
+def recent_calls(log_roots: list[Path], actor: AuditActor) -> str:
     """The last five same-session calls, without output bodies, within 2 KiB."""
     records, seen = [], set()
     for root in log_roots:
-        path = root / f"{harness}.jsonl"
+        path = root / f"{audit_stem(actor.harness)}.jsonl"
         resolved = path.resolve()
         if resolved in seen:
             continue
         seen.add(resolved)
         records.extend(record for record in tail_records(path)
-                       if record.get("harness") == harness and record.get("session") == session
+                       if AuditActor.from_record(record) == actor
                        and not str(record.get("verb", "")).startswith("hook:"))
     def order(record: dict) -> int:
         if type(record.get("ts_ns")) is int:

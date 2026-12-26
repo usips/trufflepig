@@ -69,11 +69,10 @@ searches, not tool names.
 
 When a session starts inside an indexed checkout (a registered workspace member
 or a Git root with a default index cache), the `SessionStart` hook also returns a
-short `additionalContext` note: the checkout name, replacement commands for
-definition, body, reference, outline, regex, file, concept, and line-range reads,
-one `trufflepig-agent` command per Bash call, and `re:` for unsupported file
-types. It also reminds the main agent to brief subagents the same way. Paging,
-filters, worktree fallback, and recovery stay in the
+short `additionalContext` note with a definition and a text lookup, optional
+path and local workspace scope, and guidance on native readers.
+It asks the main agent to include a lookup for the worker's actual target.
+Paging, filters, worktree fallback, and recovery stay in the
 [search skill](skills/trufflepig-code-search/SKILL.md).
 `SessionStart` context does not reach subagents, so the same script, registered
 for `SubagentStart`, returns that guidance (without the briefing reminder) as the
@@ -98,15 +97,21 @@ Tool hooks fire inside subagents too; their payloads carry `agent_id` and
 reach the model; plain `PreToolUse` stdout does not, so nudges wait for `PostToolUse`.
 Claude Code documents `SubagentStart` and `PreToolUse` `additionalContext` as
 model context too; the `Agent` brief check and subagent guidance rely on that.
-In the default `nudge` mode, `PreToolUse` records the classified search and
-allows it; `PostToolUse` then adds the equivalent Trufflepig command as context:
-in full for the first search of each class per agent, as one line for every
-later one. A `trufflepig-agent` call piped into another program (`| head`) or
-chained with others (`;`, `&&`; a leading `cd DIR &&` is fine) gets a
-`PostToolUse` tip that the footer and exit status were lost. An `Agent` call
-whose brief tells the subagent to grep code (`just grep for`, `use rg`; quoted,
-negated, and log-search mentions are ignored) gets lead-facing `PreToolUse` `additionalContext`; the brief itself is
-never rewritten. In `strict` mode
+In the default `nudge` mode, `PreToolUse` records reads and searches.
+Reads run silently. A search marked `nudge` is eligible for advice, and
+`suppressed` means the hook already claimed that lookup for the actor.
+`PostToolUse` claims each new suggestion atomically before delivery.
+The bounded cache holds only digests and timestamps. A claim expires
+after a day or earlier on eviction. Missing sessions skip suppression.
+A piped or chained `trufflepig-agent` call (apart from a leading `cd DIR &&`)
+gets a footer tip. For an `Agent` brief directing a code grep, `PreToolUse`
+suggests a lookup to the lead using the target and directory when clear.
+Quoted, negated and log searches are ignored. To include a lookup in the
+worker's prompt, put a line like `Trufflepig lookup: fn tick in src/` or
+`Trufflepig lookup: def refresh in tools/job.py` in the brief. For one
+unambiguous request, the hook appends the suggested command via `updatedInput`
+and shows it to the lead. It leaves permission evaluation to Claude.
+Other briefs stay unchanged. In `strict` mode
 `PreToolUse` returns `permissionDecision: "deny"` with the equivalent command for
 definition, body, outline, and reference searches. See
 [Other harness hooks](README.md#other-harness-hooks) for classes, fallbacks, and
@@ -123,20 +128,19 @@ defines as normal permission evaluation; no permission decision is bypassed.
 note tells each subagent to pass the same `--session` on `board` commands
 itself; searches need no session.
 
-After a successful or failed tool call, the hook checks pending Board notices at
-most once per 60 seconds per actor. It emits only compact entry/task IDs, model,
-and age; free-form Board text is omitted. Shared atomic state lives under
-`$XDG_STATE_HOME/trufflepig/claude-notices`, defaulting to
-`~/.local/state/trufflepig/claude-notices`. An unavailable Board fails open.
-`SessionEnd` sends `board bye` for the top-level session; `SubagentStop` sends it
-for only that subagent's derived identity. Either sends it only when the wrapper
-marked that identity after a successful `board hello` or `board claim` (a
-successful bye clears the mark, kept in the same notice state); sessions that
-never used the Board send nothing. Session markers also record the owning Claude
-process (`pid:starttime` from `/proc`), so a second Claude process attaching to
-and switching away from or exiting a still-live session does not end the live
-process's Board claims. Both calls are bounded to one second and
-return no model context.
+After a tool call, the hook may schedule a detached `board pending` read for a
+marked actor, at most once per minute. A later eligible wrapper or hook call
+delivers the queued IDs, model and age. Free text stays out of context.
+Only a successful flush advances the local delivery cursor for those notices.
+The wrapper and hook share `claude-notices` under the configured runtime directory
+or, without one, `$XDG_STATE_HOME/trufflepig` (default `~/.local/state/trufflepig`).
+An unavailable Board leaves the tool's response intact.
+
+Successful `board hello`, `claim`, `new` and `post` calls mark the actor and owning
+Claude process (`pid:starttime`). `SessionEnd` and `SubagentStop` send a bounded
+`board bye` only for their own marked identity. Another attached process cannot
+end the live owner's claims. A successful bye retires the marker. Failed and
+timed-out calls leave it intact. Neither lifecycle hook returns model context.
 
 ## Execution and sandbox
 

@@ -16,6 +16,7 @@ PLUGIN = HOOKS.parent
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(PLUGIN / "bin"))
 import trufflepig_identity as identity  # noqa: E402
+from trufflepig_runtime import board_notice_state_dir  # noqa: E402
 
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 WRAPPERS = {"trufflepig", "trufflepig-agent"}
@@ -215,8 +216,7 @@ def payload_session(payload: dict[str, object]) -> str | None:
 
 
 def state_directory() -> Path:
-    state_home = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser()
-    return state_home / "trufflepig" / "claude-notices"
+    return board_notice_state_dir("claude")
 
 
 def wrapper_path() -> str | None:
@@ -228,60 +228,27 @@ def pending_notification(payload: dict[str, object], event: str) -> None:
     if not session:
         return
     try:
-        from trufflepig_board_notices import (
-            pending_after,
-            pending_reply_from_json,
-            render_pending_context,
-            should_poll_pending,
-        )
+        from trufflepig_board_notices import deliver_pending, render_notice_context
     except ImportError:
-        return
-    state = state_directory()
-    actor = f"claude/{session}"
-    try:
-        if not should_poll_pending(actor=actor, state_dir=state):
-            return
-    except Exception:
         return
     executable = wrapper_path()
     if not executable:
         return
-    env = os.environ.copy()
-    env["TRUFFLEPIG_SESSION"] = session
-    env["TRUFFLEPIG_AGENT_HOOK"] = "1"
-    command = [executable, "board", "pending"]
-    try:
-        after = pending_after(actor, state)
-    except Exception:
-        after = None
-    if isinstance(after, int) and after > 0:
-        command.append(str(after))
-    command.append("--json")
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=PENDING_TIMEOUT,
-            check=False,
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return
-    if result.returncode != 0:
-        return
-    try:
-        reply = pending_reply_from_json(json.loads(result.stdout))
-    except (ValueError, TypeError):
-        reply = None
-    if not reply:
-        return
-    try:
-        context = render_pending_context(actor=actor, pending=reply, state_dir=state)
-    except Exception:
-        return
-    if isinstance(context, str) and context.strip():
+
+    def emit(_pending: dict, notices: list[dict]) -> bool:
+        context = render_notice_context(notices)
+        if not context:
+            return False
         hook_output(event, additionalContext=context[:1200])
+        sys.stdout.flush()
+        return True
+
+    deliver_pending(
+        actor=f"claude/{session}", state_dir=state_directory(),
+        command=[executable, "--client", "claude", "--json", "--limit", "8",
+                 "--budget", "100000", "board", "pending"],
+        env={**os.environ, "TRUFFLEPIG_SESSION": session, "TRUFFLEPIG_AGENT_HOOK": "1"},
+        timeout=PENDING_TIMEOUT, emit=emit)
 
 
 def board_bye(payload: dict[str, object], event: str) -> None:
@@ -294,8 +261,8 @@ def board_bye(payload: dict[str, object], event: str) -> None:
     try:
         from trufflepig_board_notices import claude_process_owner
         owner = claude_process_owner()
-    except ImportError:
-        owner = None
+    except (ImportError, OSError):
+        return
     if not should_send_bye(f"claude/{session}", owner=owner):
         return
     executable = wrapper_path()
@@ -305,10 +272,12 @@ def board_bye(payload: dict[str, object], event: str) -> None:
     env["TRUFFLEPIG_SESSION"] = session
     env["TRUFFLEPIG_AGENT_HOOK"] = "1"
     try:
-        subprocess.run([executable, "board", "bye"], capture_output=True,
-                       text=True, timeout=BYE_TIMEOUT, check=False, env=env)
+        reply = subprocess.run([executable, "--client", "claude", "board", "bye"],
+                               capture_output=True, timeout=BYE_TIMEOUT, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        return
+    if reply.returncode:
+        return
     try:
         from trufflepig_board_notices import forget_board_session
         forget_board_session(actor=f"claude/{session}", state_dir=state_directory(), owner=owner)
@@ -317,16 +286,12 @@ def board_bye(payload: dict[str, object], event: str) -> None:
 
 
 def should_send_bye(actor: str, *, owner: str | None = None) -> bool:
-    """Whether this exiting process owns the marked Board session.
-
-    Most subagents never touch the Board, and a second Claude process attaching to
-    a live session must not end that live process's claims. Unreadable marker state
-    fails open: the router answers a bye with nothing to end without writing."""
+    """Skip automatic bye if the exiting process cannot verify session ownership."""
     try:
         from trufflepig_board_notices import should_bye_board_session
         return should_bye_board_session(actor=actor, state_dir=state_directory(), owner=owner)
     except (ImportError, OSError):
-        return True
+        return False
 
 
 def main() -> int:

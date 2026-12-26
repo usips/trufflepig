@@ -1,5 +1,6 @@
 """Steering advice: subagent brief checks, trufflepig call shapes, and tip markers."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import time
@@ -36,7 +37,8 @@ class BriefTests(unittest.TestCase):
     def test_grep_instructions_in_briefs(self):
         for brief, phrase in BRIEFS:
             with self.subTest(brief=brief):
-                self.assertEqual(advice.grep_brief(brief), phrase)
+                found = advice.grep_brief(brief)
+                self.assertEqual(found[0] if found else None, phrase)
 
 
 class CallShapeTests(unittest.TestCase):
@@ -70,27 +72,48 @@ class TipMarkerTests(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.markers = Path(scratch.name) / "trufflepig/steer-nudge"
 
-    def test_first_tip_is_claimed_once_per_agent_and_class(self):
-        self.assertTrue(policy.first_tip("s:a:/repo", "definition"))
-        self.assertFalse(policy.first_tip("s:a:/repo", "definition"))
-        self.assertTrue(policy.first_tip("s:a:/repo", "read"))
-        self.assertTrue(policy.first_tip("s:b:/repo", "definition"))
+        self.actor = ("claude", "private-session", "private-worker")
+        self.root = Path("/private/repo")
+        self.need = "trufflepig-agent search 'sym:private_target file:src/'"
 
-    def test_markers_older_than_a_day_are_pruned(self):
-        self.markers.mkdir(parents=True)
-        stale, fresh = self.markers / "old-definition", self.markers / "new-definition"
-        stale.touch()
-        fresh.touch()
-        two_days_ago = time.time() - 2 * policy.TIP_MARKER_SECONDS
-        os.utime(stale, (two_days_ago, two_days_ago))
-        self.assertTrue(policy.first_tip("s:a:/repo", "definition"))
-        self.assertFalse(stale.exists())
-        self.assertTrue(fresh.exists())
-        # Pruning runs at most once a day.
-        stale.touch()
-        os.utime(stale, (two_days_ago, two_days_ago))
-        self.assertTrue(policy.first_tip("s:a:/repo", "read"))
-        self.assertTrue(stale.exists())
+    def test_check_does_not_consume_a_tip_and_claim_is_atomic(self):
+        self.assertTrue(policy.first_tip(self.actor, self.root, self.need, claim=False))
+        self.assertFalse(self.markers.exists())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            claims = list(pool.map(lambda _: policy.first_tip(self.actor, self.root, self.need), range(8)))
+        self.assertEqual(sum(claims), 1)
+        self.assertFalse(policy.first_tip(self.actor, self.root, self.need, claim=False))
+        self.assertTrue(policy.first_tip(self.actor, self.root / ".worktrees/a", self.need))
+        for actor in (("muse", *self.actor[1:]), ("claude", "other", self.actor[2]), (*self.actor[:2], "")):
+            self.assertTrue(policy.first_tip(actor, self.root, self.need))
+
+    def test_expiry_does_not_depend_on_an_unrelated_write(self):
+        with mock.patch.object(time, "time", return_value=100):
+            self.assertTrue(policy.first_tip(self.actor, self.root, self.need))
+        with mock.patch.object(time, "time", return_value=100 + policy.TIP_MARKER_SECONDS):
+            self.assertTrue(policy.first_tip(self.actor, self.root, self.need))
+
+    def test_churn_has_a_fixed_private_storage_bound(self):
+        with mock.patch.object(policy, "TIP_BUCKETS", 1), mock.patch.object(policy, "TIPS_PER_BUCKET", 2):
+            for index in range(8):
+                self.assertTrue(policy.first_tip(self.actor, self.root, self.need + str(index)))
+            marker, = self.markers.iterdir()
+            self.assertEqual(marker.stat().st_mode & 0o077, 0)
+            self.assertNotIn("private", marker.name)
+            lines = marker.read_text().splitlines()
+            self.assertEqual(len(lines), 2)
+            for line in lines:
+                self.assertRegex(line, r"^\d+ [a-f0-9]{64}$")
+            self.assertFalse(policy.first_tip(self.actor, self.root, self.need + "6"))
+            self.assertTrue(policy.first_tip(self.actor, self.root, self.need + "5"))
+
+    def test_anonymous_or_unavailable_state_does_not_hide_new_advice(self):
+        for _ in range(2):
+            self.assertTrue(policy.first_tip(("claude", "", ""), self.root, self.need))
+        self.assertFalse(self.markers.exists())
+        self.markers.parent.mkdir(parents=True)
+        self.markers.touch()
+        self.assertTrue(policy.first_tip(self.actor, self.root, self.need))
 
 
 if __name__ == "__main__":

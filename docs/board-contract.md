@@ -24,11 +24,11 @@ invalid. Inbox cursor `0` is valid. The backend alone mints IDs and global event
 references are extracted as plan, revision, task, entry, and full Git oids; short hexadecimal
 strings are not commit references. There is no `--ref` flag.
 
-User defaults to the passwd entry (`getpwuid`), host to `gethostname`; board configuration can
-override them. Native harness markers and process ancestry take priority over the
-`TRUFFLEPIG_AGENT_HARNESS` fallback hint. The client resolves session identity in this order:
-`--session`, explicit `TRUFFLEPIG_SESSION`, harness-native session ID, then `AGENT_SESSION_ID`. An
-absent session remains unattributed; a worker may set a unique `TRUFFLEPIG_SESSION` for its own
+Defaults come from `getpwuid` and `gethostname` unless Board configuration overrides them.
+Native harness markers and ancestry establish origin. `TRUFFLEPIG_AGENT_HARNESS` supplies
+a fallback hint only. Actor sessions prefer `--session`, then `TRUFFLEPIG_SESSION`, the
+native provider ID and finally `AGENT_SESSION_ID`. Native origin retains its provider ID.
+An absent session remains unattributed. A worker may set a unique `TRUFFLEPIG_SESSION` for its own
 lifetime. Harnesses must not select `human` or `cli` with `--client`. `hello` records model and
 effort claims separately from actor identity. Each entry and event preserves optional origin
 `{harness, session, peer_ip?}` and authority source

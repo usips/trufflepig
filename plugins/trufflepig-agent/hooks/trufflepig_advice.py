@@ -1,13 +1,15 @@
 """Advice beyond search translation: `trufflepig-agent` calls whose footer a pipe or
 chain hides, and subagent briefs that tell the subagent to grep code.
 
-Both are pure functions of the text; `steer-search.py` decides delivery and cadence.
+`steer-search.py` decides delivery and cadence.
 """
 from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 
+import trufflepig_classify as classifier
 from trufflepig_shell import segments, strip_prefix
 
 # Directory changes before the call keep its output and exit status intact.
@@ -45,9 +47,7 @@ def call_shape(command: str) -> str | None:
     return "chained" if others or len(calls) > 1 else None
 
 
-def call_shape_tip(shape: str, full: bool) -> str:
-    if not full:
-        return "trufflepig: run `trufflepig-agent` as its own Bash call; pipes and chains hide its footer."
+def call_shape_tip(shape: str) -> str:
     if shape == "piped":
         return ("trufflepig: piping `trufflepig-agent` output (`| head`, `| grep`, `2>&1 | ...`) drops its "
                 "coverage and `next:` footer and hides its exit status. Run it as its own Bash call; "
@@ -59,7 +59,7 @@ def call_shape_tip(shape: str, full: bool) -> str:
             "separators; its exit status and footer are the result. `cd DIR && trufflepig-agent ...` is fine.")
 
 
-def grep_brief(prompt: str) -> str | None:
+def grep_brief(prompt: str) -> tuple[str, str] | None:
     """The phrase in a subagent brief that tells it to grep code, if any. Quoted or
     backticked mentions, a negation earlier in the same sentence ("never use grep"),
     and searches of logs or command output later in it do not count."""
@@ -70,13 +70,45 @@ def grep_brief(prompt: str) -> str | None:
         stop = following.start() if following else len(text)
         if NEGATION.search(text, start, match.start()) or LOG_TARGET.search(prompt, match.end(), stop):
             continue
-        return match.group(0).strip("` ")
+        return match.group(0).strip("` "), prompt[match.end():stop].strip()
     return None
 
 
-def grep_brief_tip(phrase: str, member: str, full: bool) -> str:
-    if not full:
-        return f"trufflepig: this brief says `{phrase}`; ask subagents for `trufflepig-agent` searches instead."
-    return (f"trufflepig: this subagent brief says `{phrase}`. {member} is indexed by trufflepig, and an "
-            "explicit grep instruction in a brief tends to outweigh general search guidance. In future briefs ask for `trufflepig-agent` (`search 'sym:X'`, `show 'sym:X'`, `refs X`, "
-            "`search 'few words'`) for code, and keep grep for logs and command output.")
+LOOKUP_LINE = re.compile(r"^Trufflepig lookup: ([^\n]+)$", re.M)
+LOOKUP_TARGET = re.compile(
+    r"(?:-[rRn]+\s+)?(?P<quote>[`'\"]?)(?:(?P<keyword>fn|struct|enum|trait|function|class|def)\s+)?"
+    r"(?P<name>[a-zA-Z_][\w/-]{0,127})(?P=quote)"
+    r"(?:\s+(?:(?:in|across)\s+)?(?P<path>[\w./+-]{1,256}))?")
+
+
+def brief_lookup(target: str, cwd: Path, root: Path) -> str | None:
+    """Build a single lookup from an unambiguous target. Never interpolate free-form prompt text."""
+    match = LOOKUP_TARGET.fullmatch(target.removesuffix("."))
+    if not match:
+        return None
+    keyword, name, path = match.group("keyword", "name", "path")
+    if name in ("to", "for", "the", "code", "repo", "across", "in"):
+        return None
+    scope = ""
+    if path:
+        if path.startswith("/") or ".." in path.split("/") or classifier.NON_CODE_PATH.search(path):
+            return None
+        prefix = classifier.relative_prefix(path, cwd, root)
+        if prefix is None or not re.fullmatch(r"[\w./+-]*", prefix):
+            return None
+        if prefix:
+            scope = " file:" + classifier.encode_path(prefix)
+    structural = (keyword and keyword != "def" and classifier.IDENTIFIER.fullmatch(name)
+                  and not classifier.DOCS_PATH.search(path or "")
+                  and classifier.extensions([path or ""], [], []) <= classifier.STRUCTURED)
+    literal = f"{keyword} {name}" if keyword else name
+    query = "sym:" + name if structural else "re:" + literal
+    return f"trufflepig-agent search '{query}{scope}'"
+
+
+def grep_brief_tip(phrase: str, member: str, lookup: str | None) -> str:
+    suggestion = (f"Include `{lookup}` as the worker's first lookup." if lookup else
+                  "Give the worker a lookup for the actual target. Use `sym:` for a known definition, "
+                  "`re:` for text and `file:` only for known paths.")
+    return (f"This subagent brief says `{phrase}`. {member} is indexed by trufflepig. "
+            f"{suggestion} Native readers can open hits.")

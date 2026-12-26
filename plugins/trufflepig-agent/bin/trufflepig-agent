@@ -15,32 +15,43 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
+from uuid import uuid4
 
-from trufflepig_runtime import client_environment, fallback_root, steering_mode
-from trufflepig_audit_response import coverage_summary, parse_lines_response, split_lanes
-from trufflepig_board_audit import BOARD_VERBS, FEEDBACK_REPORT_KINDS, PRIVATE_OPTIONS, audit_arguments, audit_options, error_prefix, recent_calls
-from trufflepig_board_notices import (claim_pending_notices, claude_process_owner,
-                                     forget_board_session, pending_after, pending_metadata,
-                                     pending_reply_from_json, remember_board_session,
-                                     should_poll_pending)
+from trufflepig_runtime import (AuditActor, antigravity_session, audit_stem, board_notice_state_dir,
+                                client_environment, fallback_root, steering_mode)
+from trufflepig_audit_response import (coverage_summary, first_read_error, incomplete_coverage,
+                                      parse_lines_response, split_lanes)
+from trufflepig_board_audit import (BOARD_VERBS, FEEDBACK_REPORT_KINDS, PRIVATE_OPTIONS,
+                                    audit_arguments, audit_options, board_error_reason, error_prefix,
+                                    private_error_prefix, recent_calls)
+from trufflepig_board_notices import (claude_process_owner, deliver_pending, forget_board_session,
+                                     pending_metadata, remember_board_session)
 
 SLOW_SECONDS = 3.0
 RECENT_LIMIT = 8
 PENDING_LIMIT = 8
 PENDING_TIMEOUT_SECONDS = 2.5
-# Below the hook's own 2.5 s limit, so a slow poll is audited instead of killed unseen.
+# Leave time to audit a timeout before the detached helper reaches its own deadline.
 HOOK_PENDING_TIMEOUT_SECONDS = 2.0
 TRUFFLEPIG = os.environ.get("TRUFFLEPIG_BINARY", "trufflepig")
 FLAGS_WITH_VALUES = {
     "--root", "--workspace", "--member", "--cache", "-b", "--budget", "-n",
-    "--limit", "--history-cache", "--target", "--side", "--ignore-revs-file",
+    "--limit", "--history-cache", "--resolved-history-cache", "--target", "--side",
+    "--ignore-revs-file", "--listen", "--board-payload",
     "--diagnostics", "--session", "--client", "--format",
     "--body", "--plan", "--to", "--supersedes", "--scope", "--section",
     "--for", "--project", "--after", "--through", "--worker", "--role", "--model", "--effort",
     "--files", "--head", "--step", "--tests", "--gate", "--eta", "--verdict",
     "--agent-model", "--agent-effort", "--recent-calls", "--board-text", "--board",
 }
-HARNESS_LABEL = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
+HARNESS_LABEL = re.compile(r"[a-z0-9_-]{1,256}\Z")
+DISPLAY_FLAGS = {"--help", "-h", "--version", "-V"}
+GLOBAL_SWITCHES = DISPLAY_FLAGS | {
+    "--json", "--no-cache", "--no-workspace", "--no-daemon", "--implicit-root", "--raw",
+    "--wait", "--uncommitted", "--sem", "--no-sem", "--rerank", "--no-rerank",
+}
+PREFIX_OPTIONS = FLAGS_WITH_VALUES | GLOBAL_SWITCHES
 # Board subverbs the lifecycle hooks run; audited as "hook:VERB" so agent recent-call lists skip them.
 HOOK_BOARD_VERBS = {"pending", "bye"}
 # Successful subverbs that make this session a Board actor: it polls notices, and a
@@ -60,6 +71,8 @@ def log_dir() -> Path:
 def native_markers() -> list[str]:
     """Harnesses whose native environment markers are present, in priority order."""
     marked = []
+    if os.environ.get("ANTIGRAVITY_AGENT") == "1" or antigravity_session():
+        marked.append("antigravity")
     if os.environ.get("GEMINI_CLI") == "1":
         marked.append("gemini")
     if os.environ.get("GROK_SESSION_ID"):
@@ -84,6 +97,8 @@ def native_markers() -> list[str]:
 
 
 def harness_for_process(comm: str) -> str | None:
+    if comm == "agy":
+        return "antigravity"
     if comm == "minimax-code":
         return "minimax"
     lowered = comm.lower()
@@ -125,28 +140,15 @@ def ancestor_comms() -> list[str]:
 
 
 def detect_native_harness() -> str | None:
-    """Match Rust: nearest marked or mcode ancestor, then marker or process order."""
+    """Match Rust: nearest marked or native launcher ancestor, then marker or process order."""
     marked = native_markers()
     ancestors = [harness for harness in map(harness_for_process, ancestor_comms()) if harness]
     if not marked:
         return ancestors[0] if ancestors else None
     for harness in ancestors:
-        if harness == "minimax" or harness in marked:
+        if harness in {"minimax", "antigravity"} or harness in marked:
             return harness
     return marked[0]
-
-
-def detect_harness(explicit_client: str | None = None) -> str:
-    """Resolve observed identity before wrapper hints and user client claims."""
-    native = detect_native_harness()
-    if native:
-        return native
-    hint = os.environ.get("TRUFFLEPIG_AGENT_HARNESS", "")
-    if HARNESS_LABEL.fullmatch(hint):
-        return hint
-    if isinstance(explicit_client, str) and HARNESS_LABEL.fullmatch(explicit_client):
-        return explicit_client
-    return "cli"
 
 
 def cwd_key(cwd: str) -> str:
@@ -154,10 +156,24 @@ def cwd_key(cwd: str) -> str:
     return hashlib.sha256(cwd.encode()).hexdigest()[:12]
 
 
-def resolve_session(harness: str) -> str | None:
-    explicit = os.environ.get("TRUFFLEPIG_SESSION")
-    if explicit:
-        return explicit
+def search_project(cwd: str, values: dict[str, str]) -> str:
+    """Capture the checkout now. A short-lived worktree may be gone at report time."""
+    if "--root" in values:
+        return cwd_key(os.path.normpath(os.path.join(cwd, values["--root"])))
+    start = Path(cwd)
+    home = Path.home()
+    for directory in (start, *start.parents):
+        if directory != start and (directory == home or directory in home.parents):
+            break
+        git = directory / ".git"
+        if git.is_file() or (git / "HEAD").is_file():
+            return cwd_key(str(directory))
+    return cwd_key(cwd)
+
+
+def native_session(harness: str) -> str | None:
+    if harness == "antigravity" and (conversation := antigravity_session()):
+        return conversation
     # Gemini's shell does not export its hook-only session ID; use it only when
     # an integration supplies it to this process.
     keys = {
@@ -170,17 +186,18 @@ def resolve_session(harness: str) -> str | None:
         "kimi": ("KIMI_SESSION_ID",),
         "muse": ("MUSE_SESSION_ID",),
     }
-    for key in (*keys.get(harness, ()), "AGENT_SESSION_ID"):
+    for key in keys.get(harness, ()):
         if os.environ.get(key):
             return os.environ[key]
     return None
 
 
-def split_args(argv: list[str]) -> tuple[list[str], str, list[str], dict[str, str]]:
-    """Return (options, verb, words, option values) without altering argv."""
+def split_args(argv: list[str]) -> tuple[list[str], str, list[str], dict[str, str], bool]:
+    """Keep the execution verb even when ambiguous private arguments require redaction."""
     options: list[str] = []
     values: dict[str, str] = {}
     words: list[str] = []
+    ambiguous_prefix = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -188,6 +205,9 @@ def split_args(argv: list[str]) -> tuple[list[str], str, list[str], dict[str, st
             words.extend(argv[index + 1:])
             break
         if arg.startswith("-") and len(arg) > 1:
+            if not words and arg.partition("=")[0] not in PREFIX_OPTIONS:
+                if not re.fullmatch(r"-[bn]=?\d+", arg):
+                    ambiguous_prefix = True
             if "=" in arg and arg.startswith("--"):
                 name, value = arg.split("=", 1)
                 values[name] = value
@@ -208,9 +228,15 @@ def split_args(argv: list[str]) -> tuple[list[str], str, list[str], dict[str, st
             continue
         words.append(arg)
         index += 1
-    # Unknown first words are recorded verbatim so usage errors stay visible.
     verb = words[0] if words else "status"
-    return options, verb, words, values
+    has_private_data = not PRIVATE_OPTIONS.isdisjoint(values) or any(
+        arg != "--files" and arg.partition("=")[0] in PRIVATE_OPTIONS for arg in argv)
+    if not BOARD_VERBS.isdisjoint(argv):
+        # An unrecognized leading option can shift the apparent verb. Accept
+        # "search board" with ordinary flags, never an ambiguous Board body.
+        has_private_data |= (ambiguous_prefix or verb not in {"search", "show", "map", "refs"}
+                             or not any(word in BOARD_VERBS for word in words[1:]))
+    return options, verb, words, values, verb not in BOARD_VERBS and has_private_data
 
 
 def recent_fingerprints(path: Path) -> list[str]:
@@ -220,19 +246,13 @@ def recent_fingerprints(path: Path) -> list[str]:
         return []
 
 
-def board_notice_state_dir(harness: str) -> Path:
-    """Use the same Claude state directory as Claude's PostToolUse hooks."""
-    suffix = "claude-notices" if harness == "claude" else "board-notices"
-    return state_dir() / suffix
-
-
-def delivers_pending_notices(harness: str, values: dict[str, str]) -> bool:
+def delivers_pending_notices(caller: Caller, values: dict[str, str]) -> bool:
     """Only an explicit session may poll notices as a Claude actor.
 
     Claude subagent shells inherit the parent's session, and PostToolUse hooks own
     Claude delivery; an inherited session must not claim the parent's notices.
     """
-    if harness != "claude":
+    if "claude" not in (caller.client, caller.harness):
         return True
     return bool(os.environ.get("TRUFFLEPIG_SESSION")) or "--session" in values
 
@@ -240,9 +260,7 @@ def delivers_pending_notices(harness: str, values: dict[str, str]) -> bool:
 def successful_output(stdout: bytes, stderr: bytes, exit_code: int,
                       argv: list[str], verb: str, words: list[str]) -> dict | None:
     """Return a successful object response, or None for errors/help/text output."""
-    if exit_code != 0 or "--help" in argv or "-h" in argv:
-        return None
-    if "--version" in argv or words[:1] == ["help"]:
+    if exit_code != 0 or words[:1] == ["help"]:
         return None
     wants_json = "--json" in argv or any(
         arg == "--format=json" or
@@ -284,39 +302,11 @@ def track_board_session(harness: str, session: str | None, verb: str,
     state = board_notice_state_dir(harness)
     owner = claude_process_owner() if harness == "claude" else None
     if subverb == "bye":
-        forget_board_session(actor=actor, state_dir=state, owner=owner if hook_call else None)
+        # A lifecycle hook retires its own marker once its wrapper has returned.
+        if not hook_call:
+            forget_board_session(actor=actor, state_dir=state)
     else:
         remember_board_session(actor=actor, state_dir=state, owner=owner)
-
-
-def poll_board_notices(harness: str, session: str,
-                       explicit_session: str | None = None) -> tuple[dict, list[dict]] | None:
-    """Make one bounded Pending request and reserve newly addressed notices."""
-    actor = f"{harness}/{session}"
-    state = board_notice_state_dir(harness)
-    try:
-        if not should_poll_pending(actor=actor, state_dir=state):
-            return None
-        after = pending_after(actor, state)
-        command = [TRUFFLEPIG, "--json", "--client", harness,
-                   "--limit", str(PENDING_LIMIT)]
-        if explicit_session is not None:
-            command.extend(["--session", explicit_session])
-        command.extend(["board", "pending"])
-        if after is not None:
-            command.append(str(after))
-        result = subprocess.run(command, capture_output=True, check=False,
-                                 env=client_environment(), timeout=PENDING_TIMEOUT_SECONDS)
-        if result.returncode != 0:
-            return None
-        response = json.loads(result.stdout)
-        pending = pending_reply_from_json(response)
-        if pending is None:
-            return None
-        notices = claim_pending_notices(actor=actor, pending=pending, state_dir=state)
-        return (pending, notices) if notices else None
-    except (OSError, ValueError, UnicodeDecodeError, subprocess.TimeoutExpired):
-        return None
 
 
 def append_pending_output(stdout: bytes, parsed: dict,
@@ -341,10 +331,25 @@ def append_pending_output(stdout: bytes, parsed: dict,
     return stdout + (b"" if not stdout or stdout.endswith(b"\n") else b"\n") + footer
 
 
-def main() -> int:
-    argv = sys.argv[1:]
-    cwd = os.getcwd()
-    options, verb, words, values = split_args(argv)
+class Caller(NamedTuple):
+    harness: str
+    origin: str | None
+    identity_source: str
+    claimed_client: str | None
+    session: str | None
+    origin_session: str | None
+
+    @property
+    def client(self) -> str:
+        """The effective Board client can differ from the observed harness."""
+        return self.claimed_client or self.harness
+
+    def actor(self) -> AuditActor:
+        return AuditActor(self.harness, self.session, self.identity_source, self.origin,
+                          self.origin_session, self.client)
+
+
+def resolve_caller(values: dict[str, str]) -> Caller:
     native_harness = detect_native_harness()
     claimed_client_arg = values.get("--client")
     claimed_client = (claimed_client_arg if isinstance(claimed_client_arg, str)
@@ -358,34 +363,21 @@ def main() -> int:
         harness, identity_source = claimed_client, "client_claim"
     else:
         harness, identity_source = "cli", "cli"
-    session = (values["--session"] if "--session" in values
-               else resolve_session(harness))
-    private_audit = verb in BOARD_VERBS or bool(PRIVATE_OPTIONS & values.keys())
-    injected: list[str] = []
-    if "--json" not in options and "--format" not in values:
-        injected.extend(["--format", "lines"])
-    if "--client" not in values:
-        injected.extend(["--client", harness])
-    if "--diagnostics" not in values:
-        injected.extend(["--diagnostics", os.environ.get("TRUFFLEPIG_AGENT_DIAGNOSTICS", "detailed")])
-    runtime = fallback_root()
-    if verb in BOARD_VERBS:
-        for flag, key in (("--agent-model", "TRUFFLEPIG_AGENT_MODEL"),
-                          ("--agent-effort", "TRUFFLEPIG_AGENT_EFFORT")):
-            if flag not in values and os.environ.get(key):
-                injected.extend([flag, os.environ[key]])
-    feedback_report = verb == "feedback" and len(words) > 1 and words[1] in FEEDBACK_REPORT_KINDS
-    if feedback_report and session and "--recent-calls" not in values:
-        injected.extend(["--recent-calls", recent_calls([log_dir(), runtime / "agent-audit"], harness, session)])
-    command = [TRUFFLEPIG, *injected, *argv]
-    environment = client_environment()
-    environment["TRUFFLEPIG_AUDIT_LANES"] = "1"
-    if feedback_report:
-        environment["TRUFFLEPIG_AGENT_STEER"] = steering_mode(harness)
+    provider = native_session(harness) if identity_source in {"observed", "wrapper_hint"} else None
+    session = values.get("--session", os.environ.get("TRUFFLEPIG_SESSION") or provider
+                         or os.environ.get("AGENT_SESSION_ID") or None)
+    return Caller(harness, native_harness, identity_source, claimed_client, session,
+                  provider if native_harness else None)
 
-    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
-                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
-    timeout = HOOK_PENDING_TIMEOUT_SECONDS if hook_call and words[1] == "pending" else None
+
+class CommandReply(NamedTuple):
+    stdout: bytes
+    stderr: bytes
+    exit_code: int
+    elapsed: float
+
+
+def invoke(command: list[str], environment: dict[str, str], timeout: float | None) -> CommandReply:
     started = time.monotonic()
     try:
         completed = subprocess.run(command, capture_output=True, check=False, env=environment,
@@ -400,65 +392,71 @@ def main() -> int:
         exit_code = 124
         stdout = b""
         stderr = f"timed_out: no notice answer within {timeout} s\n".encode()
-    elapsed = time.monotonic() - started
-    lanes: dict = {}
-    if verb in ("search", "refs", "map", "more"):
-        stdout, lanes = split_lanes(stdout)
-    track_board_session(harness, session, verb, words, exit_code, hook_call=hook_call)
+    return CommandReply(stdout, stderr, exit_code, time.monotonic() - started)
 
-    response: dict = {}
+
+def deliver_output(caller: Caller, reply: CommandReply, parsed: dict | None) -> int | None:
+    """Acknowledge a queued notice only after its containing response has flushed."""
+    def emit(pending: dict, notices: list[dict]) -> bool:
+        output = append_pending_output(reply.stdout, parsed, pending, notices)
+        if output == reply.stdout:
+            return False
+        sys.stdout.buffer.write(output)
+        sys.stdout.buffer.flush()
+        return True
+
+    delivered = False
+    notice_ms = None
+    if parsed is not None and "board_pending" not in parsed and caller.session:
+        started = time.monotonic()
+        command = [sys.executable, __file__, "--json", "--client", caller.client,
+                   "--limit", str(PENDING_LIMIT), "--budget", "100000", "board", "pending"]
+        delivered = deliver_pending(
+            actor=f"{caller.client}/{caller.session}",
+            state_dir=board_notice_state_dir(caller.client), command=command,
+            env={**os.environ, "TRUFFLEPIG_AGENT_HOOK": "1"},
+            timeout=PENDING_TIMEOUT_SECONDS, emit=emit)
+        notice_ms = int((time.monotonic() - started) * 1000)
+    if not delivered:
+        sys.stdout.buffer.write(reply.stdout)
+        sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(reply.stderr)
+    sys.stderr.buffer.flush()
+    return notice_ms
+
+
+def parse_response(stdout: bytes, verb: str) -> dict:
     if stdout.lstrip().startswith(b"{"):
         try:
-            first_line = stdout.split(b"\n", 1)[0]
-            parsed = json.loads(first_line) if first_line.strip() else {}
-            response = parsed if isinstance(parsed, dict) else {}
+            parsed = json.loads(stdout.partition(b"\n")[0])
+            return parsed if isinstance(parsed, dict) else {}
         except (ValueError, UnicodeDecodeError):
-            response = {}
-    elif stdout.strip():
-        response = parse_lines_response(stdout)
+            return {}
+    if stdout.strip() and verb not in BOARD_VERBS:
+        return parse_lines_response(stdout)
+    return {}
 
-    visible_stdout = stdout
-    is_pending_query = verb == "board" and len(words) > 1 and words[1] == "pending"
-    audit_verb = f"hook:{words[1]}" if hook_call else verb
-    parsed_success = successful_output(stdout, stderr, exit_code, argv, verb, words)
-    notice_ms = None
-    if (session and parsed_success is not None and not is_pending_query and not hook_call
-            and delivers_pending_notices(harness, values)
-            and "board_pending" not in parsed_success):
-        polling = time.monotonic()
-        pending_result = poll_board_notices(harness, session, values.get("--session"))
-        notice_ms = int((time.monotonic() - polling) * 1000)
-        if pending_result is not None:
-            pending, notices = pending_result
-            visible_stdout = append_pending_output(stdout, parsed_success, pending, notices)
 
-    sys.stdout.buffer.write(visible_stdout)
-    sys.stdout.buffer.flush()
-    sys.stderr.buffer.write(stderr)
-    sys.stderr.buffer.flush()
-
+def audit_record(caller: Caller, reply: CommandReply, audit_verb: str, words: list[str],
+                 values: dict[str, str], lanes: dict) -> dict:
+    stdout, stderr, exit_code, elapsed = reply
+    verb = "private" if audit_verb == "private" else words[0] if words else "status"
+    response = parse_response(stdout, verb)
+    private_audit = verb in BOARD_VERBS or verb == "private"
     hits = response.get("hits")
     hit_count = len(hits) if isinstance(hits, list) else None
     status = response.get("status") or ("ok" if exit_code == 0 else "error")
     error_text = ""
     if isinstance(response.get("error"), str):
         error_text = response["error"]
+    if verb == "show" and exit_code and not error_text:
+        error_text = first_read_error(response)
     stderr_head = stderr.decode("utf-8", "replace").strip()[:300]
     if exit_code != 0 and not error_text:
         error_text = stderr_head  # lines output reports a failure on stderr only
-    coverage = coverage_summary(response, lanes)
-
-    fingerprint = hashlib.blake2s(" ".join([verb, *words[1:]]).encode(), digest_size=8).hexdigest()
-    # Unattributed calls share one per-directory file, which still unlocks `block` steering.
-    recent_name = f"{cwd_key(cwd)}-{session or 'unattributed'}"
-    recent_path = state_dir() / "agent-recent" / harness / recent_name
-    audit_fallback = runtime / "agent-audit"
-    recent_fallback = runtime / "agent-recent" / harness / recent_name
-    try:
-        recent = recent_path.read_text().split()[-RECENT_LIMIT:]
-    except OSError:
-        recent = recent_fingerprints(recent_fallback)
-    repeat_count = recent.count(fingerprint)
+    if private_audit:
+        status = "ok" if exit_code == 0 else "error"
+    coverage = {} if private_audit else coverage_summary(response, lanes)
 
     signals: list[str] = []
     lowered = (error_text + " " + stderr_head).lower()
@@ -468,6 +466,9 @@ def main() -> int:
     if (verb in ("search", "refs", "map") and hit_count == 0 and exit_code == 0
             or verb == "show" and "no_definition" in lowered):
         signals.append("no_hits")
+        if verb == "search" and (response.get("absence") == "not_proven"
+                                 or response.get("truncated") or incomplete_coverage(coverage)):
+            signals.append("incomplete_miss")
     if response.get("truncated") is True:
         signals.append("truncated")
     if "budget" in lowered:
@@ -480,39 +481,59 @@ def main() -> int:
         signals.append("semantic_degraded")
     if any(m.get("rerank_status") == "unavailable" for m in coverage.values()):
         signals.append("rerank_unavailable")
-    if notice_ms is not None and notice_ms >= PENDING_TIMEOUT_SECONDS * 1000:
+    if audit_verb == "hook:pending" and exit_code == 124:
         signals.append("notice_timeout")
     if elapsed > SLOW_SECONDS:
         signals.append("slow")
-    if repeat_count >= 1 and verb in ("search", "refs", "map"):
-        signals.append("repeat_query")
 
-    record = {
+    return {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "ts_ns": time.time_ns(),
-        "harness": harness,
-        "origin_harness": harness,
-        "identity_source": identity_source,
-        "claimed_client": claimed_client,
-        "session": session,
-        "cwd": cwd,
+        "harness": caller.harness,
+        "origin_harness": caller.origin,
+        "origin_session": caller.origin_session,
+        "identity_source": caller.identity_source,
+        "claimed_client": caller.claimed_client,
+        "session": caller.session,
+        "cwd": os.getcwd(),
         "verb": audit_verb,
         "args": audit_arguments(verb, words[1:]),
         "options": audit_options(verb, values),
         "exit_code": exit_code,
         "elapsed_ms": int(elapsed * 1000),
-        "notice_ms": notice_ms,
+        "error_reason": (board_error_reason(response.get("error"), stderr_head)
+                         if private_audit and exit_code else None),
         "status": status,
-        "error": error_prefix(error_text) if private_audit else error_text[:300],
-        "stderr": error_prefix(stderr_head) if private_audit else stderr_head,
+        "error": private_error_prefix(error_text) if private_audit else error_text[:300],
+        "stderr": private_error_prefix(stderr_head) if private_audit else stderr_head,
         "hits": hit_count,
-        "truncated": response.get("truncated"),
+        "truncated": response.get("truncated") is True if private_audit else response.get("truncated"),
         "has_next": bool(response.get("next")),
         "stdout_bytes": len(stdout),
         "coverage": coverage,
-        "repeat_count": repeat_count,
         "signals": signals,
     }
+
+
+def save_record(record: dict, runtime: Path, caller: Caller, verb: str, hook_call: bool) -> None:
+    harness = audit_stem(caller.harness)
+    cwd = record["cwd"]
+    fingerprint = hashlib.blake2s(" ".join([verb, *record["args"]]).encode(), digest_size=8).hexdigest()
+    # Unattributed calls share one per-directory file, which still unlocks `block` steering.
+    recent_name = f"{cwd_key(cwd)}-{caller.actor().recent_key()}"
+    recent_path = state_dir() / "agent-recent" / harness / recent_name
+    audit_fallback = runtime / "agent-audit"
+    recent_fallback = runtime / "agent-recent" / harness / recent_name
+    try:
+        recent = recent_path.read_text().split()[-RECENT_LIMIT:]
+    except OSError:
+        recent = recent_fingerprints(recent_fallback)
+    repeat_count = recent.count(fingerprint)
+
+    record["repeat_count"] = repeat_count
+    if repeat_count and verb in ("search", "refs", "map"):
+        record["signals"].append("repeat_query")
+
     def append_audit(log_target: Path) -> None:
         log_target.mkdir(parents=True, exist_ok=True)
         with (log_target / f"{harness}.jsonl").open("a", encoding="utf-8") as handle:
@@ -534,10 +555,67 @@ def main() -> int:
                 return fallback_error
 
     audit_error = with_fallback(append_audit, log_dir(), audit_fallback)
-    with_fallback(write_recent, recent_path, recent_fallback)
+    if not hook_call:
+        with_fallback(write_recent, recent_path, recent_fallback)
     if audit_error is not None:
         sys.stderr.write(f"trufflepig-agent: audit log unavailable: {audit_error}\n")
-    return exit_code
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    start = time.monotonic()
+    options, verb, words, values, redact = split_args(argv)
+    caller = resolve_caller(values)
+    harness, session = caller.harness, caller.session
+    injected: list[str] = []
+    if "--json" not in options and "--format" not in values:
+        injected.extend(["--format", "lines"])
+    if "--client" not in values:
+        injected.extend(["--client", harness])
+    if "--diagnostics" not in values:
+        injected.extend(["--diagnostics", os.environ.get("TRUFFLEPIG_AGENT_DIAGNOSTICS", "detailed")])
+    runtime = fallback_root()
+    if verb in BOARD_VERBS:
+        for flag, key in (("--agent-model", "TRUFFLEPIG_AGENT_MODEL"),
+                          ("--agent-effort", "TRUFFLEPIG_AGENT_EFFORT")):
+            if flag not in values and os.environ.get(key):
+                injected.extend([flag, os.environ[key]])
+    feedback_report = verb == "feedback" and len(words) > 1 and words[1] in FEEDBACK_REPORT_KINDS
+    if feedback_report and session and "--recent-calls" not in values:
+        injected.extend(["--recent-calls", recent_calls([log_dir(), runtime / "agent-audit"], caller.actor())])
+    command = [TRUFFLEPIG, *injected, *argv]
+    environment = client_environment()
+    environment["TRUFFLEPIG_AUDIT_LANES"] = "1"
+    request_id = str(uuid4())
+    environment["TRUFFLEPIG_REQUEST_ID"] = request_id
+    if feedback_report:
+        environment["TRUFFLEPIG_AGENT_STEER"] = steering_mode(harness)
+
+    hook_call = (os.environ.get("TRUFFLEPIG_AGENT_HOOK") == "1" and verb == "board"
+                 and len(words) > 1 and words[1] in HOOK_BOARD_VERBS)
+    timeout = HOOK_PENDING_TIMEOUT_SECONDS if hook_call and words[1] == "pending" else None
+    reply = invoke(command, environment, timeout)
+    if verb in ("search", "refs", "map", "more"):
+        stdout, lanes = split_lanes(reply.stdout)
+        reply = reply._replace(stdout=stdout)
+    else:
+        lanes = {}
+    display = not DISPLAY_FLAGS.isdisjoint(options)
+    if not display:
+        track_board_session(caller.client, session, verb, words, reply.exit_code, hook_call=hook_call)
+    pending = words[:2] == ["board", "pending"]
+    parsed = None
+    if session and not display and not pending and not hook_call and delivers_pending_notices(caller, values):
+        parsed = successful_output(reply.stdout, reply.stderr, reply.exit_code, argv, verb, words)
+    notice_ms = deliver_output(caller, reply, parsed)
+    total_ms = int((time.monotonic() - start) * 1000)
+    audit_verb = "private" if redact else f"hook:{words[1]}" if hook_call else verb
+    record = audit_record(caller, reply, audit_verb, words, values, lanes)
+    record.update(request_id=request_id, notice_ms=notice_ms, total_ms=total_ms)
+    if audit_verb == "search":
+        record["project"] = search_project(record["cwd"], values)
+    save_record(record, runtime, caller, verb, hook_call)
+    return reply.exit_code
 
 
 if __name__ == "__main__":

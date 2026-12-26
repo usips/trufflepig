@@ -14,6 +14,7 @@ sys.path.insert(0, str(PLUGIN / "hooks"))
 import trufflepig_cache_key as cache_key  # noqa: E402
 import trufflepig_checkout as checkout  # noqa: E402
 import trufflepig_classify as classifier  # noqa: E402
+import trufflepig_identity as identity  # noqa: E402
 import trufflepig_shell as shell  # noqa: E402
 
 # (command, expected class or None, fragment of the translated command)
@@ -27,14 +28,23 @@ CASES = [
     ("grep -rn 'fn step' crates/ 2>&1 | head -40", "definition", "sym:step"),
     ('git grep -n "write_integrity_atomic"', "references", "refs write_integrity_atomic"),
     ("git grep -n -E 'SearchQueue' -- '*.rs' | grep -vE 'use |//'", "references", "lang:rust"),
-    ('grep -rln "item_destroyed\\|ItemDestroyed" --include=\'*.rs\' .', "references", "re:item_destroyed|ItemDestroyed lang:rust"),
-    ('grep -rn "LUNATIC_THREADS" --include=*.rs .', "references", "refs LUNATIC_THREADS"),
+    ('grep -rln "item_destroyed\\|ItemDestroyed" --include=\'*.rs\' .', "references", "re:item_destroyed|ItemDestroyed file:*.rs lang:rust"),
+    ('grep -rn "LUNATIC_THREADS" --include=*.rs .', "references", "re:LUNATIC_THREADS file:*.rs lang:rust"),
     ("rg -n 'effect_door_command|door_command' crates --type rust", "references", "re:effect_door_command|door_command file:crates/ lang:rust"),
     ('grep -n "pub fn\\|pub async fn\\|fn \\|struct" src/fetcher.rs', "outline", "map src/fetcher.rs"),
     ('grep -n "^fn \\|#\\[test\\]" src/fetcher.rs', "outline", "map src/fetcher.rs"),
     ('grep -rn "fn parse\\|sha256\\|Bearer" crates/', "regex", "re:fn parse|sha256|Bearer"),
     ('grep -n "function logDecision" -A12 src/AbstractChecker.php', "body", "show 'sym:logDecision file:src/AbstractChecker.php'"),
-    ("grep -rniw -e room -e rooms crates/", "concept", "room rooms file:crates/"),
+    ("grep -rniw -e room -e rooms crates/", "regex", r"re:(?i)\b(?:room|rooms)\b file:crates/"),
+    (r"rg -i '\bfoo_bar\b' src/", "references", r"re:(?i)\bfoo_bar\b file:src/"),
+    (r"rg -i '\bfoo_bar\b|\bApiCall\b' src/", "references", r"re:(?i)\bfoo_bar\b|\bApiCall\b file:src/"),
+    (r"rg '\bfoo_bar\b'", "references", r"re:\bfoo_bar\b"),
+    ("rg --ignore-case foo_bar", "references", "re:(?i)foo_bar"),
+    ("rg --word-regexp foo_bar src", "references", r"re:\b(?:foo_bar)\b file:src/"),
+    ("rg -x foo_bar src", "references", "re:^(?:foo_bar)$ file:src/"),
+    ("rg -i 'fn step' src", "regex", "re:(?i)fn step file:src/"),
+    ("grep -r 'foo_bar|other_id' src", None, ""),
+    ("grep -r --fixed-strings 'foo_bar|other_id' src", "regex", r"re:foo_bar\|other_id file:src/"),
     ("grep -rnF -e 'a.b' -e 'c(d' crates/", "regex", "re:a\\.b|c\\(d file:crates/"),
     ("find . -path ./target -prune -o -name '*navigation*' -print", "files", "navigation kind:file"),
     ('grep -rn "Ja4::new\\|HandshakeData\\|\\.ja4\\b" --include=*.rs src tests', "regex", "re:Ja4::new|HandshakeData"),
@@ -42,19 +52,20 @@ CASES = [
     ("rg -n 'struct \\w+(Id|Key|Idx)\\b' crates --type rust", "regex", "re:struct \\w+(Id|Key|Idx)"),
     ('grep -rn "EquipmentSlot {\\|Vec<EquipmentSlot>" crates', "regex", "re:EquipmentSlot {|Vec<EquipmentSlot>"),
     ("grep -rln -i 'combust\\|hotspot\\|flame' crates/", "concept", "combust hotspot flame file:crates/"),
-    ("rg -n 'public record struct Wallet' -g '*.cs' src", "definition", "sym:Wallet file:src/ lang:csharp"),
-    ("rg -n 'public record class Wallet' -g '*.cs' src", "definition", "sym:Wallet file:src/ lang:csharp"),
-    ("rg -n 'namespace BTCPayServer' --glob '*.cs' src", "definition", "sym:BTCPayServer file:src/ lang:csharp"),
-    ("rg -n 'public delegate void InvoiceChangedHandler' -g '*.cs' src", "definition", "sym:InvoiceChangedHandler file:src/ lang:csharp"),
-    ("rg -n 'function createInvoice' -g '*.cjs' src", "definition", "sym:createInvoice file:src/ lang:js"),
-    ("rg -n 'function createInvoice' -g '*.mjs' src", "definition", "sym:createInvoice file:src/ lang:js"),
-    ("rg -n 'function createInvoice' -g '*.cts' src", "definition", "sym:createInvoice file:src/ lang:ts"),
-    ("rg -n 'class RefreshDelegation' -g '*.php' src", "definition", "sym:RefreshDelegation file:src/ lang:php"),
+    ("rg -n 'public record struct Wallet' -g '*.cs' src", "definition", "sym:Wallet file:src/*.cs lang:csharp"),
+    ("rg -n 'public record class Wallet' -g '*.cs' src", "definition", "sym:Wallet file:src/*.cs lang:csharp"),
+    ("rg -n 'namespace BTCPayServer' --glob '*.cs' src", "definition", "sym:BTCPayServer file:src/*.cs lang:csharp"),
+    ("rg -n 'public delegate void InvoiceChangedHandler' -g '*.cs' src", "definition", "sym:InvoiceChangedHandler file:src/*.cs lang:csharp"),
+    ("rg -n 'function createInvoice' -g '*.cjs' src", "definition", "sym:createInvoice file:src/*.cjs lang:js"),
+    ("rg -n 'function createInvoice' -g '*.mjs' src", "definition", "sym:createInvoice file:src/*.mjs lang:js"),
+    ("rg -n 'function createInvoice' -g '*.cts' src", "definition", "sym:createInvoice file:src/*.cts lang:ts"),
+    ("rg -n 'class RefreshDelegation' -g '*.php' src", "definition", "sym:RefreshDelegation file:src/*.php lang:php"),
     ("find crates -name 'staff*.rs'", "files", "staff file:crates/ lang:rust kind:file"),
-    ("rg --files -g '*.luau' crates", "files", "file:crates/ lang:luau kind:file"),
+    ("rg --files -g '*.luau' crates", "files", "file:crates/*.luau kind:file"),
+    ("rg --files -g '*.luau' -g '!tests/**'", "files", "file:*.luau -file:tests/** kind:file"),
     ("cd sub && grep -rn 'fn step' .", "definition", "file:sub/"),
     # Lunatic audit, 2026-09.
-    ("grep -rn \"fn fixture_sim\" --include='*.rs' src", "definition", "'sym:fixture_sim file:src/ lang:rust'"),
+    ("grep -rn \"fn fixture_sim\" --include='*.rs' src", "definition", "'sym:fixture_sim file:src/*.rs lang:rust'"),
     ("grep -rn 'fn fixture_sim\\|fn test_sim' --include='*.rs' src | head -2", "definition", "sym:fixture_sim"),
     ('grep -rn "pub struct ScriptStorage" -A30 script/ | head -50', "body", "show 'sym:ScriptStorage file:script/'"),
     ('grep -n "fn write_json" -A40 crates/xtask/src/dev.rs', "body", "show 'sym:write_json file:crates/xtask/src/dev.rs'"),
@@ -80,9 +91,16 @@ CASES = [
     # and file searches keep an extension that no `lang:` filter pins down.
     ('grep -rn "def steering_mode" crates/', "regex", "search 're:def steering_mode file:crates/'"),
     ("rg -n BoardReply docs/", "regex", "search 're:BoardReply file:docs/'"),
-    ("rg -n BoardReply README.md docs", "regex", "search re:BoardReply"),
+    ("rg -n BoardReply README.md docs", "regex", "search 're:BoardReply file:README.md file:docs/'"),
     ("rg -n foo_bar --type py", "regex", "search re:foo_bar"),
-    ("rg -n 'class Foo' -g '*.py' crates", "regex", "search 're:class Foo file:crates/'"),
+    ("rg -n 'class Foo' -g '*.py' crates", "regex", "search 're:class Foo file:crates/*.py'"),
+    ("rg -F 'foo_bar' crates", "regex", "search 're:foo_bar file:crates/'"),
+    ("rg 'class Foo' -g 'tools/**/*.py'", "regex", "search 're:class Foo file:tools/*.py'"),
+    ("rg 'class Foo' -g '*.py' -g '*.cs' crates", "regex", "search 're:class Foo file:crates/*.py file:crates/*.cs'"),
+    ("rg 'fn step' -g '*.rs' -g '!tests/**'", "definition", "sym:step file:*.rs -file:tests/** lang:rust"),
+    ("rg 'fn step' -g '!tests/**' -g '!fixtures/**'", "definition", "sym:step -file:tests/** -file:fixtures/**"),
+    ("rg 'fn step' 'src/C++/'", "definition", "sym:step file:src/C++/"),
+    ("rg 'fn step' 'src/é @:%25/'", "definition", "sym:step file:src/%C3%A9%20%40%3A%2525/"),
     ('find . -name "*.md"', "files", "search '.md lang:text kind:file'"),
     ("find . -name '*steer*.py'", "files", "search 'steer .py kind:file'"),
     ("find . -name Cargo.toml", "files", "search 'Cargo.toml kind:file'"),
@@ -173,8 +191,7 @@ class ClassifierTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir("/")
         found = classifier.classify("cd ledger && git grep -n write_integrity_atomic streams", self.root, self.root)
-        self.assertEqual(found[0].hint, "trufflepig-agent refs write_integrity_atomic  "
-                                        "(or search 're:write_integrity_atomic file:ledger/streams/')")
+        self.assertEqual(found[0].hint, "trufflepig-agent search 're:write_integrity_atomic file:ledger/streams/'")
 
     def test_regex_translation_keeps_filters_separate_from_pattern(self):
         found = classifier.classify("grep -rni 'spawn\\(entity' crates/", self.root, self.root)
@@ -200,7 +217,7 @@ class ClassifierTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     found[0].hint,
-                    "trufflepig-agent search 'sym:refreshDelegation file:src/ lang:php'",
+                    f"trufflepig-agent search 'sym:refreshDelegation file:src/*.{suffix} lang:php'",
                 )
 
 
@@ -242,11 +259,13 @@ class HookTests(unittest.TestCase):
         path = self.state / "trufflepig/agent-audit" / f"{harness}.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def write_call(self, signals, harness="claude"):
+    def write_call(self, signals, harness="claude", session="s1"):
         path = self.state / "trufflepig/agent-audit" / f"{harness}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "harness": harness,
+                                     "session": session, "origin_harness": harness,
+                                     "identity_source": "observed", "origin_session": "s1",
                                      "cwd": str(self.repo), "verb": "search", "signals": signals}) + "\n")
 
     def test_claude_defaults_to_nudge_after_the_search_runs(self):
@@ -258,14 +277,79 @@ class HookTests(unittest.TestCase):
         output = json.loads(post.stdout)["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "PostToolUse")
         self.assertIn("trufflepig-agent search 'sym:step file:crates/'", output["additionalContext"])
-        self.assertIn("is indexed by trufflepig", output["additionalContext"])
-        # Every later search of the class gets a one-line tip; each agent starts with the full one.
-        repeated = self.context(self.run_hook("grep -rn 'fn walk' crates/", event="PostToolUse"))
-        self.assertEqual(repeated, "trufflepig: definition search `fn walk` -> "
-                                   "trufflepig-agent search 'sym:walk file:crates/'")
-        other = self.context(self.run_hook("grep -rn 'fn walk' crates/", event="PostToolUse", agent="a2"))
-        self.assertIn("is indexed by trufflepig", other)
-        self.assertEqual(len(self.audit()), 1, "PostToolUse must not log a second record")
+        # One PreToolUse observation per call, including suppressed repeats.
+        self.run_hook("rg 'fn step' crates")
+        self.assertEqual(self.audit()[-1]["signals"], ["steer_suppressed"])
+        self.assertEqual(self.audit()[-1]["status"], "suppressed")
+        self.assertEqual(self.run_hook("rg 'fn step' crates", event="PostToolUse").stdout, "")
+        for cmd, actor, expected in [
+            ("rg 'fn walk' crates", "", "sym:walk file:crates/"),
+            ("rg 'fn step' .", "", "sym:step"),
+            ("rg 'fn step' crates", "a2", "sym:step file:crates/"),
+        ]:
+            tip = self.context(self.run_hook(cmd, event="PostToolUse", agent=actor))
+            self.assertIn(expected, tip)
+        self.assertEqual(len(self.audit()), 2, "PostToolUse must not log a second record")
+
+    def test_combined_search_only_nudges_unsatisfied_needs(self):
+        cmd = "cat crates/body.rs; rg 'fn step' crates; rg 'fn step' crates"
+        first = self.context(self.run_hook(cmd, event="PostToolUse"))
+        self.assertEqual(first.count("trufflepig-agent"), 1)
+        self.assertNotIn("body.rs", first)
+        self.assertIn("sym:step", first)
+        more = self.context(self.run_hook(cmd + "; rg 'fn walk' crates", event="PostToolUse"))
+        self.assertNotIn("sym:step", more)
+        self.assertIn("sym:walk", more)
+
+    def test_distinct_exclusions_change_the_lookup_and_unrepresentable_filters_do_not_block(self):
+        for directory in ("tests", "examples"):
+            cmd = f"rg 'fn step' -g '*.rs' -g '!{directory}/**'"
+            tip = self.context(self.run_hook(cmd, event="PostToolUse"))
+            self.assertIn(f"file:*.rs -file:{directory}/**", tip)
+            self.assertEqual(self.run_hook(cmd, event="PostToolUse").stdout, "")
+        for flags in ("-g '!tests/**' -g 'tests/keep.rs'", "-g '!tests/[ab]*'", "--iglob '*.RS'",
+                      "-g '*.{js,ts}'", "-g 'src/*.rs' crates", "--type-not rust"):
+            with self.subTest(flags=flags):
+                result = self.run_hook(f"rg 'fn step' {flags}", mode="strict")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_identifier_match_semantics_survive_steering_and_suppression(self):
+        for command, expected in [
+            ("rg foo_bar crates/", "re:foo_bar"),
+            (r"rg '\bfoo_bar\b' crates/", r"re:\bfoo_bar\b"),
+            (r"rg -i '\bfoo_bar\b' crates/", r"re:(?i)\bfoo_bar\b"),
+        ]:
+            tip = self.context(self.run_hook(command, event="PostToolUse"))
+            self.assertIn(f"trufflepig-agent search '{expected} file:crates/'", tip)
+            self.assertEqual(self.run_hook(command, event="PostToolUse").stdout, "")
+        for flag in ("--invert-match", "-P", "--smart-case", "--multiline", "-is"):
+            result = self.run_hook(f"rg {flag} foo_bar crates/", mode="strict")
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""), flag)
+
+    def test_native_grep_keeps_case_mode_and_ignores_multiline_requests(self):
+        options = {"pattern": r"\bfoo_bar\b", "path": "crates", "-i": True}
+        tip = self.context(self.run_hook("", event="PostToolUse", tool="Grep", tool_input=options))
+        self.assertIn(r"re:(?i)\bfoo_bar\b file:crates/", tip)
+        result = self.run_hook("", mode="strict", tool="Grep", tool_input=dict(options, multiline=True))
+        self.assertEqual(result.stdout, "")
+
+    def test_grep_tool_preserves_kind_and_path_when_choosing_a_first_lookup(self):
+        for glob, expected in [("*.py", "re:class Wallet file:crates/*.py"),
+                               ("*.cs", "sym:Wallet file:crates/*.cs lang:csharp")]:
+            with self.subTest(glob=glob):
+                tip = self.context(self.run_hook("", event="PostToolUse", tool="Grep", tool_input={
+                    "pattern": "class Wallet", "path": "crates", "glob": glob,
+                }))
+                self.assertIn(f"trufflepig-agent search '{expected}'", tip)
+
+    def test_other_harnesses_nudge_at_pre_without_affecting_explicit_blocks(self):
+        cmd = "rg 'fn step' crates"
+        self.assertIn("sym:step", self.run_hook(cmd, harness="kimi", mode="nudge").stdout)
+        self.assertEqual(self.run_hook(cmd, harness="kimi", mode="nudge").stdout, "")
+        self.assertEqual(self.audit("kimi")[-1]["status"], "suppressed")
+        self.assertEqual(self.run_hook(cmd, harness="kimi").returncode, 2)
+        self.assertEqual(self.run_hook(cmd, harness="kimi", mode="strict").returncode, 2)
+        self.assertIn("sym:step", self.run_hook(cmd, harness="muse", mode="nudge").stdout)
 
     def test_hook_uses_configured_mode_and_environment_override(self):
         config = Path(self.env["XDG_CONFIG_HOME"]) / "trufflepig/agent-runtime.json"
@@ -282,25 +366,24 @@ class HookTests(unittest.TestCase):
         self.assertEqual(output["hookEventName"], event)
         return output["additionalContext"]
 
-    def test_line_range_reads_are_nudged_toward_show(self):
+    def test_native_reads_stay_silent_and_observable(self):
         (self.repo / "crates/body.rs").write_text("")
-        self.run_hook("sed -n 120,200p crates/body.rs")
-        self.assertEqual(self.audit()[-1]["classes"], ["read"])
-        tip = self.context(self.run_hook("sed -n 120,200p crates/body.rs", event="PostToolUse"))
-        self.assertIn("- read `crates/body.rs:120-200` -> trufflepig-agent show path:crates/body.rs:120-200", tip)
-        # Reads are nudged, never blocked.
-        self.assertEqual(self.run_hook("sed -n 1,5p crates/body.rs", mode="strict").stdout, "")
+        for mode in ("strict", "nudge", "block"):
+            for event in ("PreToolUse", "PostToolUse"):
+                result = self.run_hook("sed -n 120,200p crates/body.rs", mode=mode, event=event)
+                self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual([row["status"] for row in self.audit()], ["allow"] * 3)
+        self.assertTrue(all(row["classes"] == ["read"] for row in self.audit()))
         legacy = self.run_hook("cat crates/body.rs", harness="kimi")
-        self.assertEqual(legacy.returncode, 0)
-        self.assertIn("trufflepig-agent map crates/body.rs", legacy.stdout)
+        self.assertEqual((legacy.returncode, legacy.stdout), (0, ""))
+        self.assertEqual(self.run_hook("", tool="Read", tool_input={"file": "crates/body.rs"}).stdout, "")
+        self.assertFalse((self.state / "trufflepig/steer-nudge").exists())
 
     def test_piped_and_chained_trufflepig_calls_get_a_tip(self):
         piped = self.context(self.run_hook("trufflepig-agent refs mark_carrier_panel 2>&1 | head -80",
                                            event="PostToolUse"))
         self.assertIn("drops its coverage and `next:` footer", piped)
-        again = self.context(self.run_hook("trufflepig-agent --help | head -30", event="PostToolUse"))
-        self.assertEqual(again, "trufflepig: run `trufflepig-agent` as its own Bash call; "
-                                "pipes and chains hide its footer.")
+        self.assertEqual(self.run_hook("trufflepig-agent --help | head -30", event="PostToolUse").stdout, "")
         chained = self.context(self.run_hook("sed -n 25,50p crates/a.rs; trufflepig-agent search 'sym:step'",
                                              event="PostToolUse", agent="a2"))
         self.assertIn("without `;`, `&&`", chained)
@@ -319,16 +402,46 @@ class HookTests(unittest.TestCase):
         self.assertIn("says `Just grep for`", context)
         self.assertIn("lunatic is indexed by trufflepig", context)
         self.assertNotIn("permissionDecision", result.stdout)
-        self.assertIn("ask subagents for", self.context(self.run_hook("", tool="Agent", tool_input=brief), "PreToolUse"))
+        self.assertIn("trufflepig-agent search 're:sccache/RUSTC_WRAPPER file:crates/'", context)
+        self.assertNotIn("updatedInput", result.stdout)
+        self.assertEqual(self.run_hook("", tool="Agent", tool_input=brief).stdout, "")
+        for name in ("step", "walk"):
+            other = dict(brief, prompt=f"Grep for fn {name} in crates/.")
+            tip = self.context(self.run_hook("", tool="Agent", tool_input=other), "PreToolUse")
+            self.assertIn(f"trufflepig-agent search 'sym:{name} file:crates/'", tip)
+            self.assertEqual(self.run_hook("", tool="Agent", tool_input=other).stdout, "")
         for prompt in ("Search with trufflepig-agent; never use grep for code.",
                        "Use trufflepig-agent instead of grep for definitions.",
                        "Summarize docs/plan.md."):
-            quiet = self.run_hook("", tool="Agent", tool_input=dict(brief, prompt=prompt))
+            quiet = self.run_hook("", tool="Agent", tool_input=dict(brief, prompt=prompt), agent="other")
             self.assertEqual(quiet.stdout, "", prompt)
         outside = Path(self.scratch.name) / "elsewhere"
         outside.mkdir()
         self.assertEqual(self.run_hook("", tool="Agent", tool_input=brief, cwd=outside).stdout, "")
         self.assertEqual(self.run_hook("", tool="Agent", tool_input=brief, event="PostToolUse").stdout, "")
+
+    def test_explicit_worker_lookup_reaches_the_agent_input_without_changing_permissions(self):
+        for target, expected in [("fn step in crates/", "sym:step file:crates/"),
+                                 ("class Wallet in lib/check.py", "re:class Wallet file:lib/check.py"),
+                                 ("fn step in crates/", "sym:step file:crates/")]:
+            prompt = f"Review the parser.\nTrufflepig lookup: {target}"
+            brief = {"description": "parser", "subagent_type": "Explore", "prompt": prompt}
+            result = self.run_hook("", tool="Agent", tool_input=brief)
+            output = json.loads(result.stdout)["hookSpecificOutput"]
+            self.assertNotIn("permissionDecision", output)
+            updated = output["updatedInput"]
+            self.assertEqual({**updated, "prompt": prompt}, brief)
+            self.assertTrue(updated["prompt"].startswith(prompt + "\n"))
+            for text in (updated["prompt"], output["additionalContext"]):
+                self.assertIn(f"trufflepig-agent search '{expected}'", text)
+        self.assertEqual(self.audit(), [])
+
+    def test_ambiguous_or_unsafe_lookup_requests_leave_the_worker_input_untouched(self):
+        line = "Trufflepig lookup: fn step in crates/"
+        for prompt in (line + "; echo unexpected", line + "\n" + line, f"```\n{line}\n```",
+                       "Trufflepig lookup: fn step in ../outside/", "Trufflepig lookup: $(date)"):
+            self.assertEqual(self.run_hook("", tool="Agent", tool_input={"prompt": prompt}).stdout, "")
+        self.assertEqual(self.run_hook("", tool="Agent", tool_input={"prompt": line}, mode="off").stdout, "")
 
     def test_strict_denies_strong_classes_with_the_equivalent_command(self):
         result = self.run_hook("grep -rn 'fn step' crates/", mode="strict")
@@ -396,12 +509,29 @@ class HookTests(unittest.TestCase):
         self.assertEqual(rows["subagent"]["classes"], {"references": 1})
         self.assertEqual((rows["total"]["trufflepig"], rows["total"]["escaped"], rows["total"]["adoption"]), (1, 2, 0.333))
 
+    def test_wrapper_and_hook_group_by_observed_origin_and_effective_actor(self):
+        child = identity.subagent_session("s1", "worker")
+        for agent, session in (("", "s1"), ("worker", child)):
+            self.run_hook("rg 'fn step' crates", agent=agent)
+            self.write_call([], session=session)
+        result = subprocess.run([sys.executable, str(PLUGIN / "bin/trufflepig-audit"), "--json",
+                                 "--origin-session", "s1", str(self.state / "trufflepig/agent-audit")],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(result.stdout)["sessions"]
+        self.assertCountEqual([row["session"] for row in rows], ["s1", child])
+        for row in rows:
+            self.assertEqual((row["identity_source"], row["origin_harness"], row["origin_session"]),
+                             ("observed", "claude", "s1"))
+            self.assertEqual((row["hooks"], row["calls"]), (1, 1))
+
     def test_sessionless_steer_records_stay_unattributed(self):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo),
                    "tool_input": {"command": "grep -rn 'fn step' crates/"}}
         subprocess.run([sys.executable, str(PLUGIN / "hooks/steer-search.py"), "claude"],
                        input=json.dumps(payload), env=self.env, capture_output=True, text=True, check=True)
         self.assertIsNone(self.audit()[-1]["session"])
+        self.assertIsNone(self.audit()[-1]["origin_session"])
         table = subprocess.run([sys.executable, str(PLUGIN / "bin/trufflepig-audit"),
                                 str(self.state / "trufflepig/agent-audit")], env=self.env, capture_output=True, text=True)
         self.assertEqual(table.stderr, "")
@@ -481,9 +611,12 @@ class HookTests(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "SubagentStart")
         self.assertIn("trufflepig-agent --session claude-agent-", output["additionalContext"])
         self.assertIn("Searches need no prefix", output["additionalContext"])
-        self.assertIn("trufflepig-agent show 'sym:Name'", output["additionalContext"])
+        self.assertIn("trufflepig-agent search 'sym:NAME'", output["additionalContext"])
         self.assertIn("one trufflepig-agent command per Bash call", output["additionalContext"])
-        self.assertIn("for other file types use `re:`", output["additionalContext"])
+        self.assertIn("trufflepig-agent search 're:TEXT'", output["additionalContext"])
+        self.assertIn("native reader", output["additionalContext"])
+        self.assertIn("ws:home", output["additionalContext"])
+        self.assertIn("ws:all", output["additionalContext"])
         self.assertNotIn("parent index", output["additionalContext"])
         self.assertNotIn("briefing subagents", output["additionalContext"])
         self.assertEqual(env_file.read_text(), "export TRUFFLEPIG_CLAUDE_SESSION=abc123\n",
@@ -493,13 +626,13 @@ class HookTests(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True)
         unindexed = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("--session claude-agent-", unindexed)
-        self.assertNotIn("trufflepig-agent show 'sym:Name'", unindexed)
+        self.assertNotIn("trufflepig-agent search", unindexed)
         result = subprocess.run([sys.executable, str(PLUGIN / "hooks/claude-session.py")],
                                 input=json.dumps(dict(payload, cwd=str(self.repo))),
                                 env=dict(self.env, TRUFFLEPIG_AGENT_STEER="off"), capture_output=True, text=True)
         steered_off = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("--session claude-agent-", steered_off)
-        self.assertNotIn("trufflepig-agent show 'sym:Name'", steered_off)
+        self.assertNotIn("trufflepig-agent search", steered_off)
 
     def test_standalone_indexed_git_root_gets_session_context(self):
         standalone = Path(self.scratch.name) / "standalone"
@@ -518,6 +651,7 @@ class HookTests(unittest.TestCase):
         (cache / "index.sqlite3").write_bytes(b"")
         context = json.loads(start().stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("This checkout (standalone) is indexed by trufflepig", context)
+        self.assertNotIn("ws:home", context)
 
     def test_session_context_only_inside_indexed_checkouts(self):
         env_file = Path(self.scratch.name) / "claude.env"
@@ -526,8 +660,8 @@ class HookTests(unittest.TestCase):
                                 env=dict(self.env, CLAUDE_ENV_FILE=str(env_file)), capture_output=True, text=True)
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("lunatic", context)
-        self.assertIn("trufflepig-agent show 'sym:Name'", context)
-        self.assertIn("show path:path/to/file.rs:120-200", context)
+        self.assertIn("Trufflepig lookup: fn NAME in src/", context)
+        self.assertIn("one first lookup with the actual target", context)
         self.assertIn("briefing subagents", context)
         payload["cwd"] = self.scratch.name
         result = subprocess.run([sys.executable, str(PLUGIN / "hooks/claude-session.py")], input=json.dumps(payload),

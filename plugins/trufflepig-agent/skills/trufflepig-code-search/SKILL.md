@@ -1,6 +1,6 @@
 ---
 name: trufflepig-code-search
-description: "Use instead of grep, rg, find, or cat/sed reads to search code in projects Trufflepig indexes: definitions, bodies, references, outlines, files, regex, and concept search with verified source reads. Symbols cover Rust, TS/JS, C#, PHP, Luau, DreamMaker; other files use `re:` text search. Not for logs, command output, files outside the project, other git revisions, or editing."
+description: "Use for code discovery and worker briefs in indexed projects before grep, rg, or find. Native readers can open hits. Covers definitions, bodies, references, outlines, files, regex, and concept search with verified source reads. Symbols cover Rust, TS/JS, C#, PHP, Luau, DreamMaker; other files use `re:` text search. Not for logs, command output, files outside the project, other git revisions, or editing."
 ---
 
 # Trufflepig code search
@@ -19,6 +19,16 @@ When installation used `--bin DIR`, use `"DIR/trufflepig-agent"` instead. An
 explicit path works in initial shells and delegated agent shells without a
 persistent `PATH` change.
 
+## First lookup and worker handoff
+
+Give workers one runnable lookup for their target in the assigned checkout.
+For example, to trace Trufflepig CLI hints, start with the Rust definition
+`trufflepig-agent search 'sym:unknown_command_hint file:src/cli/'`. For exact text
+or a Python helper use `trufflepig-agent search 're:parse_lines_response file:plugins/trufflepig-agent/bin/*.py'`.
+Escape regex punctuation in literals. Omit `file:` for unknown paths. In a configured
+workspace add `ws:home` only for local questions. Keep requested member scope.
+Check coverage, then open a useful hit with a native reader or `show`.
+
 ## Replacing shell searches
 
 | Instead of | Run |
@@ -29,8 +39,6 @@ persistent `PATH` change.
 | `grep -n "pub fn\|struct" FILE` (outline) | `trufflepig-agent map FILE` (lists functions too) |
 | `grep -rn 'Bucket::new(' src/` | `trufflepig-agent search 're:Bucket::new\( file:src/'` |
 | `find src -name '*bucket*'` | `trufflepig-agent search 'bucket kind:file'` |
-| `sed -n 120,200p FILE` (known lines) | `trufflepig-agent show path:FILE:120-200` |
-| `cat FILE` (to orient) | `trufflepig-agent map FILE`, then `show` what you need |
 | `grep -rn refill_tokens \| head -100` (every use) | `trufflepig-agent -n 100 refs refill_tokens` |
 
 An indented `  LINE: TEXT` snippet shows the best matching line. A page can
@@ -101,7 +109,7 @@ in the outer checkout's `.gitignore`.
 
 ## Follow implementation dependencies
 
-Search, then read the useful hit with `show`. Copy handles verbatim. If behavior
+Copy handles verbatim when using `show` or `ctx`. If behavior
 is delegated, inherited, or imported, use `ctx` on the relevant symbol hit and
 follow concrete targets. `refs --json` exposes resolution and candidates omitted
 by compact lines. Use a returned target's encoded path and line span with `show`.
@@ -123,12 +131,9 @@ Stop expanding when the source needed for the task is verified.
 
 ## Rust API enrichment in Codex
 
-For Rust documentation, signatures, or trait/implementation questions that source
-search leaves unresolved, read [the rustdoc workflow](references/rustdoc.md).
-Its bundled helper builds and queries rustdoc JSON for one Cargo target. It is
-optional: ordinary discovery and source verification still use the commands above.
-Use it when compiler-derived item information would help; do not build docs for
-routine text searches. This workflow is integrated for Codex first.
+For unresolved Rust signatures, docs or trait questions in Codex, see
+[the rustdoc workflow](references/rustdoc.md). Build rustdoc JSON only
+when compiler-derived item information would help.
 
 ## Read bounded responses
 
@@ -138,8 +143,11 @@ names and snippets when space permits, followed by coverage and any
 Read these directly; do not discard the footer with `head` or another pipeline.
 Use `--json` when relationship fields or machine-readable coverage are needed.
 
-- `show` returns a `PATH lines A-B` header, numbered source, and `verified:`
-  (`current file` for explicit path reads). Cite path and line.
+- `show` returns numbered source and a `verified:` footer. Cite path and line.
+- For 2–8 paths in one checkout and member, try
+  `trufflepig-agent show path:src/lib.rs:1-8 path:src/main.rs:5-12`.
+  Each has its own budget, verification and continuation. Check every page.
+  Exit 2 can include successful reads alongside individual failures.
 - `next:` is a display label, not part of the command or cursor. For
   `next: more SET@OFFSET`, run `trufflepig-agent more SET@OFFSET`; for
   `next: show read:H@B` or `next: show path:FILE:N-M`, run it the same way. An adjacent
@@ -153,10 +161,10 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
   `N hits omitted, narrow with ...` counts matches left out. For `refs A::b`,
   ``N unresolved `b` sites left out`` counts uses that may or may not be `A`'s, in any
   language mostly calls like `value.b()` whose type is unknown; `refs b` lists them.
-- Partial coverage or candidate truncation prevents a claim of exhaustive absence.
-  `partial (N unsearched)` counts files a search could not read (`--json` samples them);
-  a `re:` search that ran out of time keeps the hits it found this way. Semantic/rerank
-  unavailability, printed with its reason, does not itself invalidate lexical results.
+- `absence=not_proven`, partial coverage and truncation leave absence unresolved.
+  Check unsearched paths with `--json` and follow the scoped retry when useful.
+  A timed-out regex retains partial hits. Unavailable semantic or rerank lanes
+  leave lexical hits usable.
 - See the [retrieval contract](https://github.com/usips/trufflepig/blob/master/docs/retrieval-contract.md) for query
   matching, file filters, coverage, and pagination details, and the
   [CLI contract](https://github.com/usips/trufflepig/blob/master/docs/cli.md) for command and option syntax.
@@ -164,7 +172,7 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
   `show` defaults to 2500; no row cap).
   A short page with `next:` is budget-limited, not necessarily the last match.
   Page deliberately or use `--budget 3000` when required evidence cannot fit.
-- A failure prints once, on stderr, and names the command to run instead: use it as given.
+- Retry in the same checkout. Put all suggested arguments, including leading options, after `trufflepig-agent`.
 - A budget error permits one larger-budget retry. `stale_result`, `stale_source`,
   or an expired handle requires a fresh search or an explicitly current path read.
 - Paths are percent-encoded. Preserve escapes, including `%20`, `%25`, and `%3A`.

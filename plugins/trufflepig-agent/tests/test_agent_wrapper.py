@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+from uuid import UUID
 from contextlib import contextmanager
 from importlib.machinery import SourceFileLoader
 from unittest.mock import patch
@@ -57,7 +58,7 @@ class HarnessResolutionTests(unittest.TestCase):
             "CODEX_THREAD_ID": "codex-thread", "TRUFFLEPIG_AGENT_HARNESS": "kimi",
         }, clear=True), self.ancestry([]):
             self.assertEqual(self.wrapper.detect_native_harness(), "grok")
-            self.assertEqual(self.wrapper.detect_harness("human"), "grok")
+            self.assertEqual(self.wrapper.resolve_caller({"--client": "human"}).harness, "grok")
         with patch.dict(os.environ, {"OMPCODE": "1", "CLAUDECODE": "1"}, clear=True), self.ancestry([]):
             self.assertEqual(self.wrapper.detect_native_harness(), "omp")
 
@@ -65,7 +66,7 @@ class HarnessResolutionTests(unittest.TestCase):
         with (patch.dict(os.environ, {"TRUFFLEPIG_AGENT_HARNESS": "kimi"}, clear=True),
               self.ancestry(["python", "codex", "claude"])):
             self.assertEqual(self.wrapper.detect_native_harness(), "codex")
-            self.assertEqual(self.wrapper.detect_harness("claude"), "codex")
+            self.assertEqual(self.wrapper.resolve_caller({"--client": "claude"}).harness, "codex")
 
     def test_nearest_marked_ancestor_decides_between_nested_harnesses(self):
         environment = {"CLAUDECODE": "1", "TRUFFLEPIG_CLAUDE_SESSION": "claude-parent",
@@ -73,8 +74,8 @@ class HarnessResolutionTests(unittest.TestCase):
         self.assertEqual(self.native_detection(environment, ["bash", "codex", "claude"]), "codex")
         self.assertEqual(self.native_detection(environment, ["bash", "claude", "codex"]), "claude")
         with patch.dict(os.environ, environment, clear=True):
-            self.assertEqual(self.wrapper.resolve_session("codex"), "codex-child")
-            self.assertEqual(self.wrapper.resolve_session("claude"), "claude-parent")
+            self.assertEqual(self.wrapper.native_session("codex"), "codex-child")
+            self.assertEqual(self.wrapper.native_session("claude"), "claude-parent")
 
     def test_minimax_process_detection_respects_nested_marker_precedence(self):
         self.assertEqual(self.wrapper.harness_for_process("minimax-code"), "minimax")
@@ -92,7 +93,7 @@ class HarnessResolutionTests(unittest.TestCase):
         with patch.dict(os.environ, environment, clear=True), self.ancestry(
             ["bash", "minimax-code", "claude"]
         ):
-            self.assertEqual(self.wrapper.detect_harness("human"), "minimax")
+            self.assertEqual(self.wrapper.resolve_caller({"--client": "human"}).harness, "minimax")
 
         self.assertEqual(self.native_detection({}, ["bash", "minimax-code"]), "minimax")
         self.assertEqual(self.native_detection(
@@ -205,7 +206,7 @@ class AgentWrapperTests(unittest.TestCase):
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("TRUFFLEPIG", "CODEX", "CLAUDE", "GROK", "KIMI", "MUSE", "OPENCODE", "AGENT_SESSION",
+                    if not key.startswith(("TRUFFLEPIG", "ANTIGRAVITY", "GEMINI", "CODEX", "CLAUDE", "GROK", "KIMI", "MUSE", "OPENCODE", "AGENT_SESSION",
                                            "OMP", "PI_"))}
         self.env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"),
                         XDG_STATE_HOME=str(self.root / "state"), TMPDIR=str(self.root),
@@ -224,7 +225,7 @@ if pending:
     stderr = os.environ.get("PENDING_STDERR", "")
     exit_code = int(os.environ.get("PENDING_EXIT", "0"))
 else:
-    Path(os.environ["CAPTURE"]).write_text(json.dumps({"argv": argv, "spool": os.environ.get("TRUFFLEPIG_SPOOL_DIR")}))
+    Path(os.environ["CAPTURE"]).write_text(json.dumps({"argv": argv, "spool": os.environ.get("TRUFFLEPIG_SPOOL_DIR"), "request_id": os.environ.get("TRUFFLEPIG_REQUEST_ID")}))
     stdout = os.environ.get("RESPONSE", '{"hits":[],"truncated":false}\\n')
     stderr = os.environ.get("STDERR", "")
     exit_code = int(os.environ.get("EXIT", "0"))
@@ -261,6 +262,33 @@ sys.exit(exit_code)
     def pending_calls(self):
         path = self.root / "capture.json.pending"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def await_poll(self, harness="codex", session="thread-one", *, queued=False, failed=False):
+        folder = "claude-notices" if harness == "claude" else "board-notices"
+        path = self.root / "state/trufflepig" / folder / "notices.json"
+        actor = f"{harness}/{session}"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = json.loads(path.read_text())
+            if failed:
+                if self.record(harness)["verb"] == "hook:pending":
+                    return
+            elif actor in state.get("ready" if queued else "watermarks", {}):
+                return
+            time.sleep(0.01)
+        self.fail(f"pending result did not arrive for {actor}")
+
+    def test_trace_id_is_new_for_each_invocation_and_matches_the_child(self):
+        self.env["TRUFFLEPIG_REQUEST_ID"] = "inherited"
+        ids = []
+        for _ in range(2):
+            self.run_wrapper("search", "needle")
+            row = self.record()
+            ids.append(row["request_id"])
+            self.assertEqual(ids[-1], self.capture()["request_id"])
+            self.assertEqual(UUID(ids[-1]).version, 4)
+            self.assertGreaterEqual(row["total_ms"], row["elapsed_ms"] + row["notice_ms"])
+        self.assertNotEqual(*ids)
 
     def test_thread_groups_directories_and_separates_threads(self):
         other = self.root / "other directory"
@@ -307,6 +335,7 @@ sys.exit(exit_code)
         self.env["TRUFFLEPIG_SESSION"] = "claude-agent-stable"
         self.run_wrapper("search", "y")
         self.assertEqual(self.record("claude")["session"], "claude-agent-stable")
+        self.await_poll("claude", "claude-agent-stable")
         calls = self.pending_calls()
         self.assertEqual(len(calls), 1)
         self.assertNotIn("--session", calls[0])
@@ -339,6 +368,7 @@ sys.exit(exit_code)
         self.assertEqual(self.pending_calls(), [])
         self.assertLess(self.record()["notice_ms"], 1000)
         self.run_wrapper("board", "post", "P1", "note", "hi")
+        self.await_poll()
         self.assertEqual(len(self.pending_calls()), 1)
 
     def test_a_slow_hook_poll_is_audited_instead_of_lost(self):
@@ -382,6 +412,7 @@ sys.exit(exit_code)
         self.assertFalse(marked(), "reads and failed hellos must not mark a session")
         del self.env["EXIT"]
         self.run_wrapper("board", "hello", "opus")
+        self.await_poll("claude", "agent-one")
         self.assertTrue(marked())
         self.run_wrapper("board", "bye")
         self.assertFalse(marked())
@@ -410,6 +441,108 @@ sys.exit(exit_code)
         self.run_wrapper("--board", "triage", "feedback", "blocked", "wrong")
         self.assertEqual(self.record("codex")["verb"], "feedback")
         self.assertIn("--recent-calls", self.capture()["argv"])
+
+    def test_public_terms_with_leading_options_consume_the_hidden_footer(self):
+        body = "123456789abc:1\ta.rs:1-1\ncoverage: indexed 1/1\n"
+        self.env.update(RESPONSE=body + 'lanes: {"root":{"semantic_status":"ready"}}\n')
+        for args in (("-n", "10", "search", "board"), ("--root", ".", "search", "feedback")):
+            self.assertEqual(self.run_wrapper(*args).stdout.decode(), body)
+            self.assertEqual(self.record()["verb"], "search")
+            self.assertEqual(self.record()["args"], [args[-1]])
+            self.assertEqual(self.record()["hits"], 1)
+
+    def test_project_groups_survive_subdirectories_and_respect_explicit_roots(self):
+        project = self.root / "checkout"
+        source = project / "src"
+        source.mkdir(parents=True)
+        (project / ".git").write_text("gitdir: ../.git/worktrees/linked")
+        self.run_wrapper("search", "kind:file", cwd=project)
+        key = self.record()["project"]
+        self.run_wrapper("search", "kind:file", cwd=source)
+        self.assertEqual(self.record()["project"], key)
+        self.run_wrapper("--root", ".", "search", "kind:file", cwd=source)
+        self.assertNotEqual(self.record()["project"], key)
+        self.run_wrapper("--root", "..", "search", "kind:file", cwd=source)
+        self.assertEqual(self.record()["project"], key)
+
+    def test_help_cannot_open_or_retire_a_board_session(self):
+        state = self.root / "state/trufflepig/board-notices"
+        def marked():
+            return board_session_known(actor="codex/thread-one", state_dir=state)
+
+        for flag in ("--help", "-h", "--version", "-V"):
+            self.run_wrapper("board", "hello", flag)
+            self.assertFalse(marked())
+        self.join_board("thread-one")
+        self.run_wrapper("board", "bye", "--help")
+        self.assertTrue(marked())
+        self.assertFalse(self.pending_calls())
+
+    def test_explicit_client_and_origin_separate_repeats_and_feedback(self):
+        self.env.update(TRUFFLEPIG_SESSION="shared", ANTIGRAVITY_AGENT="1")
+        for suffix, client, query in (("1", "2nd", "keep"), ("2", "2nd", "redact"),
+                                      ("1", "x" * 256, "private"), ("1", "2nd", "keep")):
+            conversation = "efada7ae-7587-43a1-b3a6-cedad6ac36d" + suffix
+            self.env["ANTIGRAVITY_CONVERSATION_ID"] = conversation
+            self.run_wrapper("--client", client, "search", query)
+            row = self.record("antigravity")
+            self.assertEqual(row["claimed_client"], client)
+            self.assertEqual(row["origin_session"], conversation)
+            if query != "keep":
+                self.run_wrapper("--client", client, "search", "keep")
+                self.assertEqual(self.record("antigravity")["repeat_count"], 0)
+        self.assertEqual(row["repeat_count"], 1)
+        self.run_wrapper("--client", "2nd", "feedback", "wrong", "issue")
+        argv = self.capture()["argv"]
+        recent = json.loads(argv[argv.index("--recent-calls") + 1])
+        self.assertEqual([r["args"] for r in recent], [["keep"], ["keep"]])
+
+    def test_private_payload_never_enters_audit_or_feedback_attachment(self):
+        secret = "SENTINEL-DO-NOT-STORE"
+        self.env.update(EXIT="2", STDERR=f"error: invalid_body: {secret}\n",
+                        RESPONSE=json.dumps({"error": f"invalid_body: {secret}"}))
+        for args in (["--listen", "127.0.0.1:7341", "board", "post", "P7", "note", secret],
+                     ["--unknown", "x", "feedback", "wrong", secret],
+                     ["--root", "board", "post", "P7", secret],
+                     ["--board-payload=" + secret, "bad", secret],
+                     ["--future", "search", "board", "post", secret],
+                     ["--budget", secret, "board", "post", "P7", "note", secret],
+                     ["board", "post", "P7", "--format=" + secret, "--diagnostics", secret],
+                     ["board", "post", "P7", "-n" + secret, "-b" + secret],
+                     ["search", "--", "--board-payload=" + secret]):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_wrapper(*args).returncode, 2)
+                row = self.record()
+                self.assertIn(row["verb"], {"board", "private"})
+                self.assertEqual(row["error_reason"], "invalid_body")
+                self.assertNotIn(secret, json.dumps(row))
+        self.run_wrapper("feedback", "wrong", "another issue")
+        argv = self.capture()["argv"]
+        self.assertNotIn(secret, argv[argv.index("--recent-calls") + 1])
+
+    def test_explicit_client_controls_actor_and_shared_runtime_queue(self):
+        runtime = self.root / "runtime"
+        config = self.root / "config/trufflepig/agent-runtime.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"runtime_dir": str(runtime)}))
+        state = runtime / "board-notices"
+        for client in ("custom", "different", "2nd"):
+            args = ["--session", "same", "--client", client]
+            self.assertEqual(self.run_wrapper(*args, "board", "hello", "worker").returncode, 0)
+            self.assertTrue(board_session_known(actor=f"{client}/same", state_dir=state))
+            self.assertFalse(board_session_known(actor="codex/same", state_dir=state))
+            path = state / "notices.json"
+            deadline = time.monotonic() + 5
+            while f"{client}/same" not in json.loads(path.read_text()).get("watermarks", {}):
+                if time.monotonic() >= deadline:
+                    self.fail("missing actor-specific notice receipt")
+                time.sleep(0.01)
+            pending = self.pending_calls()[-1]
+            self.assertEqual(pending[pending.index("--client") + 1], client)
+            self.assertEqual(self.record()["origin_session"], "thread-one")
+        self.run_wrapper("--session", "same", "--client", "custom", "board", "bye")
+        self.assertTrue(board_session_known(actor="different/same", state_dir=state))
+        self.assertFalse(board_session_known(actor="custom/same", state_dir=state))
 
     def test_grok_session_and_explicit_override(self):
         self.env["GROK_SESSION_ID"] = "grok-session"
@@ -448,6 +581,7 @@ sys.exit(exit_code)
         self.run_wrapper("search", "x")
         self.assertEqual(self.record("codex")["session"], "explicit")
         self.assertNotIn("--session", self.capture()["argv"])
+        self.await_poll(session="explicit")
         self.assertNotIn("--session", self.pending_calls()[0])
 
     def test_empty_navigation_results_signal_no_hits(self):
@@ -477,6 +611,7 @@ sys.exit(exit_code)
         self.env.update(TRUFFLEPIG_AGENT_HARNESS="kimi", TRUFFLEPIG_SESSION="explicit")
         self.run_wrapper("search", "x")
         self.assertEqual(self.record("kimi")["session"], "explicit")
+        self.assertIsNone(self.record("kimi")["origin_harness"])
 
     def test_passive_notice_adds_bounded_json_and_uses_a_separate_watermark(self):
         self.join_board("thread-one")
@@ -492,6 +627,10 @@ sys.exit(exit_code)
         self.env.update(RESPONSE='{"status":"ok","hits":[],"truncated":false}\n',
                         PENDING_RESPONSE=json.dumps({"api": 10, "result": {
                             "result": "pending", "data": pending}}) + "\n")
+        first = self.run_wrapper("--json", "search", "first")
+        self.assertNotIn("board_pending", json.loads(first.stdout))
+        self.await_poll(queued=True)
+        self.assertIsNone(pending_after("codex/thread-one", self.root / "state/trufflepig/board-notices"))
         result = self.run_wrapper("--json", "search", "needle")
         self.assertEqual(result.returncode, 0, result.stderr)
         output = json.loads(result.stdout)
@@ -521,6 +660,8 @@ sys.exit(exit_code)
                    "generation": "eeeeeeeeeeeeeeee", "omitted": 0}
         self.env.update(RESPONSE="Search finished", PENDING_RESPONSE=json.dumps({"api": 10,
                         "result": {"result": "pending", "data": pending}}))
+        self.assertEqual(self.run_wrapper("search", "first").stdout, b"Search finished")
+        self.await_poll(queued=True)
         result = self.run_wrapper("search", "needle")
         self.assertEqual(result.stdout,
                          b"Search finished\nboard: 1 pending notice; run trufflepig-agent board pending\n")
@@ -534,6 +675,8 @@ sys.exit(exit_code)
                    "generation": "ffffffffffffffff", "omitted": 0}
         self.env.update(RESPONSE="", PENDING_RESPONSE=json.dumps({"api": 10,
                         "result": {"result": "pending", "data": pending}}))
+        self.assertEqual(self.run_wrapper("search", "first").stdout, b"")
+        self.await_poll(queued=True)
         result = self.run_wrapper("search", "quiet")
         self.assertEqual(result.stdout,
                          b"board: 1 pending notice; run trufflepig-agent board pending\n")
@@ -545,6 +688,7 @@ sys.exit(exit_code)
         result = self.run_wrapper("--json", "search", "needle")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (0, b'{"status":"ok","hits":[]}\n', b""))
+        self.await_poll(failed=True)
         self.assertEqual(len(self.pending_calls()), 1)
 
         self.env.pop("PENDING_EXIT")

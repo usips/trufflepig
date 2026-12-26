@@ -4,9 +4,12 @@ Shared by `steer-search.py` (PreToolUse/PostToolUse) and `claude-session.py`.
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import time
 from pathlib import Path
@@ -21,6 +24,8 @@ FALLBACK_MARKER = re.compile(r"#\s*tp-fallback\b")
 FALLBACK_WINDOW_SECONDS = 10 * 60
 UNLOCK_WINDOW_SECONDS = 45 * 60
 TIP_MARKER_SECONDS = 24 * 60 * 60
+TIP_BUCKETS = 64
+TIPS_PER_BUCKET = 64
 
 
 def audit_dirs() -> list[Path]:
@@ -90,43 +95,48 @@ def used_recently(harness: str, cwd: str) -> bool:
     return False
 
 
-def first_tip(key: str, kind: str) -> bool:
-    """Whether this agent (`key`: session, agent, cwd) gets its first tip of `kind`; the
-    full tip comes once, later ones use the one-line form. Creating the marker is the
-    atomic claim, so concurrent hooks agree on which one is first."""
-    markers = state_dir() / "steer-nudge"
-    try:
-        markers.mkdir(parents=True, exist_ok=True)
-        with open(markers / f"{cwd_key(key)}-{kind}", "x"):
-            pass
-    except FileExistsError:
-        return False
-    except OSError:
+def first_tip(actor: tuple[str, str, str], checkout: Path, need: str, *, claim: bool = True) -> bool:
+    """Check or atomically claim advice for one harness/session/agent, checkout and need.
+    Claude probes at PreToolUse and claims only on delivery. Unattributed sessions
+    and unavailable state cannot safely suppress advice across calls."""
+    if not actor[1]:
         return True
-    prune_tip_markers(markers)
-    return True
-
-
-def prune_tip_markers(markers: Path) -> None:
-    """At most once per `TIP_MARKER_SECONDS`, remove markers older than that."""
-    stamp = markers / ".pruned"
-    now = time.time()
+    digest = hashlib.sha256(json.dumps([actor, str(checkout), need]).encode()).hexdigest()
+    directory = state_dir() / "steer-nudge"
+    path = directory / f"tips-{int(digest[:2], 16) % TIP_BUCKETS:02x}"
     try:
-        if now - stamp.stat().st_mtime < TIP_MARKER_SECONDS:
-            return
+        if claim:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink():
+            return True
+        flags = os.O_RDWR | os.O_CREAT if claim else os.O_RDONLY
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, "r+b" if claim else "rb") as handle:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                return True
+            fcntl.flock(fd, fcntl.LOCK_EX if claim else fcntl.LOCK_SH)
+            if info.st_mode & 0o077:
+                return True
+            now = int(time.time())
+            # Persist only digests and timestamps, with a fixed bound even under churn.
+            recent = []
+            for row in handle.read(80 * TIPS_PER_BUCKET).splitlines():
+                if not re.fullmatch(rb"[0-9]{1,14} [0-9a-f]{64}", row):
+                    continue
+                stamp, key = row.split()
+                if 0 <= now - int(stamp) < TIP_MARKER_SECONDS:
+                    if key == digest.encode():
+                        return False
+                    recent.append(row)
+            if claim:
+                recent.append(f"{now} {digest}".encode())
+                handle.seek(0)
+                handle.write(b"\n".join(recent[-TIPS_PER_BUCKET:]) + b"\n")
+                handle.truncate()
     except OSError:
         pass
-    try:
-        stamp.touch()
-        candidates = list(markers.iterdir())
-    except OSError:
-        return
-    for marker in candidates:
-        try:
-            if marker != stamp and now - marker.stat().st_mtime > TIP_MARKER_SECONDS:
-                marker.unlink()
-        except OSError:
-            continue  # a concurrent hook pruned it first
+    return True
 
 
 def log(record: dict) -> None:

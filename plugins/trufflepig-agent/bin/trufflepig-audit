@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
 """Summarize trufflepig-agent audit logs and flag sessions where the tool struggled.
 
-Usage: trufflepig-audit [--harness NAME] [--session ID] [--since HOURS]
+Usage: trufflepig-audit [--harness NAME] [--session ID] [--origin-session ID] [--since HOURS]
                         [--json] [--calls] [--adoption] [LOG_DIR]
 
 Reads <LOG_DIR>/<harness>.jsonl written by `trufflepig-agent` (default
 $XDG_STATE_HOME/trufflepig/agent-audit plus the sandbox fallback
 configured disk-backed runtime directory) and prints one row per session with
-call counts, error and empty-result rates, truncation, repeated queries,
-latency, and follow-through (searches followed by show/ctx/more). A session
-is flagged when any struggle threshold is crossed. `--calls` lists the
-individual calls that carried signals. Exit code 3 when any session is flagged.
+separate actor and observed identities. Empty rates use known search hit counts.
+Follow-through counts subsequent show/ctx/more calls, without inferring success.
+JSON includes timings by verb and by search project key and query type.
+Exit code 3 when any session is flagged.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import statistics
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from trufflepig_runtime import fallback_root
+from trufflepig_audit_metrics import (DISCOVERY_VERBS, FOLLOW_UP_VERBS, by_verb, failed, hit_count,
+                                      search_breakdown, timing)
+from trufflepig_runtime import AuditActor, audit_stem, fallback_root, identity_source
 
 # Label for calls without a session ID; none is ever synthesized.
 UNATTRIBUTED = "unattributed"
@@ -52,7 +53,7 @@ def load(directories: list[Path], harness: str | None, since_hours: float | None
     records: list[dict] = []
     cutoff = time.time() - since_hours * 3600 if since_hours else None
     for path in sorted(path for directory in directories for path in directory.glob("*.jsonl")):
-        if harness and path.stem != harness:
+        if harness and path.stem != audit_stem(harness):
             continue
         with path.open(encoding="utf-8") as handle:
             for line in handle:
@@ -76,158 +77,159 @@ def load(directories: list[Path], harness: str | None, since_hours: float | None
     return records
 
 
+def struggle_reasons(row: dict) -> list[str]:
+    if row["calls"] < THRESHOLDS["min_calls"]:
+        return []
+    reasons = []
+    if row["errors"] / row["calls"] > THRESHOLDS["error_rate"]:
+        reasons.append("error rate")
+    searches = row["with_hits"] + row["no_hits"]
+    if searches >= THRESHOLDS["min_calls"] and row["no_hits"] / searches > THRESHOLDS["no_hit_rate"]:
+        reasons.append("empty searches")
+    if row["repeats"] >= THRESHOLDS["repeat_queries"]:
+        reasons.append("repeated queries")
+    if row["budget"] >= THRESHOLDS["budget_errors"]:
+        reasons.append("budget errors")
+    if row["stale"] >= THRESHOLDS["stale_errors"]:
+        reasons.append("stale handles")
+    if row["usage_errors"] >= THRESHOLDS["usage_errors"]:
+        reasons.append("usage errors")
+    if row["p95_s"] is not None and row["p95_s"] > THRESHOLDS["p95_seconds"]:
+        reasons.append("slow")
+    return reasons
+
+
+def follow_through(calls: list[dict]) -> str:
+    """Nearby successful navigation is observable. Snippet use and native reads may be invisible."""
+    positive = follow = 0
+    for index, call in enumerate(calls):
+        if call.get("verb") == "search" and hit_count(call):
+            positive += 1
+            if any(later.get("verb") in FOLLOW_UP_VERBS and not failed(later)
+                   for later in calls[index + 1:index + 4]):
+                follow += 1
+    return f"{follow}/{positive}"
+
+
 def summarize(records: list[dict]) -> list[dict]:
-    sessions: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    sessions = defaultdict(list)
     for record in records:
-        sessions[(record.get("harness", "?"), record.get("session") or UNATTRIBUTED)].append(record)
+        if not record.get("malformed"):
+            sessions[AuditActor.from_record(record)].append(record)
     rows = []
-    for (harness, session), calls in sessions.items():
-        calls = [c for c in calls if not c.get("malformed")]
-        if not calls:
-            continue
-        hooks = [c for c in calls if str(c.get("verb", "")).startswith("hook:")]
-        calls = [c for c in calls if not str(c.get("verb", "")).startswith("hook:")]
-        signals = [s for c in [*calls, *hooks] for s in c.get("signals", [])]
-        if not calls:
-            calls = hooks  # a session that only tripped the hook still shows up
-        searches = [c for c in calls if c.get("verb") == "search"]
-        latencies = [c.get("elapsed_ms", 0) / 1000 for c in calls]
-        follow = 0
-        for index, call in enumerate(calls):
-            if call.get("verb") == "search" and (call.get("hits") or 0) > 0:
-                if any(later.get("verb") in ("show", "ctx", "more") for later in calls[index + 1:index + 4]):
-                    follow += 1
-        productive = sum(1 for c in searches if (c.get("hits") or 0) > 0)
+    for (harness, session, source, origin_harness, origin_session, client), events in sessions.items():
+        calls, hooks = [], []
+        for event in events:
+            (hooks if str(event.get("verb", "")).startswith("hook:") else calls).append(event)
+        verbs = by_verb(calls)
+        search = verbs.get("search", {})
+        signals = Counter(signal for call in calls for signal in set(call.get("signals", [])))
+        hook_signals = Counter(signal for hook in hooks for signal in set(hook.get("signals", [])))
+        stages = timing(calls)
+        command = stages.get("elapsed_ms")
         row = {
-            "harness": harness,
-            "session": session,
-            "first": calls[0].get("ts"),
-            "last": calls[-1].get("ts"),
-            "calls": len(calls),
-            "searches": len(searches),
-            "shows": sum(1 for c in calls if c.get("verb") in ("show", "more")),
-            "ctx": sum(1 for c in calls if c.get("verb") == "ctx"),
-            "errors": signals.count("error"),
-            "no_hits": signals.count("no_hits"),
-            "truncated": signals.count("truncated"),
-            "repeats": sum(1 for c in calls if "repeat_query" in c.get("signals", [])),
-            "budget": signals.count("budget"),
-            "stale": signals.count("stale"),
-            "usage_errors": signals.count("usage_error"),
-            "semantic_degraded": signals.count("semantic_degraded"),
-            "rerank_unavailable": signals.count("rerank_unavailable"),
-            "slow": signals.count("slow"),
-            "steer": signals.count("steer_block") + signals.count("steer_nudge"),
-            "p50_s": round(statistics.median(latencies), 2),
-            "p95_s": round(sorted(latencies)[max(0, int(len(latencies) * 0.95) - 1)], 2),
-            "follow_through": f"{follow}/{productive}",
+            "harness": harness, "client": client, "session": session or UNATTRIBUTED,
+            "first": events[0].get("ts"), "last": events[-1].get("ts"),
+            "identity_source": source, "origin_harness": origin_harness, "origin_session": origin_session,
+            "calls": len(calls), "errors": sum(map(failed, calls)), "by_verb": verbs,
+            "hooks": len(hooks), "hook_errors": sum(map(failed, hooks)), "by_hook": by_verb(hooks),
+            "searches": search.get("calls", 0), "successful_searches": search.get("successful", 0),
+            "with_hits": search.get("with_hits", 0), "unknown_hits": search.get("unknown_hits", 0),
+            "shows": sum(c.get("verb") in ("show", "more") for c in calls),
+            "ctx": sum(c.get("verb") == "ctx" for c in calls),
+            "no_hits": search.get("no_hits", 0), "incomplete_misses": search.get("incomplete_misses", 0),
+            "unknown_misses": search.get("unknown_misses", 0), "complete_misses": search.get("complete_misses", 0),
+            "truncated": signals["truncated"], "repeats": signals["repeat_query"],
+            "budget": signals["budget"], "stale": signals["stale"], "usage_errors": signals["usage_error"],
+            "semantic_degraded": signals["semantic_degraded"], "rerank_unavailable": signals["rerank_unavailable"],
+            "slow": signals["slow"], "steer": hook_signals["steer_block"] + hook_signals["steer_nudge"],
+            "suppressed": hook_signals["steer_suppressed"],
+            "timing": stages, "p50_s": command["p50"] / 1000 if command else None,
+            "p95_s": command["p95"] / 1000 if command else None,
+            "follow_through": follow_through(calls) if session or origin_session else None,
         }
-        reasons = []
-        if row["calls"] >= THRESHOLDS["min_calls"]:
-            if row["errors"] / row["calls"] > THRESHOLDS["error_rate"]:
-                reasons.append("error rate")
-            if searches and row["no_hits"] / len(searches) > THRESHOLDS["no_hit_rate"]:
-                reasons.append("empty searches")
-            if row["repeats"] >= THRESHOLDS["repeat_queries"]:
-                reasons.append("repeated queries")
-            if row["budget"] >= THRESHOLDS["budget_errors"]:
-                reasons.append("budget errors")
-            if row["stale"] >= THRESHOLDS["stale_errors"]:
-                reasons.append("stale handles")
-            if row["usage_errors"] >= THRESHOLDS["usage_errors"]:
-                reasons.append("usage errors")
-            if row["p95_s"] > THRESHOLDS["p95_seconds"]:
-                reasons.append("slow")
-            if productive >= 3 and follow == 0:
-                reasons.append("results never opened")
-        row["struggling"] = bool(reasons)
-        row["reasons"] = reasons
+        row["reasons"] = struggle_reasons(row)
+        row["struggling"] = bool(row["reasons"])
         rows.append(row)
-    rows.sort(key=lambda r: (r["first"] or ""), reverse=True)
-    return rows
+    return sorted(rows, key=lambda r: r["first"] or "", reverse=True)
 
 
-NAVIGATION_VERBS = {"search", "refs", "map", "show", "ctx", "more"}
+STEER_CLASSES = {"definition", "body", "outline", "references", "regex", "concept", "files", "read"}
+ADOPTION_FIELDS = ("trufflepig", "trufflepig_reads", "escaped", "reads", "blocked", "fallback", "suppressed")
 
 
 def adoption(records: list[dict]) -> list[dict]:
-    """Per harness and agent scope: trufflepig navigation calls against ordinary searches
-    the steering hook saw. Blocked searches are excluded from the denominator because
-    the agent had to retry them some other way; `read`-only records (`sed -n`, `cat` of
-    indexed source) are counted as `reads`, not escaped searches."""
-    groups: dict[tuple[str, str], dict] = {}
+    """Observed discovery share only. Steering can miss ordinary commands even where enabled."""
+    groups = defaultdict(lambda: defaultdict(Counter))
+    classes = defaultdict(Counter)
     for record in records:
         if record.get("malformed"):
             continue
-        harness = record.get("harness", "?")
-        verb = str(record.get("verb", ""))
-        if verb == "hook:steer":
+        key = (record.get("harness", "?"), identity_source(record))
+        verb = record.get("verb")
+        if verb in DISCOVERY_VERBS or verb in FOLLOW_UP_VERBS:
+            groups[key]["all"]["trufflepig" if verb in DISCOVERY_VERBS else "trufflepig_reads"] += 1
+        elif verb == "hook:steer":
             scope = "subagent" if record.get("agent") else "main"
-        elif verb in NAVIGATION_VERBS:
-            scope = "all"
-        else:
-            continue
-        row = groups.setdefault((harness, scope), {
-            "harness": harness, "scope": scope, "trufflepig": 0, "escaped": 0, "reads": 0, "blocked": 0,
-            "fallback": 0, "classes": defaultdict(int)})
-        classes = record.get("classes") or ["unclassified"]
-        if verb in NAVIGATION_VERBS:
-            row["trufflepig"] += 1
-        elif record.get("status") == "block":
-            row["blocked"] += 1
-        else:
-            row["reads" if set(classes) == {"read"} else "escaped"] += 1
-            row["fallback"] += bool(record.get("fallback"))
-            for kind in classes:
-                row["classes"][kind] += 1
-    rows = []
-    for harness in sorted({h for h, _ in groups}):
-        used = groups.get((harness, "all"), {}).get("trufflepig", 0)
-        escaped = sum(r["escaped"] for (h, s), r in groups.items() if h == harness and s != "all")
-        reads = sum(r["reads"] for (h, s), r in groups.items() if h == harness and s != "all")
-        for (h, scope), row in sorted(groups.items()):
-            if h != harness:
+            counts = groups[key][scope]
+            if record.get("status") == "block":
+                counts["blocked"] += 1
                 continue
-            row["classes"] = dict(sorted(row["classes"].items(), key=lambda item: -item[1]))
-            rows.append(row)
-        rows.append({"harness": harness, "scope": "total", "trufflepig": used, "escaped": escaped, "reads": reads,
-                     "adoption": round(used / (used + escaped), 3) if used + escaped else None})
+            kinds = record.get("classes") or ["unclassified"]
+            counts["reads" if set(kinds) == {"read"} else "escaped"] += 1
+            counts["suppressed"] += record.get("status") == "suppressed"
+            counts["fallback"] += bool(record.get("fallback"))
+            classes[key, scope].update(k if k in STEER_CLASSES else "unclassified" for k in kinds)
+    rows = []
+    for key, scopes in sorted(groups.items()):
+        identity = {"harness": key[0], "identity_source": key[1]}
+        totals = Counter()
+        for scope, counts in sorted(scopes.items()):
+            totals.update(counts)
+            rows.append({**identity, "scope": scope, **{k: counts[k] for k in ADOPTION_FIELDS},
+                         "classes": dict(classes[key, scope].most_common())})
+        used, escaped = totals["trufflepig"], totals["escaped"]
+        rows.append({**identity, "scope": "total", **{k: totals[k] for k in ADOPTION_FIELDS},
+                     "coverage": "partial" if escaped else "unobserved",
+                     "adoption": round(used / (used + escaped), 3) if escaped else None})
     return rows
 
 
 def print_adoption(rows: list[dict]) -> None:
-    print("harness\tscope\ttrufflepig\tescaped\treads\tblocked\tfallback\tadoption\tclasses")
+    fields = ("harness", "identity_source", "scope", *ADOPTION_FIELDS, "coverage")
+    print("\t".join((*fields, "adoption", "classes")))
     for row in rows:
         classes = ", ".join(f"{k}={v}" for k, v in (row.get("classes") or {}).items())
-        adoption_rate = "" if row.get("adoption") is None else f"{row['adoption']:.0%}"
-        print("\t".join(str(v) for v in (row["harness"], row["scope"], row["trufflepig"], row["escaped"],
-                                         row.get("reads", ""), row.get("blocked", ""), row.get("fallback", ""),
-                                         adoption_rate, classes)))
+        rate = "unknown" if row.get("coverage") == "unobserved" else ""
+        if row.get("adoption") is not None:
+            rate = f"{row['adoption']:.1%}"
+        print("\t".join([*(str(row.get(k, "")) for k in fields), rate, classes]))
 
 
 def print_table(rows: list[dict]) -> None:
-    header = ("harness", "session", "calls", "srch", "show", "ctx", "err", "empty", "trunc",
-              "rept", "steer", "p50s", "p95s", "follow", "flag")
-    print("\t".join(header))
+    fields = ("harness", "session", "client", "identity_source", "origin_harness", "origin_session",
+              "calls", "errors", "hooks", "hook_errors", "searches", "successful_searches",
+              "with_hits", "unknown_hits", "no_hits", "incomplete_misses", "unknown_misses",
+              "shows", "ctx", "truncated", "repeats",
+              "steer", "suppressed", "p50_s", "p95_s", "follow_through")
+    print("\t".join((*fields, "flag")))
     for row in rows:
-        print("\t".join(str(v) for v in (
-            row["harness"], row["session"][:28], row["calls"], row["searches"], row["shows"],
-            row["ctx"], row["errors"], row["no_hits"], row["truncated"], row["repeats"],
-            row["steer"], row["p50_s"], row["p95_s"], row["follow_through"],
-            ("STRUGGLING: " + ", ".join(row["reasons"])) if row["struggling"] else "ok",
-        )))
+        values = [str(row[k]) if row[k] is not None else "-" for k in fields]
+        flag = "STRUGGLING: " + ", ".join(row["reasons"]) if row["struggling"] else "ok"
+        print("\t".join((*values, flag)))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("log_dir", nargs="?", type=Path, help="audit log directory")
     parser.add_argument("--harness")
-    parser.add_argument("--session")
+    parser.add_argument("--session", help="filter by actor session")
+    parser.add_argument("--origin-session", help="filter by observed native session")
     parser.add_argument("--since", type=float, help="only calls from the last N hours")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--calls", action="store_true", help="list calls carrying signals")
     parser.add_argument("--adoption", action="store_true",
-                        help="trufflepig calls versus ordinary searches seen by the steering hook")
+                        help="discovery calls versus ordinary searches observed by steering (partial coverage)")
     args = parser.parse_args()
     directories = [args.log_dir] if args.log_dir else [default_dir(), fallback_dir()]
     directories = list(dict.fromkeys(directory.resolve() for directory in directories if directory.is_dir()))
@@ -237,6 +239,9 @@ def main() -> int:
     records = load(directories, args.harness, args.since)
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
+    if args.origin_session:
+        records = [r for r in records if identity_source(r) == "observed"
+                   and r.get("origin_session") == args.origin_session]
     if args.adoption:
         rows = adoption(records)
         if args.json:
@@ -246,18 +251,20 @@ def main() -> int:
         return 0
     rows = summarize(records)
     if args.json:
-        print(json.dumps({"sessions": rows, "records": len(records)}, indent=1))
+        print(json.dumps({"sessions": rows, "records": len(records), "searches": search_breakdown(records)}, indent=1))
     else:
         print_table(rows)
         if args.calls:
             print()
             for record in records:
                 if record.get("signals"):
-                    print(f"{record.get('ts')} {record.get('harness')} {(record.get('session') or UNATTRIBUTED)[:20]} "
+                    harness, session, source, _, origin_session, client = AuditActor.from_record(record)
+                    print(f"{record.get('ts')} {harness} {session or UNATTRIBUTED} {source} client={client} origin={origin_session or '-'} "
                           f"{record.get('verb')} {' '.join(record.get('args', []))[:60]!r} "
                           f"{record.get('elapsed_ms')}ms hits={record.get('hits')} "
                           f"signals={','.join(record['signals'])} {record.get('error') or record.get('stderr') or ''}"[:220])
-        print(f"\n{len(records)} calls, {len(rows)} sessions, "
+        print(f"\n{sum(r['calls'] for r in rows)} calls, {sum(r['hooks'] for r in rows)} hooks, "
+              f"{len(rows)} sessions, "
               f"{sum(1 for r in rows if r['struggling'])} flagged. "
               f"Daemon-side ledger: `trufflepig audit` in the repository.")
     return 3 if any(r["struggling"] for r in rows) else 0

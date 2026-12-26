@@ -145,14 +145,16 @@ def session_context(found: IndexedRoot, subagent: bool = False) -> str:
     workspace = f", trufflepig workspace `{found.workspace}`" if found.workspace else ""
     return (
         f"This checkout ({found.member}{workspace}) is indexed by trufflepig. "
-        "Search code with `trufflepig-agent` via Bash instead of grep, rg, find, or sed/cat reads:\n"
-        "- definition: `trufflepig-agent search 'sym:Name'`; body: `trufflepig-agent show 'sym:Name'`\n"
-        "- references: `trufflepig-agent refs name`; outline: `trufflepig-agent map path/to/file.rs`\n"
-        "- regex: `trufflepig-agent search 're:a|b file:src/'`; files: `trufflepig-agent search 'name kind:file'`\n"
-        "- known lines: `trufflepig-agent show path:path/to/file.rs:120-200`; "
-        "concepts: `trufflepig-agent search 'few discriminating words'`\n"
-        "Run one trufflepig-agent command per Bash call so its exit code and footer stay intact. "
-        "Symbols cover Rust, TS/JS, C#, PHP, Luau, and DreamMaker; for other file types use `re:`. "
-        "grep remains right for logs, command output, and files outside this checkout."
-        + ("" if subagent else " When briefing subagents, tell them to search with trufflepig-agent, not grep.")
+        + ("Use the first lookup in the brief if it fits the task. " if subagent else
+           "When briefing subagents, include one first lookup with the actual target. "
+           "To append a command to the worker prompt, put `Trufflepig lookup: fn NAME in src/` "
+           "on its own line with the actual declaration and path. ")
+        + "For a known definition use `trufflepig-agent search 'sym:NAME'`. "
+        "Symbols cover Rust, TS/JS, C#, PHP, Luau and DreamMaker. "
+        "For exact text or other languages use `trufflepig-agent search 're:TEXT'`. "
+        "Use `file:` only for known paths. "
+        + ("Add `ws:home` for local-only questions. Keep explicit `in:` or `ws:all` scope. "
+           if found.workspace else "")
+        + "Run one trufflepig-agent command per Bash call. Check coverage and open useful hits "
+        "with a native reader or `trufflepig-agent show HANDLE`. Use grep for logs and command output."
     )

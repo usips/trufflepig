@@ -22,12 +22,15 @@ while Gemini is already running, use `/skills reload` (or `/skills refresh`)
 to rescan; opening a new session also loads the current skill files.
 Automatic skill selection remains Gemini's decision.
 
-Gemini shell calls set `GEMINI_CLI=1`, which the wrapper uses to identify the
-harness. `GEMINI_SESSION_ID` is available to Gemini hooks but is not forwarded
-to ordinary shell calls, so those audit records carry no session and
-`trufflepig-audit` groups them as `unattributed`. A launcher that needs
-exact attribution can set `TRUFFLEPIG_AGENT_HARNESS=gemini` and
-`TRUFFLEPIG_SESSION` explicitly.
+Gemini shell calls set `GEMINI_CLI=1`. Ordinary shells may lack the hook's
+`GEMINI_SESSION_ID`. Without another session, the audit groups these as `unattributed`.
+
+Antigravity's `agy` launcher exports `ANTIGRAVITY_CONVERSATION_ID`. Keep this
+nonzero, hyphenated UUID intact when passing the environment to child shells.
+The wrapper and CLI recognize that ID, `ANTIGRAVITY_AGENT=1` or an `agy`
+ancestor. Antigravity never borrows `GEMINI_SESSION_ID`. A launcher can set
+`TRUFFLEPIG_SESSION` for an actor without obscuring the observed conversation.
+`TRUFFLEPIG_AGENT_HARNESS` alone supplies a hint without proving origin.
 
 If Gemini's shell does not include the user bin directory in `PATH`, invoke the
 wrapper by its installed path (the default is `~/.local/bin/trufflepig-agent`):

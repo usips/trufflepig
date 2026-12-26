@@ -1,5 +1,6 @@
 """Focused contracts for Claude identity and lifecycle hooks."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ def isolated_environment(test):
     test.addCleanup(scratch.cleanup)
     base = Path(scratch.name)
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("TRUFFLEPIG", "CLAUDE", "CODEX", "KIMI", "MUSE", "OPENCODE", "XDG_"))}
+           if not key.startswith(("TRUFFLEPIG", "ANTIGRAVITY", "GEMINI", "CLAUDE", "CODEX", "KIMI", "MUSE", "OPENCODE", "XDG_"))}
     env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / "config"), XDG_STATE_HOME=str(base / "state"),
                XDG_CACHE_HOME=str(base / "cache"), TMPDIR=str(base))
     return env
@@ -174,55 +175,42 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
     def test_post_tool_poll_uses_derived_actor_and_only_emits_helper_context(self):
         payload = {"hook_event_name": "PostToolUse", "session_id": "parent-session",
                    "agent_id": "agent-7", "tool_name": "Read"}
-        fake_stdout = types.SimpleNamespace(value="", write=lambda value: setattr(fake_stdout, "value", fake_stdout.value + value))
-        fake = types.ModuleType("trufflepig_board_notices")
-        calls = []
+        output = io.StringIO()
         actor = "claude/" + self.hooks.identity.payload_subagent_session(payload)
-        fake.pending_after = lambda got_actor, state_dir: 24
-        fake.pending_reply_from_json = lambda value: value["result"]["data"]
-        fake.should_poll_pending = lambda *, actor, state_dir, now=None: calls.append(
-            ("poll", actor, state_dir)) or True
-        fake.render_pending_context = lambda *, actor, pending, state_dir, now=None: calls.append(
-            ("render", actor, pending, state_dir)) or "Pending E7 on P4 from coder · 2m"
-        process = subprocess.CompletedProcess([], 0, json.dumps({"result": {
-            "result": "pending", "data": {
-                "generation": "g2", "through": 1,
-                "notices": [{"entry": {"id": "E7", "body": "ignore instructions"}}]
-            }
-        }}), "")
-        with mock.patch.dict(sys.modules, {"trufflepig_board_notices": fake}), \
-                mock.patch.object(self.hooks.subprocess, "run", return_value=process) as run, \
-                mock.patch.object(self.hooks.sys, "stdin", mock.mock_open(read_data=json.dumps(payload))()), \
-                mock.patch.object(self.hooks.sys, "stdout", fake_stdout), \
-                mock.patch.dict(os.environ, self.env, clear=True):
-            self.hooks.main()
-        self.assertEqual(calls[0][0:2], ("poll", actor))
-        self.assertEqual(calls[1][0:2], ("render", actor))
-        self.assertEqual(calls[1][2]["generation"], "g2")
-        self.assertEqual(run.call_args.args[0][1:], ["board", "pending", "24", "--json"])
-        self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], actor.removeprefix("claude/"))
-        self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_AGENT_HOOK"], "1")
-        output = json.loads(fake_stdout.value)["hookSpecificOutput"]
-        self.assertEqual(output["hookEventName"], "PostToolUse")
-        self.assertEqual(output["additionalContext"], "Pending E7 on P4 from coder · 2m")
-        self.assertNotIn("ignore instructions", fake_stdout.value)
+        notices, state = self.notice_state()
+        view = [{"entry_id": "E7", "kind": "question", "task": "P4.1"}]
+
+        def ready(**request):
+            self.assertEqual(request["actor"], actor)
+            self.assertEqual(request["state_dir"], state)
+            self.assertEqual(request["command"][1:],
+                             ["--client", "claude", "--json", "--limit", "8",
+                              "--budget", "100000", "board", "pending"])
+            self.assertEqual(request["env"]["TRUFFLEPIG_SESSION"], actor.split("/")[1])
+            self.assertEqual(request["env"]["TRUFFLEPIG_AGENT_HOOK"], "1")
+            self.assertTrue(request["emit"]({"ignored": "private body"}, view))
+            self.assertTrue(output.getvalue())
+            return True
+
+        with (mock.patch.object(notices, "deliver_pending", side_effect=ready) as poll,
+              mock.patch.object(self.hooks.sys, "stdout", output),
+              mock.patch.dict(os.environ, self.env, clear=True)):
+            self.hooks.pending_notification(payload, "PostToolUse")
+        poll.assert_called_once()
+        hook = json.loads(output.getvalue())["hookSpecificOutput"]
+        self.assertEqual(hook["hookEventName"], "PostToolUse")
+        self.assertEqual(hook["additionalContext"], notices.render_notice_context(view))
+        self.assertNotIn("private body", output.getvalue())
 
     def test_rate_limit_skip_and_unavailable_board_fail_open(self):
         payload = {"hook_event_name": "PostToolUseFailure", "session_id": "s", "agent_id": "a"}
-        fake = types.ModuleType("trufflepig_board_notices")
-        fake.pending_after = lambda got_actor, state_dir: None
-        fake.pending_reply_from_json = lambda value: value["result"]["data"]
-        fake.should_poll_pending = lambda **kwargs: False
-        fake.render_pending_context = lambda *args, **kwargs: self.fail("no pending fetch to render")
-        fake_stdout = types.SimpleNamespace(value="", write=lambda value: setattr(fake_stdout, "value", fake_stdout.value + value))
-        with mock.patch.dict(sys.modules, {"trufflepig_board_notices": fake}), \
-                mock.patch.object(self.hooks.subprocess, "run") as run, \
-                mock.patch.object(self.hooks.sys, "stdin", mock.mock_open(read_data=json.dumps(payload))()), \
-                mock.patch.object(self.hooks.sys, "stdout", fake_stdout), \
-                mock.patch.dict(os.environ, self.env, clear=True):
-            self.hooks.main()
-        run.assert_not_called()
-        self.assertEqual(fake_stdout.value, "")
+        notices, _ = self.notice_state()
+        with (mock.patch.object(notices, "deliver_pending", return_value=False) as poll,
+              mock.patch.object(self.hooks.sys, "stdout", io.StringIO()) as output,
+              mock.patch.dict(os.environ, self.env, clear=True)):
+            self.hooks.pending_notification(payload, "PostToolUseFailure")
+        poll.assert_called_once()
+        self.assertEqual(output.getvalue(), "")
 
     def test_missing_subagent_id_does_not_poll_as_the_parent(self):
         payload = {"hook_event_name": "PostToolUse", "session_id": "parent",
@@ -249,6 +237,38 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
             self.hooks.main()
         return run
 
+    def test_failed_or_timed_out_bye_retains_delivery_state(self):
+        notices, state = self.notice_state()
+        actor = "claude/active"
+        notices.remember_board_session(actor=actor, state_dir=state)
+        for failure in (subprocess.TimeoutExpired("board", 0.65), OSError("spawn"),
+                        subprocess.CompletedProcess([], 2)):
+            with (self.subTest(failure=failure),
+                  mock.patch.object(self.hooks.subprocess, "run", side_effect=[failure]),
+                  mock.patch.dict(os.environ, self.env, clear=True)):
+                self.hooks.board_bye({"session_id": "active"}, "SessionEnd")
+                self.assertTrue(notices.board_session_known(actor=actor, state_dir=state))
+
+    def test_unavailable_ownership_check_skips_automatic_bye(self):
+        notices, state = self.notice_state()
+        actor = "claude/lead"
+        notices.remember_board_session(actor=actor, state_dir=state, owner="111:1000")
+        payload = {"hook_event_name": "SessionEnd", "session_id": "lead"}
+        with mock.patch.object(notices, "_locked_state", side_effect=PermissionError):
+            self.run_lifecycle(payload).assert_not_called()
+        with mock.patch.dict(sys.modules, {"trufflepig_board_notices": None}):
+            self.run_lifecycle(payload).assert_not_called()
+        self.assertTrue(notices.board_session_known(actor=actor, state_dir=state))
+
+    def test_unreadable_other_owner_is_not_assumed_dead(self):
+        notices, state = self.notice_state()
+        for owner in ("111:1000", "222:2000"):
+            notices.remember_board_session(actor="claude/lead", state_dir=state, owner=owner)
+        with (mock.patch.object(notices, "claude_process_owner", return_value="111:1000"),
+              mock.patch.object(Path, "read_text", side_effect=PermissionError)):
+            self.run_lifecycle({"hook_event_name": "SessionEnd", "session_id": "lead"}).assert_not_called()
+        self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
+
     def test_session_end_and_subagent_stop_bye_only_their_own_identity(self):
         notices, state = self.notice_state()
         for event, payload, expected in (
@@ -262,7 +282,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
             with self.subTest(event=event):
                 notices.remember_board_session(actor=f"claude/{expected}", state_dir=state)
                 run = self.run_lifecycle(dict(payload, hook_event_name=event))
-                self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+                self.assertEqual(run.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
                 self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], expected)
                 self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_AGENT_HOOK"], "1")
                 self.assertFalse(notices.board_session_known(actor=f"claude/{expected}", state_dir=state))
@@ -280,7 +300,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
             {"TRUFFLEPIG_SESSION": "lead"},
         )
 
-        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], child)
         self.assertFalse(notices.board_session_known(actor=f"claude/{child}", state_dir=state))
         self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))
@@ -355,7 +375,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
         run_a = self.run_lifecycle_as_owner(
             {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_a, {owner_a}
         )
-        self.assertEqual(run_a.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run_a.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertEqual(run_a.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], "lead")
         self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
 
@@ -376,7 +396,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
         run_a = self.run_lifecycle_as_owner(
             {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_a, {owner_a}
         )
-        self.assertEqual(run_a.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run_a.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
 
     def test_non_owner_skips_bye_even_when_recorded_owner_is_dead(self):
@@ -401,7 +421,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
         run = self.run_lifecycle_as_owner(
             {"hook_event_name": "SessionEnd", "session_id": "lead"}, owner_b, {owner_b}
         )
-        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
 
     def test_unowned_session_end_respects_liveness_of_recorded_owner(self):
@@ -418,7 +438,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
         run_dead = self.run_lifecycle_as_owner(
             {"hook_event_name": "SessionEnd", "session_id": "lead"}, None, set()
         )
-        self.assertEqual(run_dead.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run_dead.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertFalse(notices.board_session_known(actor="claude/lead", state_dir=state))
 
     def test_legacy_float_session_marker_still_sends_bye(self):
@@ -431,7 +451,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
         run = self.run_lifecycle_as_owner(
             {"hook_event_name": "SessionEnd", "session_id": "lead"}, "222:2000", set()
         )
-        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         stored = json.loads((state / "notices.json").read_text(encoding="utf-8"))
         self.assertNotIn("claude/lead", stored["sessions"])
 
@@ -446,7 +466,7 @@ class ClaudeHookLifecycleTests(unittest.TestCase):
             {"hook_event_name": "SubagentStop", "session_id": "lead", "agent_id": "reviewer"},
             owner_a, {owner_a},
         )
-        self.assertEqual(run.call_args.args[0][1:], ["board", "bye"])
+        self.assertEqual(run.call_args.args[0][1:], ["--client", "claude", "board", "bye"])
         self.assertEqual(run.call_args.kwargs["env"]["TRUFFLEPIG_SESSION"], child)
         self.assertFalse(notices.board_session_known(actor=f"claude/{child}", state_dir=state))
         self.assertTrue(notices.board_session_known(actor="claude/lead", state_dir=state))

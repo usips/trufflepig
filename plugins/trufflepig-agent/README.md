@@ -123,21 +123,21 @@ search an explicit target; this does not establish compiler-equivalent binding.
 
 ## Attribution and audit
 
-`trufflepig-agent` defaults line output, detailed diagnostics, and a client label. Native markers
-and process ancestry select the harness before the fallback hint. When several native markers are
-present, as in a nested harness that inherits its parent's markers, the nearest ancestor naming a
-marked harness wins. MiniMax Code's `minimax-code` process identifies its harness as `minimax`.
-Kimi and Muse supply the session markers `KIMI_SESSION_ID` and `MUSE_SESSION_ID`. Detected harnesses cannot claim
-`human` or `cli`. Board actor session precedence is CLI `--session`, `TRUFFLEPIG_SESSION`, native
-provider ID, then `AGENT_SESSION_ID`; absent all, the actor session is unattributed. Origin preserves
-the observed harness/session despite a CLI session claim. Diagnostic baselines come only from
-explicit `--session` or `TRUFFLEPIG_SESSION`. Codex prefers `CODEX_THREAD_ID` over
-`CODEX_SESSION_ID`; Claude/omp/OpenCode integrations supply provider IDs per call. No session ID is
-synthesized; `trufflepig-audit` groups calls without one as `unattributed`. See
-[Claude integration](claude-code.md) and [omp integration](omp.md).
+`trufflepig-agent` defaults to line output and detailed diagnostics. The nearest marked native
+ancestor wins, including MiniMax Code's `minimax-code` and [Antigravity's `agy`](gemini.md).
+Native markers include `KIMI_SESSION_ID` and `MUSE_SESSION_ID`. Wrapper hints and client claims
+stay separate from observed harness and native session. Detected harnesses cannot claim
+`human` or `cli`. Board actors use the requested client and the first session available from
+`--session`, `TRUFFLEPIG_SESSION`, the provider, then `AGENT_SESSION_ID`. Only the first two
+set a diagnostic baseline. Codex prefers `CODEX_THREAD_ID` over `CODEX_SESSION_ID`.
+[Claude](claude-code.md), [omp](omp.md) and OpenCode integrations supply IDs per call.
+Missing sessions group as `unattributed`. Filter observed IDs with `--origin-session`.
 
-Each call logs arguments, exit code, latency, byte count, coverage, truncation, and struggle
-signals. Board/feedback text is redacted. Logs use `$TRUFFLEPIG_AGENT_LOG_DIR`, otherwise
+The audit records arguments, exit, output size, coverage and truncation. Board and feedback
+records keep structural fields and allowlisted error reasons. A navigation request ID links
+client, daemon and delivery. Milliseconds cover the CLI (`elapsed_ms`), foreground notice work
+(`notice_ms`) and wrapper entry through output flush (`total_ms`). Logs use
+`$TRUFFLEPIG_AGENT_LOG_DIR`, otherwise
 `$XDG_STATE_HOME/trufflepig/agent-audit` (default `~/.local/state/trufflepig`). If unwritable,
 audit/recent-query state uses the configured runtime directory. Without runtime configuration,
 fallback uses `$TMPDIR/trufflepig-<uid>` or `~/.cache/codex-tmp/trufflepig-<uid>`; set `TMPDIR`
@@ -154,28 +154,27 @@ trufflepig audit SESSION
 `TRUFFLEPIG_BINARY` selects the executable; `TRUFFLEPIG_AGENT_DIAGNOSTICS` selects `detailed`
 (default), `metadata`, or `off`. Explicit `--json` returns fields omitted by compact output.
 Wrapper audit still records query arguments independently of the daemon diagnostics setting.
-Audit follow-through is a heuristic, not evidence of task success or measured token savings.
+Audit reports count hooks separately. A missing follow-up read leaves task success unknown.
 
 ## Other harness hooks
 
 Kimi's optional `--kimi-hooks` and the Muse manifest use `hooks/session-start.sh`
 for best-effort daemon startup. The hook writes no session state.
 
-`hooks/steer-search.py` steers ordinary search in checkouts of registered workspace members and
-Git roots whose default cache holds an index, including linked worktrees. It classifies each shell
-search (`definition`, `body`, `outline`, `references`, `regex`, `concept`, `files`) and source read
-(`read`: `sed -n A,Bp F` → `show path:F:A-B`, `cat F` → `map F`), resolving paths against
-`cd DIR`/`git -C DIR`, and names the equivalent command (prefixed with `cd CHECKOUT &&` when that
-is another checkout). Glob tool calls are file searches. Pipe filters, copies (`cat F > out`), logs
-and command output, other revisions, filesystem `find` actions, shell variables, and paths outside
-the checkout are never steered. Nudges are full for an agent's first search of a class, one line
-after; piped or chained `trufflepig-agent` calls get a tip that the footer was lost. Modes: `off`
-does nothing; `nudge` allows and adds the equivalent command as context after the search (Claude
-default); `block` denies until one Trufflepig call, with or without a session, from this directory
-in 45 minutes (Kimi/Muse default); `strict` denies `definition`, `body`, `outline`, and
-`references` with the equivalent command unless a Trufflepig search, `refs`, `map`, or `show` from
-this checkout returned no hits or failed in the last 10 minutes, or the command ends with
-`# tp-fallback: reason`; it nudges the rest, including `read`.
+`hooks/steer-search.py` classifies ordinary discovery in registered workspace members and
+Git roots with an index, including linked worktrees. It resolves `cd DIR` and `git -C DIR`
+and scopes suggestions to that checkout. Native reads run silently. Pipe filters, copies,
+logs, command output, other revisions, filesystem actions, shell variables and paths outside
+the checkout remain available. Piping or chaining `trufflepig-agent` can lose its footer.
+For identified actors, repeated advice for one lookup is suppressed until eviction or one day.
+
+- `off` leaves calls alone.
+- `nudge` adds a runnable equivalent after an eligible search (Claude default).
+- `block` requires a Trufflepig call from this directory within 45 minutes (Kimi/Muse default).
+- `strict` denies translatable definition, body, outline and reference searches with a
+  suggested command. It allows fallback after a failed or empty Trufflepig search, `refs`,
+  `map` or `show` here within ten minutes, or a trailing `# tp-fallback: reason`.
+  Other eligible discovery commands get a nudge.
 
 `TRUFFLEPIG_AGENT_STEER` overrides `steer.<harness>` in `agent-runtime.json`, which
 `install.sh --steer MODE` records for the selected Claude, Kimi, or Muse installation. Symbol,
@@ -184,9 +183,9 @@ Luau, and DreamMaker; docs paths and other languages get `re:` equivalents, and 
 markers such as `TODO` are not steered. Codex, Grok, Gemini, omp, and OpenCode do not install
 steering hooks and report steering as `off`.
 
-`trufflepig-audit --adoption` compares Trufflepig navigation calls with the ordinary searches the
-hook observed, split into main agent and subagents, with the classes that escaped. Blocked
-searches and `read`s are reported separately.
+`trufflepig-audit --adoption` compares `search`, `refs` and `map` with observed ordinary
+discovery by main agents and subagents. Reads and blocked attempts count separately.
+Share is unknown without ordinary discovery observations.
 
 ## Verification
 
