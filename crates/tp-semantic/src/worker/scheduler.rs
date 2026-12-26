@@ -110,6 +110,13 @@ impl<T> FairScheduler<T> {
             .sum()
     }
 
+    /// Visits queued peers for a readiness wait without advancing scheduling.
+    pub(super) fn queued(&self) -> impl Iterator<Item = &T> {
+        self.roots
+            .values()
+            .flat_map(|queue| queue.query.iter().chain(&queue.background))
+    }
+
     fn remove_empty_roots(&mut self) {
         let empty = self
             .roots

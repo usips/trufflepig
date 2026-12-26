@@ -1,11 +1,13 @@
 //! The worker process's socket runtime: admission, fair scheduling, model
 //! residency, and the inference executor thread.
+pub(super) mod worker_wake;
 
+use self::worker_wake::{EventSender, WorkerWake};
 use super::admission::{self, AdmissionController, AdmissionTicket};
 use super::engine::{Engine, open_engine};
 use super::lease::WorkerSocket;
 use super::load_retry::LoadRetry;
-use super::protocol::{self, Handshake, WorkerCommand, WorkerReply, WorkerRequest, write_reply};
+use super::protocol::{self, Handshake, WorkerCommand, WorkerReply, WorkerRequest};
 use super::rerank_executor::RerankLane;
 use super::scheduler::{self, FairScheduler, RequestClass};
 use super::status::{WorkerState, WorkerStatus};
@@ -16,7 +18,7 @@ use crate::{
 use crossbeam_utils::CachePadded;
 use std::{
     collections::HashSet,
-    io::ErrorKind,
+    io::{self, ErrorKind, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
@@ -30,7 +32,7 @@ use std::{
 use tp_kernel::coded_error::{CodedContext, format_chain};
 use tp_runtime::query_deadline::peer_closed;
 
-const ACCEPT_SLEEP: Duration = Duration::from_millis(5);
+const REPLY_LIMIT: Duration = Duration::from_millis(20);
 const FRAME_READ_TIMEOUT: Duration = Duration::from_millis(25);
 const FRAME_READ_DEADLINE: Duration = Duration::from_millis(500);
 const MAX_FRAME_READERS: usize = 64;
@@ -128,6 +130,7 @@ enum WorkerLifecycle {
 }
 
 pub(super) struct WorkerRuntime {
+    wake: WorkerWake,
     config: InferenceConfig,
     cache: PathBuf,
     handshake: Handshake,
@@ -203,14 +206,16 @@ impl WorkerRuntime {
         cache: PathBuf,
         handshake: Handshake,
     ) -> crate::semantic_error::Result<Self> {
+        let wake = WorkerWake::open().context("open inference worker wake socket")?;
         let (executor_send, executor_commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
-        let (executor_events, executor_receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+        let (executor_events, executor_receive) = wake.channel(EXECUTOR_CHANNEL_CAPACITY);
         thread::Builder::new()
             .name("semantic-inference".into())
             .spawn(move || inference_loop(executor_commands, &executor_events))
             .with_coded_context(|| coded!(SemanticWorker, "start semantic inference thread"))?;
-        let rerank_lane = RerankLane::new(config.clone())?;
+        let rerank_lane = RerankLane::new(config.clone(), &wake)?;
         Ok(Self {
+            wake,
             config,
             cache,
             handshake,
@@ -236,7 +241,8 @@ impl WorkerRuntime {
     }
 
     pub(super) fn run(&mut self, socket: &WorkerSocket) -> crate::semantic_error::Result<()> {
-        let (parsed_send, parsed_receive) = mpsc::sync_channel(MAX_FRAME_READERS);
+        let (parsed_send, parsed_receive) = self.wake.channel(MAX_FRAME_READERS);
+        let parsed_send = Arc::new(parsed_send);
         let frame_readers = Arc::new(CachePadded::new(AtomicUsize::new(0)));
         let dropped_frames = Arc::new(CachePadded::new(AtomicU64::new(0)));
         while self.is_running() {
@@ -249,7 +255,6 @@ impl WorkerRuntime {
             match socket.accept() {
                 Ok((stream, _)) => {
                     did_work = true;
-                    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
                     stream.set_read_timeout(Some(FRAME_READ_TIMEOUT))?;
                     if frame_readers
                         .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
@@ -259,7 +264,7 @@ impl WorkerRuntime {
                     {
                         refuse_busy(stream, "too many frame readers");
                     } else {
-                        let parsed_send = parsed_send.clone();
+                        let parsed_send = Arc::clone(&parsed_send);
                         let frame_readers = Arc::clone(&frame_readers);
                         let dropped_frames = Arc::clone(&dropped_frames);
                         thread::spawn(move || {
@@ -308,13 +313,23 @@ impl WorkerRuntime {
             {
                 self.lifecycle = WorkerLifecycle::Stopping;
             }
-            if !did_work {
-                thread::sleep(ACCEPT_SLEEP);
+            if !did_work && self.is_running() {
+                let queued = self.scheduler.queued().chain(self.rerank_lane.queued());
+                self.wake.wait(socket, queued, self.maintenance_wait())?;
             }
         }
         let _ = self.executor_send.try_send(ExecutorCommand::Shutdown);
         self.rerank_lane.shutdown();
         Ok(())
+    }
+
+    /// Model idle limits and process replacement use whole seconds. Unconfigured
+    /// workers need no periodic wake at all unless they lose an executor.
+    fn maintenance_wait(&self) -> Option<Duration> {
+        (self.config.idle_unload().is_some()
+            || self.executor_lost.is_some()
+            || self.rerank_lane.executor_lost().is_some())
+        .then_some(Duration::from_secs(1))
     }
 
     /// Both lanes share admission capacity, even while an executor is blocked.
@@ -747,7 +762,7 @@ impl WorkerRuntime {
     }
 }
 
-fn inference_loop(commands: Receiver<ExecutorCommand>, events: &SyncSender<ExecutorEvent>) {
+fn inference_loop(commands: Receiver<ExecutorCommand>, events: &EventSender<ExecutorEvent>) {
     let mut engine: Option<Box<dyn Engine>> = None;
     // Lives as long as this thread, so a reload skips re-hashing unchanged assets.
     let mut digests = VerifiedAssetDigests::default();
@@ -816,6 +831,39 @@ fn trim_allocator() {}
 
 fn refuse_busy(mut stream: UnixStream, reason: &str) {
     refuse(&mut stream, coded!(SemanticBusy, "{reason}").to_string());
+}
+
+/// A frame header and payload share one write budget. A short write must
+/// leave time for a healthy reader to drain a small socket buffer.
+struct ReplySocket<'a> {
+    stream: &'a mut UnixStream,
+    deadline: Instant,
+}
+
+impl Write for ReplySocket<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_write_timeout(Some(left))?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+pub(super) fn write_reply(
+    stream: &mut UnixStream,
+    reply: &WorkerReply,
+) -> crate::semantic_error::Result<()> {
+    let mut writer = ReplySocket {
+        stream,
+        deadline: Instant::now() + REPLY_LIMIT,
+    };
+    protocol::write_reply(&mut writer, reply)
 }
 
 /// Answers one request with an error, best effort: the peer may have left.

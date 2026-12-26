@@ -121,7 +121,7 @@ fn run_executor(runtime: &mut WorkerRuntime, commands: Receiver<ExecutorCommand>
         .executor_send
         .try_send(ExecutorCommand::Shutdown)
         .unwrap();
-    let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
+    let (events, receive) = runtime.wake.channel(EXECUTOR_CHANNEL_CAPACITY);
     runtime.executor_receive = receive;
     inference_loop(commands, &events);
     runtime.poll_executor();

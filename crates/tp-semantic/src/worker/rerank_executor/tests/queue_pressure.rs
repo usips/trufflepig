@@ -27,7 +27,7 @@ fn error(peer: &mut UnixStream) -> String {
 
 #[test]
 fn blocked_reranker_releases_disconnected_and_expired_waiters_for_other_work() {
-    let mut lane = RerankLane::new(InferenceConfig::default()).unwrap();
+    let mut lane = test_lane(InferenceConfig::default());
     let (send, _blocked) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
     lane.executor_send = send;
     lane.loaded = true;
@@ -53,7 +53,7 @@ fn blocked_reranker_releases_disconnected_and_expired_waiters_for_other_work() {
 
 #[test]
 fn rerank_retry_preserves_failure_for_queries_until_success() {
-    let mut lane = RerankLane::new(InferenceConfig::default()).unwrap();
+    let mut lane = test_lane(InferenceConfig::default());
     let (send, commands) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
     let (events, receive) = mpsc::sync_channel(EXECUTOR_CHANNEL_CAPACITY);
     lane.executor_send = send;

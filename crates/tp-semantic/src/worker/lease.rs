@@ -1,4 +1,5 @@
 use crate::semantic_error::{Result, SemanticContext};
+use std::os::fd::{AsRawFd, RawFd};
 use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
@@ -94,13 +95,19 @@ pub struct WorkerSocket {
     _lease: WorkerLease,
 }
 
+impl AsRawFd for WorkerSocket {
+    fn as_raw_fd(&self) -> RawFd {
+        self.listener.as_raw_fd()
+    }
+}
+
 impl WorkerSocket {
     pub fn bind(cache: &Path) -> Result<Self> {
         let device_cache = worker_cache_dir()?;
         Self::bind_with_device(cache, &device_cache)
     }
 
-    fn bind_with_device(cache: &Path, device_cache: &Path) -> Result<Self> {
+    pub(super) fn bind_with_device(cache: &Path, device_cache: &Path) -> Result<Self> {
         private_directory(cache)?;
         let lease = WorkerLease::acquire_with_device(cache, device_cache)?;
         let path = cache.join(SOCKET_NAME);

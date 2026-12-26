@@ -2,6 +2,7 @@ use super::*;
 use std::os::unix::net::UnixStream;
 
 mod query_dispatch;
+mod readiness;
 mod warming;
 
 fn queued_query(config: &InferenceConfig) -> (QueuedConnection, UnixStream) {
