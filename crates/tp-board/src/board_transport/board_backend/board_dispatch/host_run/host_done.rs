@@ -41,10 +41,9 @@ impl BoardHost {
         let reader =
             LocalBoard::open_read_with_timeout(&config, deadline.cap(Duration::from_millis(100)))?;
         let keys = reader.plan_repo_keys(*plan)?;
-        let matches = project_keys.as_ref().map_or_else(
-            || keys.is_empty(),
-            |selected| keys.iter().any(|key| selected.contains(key)),
-        );
+        let matches = project_keys.as_ref().map_or(keys.is_empty(), |selected| {
+            keys.iter().any(|key| selected.contains(key))
+        });
         check_deadline(deadline)?;
         if !matches {
             return Err(coded!(

@@ -21,7 +21,7 @@ impl FactsView<'_> {
             .map(|definition| {
                 Ok(Definition {
                     name: string(definition.name)?,
-                    container: definition.container.map(&string).transpose()?,
+                    container: definition.container.map(string).transpose()?,
                     start: definition.start,
                     end: definition.end,
                     kind: definition.kind,
