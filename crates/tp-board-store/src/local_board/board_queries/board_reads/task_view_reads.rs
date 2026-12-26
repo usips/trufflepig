@@ -161,7 +161,10 @@ fn load_task_entries(
     let entries_total = rows.first().map_or(0, |row| row.total);
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        records.push(entry(conn, EntryId::new(row.id).map_err(BoardError::from)?)?);
+        records.push(entry(
+            conn,
+            EntryId::new(row.id).map_err(BoardError::from)?,
+        )?);
     }
     let omitted = usize::try_from(entries_total)
         .map_err(|_| {

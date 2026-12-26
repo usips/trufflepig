@@ -33,10 +33,12 @@ persistent `PATH` change.
 | `cat FILE` (to orient) | `trufflepig-agent map FILE`, then `show` what you need |
 | `grep -rn refill_tokens \| head -100` (every use) | `trufflepig-agent -n 100 refs refill_tokens` |
 
-Each hit line is followed by an indented `  LINE: TEXT` snippet of its best
-matching line, so a search answers what `grep -n` would. Run each
-`trufflepig-agent` command as its own shell call, without `; echo`,
-`&&` chains, or pipes: its exit status and footer are the result
+An indented `  LINE: TEXT` snippet shows the best matching line. A page can
+omit snippets to fit more hits within the token budget. Use `show HANDLE` to
+read a hit that has no snippet.
+
+Run each `trufflepig-agent` command as its own shell call, without `; echo`,
+`&&` chains, or pipes. Keep the exit status and footer
 (`cd DIR && trufflepig-agent ...` is fine). A read can take up to 30 s and
 always ends with an exit status and footer: if your harness backgrounds a
 long command (Codex yields after 10 s by default), wait on that session until
@@ -92,6 +94,11 @@ or `--root DIR`). While its index warms it can serve from the parent index; a
 `differs` hit or `verified: false` read needs care before you claim current bytes.
 See [worktree fallback](references/recovery.md#linked-worktrees).
 
+If the outer checkout indexes nested worktrees, a search can return copies
+from several branches. Exclude them with
+`trufflepig-agent search 'sym:refill -file:.worktrees/'` or ignore the directory
+in the outer checkout's `.gitignore`.
+
 ## Follow implementation dependencies
 
 Search, then read the useful hit with `show`. Copy handles verbatim. If behavior
@@ -125,9 +132,9 @@ routine text searches. This workflow is integrated for Codex first.
 
 ## Read bounded responses
 
-Search, refs, map, and more return `HANDLE<TAB>[MEMBER/]PATH:START-END`, with a
-name for symbol results and an indented snippet line, followed by coverage and
-any `next:`/`truncated:` lines. Snippets locate evidence; `show` verifies it.
+Search, refs, map, and more return `HANDLE<TAB>[MEMBER/]PATH:START-END`, with
+names and snippets when space permits, followed by coverage and any
+`next:`/`truncated:` lines. Use `show` to verify the source.
 Read these directly; do not discard the footer with `head` or another pipeline.
 Use `--json` when relationship fields or machine-readable coverage are needed.
 
@@ -141,7 +148,8 @@ Use `--json` when relationship fields or machine-readable coverage are needed.
   the budget did. For example, widen `next: more abc@4` with
   `trufflepig-agent -n 100 more abc@4` or `trufflepig-agent -b 2000 more abc@4`.
 - For an exhaustive list, raise the page size once (`trufflepig-agent -n 100 refs
-  NAME`) instead of paging repeatedly; `refs` ends with `refs: T sites in F files`.
+  NAME`) instead of paging repeatedly. The coverage line reports
+  `refs T sites in F files`.
   `N hits omitted, narrow with ...` counts matches left out. For `refs A::b`,
   ``N unresolved `b` sites left out`` counts uses that may or may not be `A`'s, in any
   language mostly calls like `value.b()` whose type is unknown; `refs b` lists them.

@@ -34,8 +34,8 @@ is parsed as an option. Quote `c#` in shell commands.
 One JSON object plus newline is the default output; `--json` accepts the same
 format. `--format lines` renders `search`, `refs`, `map`, `more`, and `show` as
 tab-separated lines for agents that read output directly: one
-`HANDLE<TAB>[MEMBER/]PATH:START-END[<TAB>NAME]` line per hit, each followed by
-an indented `LINE: TEXT` snippet, then `coverage:`. Continuing pages print
+`HANDLE<TAB>[MEMBER/]PATH:START-END[<TAB>NAME]` line per hit with an optional
+indented `LINE: TEXT` snippet. The `coverage:` line follows the hits. Continuing pages print
 `next: more CURSOR`; the first adds a `hint:` line for `-n N` or `-b N`.
 `truncated: true` appears when present. `show` prints a `PATH [(MEMBER)] lines FIRST-LAST` header,
 `LINE<TAB>text` rows, `next: show CURSOR` when the budget cut the read (explicit path reads print the
