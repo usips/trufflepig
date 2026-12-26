@@ -58,6 +58,7 @@ PARENT_CALL_FIXTURES = {
     "rebuildCombination": {PERMISSION_SEARCH_PHP: 1, PERMISSION_CHAT_PHP: 1},
     "rebuildCombinationContent": {PERMISSION_SEARCH_PHP: 1, PERMISSION_CHAT_PHP: 1},
     "actionIndex": {FORUM_MULTISITE_PHP: 2},
+    "getForumRss": {FORUM_MULTISITE_PHP: 3},
     "getStructure": {USER_XFMG_PHP: 1, USER_XFRM_PHP: 1},
 }
 
@@ -97,6 +98,7 @@ XFCP_EXTENSION_SOURCES = {
     FORUM_MULTISITE_PHP: (
         "class Forum extends XFCP_Forum",
         "parent::actionIndex(",
+        "parent::getForumRss(",
     ),
     USER_SIROPU_PHP: ("class User extends XFCP_User",),
     USER_UIX_PHP: ("class User extends XFCP_User",),
