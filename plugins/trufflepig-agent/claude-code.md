@@ -136,6 +136,12 @@ The wrapper and hook share `claude-notices` under the configured runtime directo
 or, without one, `$XDG_STATE_HOME/trufflepig` (default `~/.local/state/trufflepig`).
 An unavailable Board leaves the tool's response intact.
 
+The [notice cache](bin/trufflepig_board_notices.py) holds up to 128 registered
+actors in 1 MiB. Each keeps its own cursor and up to 128 delivered question IDs
+for the current set of claims and worker bindings. An unseen older question can
+still surface. A changed assignment can make a question relevant again.
+Passive delivery leaves the Board inbox cursor untouched.
+
 Successful `board hello`, `claim`, `new` and `post` calls mark the actor and owning
 Claude process (`pid:starttime`). `SessionEnd` and `SubagentStop` send a bounded
 `board bye` only for their own marked identity. Another attached process cannot

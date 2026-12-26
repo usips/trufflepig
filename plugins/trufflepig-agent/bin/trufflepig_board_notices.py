@@ -20,7 +20,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Callable, Iterator
 
@@ -30,10 +29,10 @@ POLL_REQUEST = "TRUFFLEPIG_NOTICE_REQUEST"
 MAX_PENDING_BUDGET = 1_000_000
 NOTICE_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_SEEN_NOTICES = 128
-MAX_ACTORS = 64
 MAX_BOARD_SESSIONS = 128
 MAX_SESSION_OWNERS = 8
-MAX_STATE_BYTES = 96 * 1024
+# Allow one eight-row projection and compact question receipts per registered actor.
+MAX_STATE_BYTES = 1024 * 1024
 # Match HarnessLabel and validate_actor_component in tp-kernel.
 ACTOR_COMPONENT_LIMIT = 256
 ACTOR_CLIENT = re.compile(r"[a-z0-9_-]+\Z")
@@ -480,10 +479,23 @@ def _queued_page(raw: object) -> dict | None:
             "omitted": omitted, "notices": views}
 
 
+def _question_ids(state: dict, actor: str, generation: str) -> list[str]:
+    """Open questions can be returned below the cursor, even on a later page."""
+    mark = state["watermarks"].get(actor)
+    if not isinstance(mark, dict) or mark.get("generation") != generation:
+        return []
+    ids = mark.get("questions")
+    if not isinstance(ids, list):
+        return []
+    return [entry for entry in ids[-MAX_SEEN_NOTICES:]
+            if isinstance(entry, str) and ENTRY_ID.fullmatch(entry)]
+
+
 def _fresh_notices(state: dict, actor: str, page: dict) -> list[dict]:
     seen = {row["id"] for row in state["seen"] if isinstance(row, dict)
             and row.get("actor") == actor and row.get("generation") == page["generation"]
             and isinstance(row.get("id"), str)}
+    seen.update(_question_ids(state, actor, page["generation"]))
     fresh = []
     for view in page["notices"]:
         if view["_dedupe_id"] not in seen:
@@ -501,9 +513,28 @@ def _acknowledge(state: dict, actor: str, page: dict, now: float) -> None:
     candidate = page["cursor"]
     if candidate is not None:
         sequence = max(candidate, _cursor(state, actor) or 0)
+        # Keep exact IDs. An older open question may first become visible after the cursor
+        # has advanced, and a change in claim or worker bindings starts a new generation.
+        questions = _question_ids(state, actor, page["generation"])
+        questions.extend(view["entry_id"] for view in page["notices"]
+                         if view["kind"] == "question" and view["entry_id"])
+        mark = {"seq": sequence, "updated_at": now}
+        if questions:
+            mark.update(generation=page["generation"], questions=questions[-MAX_SEEN_NOTICES:])
         state["watermarks"].pop(actor, None)
-        state["watermarks"][actor] = {"seq": sequence, "updated_at": now}
-        _trim_mapping(state["watermarks"], MAX_ACTORS)
+        state["watermarks"][actor] = mark
+        _trim_inactive_watermarks(state, MAX_BOARD_SESSIONS)
+
+
+def _trim_inactive_watermarks(state: dict, limit: int) -> None:
+    watermarks = state["watermarks"]
+    if len(watermarks) <= limit:
+        return
+    for actor in list(watermarks):
+        if actor not in state["sessions"]:
+            del watermarks[actor]
+            if len(watermarks) <= limit:
+                break
 
 
 def render_notice_context(fresh: list[dict]) -> str | None:
@@ -565,6 +596,7 @@ def pending_metadata(*, pending: dict, notices: list[dict]) -> dict | None:
 
 @contextmanager
 def _locked_state(state_dir: Path, *, blocking: bool = True) -> Iterator[dict]:
+    """Mutate the top-level collections by replacing whole rows, never editing a row in place."""
     directory = Path(state_dir)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory_info = directory.lstat()
@@ -579,10 +611,11 @@ def _locked_state(state_dir: Path, *, blocking: bool = True) -> Iterator[dict]:
         fcntl.flock(lock_fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = _read_state(directory / "notices.json")
         _normalize_state(state)
-        loaded = _encode_state(state)
+        # A shallow snapshot avoids serializing unrelated actors' queued pages on every call.
+        loaded = {key: rows.copy() if isinstance(rows, (dict, list)) else rows
+                  for key, rows in state.items()}
         yield state
-        # Read-only callers and rate-limited polls leave the state file untouched.
-        if _encode_state(state) == loaded:
+        if state == loaded:
             return
         _write_state(directory, state)
     finally:
@@ -624,15 +657,18 @@ def _encode_state(state: dict) -> bytes:
 def _write_state(directory: Path, state: dict) -> None:
     payload = _encode_state(state)
     if len(payload) > MAX_STATE_BYTES:
+        _trim_inactive_watermarks(state, 0)
+        payload = _encode_state(state)
+    if len(payload) > MAX_STATE_BYTES:
         state["seen"] = state["seen"][-MAX_SEEN_NOTICES // 2:]
-        _trim_mapping(state["watermarks"], MAX_ACTORS // 2)
         payload = _encode_state(state)
     if len(payload) > MAX_STATE_BYTES:
         raise OSError("notice state cache exceeds its size limit")
-    fd, temporary = tempfile.mkstemp(prefix=".notices-", dir=directory)
+    temporary = directory / f".notices-{os.urandom(16).hex()}"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), 0o600)
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
@@ -657,10 +693,6 @@ def _prune_state(state: dict, now: float) -> None:
     state["seen"] = [row for row in state["seen"]
                      if isinstance(row, dict) and isinstance(row.get("seen_at"), (int, float))
                      and row["seen_at"] >= cutoff][-MAX_SEEN_NOTICES:]
-    for actor, row in list(state["watermarks"].items()):
-        if not isinstance(row, dict) or not isinstance(row.get("updated_at"), (int, float)) \
-                or row["updated_at"] < cutoff:
-            del state["watermarks"][actor]
     for actor in list(state["ready"]):
         if actor not in state["sessions"]:
             del state["ready"][actor]
@@ -680,6 +712,10 @@ def _prune_state(state: dict, now: float) -> None:
             continue
         if raw_value != {"ts": record["ts"], "owners": owners}:
             state["sessions"][actor] = {"ts": record["ts"], "owners": owners}
+    for actor, row in list(state["watermarks"].items()):
+        if (not isinstance(row, dict) or not isinstance(row.get("updated_at"), (int, float))
+                or (actor not in state["sessions"] and row["updated_at"] < cutoff)):
+            del state["watermarks"][actor]
 
 
 def _trim_mapping(mapping: dict, maximum: int) -> None:
