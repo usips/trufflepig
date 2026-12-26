@@ -2,7 +2,7 @@
 
 ## PHP extraction
 
-`.php` and `.phtml` map to `php` and use pinned `tree-sitter-php` 0.24.2.
+`.php` and `.phtml` map to `php` and use `tree-sitter-php` 0.26.0.
 Extraction records namespaces, classes, interfaces, traits, enums, functions,
 methods, properties, constants, enum cases, parameters, variables, imports, and
 identifier occurrences. Definition spans cover declaration nodes; occurrence

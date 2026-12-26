@@ -79,7 +79,7 @@ subset does not provide compiler-equivalent binding resolution.
 
 ## PHP
 
-`.php` and `.phtml` map to `php` and use pinned `tree-sitter-php` 0.24.2.
+`.php` and `.phtml` map to `php`.
 Extraction records namespaces, classes, interfaces, traits, enums, functions,
 methods, properties, constants, enum cases, parameters, variables, imports, and
 identifier occurrences with original-byte spans. Inheritance and trait-use

@@ -730,6 +730,19 @@ namespace Extension {
 }
 
 #[test]
+fn final_promoted_properties_keep_the_class_parse_complete() {
+    let source = br#"<?php
+class Invoice {
+    public function __construct(final public readonly int $total) {}
+    public function balance(): int { return $this->total; }
+}
+"#;
+    let extracted = extract(source);
+    assert_eq!(extracted.status, "complete");
+    definition_index(&extracted, "balance", "method", Some("Invoice"));
+}
+
+#[test]
 fn literal_parent_calls_keep_the_caller_and_exact_method_evidence() {
     let source = br#"<?php
 namespace Acme;
