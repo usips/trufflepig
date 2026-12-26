@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [features]
-semantic = ["dep:fastembed", "dep:ort"]
+semantic = ["dep:fastembed", "dep:ort", "dep:tokenizers"]
 semantic-cuda = ["semantic", "ort/cuda"]
 
 [dependencies]
@@ -26,6 +26,7 @@ tp-kernel.workspace = true
 tp-runtime.workspace = true
 fastembed = { workspace = true, optional = true }
 ort = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true }
 
 [dev-dependencies]
 tp-test-support.workspace = true

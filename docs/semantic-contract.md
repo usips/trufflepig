@@ -32,9 +32,9 @@ rerank_model_dir = "/absolute/path/to/verified/reranker"
 rerank_gpu_uuid = "GPU-yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy"
 ```
 
-`runtime_library` should name the library's major-version link (`/usr/lib/libonnxruntime.so.1`): a full
-version stops existing at the next package upgrade. The optional preload remains loaded until the model is
-released. A CUDA provider failure remains visible; provider registration never silently falls back to CPU.
+Use ONNX Runtime 1.24 or newer. Set `runtime_library` to the stable major-version link
+(`/usr/lib/libonnxruntime.so.1`). The optional preload stays loaded until model release.
+CUDA provider failures remain visible and never silently fall back to CPU.
 
 `semantic-check` verifies pinned assets, publisher parity, and normalized
 768-value outputs for the provider it actually runs. A CUDA result is admitted

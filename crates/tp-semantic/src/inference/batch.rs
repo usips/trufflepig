@@ -3,13 +3,25 @@ use crate::Embedding;
 use crate::semantic_error::{Result, SemanticError};
 use fastembed::TextEmbedding;
 use std::ops::Range;
+use tokenizers::{EncodeOptions, Tokenizer};
 use tp_kernel::coded_error::{CodedContext, CodedFailure, CodedFailureContext, format_chain};
 
-fn token_length(model: &TextEmbedding, text: &str, index: usize) -> Result<usize> {
-    let encoded = model
-        .tokenizer
-        .encode(text, true)
+fn token_length(tokenizer: &Tokenizer, text: &str, index: usize) -> Result<usize> {
+    // Measure the full input including special tokens before FastEmbed can truncate it.
+    let options = EncodeOptions::default()
+        .without_padding()
+        .without_truncation();
+    let encodings = tokenizer
+        .encode(text, &options)
+        .wait()
         .map_err(|e| SemanticError::msg(e.to_string()))?;
+    let [encoded] = encodings.as_slice() else {
+        return Err(coded!(
+            SemanticUnavailable,
+            "expected one encoding for input {index}"
+        )
+        .into());
+    };
     let length = encoded.len();
     if length > MAX_INPUT_TOKENS {
         return Err(coded!(
@@ -65,7 +77,7 @@ pub(super) fn infer_batch(model: &mut TextEmbedding, texts: &[&str]) -> Result<V
     let token_lengths = texts
         .iter()
         .enumerate()
-        .map(|(index, text)| token_length(model, text, index))
+        .map(|(index, text)| token_length(&model.tokenizer, text, index))
         .collect::<Result<Vec<_>>>()?;
     let ranges = plan_batch_ranges(&token_lengths)?;
     let mut embeddings = Vec::with_capacity(texts.len());
@@ -111,7 +123,7 @@ pub(super) fn infer_batch_isolated(
         .collect::<Vec<Option<Result<Embedding>>>>();
     let mut valid = Vec::with_capacity(texts.len());
     for (index, text) in texts.iter().enumerate() {
-        match token_length(model, text, index) {
+        match token_length(&model.tokenizer, text, index) {
             Ok(length) => valid.push((index, length)),
             Err(error) => results[index] = Some(Err(error)),
         }
@@ -234,4 +246,49 @@ pub(super) fn infer(model: &mut TextEmbedding, text: &str) -> Result<Embedding> 
     Ok(infer_batch(model, &[text])?
         .pop()
         .with_coded_context(|| coded!(SemanticUnavailable, "missing model output"))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_INPUT_TOKENS, token_length};
+
+    #[test]
+    fn reranker_space_normalizer_collapses_repeated_spaces() {
+        let tokenizer = tokenizers::from_str(
+            r#"{
+                "normalizer": {"type": "Replace", "pattern": {"Regex": " {2,}"}, "content": "▁"},
+                "pre_tokenizer": {"type": "WhitespaceSplit"},
+                "model": {"type": "WordLevel", "unk_token": "[UNK]", "vocab": {"[UNK]": 0}}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(token_length(&tokenizer, "x x", 0).unwrap(), 2);
+        assert_eq!(token_length(&tokenizer, "x  x", 0).unwrap(), 1);
+    }
+
+    #[test]
+    fn token_limit_includes_special_tokens_before_truncation() {
+        let tokenizer = tokenizers::from_str(
+            r#"{
+                "truncation": {"max_length": 8, "strategy": "LongestFirst", "stride": 0},
+                "pre_tokenizer": {"type": "WhitespaceSplit"},
+                "post_processor": {"type": "BertProcessing", "sep": ["[SEP]", 1], "cls": ["[CLS]", 2]},
+                "model": {"type": "WordLevel", "unk_token": "[UNK]",
+                          "vocab": {"[UNK]": 0, "[SEP]": 1, "[CLS]": 2, "x": 3}}
+            }"#,
+        )
+        .unwrap();
+        let mut input = "x ".repeat(MAX_INPUT_TOKENS - 2);
+        assert_eq!(
+            token_length(&tokenizer, &input, 0).unwrap(),
+            MAX_INPUT_TOKENS
+        );
+        input.push('x');
+        let error = token_length(&tokenizer, &input, 1).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exceeds 4096 model tokens (got 4097)")
+        );
+    }
 }

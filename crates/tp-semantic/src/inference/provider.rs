@@ -49,20 +49,16 @@ pub(super) fn provider_dispatches(
     }
 }
 
-/// Binds this process to `library`. `ort` panics, and poisons its global state for
-/// both model threads, when a first load fails, so an unloadable library is
-/// refused before `ort` sees it.
+/// Bind the configured library before either model creates a session.
+/// FastEmbed builds and retains the single process-wide environment across reloads.
 fn initialize_runtime(library: &Path) -> Result<()> {
     require_loadable(library)?;
-    ort::init_from(library)
-        .map_err(|error| {
-            SemanticError::msg(format!(
-                "ONNX Runtime rejected {}: {error}",
-                library.display()
-            ))
-        })?
-        .commit();
-    Ok(())
+    ort::init_from(library).map(|_| ()).map_err(|error| {
+        SemanticError::msg(format!(
+            "ONNX Runtime rejected {}: {error}",
+            library.display()
+        ))
+    })
 }
 
 #[expect(
@@ -257,7 +253,7 @@ pub(super) fn load_verified_model_with_runtime(
         .with_max_length(MAX_INPUT_TOKENS)
         .with_execution_providers(execution_providers)
         .with_intra_threads(2);
-    let mut model =
+    let model =
         TextEmbedding::try_new_from_user_defined(model, options).with_coded_context(|| {
             coded!(
                 SemanticUnavailable,
@@ -265,10 +261,5 @@ pub(super) fn load_verified_model_with_runtime(
             )
         })?;
     super::super::MODEL_INITIALIZATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Reject excessive input explicitly instead of silently truncating content.
-    model
-        .tokenizer
-        .with_truncation(None)
-        .map_err(|e| SemanticError::msg(e.to_string()))?;
     Ok(model)
 }
